@@ -1,4 +1,4 @@
-.PHONY: vet lint test test-log sandbox-test
+.PHONY: vet lint test test-log image-test sandbox-test
 
 vet:
 	go vet ./...
@@ -9,18 +9,33 @@ lint:
 test:
 	go test ./...
 
-# Runs go test ./... as test does, and also writes its output to
-# logs/go-test.out, which it empties first. The file starts and ends with the
-# date and time, so it shows how long the run took. Make fails when go test
-# fails: go test's exit status leaves the pipe through fd 3, past tee.
-TEST_LOG := logs/go-test.out
-test-log:
-	@mkdir -p $(dir $(TEST_LOG)) && : >$(TEST_LOG)
-	@echo "started $$(date '+%Y-%m-%d %H:%M:%S %Z')" | tee -a $(TEST_LOG)
+# $(call logged,file,command) runs command and also writes its output to file,
+# which it empties first. The file starts and ends with the date and time, so
+# it shows how long the run took. Make fails when the command fails: its exit
+# status leaves the pipe through fd 3, past tee.
+define logged
+	@mkdir -p $(dir $(1)) && : >$(1)
+	@echo "started $$(date '+%Y-%m-%d %H:%M:%S %Z')" | tee -a $(1)
 	@exec 4>&1; \
-	status=$$( { { go test ./... 2>&1; echo $$? >&3; } | tee -a $(TEST_LOG) >&4; } 3>&1 ); \
-	echo "finished $$(date '+%Y-%m-%d %H:%M:%S %Z'), go test exited $$status" | tee -a $(TEST_LOG); \
+	status=$$( { { $(2) 2>&1; echo $$? >&3; } | tee -a $(1) >&4; } 3>&1 ); \
+	echo "finished $$(date '+%Y-%m-%d %H:%M:%S %Z'), exit status $$status" | tee -a $(1); \
 	exit $$status
+endef
+
+# Runs go test ./... as test does, writing its output to logs/go-test.out too.
+test-log:
+	$(call logged,logs/go-test.out,go test ./...)
+
+# Needs Docker. Builds the image, then runs go test ./... in it as agent, the
+# way verify.commands run, on a copy of this checkout, writing the output to
+# logs/image-test.out too. HOME is agent's own: the image's HOME is
+# issuedog's /work, which agent can't write.
+IMAGE_TEST = docker run --rm --cap-add NET_ADMIN --user agent -e HOME=/home/agent \
+	--entrypoint /bin/sh -v "$(CURDIR):/src:ro" $(IMAGE) \
+	-c 'cp -r /src /tmp/src && cd /tmp/src && go version && go test ./...'
+image-test:
+	docker build -t $(IMAGE) .
+	$(call logged,logs/image-test.out,$(IMAGE_TEST))
 
 # Needs Docker and openssl. Builds the image, checks how it starts, then runs
 # sandbox/test.sh inside it. The script runs as root only so it can act as
