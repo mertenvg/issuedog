@@ -593,6 +593,19 @@ func send(w http.ResponseWriter, status int, v any) {
 
 func message(m string) map[string]string { return map[string]string{"message": m} }
 
+// parseSince reads a list's since=. GitHub refuses one at Go's zero time,
+// 0001-01-01T00:00:00Z, with a 422, so the fake refuses any before 1970.
+func parseSince(s string) (time.Time, error) {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if t.Year() < 1970 {
+		return time.Time{}, fmt.Errorf("the since parameter %s needs to be in ISO 8601 format: YYYY-MM-DDTHH:MM:SSZ", s)
+	}
+	return t, nil
+}
+
 // decode reads the request's JSON body into v, or returns the 422 to send.
 func (c *call) decode(v any) (int, any) {
 	if err := json.NewDecoder(c.r.Body).Decode(v); err != nil {
@@ -739,7 +752,7 @@ func (f *Fake) listComments(c *call) (int, any) {
 	var from time.Time
 	if s := c.r.URL.Query().Get("since"); s != "" {
 		var err error
-		if from, err = time.Parse(time.RFC3339, s); err != nil {
+		if from, err = parseSince(s); err != nil {
 			return http.StatusUnprocessableEntity, message(err.Error())
 		}
 	}

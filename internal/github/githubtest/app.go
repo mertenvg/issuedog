@@ -242,7 +242,7 @@ func (f *Fake) listIssues(c *call) (int, any) {
 	var from time.Time
 	if s := q.Get("since"); s != "" {
 		var err error
-		if from, err = time.Parse(time.RFC3339, s); err != nil {
+		if from, err = parseSince(s); err != nil {
 			return http.StatusUnprocessableEntity, message(err.Error())
 		}
 	}
