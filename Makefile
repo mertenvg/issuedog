@@ -1,4 +1,4 @@
-.PHONY: vet lint test sandbox-test
+.PHONY: vet lint test test-log sandbox-test
 
 vet:
 	go vet ./...
@@ -8,6 +8,19 @@ lint:
 
 test:
 	go test ./...
+
+# Runs go test ./... as test does, and also writes its output to
+# logs/go-test.out, which it empties first. The file starts and ends with the
+# date and time, so it shows how long the run took. Make fails when go test
+# fails: go test's exit status leaves the pipe through fd 3, past tee.
+TEST_LOG := logs/go-test.out
+test-log:
+	@mkdir -p $(dir $(TEST_LOG)) && : >$(TEST_LOG)
+	@echo "started $$(date '+%Y-%m-%d %H:%M:%S %Z')" | tee -a $(TEST_LOG)
+	@exec 4>&1; \
+	status=$$( { { go test ./... 2>&1; echo $$? >&3; } | tee -a $(TEST_LOG) >&4; } 3>&1 ); \
+	echo "finished $$(date '+%Y-%m-%d %H:%M:%S %Z'), go test exited $$status" | tee -a $(TEST_LOG); \
+	exit $$status
 
 # Needs Docker and openssl. Builds the image, checks how it starts, then runs
 # sandbox/test.sh inside it. The script runs as root only so it can act as
