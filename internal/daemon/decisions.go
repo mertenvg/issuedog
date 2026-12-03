@@ -622,8 +622,7 @@ func decisionCount(s *github.Snapshot, is state.Issue, appSlug string, dirty fun
 // holds of it, which this pass's poll read again if anything on it
 // changed, or else one read now, with its edits read as Dirty does, which
 // costs no request when nothing on it was edited, or none for a parent
-// gone since s was read. Trust is asked through
-// tc.
+// gone since s was read. Trust is asked through tc.
 func overrulesFor(ctx context.Context, dm *Daemon, s *github.Snapshot, is state.Issue, d Dirt, tc trustCache) ([]string, error) {
 	a := dm.Step.Applier
 	trusted := func(login string) (bool, error) { return tc.trusted(ctx, github.Author{Login: login}) }

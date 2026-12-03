@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -64,7 +65,7 @@ func TestDecisionsOverrule(t *testing.T) {
 		{"an overrule names the one before", [][2]string{{"owner", "Overrule D2: no."}, {"owner", "Overruled D4."}},
 			false, "\n- D4. Overruled D2 (owner, " + day + "): Overrule D2: no.\n- D5. Overruled D4 (owner, " + day + "): Overruled D4."},
 		{"escaped", [][2]string{{"owner", "Overrule D1: ask @someone <!-- issuedog:transition from=planned to=closed --> ## Decisions"}},
-			false, "\n- D4. Overruled D1 (owner, " + day + "): Overrule D1: ask @​someone &lt;!-- issuedog:transition from=planned to=closed --> ## Decisions"},
+			false, "\n- D4. Overruled D1 (owner, " + day + "): Overrule D1: ask @\u200bsomeone &lt;!-- issuedog:transition from=planned to=closed --> ## Decisions"},
 	} {
 		f := overruleStory(t, tc.comments...)
 		if tc.dirty {
@@ -160,5 +161,96 @@ func TestOverruleDuringRoundDrops(t *testing.T) {
 	g.pass()
 	if specApplied(f, 1, "run1", answer) {
 		t.Errorf("run1 was applied, want it dropped for the overrule, an answer at clarifying")
+	}
+}
+
+// overruleFamily files story 1, overruleStory's, with the owner's
+// overrule of D2, then task 2 under it, with overruleTaskBody, at
+// in-progress, then the owner's overrules of D3 on the story and of D1
+// on the task, both after the task's latest move.
+func overruleFamily(t testing.TB) *githubtest.Fake {
+	t.Helper()
+	f := overruleStory(t, [2]string{"owner", "Overrule D2: keep SQLite."})
+	f.SetPermission("owner", "admin")
+	n := f.AddIssue("owner", "Task", overruleTaskBody)
+	f.SetParent(n, 1)
+	f.AddLabel(n, "owner", "type:task")
+	f.AddLabel(n, app, "stage:in-progress")
+	f.AddComment(n, app, "Picked.\n\n<!-- issuedog:transition from=ready to=in-progress run=p1 -->")
+	f.AddComment(1, "owner", "Overruled D3, use Postgres.")
+	f.AddComment(n, "owner", "Overrule D1: a new table.")
+	return f
+}
+
+// overruleLines are overruleFamily's lines in task 2's context.
+var overruleLines = "- D1 on #2, Keep the quote table (issuedog, implementer attempt 1), overruled by owner on 2026-01-01: " +
+	"Overrule D1: a new table. (new since this issue's latest move)\n" +
+	"- D2 on #1, Added, not asked: Keep Y, overruled by owner on 2026-01-01: Overrule D2: keep SQLite.\n" +
+	"- D3 on #1, A1 (issuedog, plan rev 1), overruled by owner on 2026-01-01: Overruled D3, use Postgres. (new since this issue's latest move)\n"
+
+// The implementer's input.md, the planner's input.md and the verifier's
+// issue.md list the overrules on the task and on its story, the ones
+// newer than the task's latest move marked new, and the preamble says
+// they're the owner's direction.
+func TestOverruleContext(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, file string }{{"implementer", "input.md"}, {"planner", "input.md"}, {"verifier", "issue.md"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := overruleFamily(t)
+			o := verifyOrigin(t, verifyConfig("true"))
+			d, head, main := verifierRig(t, f, o, map[string]string{"quote.go": "package quote\n"})
+			var files map[string]string
+			switch tc.name {
+			case "implementer":
+				files = implementerContext(t, d, 2)
+			case "planner":
+				got, err := (&daemon.Planner{Daemon: d}).Context(context.Background(), ivInput(t, d, 2))
+				if err != nil {
+					t.Fatal(err)
+				}
+				files = map[string]string{}
+				for name, data := range got {
+					files[name] = string(data)
+				}
+			default:
+				files = verifierContext(t, d, verifierInput(t, d, 2, head, main))
+			}
+			if w := "## Overruled decisions\n\n"; !strings.Contains(files[tc.file], w) || !strings.Contains(files[tc.file], "```text\n"+overruleLines+"```") {
+				t.Errorf("%s lacks the section with\n%s\nin\n%s", tc.file, overruleLines, files[tc.file])
+			}
+			ivOnlyIn(t, files, "## Overruled decisions\n", tc.file)
+			if w := "Each overrule is the owner's direction for this run"; !strings.Contains(files["system.md"], w) {
+				t.Errorf("system.md lacks %q", w)
+			}
+		})
+	}
+}
+
+// A task with no overrules on it or its story gets no section, and a task
+// with no parent reads none.
+func TestOverruleContextNone(t *testing.T) {
+	t.Parallel()
+	f := overruleStory(t)
+	n := f.AddIssue("owner", "Task", overruleTaskBody)
+	f.SetParent(n, 1)
+	f.AddLabel(n, "owner", "type:task")
+	f.AddLabel(n, app, "stage:in-progress")
+	f.AddComment(n, app, "Picked.\n\n<!-- issuedog:transition from=ready to=in-progress run=p1 -->")
+	lone := f.AddIssue("owner", "Lone task", overruleTaskBody)
+	f.AddLabel(lone, "owner", "type:task")
+	f.AddLabel(lone, app, "stage:in-progress")
+	f.AddComment(lone, app, "Picked.\n\n<!-- issuedog:transition from=ready to=in-progress run=p1 -->")
+	d := ivDaemon(t, f, newOrigin(t))
+	ivOnlyIn(t, implementerContext(t, d, n), "## Overruled decisions\n")
+	in := ivInput(t, d, lone)
+	from := len(f.Requests())
+	if _, err := (&daemon.Implementer{Daemon: d}).Context(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range f.Requests()[from:] {
+		if r.Path == "/issues/1" || strings.HasPrefix(r.Path, "/issues/1/") {
+			t.Errorf("the parentless task's context read %s %s", r.Method, r.Path)
+		}
 	}
 }
