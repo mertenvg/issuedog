@@ -20,8 +20,8 @@ const (
 
 // Trigger names what caused a transition. Each §7.2 row has its own, but
 // for TriggerCreated, whose four rows differ by class, and
-// TriggerAttemptCap, TriggerMerged and TriggerUntrustedMerge, whose rows
-// differ by the stage they move from.
+// TriggerAttemptCap, TriggerMerged, TriggerUntrustedMerge and
+// TriggerRoundAnswered, whose rows differ by the stage they move from.
 type Trigger string
 
 // The §7.2 triggers, one per row and in table order, TriggerCreated once
@@ -29,10 +29,13 @@ type Trigger string
 // needs-human with a hand-off once its runs reach the cap (SPEC §8.3), from
 // in-progress for the implementer's failed runs, and from verifying for the
 // verify loop's findings, TriggerMerged once for its two, a task's close
-// once its PR merged, from pr-open or needs-human, and
+// once its PR merged, from pr-open or needs-human,
 // TriggerUntrustedMerge once for its four: a task's hand-off once someone
 // untrusted merged its PR into its story branch (SPEC §7.5), from pr-open,
-// in-progress, verifying or needs-human.
+// in-progress, verifying or needs-human, and TriggerRoundAnswered once for
+// its two: a trusted 👍 on the latest interviewer round, at clarifying, or
+// planner round, at planning, which takes each question's recommended
+// option (SPEC §9.1).
 const (
 	TriggerTrusted Trigger = "trusted"
 	// TriggerCreated is a created child's first move, intake → its first
@@ -46,6 +49,7 @@ const (
 	TriggerCreated                Trigger = "created"
 	TriggerFollowUpApproved       Trigger = "follow-up-approved"
 	TriggerMoreQuestions          Trigger = "more-questions"
+	TriggerRoundAnswered          Trigger = "round-answered"
 	TriggerSpecWritten            Trigger = "spec-written"
 	TriggerTaskWritten            Trigger = "task-written"
 	TriggerAnswered               Trigger = "answered"
@@ -138,12 +142,14 @@ var table = []Row{
 	{Intake, NeedsHuman, ClassHumanTask, TriggerCreated},
 	{Intake, Ready, ClassBug, TriggerCreated},
 	{Clarifying, Clarifying, All, TriggerMoreQuestions},
+	{Clarifying, Clarifying, All, TriggerRoundAnswered},
 	{Clarifying, SpecReview, epicOrOwnerStory, TriggerSpecWritten},
 	{Clarifying, Ready, NewBugOrOwnerTask, TriggerTaskWritten},
 	{Clarifying, Ready, AnyTask, TriggerAnswered},
 	{SpecReview, Clarifying, epicOrOwnerStory, TriggerSpecRevise},
 	{SpecReview, Planning, epicOrOwnerStory, TriggerSpecApproved},
 	{Planning, Planning, ClassEpic | AnyStory, TriggerPlanQuestions},
+	{Planning, Planning, ClassEpic | AnyStory, TriggerRoundAnswered},
 	{Planning, PlanReview, ClassEpic | AnyStory, TriggerPlanValid},
 	{Planning, Planned, AnyStory, TriggerPlanNoReview},
 	{PlanReview, Planning, ClassEpic | AnyStory, TriggerPlanRevise},

@@ -162,7 +162,8 @@ func planSkipsReview(review bool, class state.Class, is state.Issue) bool {
 
 // planEntry returns the move that put is at planning: its latest
 // transition that bounds a round, looking through the planner's question
-// rounds (planRoundMove), which keep the issue at planning, and through
+// rounds (planRoundMove) and their answers by 👍 (roundAnswerMove), which
+// keep the issue at planning, and through
 // holds, as ivHoldLatest does with entries: a move into held, a held →
 // held marker, and a /resume back to the stage the issue was at, which
 // carries the round's bound (seen), keep the move from before the hold.
@@ -178,7 +179,7 @@ func planEntry(is state.Issue) github.Marker {
 		out := from == state.Held && to != state.Held
 		resume := out && m.Fields[state.FieldSeen] != "" && m.Fields["at"] == "" && m.Fields["by"] == "" &&
 			to == state.Stage(last.Fields["to"])
-		if (to == state.Held || resume || planRoundMove(m)) && last.Kind != "" {
+		if (to == state.Held || resume || planRoundMove(m) || roundAnswerMove(m)) && last.Kind != "" {
 			continue
 		}
 		last = m

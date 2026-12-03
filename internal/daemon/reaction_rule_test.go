@@ -13,7 +13,8 @@ import (
 
 // One rule takes the 👍 of a plan's approval (SPEC §7.4), a hand-off's end
 // (SPEC §9.3), a follow-up's approval (SPEC §10.2), on the issue or on its
-// addendum on its story, and a flag's answer (SPEC §6.2): the earliest 👍
+// addendum on its story, a flag's answer (SPEC §6.2), and a round's answer
+// (SPEC §9.1): the earliest 👍
 // by a user trust trusts, not a bot (SPEC §6.1). This runs one set of
 // reactions through all of them, so they can't drift apart.
 
@@ -71,6 +72,11 @@ var ruleTriggers = []ruleTrigger{
 		}},
 	{"flag answer", flagIssue("eve", flagWith("handle", nil)),
 		func(f *githubtest.Fake, login, content string) int64 { return f.AddReaction(1001, login, content) }, ruleOn(daemon.FlagByReaction)},
+	{"round answer", func(t testing.TB) *githubtest.Fake {
+		f := newFake(t)
+		answerEpic(f, "the idea")
+		return f
+	}, func(f *githubtest.Fake, login, content string) int64 { return f.AddReaction(1002, login, content) }, ruleOn(daemon.AnswerByReaction)},
 }
 
 // TestReactionRuleShared runs each case's reactions, in order, through each

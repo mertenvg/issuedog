@@ -147,6 +147,9 @@ func (p *Planner) logSkip(n int, why error) {
 //     oldest first. The rounds are every stage's (allRounds).
 //   - input.md: in.Inputs, the answers to the planner's latest round or
 //     what's new since the issue came to planning, or "none: first run".
+//     When the latest move is a round's answer by 👍, a section first says
+//     who answered which round, with the move's comment, which names each
+//     option taken (roundAnswerSection).
 //     While the move that put the issue at planning is the interviewer's
 //     after a discussion hold, by its plan outcome (#294) or its unchanged
 //     one, its notes follow (plannerHoldOf): the move's comment, with the
@@ -251,7 +254,7 @@ func (p *Planner) Context(ctx context.Context, in Input) (map[string][]byte, err
 		"children.md":     []byte(childrenFile),
 		"conversation.md": []byte(ivFile("Conversation on #"+strconv.Itoa(s.Number), plannerConversationIntro, text.Conversation, "None yet.")),
 		"input.md": []byte(ivFile("Input for this run", plannerInputIntro,
-			append(plannerInputs(in, all, ivHoldSpanOf(s, a.AppSlug, in.Dirt.Has)), hold.sections()...), "none: first run")),
+			append(withRoundAnswer(s, in.Issue, plannerInputs(in, all, ivHoldSpanOf(s, a.AppSlug, in.Dirt.Has))), hold.sections()...), "none: first run")),
 	}
 	if s.Type == "story" && s.Parent != 0 {
 		parent, untrusted, err := p.parent(ctx, s, tc)
@@ -505,21 +508,26 @@ func plannerParent(ps *github.Snapshot, appSlug string, d Dirt, t plannerTrusted
 // plannerInputs are input.md's sections: each of in.Inputs, labelled: as
 // the revision notes that sent the plan back, for the comment
 // state.Issue.Notes names, as for the interviewer (ivInputs); else,
-// looking through a hold the issue went back from (ivHoldLatest), as an
-// answer to the round it's in when the latest move is the planner's round,
-// even if posted while the issue was held; else by whether it was posted
-// during sp, the latest hold the issue left; else as new since the issue
-// came to planning. all are every stage's rounds. Notes names a plan's
+// looking through a hold the issue went back from (ivHoldLatest), as
+// posted after a 👍 answered a round, when the latest move is that answer
+// (roundAnswerMove); else as an answer to the round it's in when the
+// latest move is the planner's round, even if posted while the issue was
+// held; else by whether it was posted during sp, the latest hold the
+// issue left; else as new since the issue came to planning. all are every
+// stage's rounds. Notes names a plan's
 // revision request at planning only once #269 reads one there; until
 // then it's 0 at planning, which no comment is.
 func plannerInputs(in Input, all []interviewerRound, sp ivHoldSpan) []string {
-	asked := planRoundMove(ivHoldLatest(in.Issue, false))
+	last := ivHoldLatest(in.Issue, false)
+	asked := planRoundMove(last)
 	notes := in.Issue.Notes()
 	return contextInputs(in.Inputs, func(c github.Comment) string {
 		during := sp.Start > 0 && c.ID > sp.Start && c.ID < sp.End
 		switch n := ivRoundOf(all, c.ID); {
 		case c.ID == notes:
 			return "the revision notes that sent the plan back"
+		case roundAnswerMove(last):
+			return roundAnswerLabel(last, during)
 		case asked && n > 0 && during:
 			return "an answer to round " + strconv.Itoa(n) + ", posted while the issue was on hold"
 		case asked && n > 0:
