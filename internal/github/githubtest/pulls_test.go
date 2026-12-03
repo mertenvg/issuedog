@@ -702,10 +702,10 @@ func TestPullsSquashMovedBase(t *testing.T) {
 	if got, want := r.files(tip), map[string]string{"sibling.txt": "a sibling's merge", "task.txt": "the task"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the squash commit's files %v; want %v, the merge of the tip and the head", got, want)
 	}
-	// Raw dates, seconds and zone: newer gits write %aI's UTC as Z, older ones as +00:00.
-	at := fmt.Sprintf("%d +0000", Start.Unix())
-	if got, want := r.git("log", "-1", "--date=raw", "--format=%B|%an <%ae> %ad|%cn <%ce> %cd", tip),
-		"feat: the task (#2)\n\nTask #7, in story #5.\n|issuedog[bot] <issuedog[bot]@users.noreply.github.com> "+at+"|GitHub <noreply@github.com> "+at; got != want {
+	// The dates are compared as Unix seconds: git's %aI writes UTC as +00:00
+	// in some versions and Z in others.
+	if got, want := r.git("log", "-1", "--format=%B|%an <%ae> %at|%cn <%ce> %ct", tip),
+		fmt.Sprintf("feat: the task (#2)\n\nTask #7, in story #5.\n|issuedog[bot] <issuedog[bot]@users.noreply.github.com> %d|GitHub <noreply@github.com> %d", Start.Unix(), Start.Unix()); got != want {
 		t.Errorf("the squash commit's message, author and committer, each dated Start, %q; want %q", got, want)
 	}
 	if got := r.tip("issuedog/7-task"); got != head {
