@@ -292,7 +292,10 @@ func ivFactRounds(s *github.Snapshot, appSlug string, dirty func(int64) bool) []
 //     - A question round's is clarifying → clarifying on more-questions.
 //     It carries round= and questions= (SPEC §5, §9.1), and its
 //     text is the round in the SPEC §9.1 format, the type line first when
-//     it sets one, then the cc line (renderQuestions).
+//     it sets one, then the cc line (renderQuestions). It holds the
+//     direction questions alone, which questions= counts: unless the move
+//     is written already, each implementation question is recorded under
+//     the body's Decisions heading first (recordImplementation).
 //     - A typed outcome's is the same move with neither, and its text is
 //     the type line, that the next run writes it up as a task
 //     (ivTypedWaits), and the cc line.

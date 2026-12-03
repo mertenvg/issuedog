@@ -598,3 +598,51 @@ func TestInterviewerApplyBadOutput(t *testing.T) {
 		})
 	}
 }
+
+// TestInterviewerImplementationQuestions: a round's implementation
+// question is recorded under a new Decisions heading in the body, decided
+// by its recommended option for its why, before the round is posted with
+// the direction questions alone, renumbered, and questions= their count
+// (SPEC §9.1). No comment mentions it, and a replay writes nothing more.
+func TestInterviewerImplementationQuestions(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	n, _ := ivFiled(f, "epic", false, "from=intake to=clarifying event=5")
+	d := ivDaemon(t, f, newOrigin(t))
+	out := ivRound(3, "")
+	out["questions"].([]map[string]any)[1] = map[string]any{"kind": "implementation", "text": "Which cache?", "blocks": []int{1},
+		"recommended": map[string]any{"text": "An LRU", "why": "it bounds memory"}, "others": []string{"None"}}
+	out["questions"].([]map[string]any)[2]["text"] = "Q2?"
+	apply := func() {
+		t.Helper()
+		in := ivInput(t, d, n)
+		if err := (&daemon.Interviewer{Daemon: d}).Apply(context.Background(), d.Step.Applier,
+			daemon.Result{RunID: "run1", S: in.S, Dirt: in.Dirt, Output: ivJSON(t, out)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := len(f.Writes())
+	apply()
+	if w := f.Writes()[before:]; len(w) < 2 || w[0].Method != http.MethodPatch || !strings.HasSuffix(w[0].Path, fmt.Sprintf("/issues/%d", n)) ||
+		w[1].Method != http.MethodPost || !strings.HasSuffix(w[1].Path, "/comments") {
+		t.Errorf("writes %v, want the body's edit, then the round's comment", w)
+	}
+	want := strings.TrimSuffix(ivRoundText(1, 2), "\n\ncc @owner") + "\n\n<!-- issuedog:transition from=clarifying to=clarifying round=1 run=run1 questions=2 -->"
+	if got := newestComment(f, n); got != want {
+		t.Errorf("the round =\n%s\nwant\n%s", got, want)
+	}
+	body := "the idea\n\n## Decisions\n\n- Decided, not asked: Which cache? → An LRU, because it bounds memory (issuedog)"
+	if got := f.State().Issues[n-1].Body; got != body {
+		t.Errorf("body = %q, want %q", got, body)
+	}
+	for _, c := range f.State().Issues[n-1].Comments {
+		if strings.Contains(c.Body, "cache") || strings.Contains(c.Body, "LRU") {
+			t.Errorf("a comment mentions the implementation question:\n%s", c.Body)
+		}
+	}
+	writes := len(f.Writes())
+	apply()
+	if w := f.Writes()[writes:]; len(w) != 0 {
+		t.Errorf("the replay wrote %v, want nothing", w)
+	}
+}

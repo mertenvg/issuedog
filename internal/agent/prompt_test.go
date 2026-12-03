@@ -621,3 +621,32 @@ func TestTriageGolden(t *testing.T) {
 		"no summary":         {"handle", remove, []any{"summary"}, "missing property 'summary'"},
 	})
 }
+
+// The interviewer's and the planner's prompts class each question, say the
+// daemon records implementation questions, and take plain words or a 👍
+// as answers, with no fixed reply syntax left (SPEC §9.1). The
+// interviewer's carries the body's recorded decisions into its spec.
+func TestQuestionKindPrompts(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"interviewer", "planner"} {
+		p := string(shippedPrompt(t, name))
+		for _, want := range []string{
+			"- `direction`: what is built, for whom, scope, user-visible behaviour, and trade-offs the owner cares about, such as cost or security posture.",
+			"- `implementation`: everything else. Answer it yourself through `recommended`",
+			"the daemon records it under the issue body's Decisions heading as decided, not asked",
+			"Answers are plain words, which may name options by letter. A 👍 on a round takes every recommended option",
+		} {
+			if !strings.Contains(p, want) {
+				t.Errorf("%s.md doesn't contain %q", name, want)
+			}
+		}
+		if strings.Contains(p, "1a 2c") {
+			t.Errorf("%s.md still gives the fixed reply syntax `1a 2c`", name)
+		}
+	}
+	carry := "Decisions recorded under the body's Decisions heading, decided-not-asked lines and 👍 answers, are the owner's record: " +
+		"carry each into `decisions`, a decided-not-asked line as a decision made without asking."
+	if !strings.Contains(string(shippedPrompt(t, "interviewer")), carry) {
+		t.Errorf("interviewer.md doesn't contain %q", carry)
+	}
+}

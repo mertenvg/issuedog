@@ -848,3 +848,59 @@ func TestCheckInterviewUnknownAnswerOnce(t *testing.T) {
 		t.Errorf("rules %q, want decision-answer once", got)
 	}
 }
+
+// TestCheckQuestionKinds: each question's kind is direction or
+// implementation, a round has a direction question, and on a bug or a
+// task every question is direction (SPEC §9.1). The limit counts every
+// question, posted or not, and the implementer's and the verifier's
+// unclassed questions skip the kind rules.
+func TestCheckQuestionKinds(t *testing.T) {
+	t.Parallel()
+	q := func(kind string) interviewQuestion {
+		return interviewQuestion{Kind: kind, Text: "Which?", Blocks: []int{7}, Recommended: interviewOption{Text: "Yes", Why: "why"}, Others: []string{"No"}}
+	}
+	dir, impl := q(kindDirection), q(kindImplementation)
+	for _, c := range []struct {
+		name  string
+		qs    []interviewQuestion
+		class state.Class
+		max   int
+		want  []string
+	}{
+		{"a mixed round on an epic", []interviewQuestion{dir, impl, dir}, state.ClassEpic, 7, nil},
+		{"a mixed round on an untyped issue", []interviewQuestion{impl, dir}, state.ClassUntyped, 7, nil},
+		{"no kind", []interviewQuestion{dir, q("")}, state.ClassEpic, 7, []string{ruleKind}},
+		{"a bad kind", []interviewQuestion{q("choice")}, state.ClassEpic, 7, []string{ruleKind, ruleDirection}},
+		{"no direction question", []interviewQuestion{impl, impl}, state.ClassStory, 7, []string{ruleDirection}},
+		{"implementation on a bug", []interviewQuestion{dir, impl}, state.ClassNewBug, 7, []string{ruleDirection}},
+		{"implementation on a task", []interviewQuestion{dir, impl}, state.ClassOwnerTask, 7, []string{ruleDirection}},
+		{"direction on a bug", []interviewQuestion{dir, dir}, state.ClassNewBug, 7, nil},
+		{"over the limit, implementation included", []interviewQuestion{dir, impl, impl}, state.ClassEpic, 2, []string{ruleQuestionCount}},
+	} {
+		var got []string
+		checkQuestions(c.qs, interviewFacts{MaxQuestions: c.max, Class: c.class}, func(rule, _ string, _ ...any) { got = append(got, rule) })
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: rules %q, want %q", c.name, got, c.want)
+		}
+	}
+	var got []string
+	checkQuestions([]interviewQuestion{q("")}, interviewFacts{MaxQuestions: 7, Unclassed: true}, func(rule, _ string, _ ...any) { got = append(got, rule) })
+	if got != nil {
+		t.Errorf("unclassed: rules %q, want none", got)
+	}
+}
+
+// TestRenderedQuestionsDirection: the round checkInterview measures is the
+// one posted, its direction questions alone.
+func TestRenderedQuestionsDirection(t *testing.T) {
+	t.Parallel()
+	out := agentOutput(t, "questions")
+	out.Questions[0].Kind = kindImplementation
+	texts, err := renderedTexts(out, questionFacts())
+	if err != nil || len(texts) != 1 {
+		t.Fatalf("renderedTexts = %v, %v", texts, err)
+	}
+	if got := texts[0].text; strings.Contains(got, out.Questions[0].Text) || !strings.Contains(got, "**1. "+out.Questions[1].Text) {
+		t.Errorf("the round =\n%s\nwant question 2 alone, as question 1", got)
+	}
+}

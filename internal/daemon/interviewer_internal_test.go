@@ -357,3 +357,39 @@ func TestInterviewerPreambleRounds(t *testing.T) {
 		}
 	}
 }
+
+// kindsPreamble is the interviewer's and the planner's preamble line on
+// question kinds (SPEC §12), and ivTaskKindsPreamble the interviewer's on a
+// bug or a task, whose round is the owner's direction round.
+const (
+	kindsPreamble = "- Each question has a `kind`. Only `direction` questions are posted; each `implementation` question is decided " +
+		"by its `recommended` option and recorded under the issue's Decisions heading with its `why`, so a round needs at least one `direction` question. " +
+		"The owner answers in plain words or with a 👍 that takes every recommended option. " +
+		"A `direction` question is what is built, for whom, scope, user-visible behaviour, or a trade-off the owner cares about, " +
+		"such as cost or security posture; an `implementation` question is everything else."
+	ivTaskKindsPreamble = "- This round is the owner's direction round for the work, so every question is `direction`; " +
+		"decide anything else yourself and write it into the task. A `direction` question is what is built"
+)
+
+// TestInterviewerPreambleKinds: the preamble's kinds line, in its task
+// form on a bug or a task, a human task included.
+func TestInterviewerPreambleKinds(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		class     state.Class
+		origin    state.Stage
+		want, not string
+	}{
+		{state.ClassUntyped, "", kindsPreamble, ivTaskKindsPreamble},
+		{state.ClassEpic, "", kindsPreamble, ivTaskKindsPreamble},
+		{state.ClassStory, state.Planning, kindsPreamble, ivTaskKindsPreamble},
+		{state.ClassNewBug, "", ivTaskKindsPreamble, kindsPreamble},
+		{state.ClassOwnerTask, "", ivTaskKindsPreamble, kindsPreamble},
+		{state.ClassHumanTask, state.NeedsHuman, ivTaskKindsPreamble, kindsPreamble},
+	} {
+		p := interviewerPreamble(4, nil, nil, nil, "typing", ivOutcomes(tt.origin, tt.class, false))
+		if !strings.Contains(p, tt.want) || strings.Contains(p, tt.not) {
+			t.Errorf("%s: the preamble lacks\n%s\nor has\n%s\nin\n%s", tt.class, tt.want, tt.not, p)
+		}
+	}
+}
