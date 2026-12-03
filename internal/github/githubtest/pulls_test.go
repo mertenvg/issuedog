@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -702,8 +703,11 @@ func TestPullsSquashMovedBase(t *testing.T) {
 	if got, want := r.files(tip), map[string]string{"sibling.txt": "a sibling's merge", "task.txt": "the task"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the squash commit's files %v; want %v, the merge of the tip and the head", got, want)
 	}
-	if got, want := r.git("log", "-1", "--format=%B|%an <%ae> %aI|%cn <%ce> %cI", tip),
-		"feat: the task (#2)\n\nTask #7, in story #5.\n|issuedog[bot] <issuedog[bot]@users.noreply.github.com> 2026-01-01T00:00:00+00:00|GitHub <noreply@github.com> 2026-01-01T00:00:00+00:00"; got != want {
+	// The dates are compared as Unix seconds: git prints Start's UTC in ISO
+	// as +00:00 or as Z, by its version.
+	start := strconv.FormatInt(Start.Unix(), 10)
+	if got, want := r.git("log", "-1", "--format=%B|%an <%ae> %at|%cn <%ce> %ct", tip),
+		"feat: the task (#2)\n\nTask #7, in story #5.\n|issuedog[bot] <issuedog[bot]@users.noreply.github.com> "+start+"|GitHub <noreply@github.com> "+start; got != want {
 		t.Errorf("the squash commit's message, author and committer, each dated Start, %q; want %q", got, want)
 	}
 	if got := r.tip("issuedog/7-task"); got != head {

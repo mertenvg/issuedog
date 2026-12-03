@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -691,7 +692,11 @@ func TestNewStepSettingsUseCurrentTrust(t *testing.T) {
 func TestStartDaemonUsesCurrentModels(t *testing.T) {
 	const app = "issuedog-dev[bot]"
 	files := thisRepo(t)
-	files[".issuedog/config.yaml"] += "\nmodels:\n  allowed: [opus]\n"
+	// The test's models.allowed stands in for this repo's own, if it has
+	// one, as a second models: key doesn't parse. It allows fable too, as
+	// this repo's stages.model names it.
+	own := regexp.MustCompile(`(?m)^models:\n(?:[ \t].*\n?)*`)
+	files[".issuedog/config.yaml"] = own.ReplaceAllString(files[".issuedog/config.yaml"], "") + "\nmodels:\n  allowed: [fable, opus]\n"
 	f := fakeGitHub(t, files)
 	n := f.AddIssue("mertenvg", "Task", "do it")
 	f.AddLabel(n, app, "stage:ready")
@@ -768,7 +773,7 @@ func TestStartDaemonUsesCurrentModels(t *testing.T) {
 	work := filepath.Join(dir, "work")
 	gitIn(t, dir, "clone", "--quiet", gitRemote("mertenvg", "issuedog"), work)
 	path := filepath.Join(work, ".issuedog", "config.yaml")
-	if err := os.WriteFile(path, []byte(strings.Replace(files[".issuedog/config.yaml"], "[opus]", "[opus, sonnet]", 1)), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(strings.Replace(files[".issuedog/config.yaml"], "[fable, opus]", "[fable, opus, sonnet]", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gitIn(t, work, "commit", "--quiet", "-am", "allow sonnet")
