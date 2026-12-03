@@ -202,6 +202,15 @@ func TestImplementerBadOutputs(t *testing.T) {
 	})
 }
 
+// The decisions go with any outcome, and each is a one-line choice and a
+// one-line reason, at most ten of them.
+func TestImplementerDecisions(t *testing.T) {
+	t.Parallel()
+	for _, name := range implementerOutcomes {
+		checkDecisions(t, "implementer", name)
+	}
+}
+
 // implementerPlanLabel matches a plan's labels, such as T6, S2, Q2b or
 // assumption 3, which neither the prompt nor the schema names.
 var implementerPlanLabel = regexp.MustCompile(`\b[TS][0-9]+\b|\bQ[0-9]+[a-z]\b|(?i)\bassumption [0-9]+\b`)
@@ -260,6 +269,12 @@ func TestImplementerPrompt(t *testing.T) {
 		// first (SPEC §8.3, §12).
 		"its findings, labelled with their attempt",
 		"When `input.md` holds findings from verify, fix every one before you return `commits`.",
+		// The decisions it records, with their reasons, which the owner can
+		// overrule.
+		"Record each choice you make for the owner in `decisions`: a question you settled yourself, a trade-off, or a reading of the spec or the task.",
+		"Each entry is one `choice` and one `reason`, one line each.", "Never record a question there, and never a routine coding choice",
+		"The owner sees them under the issue's Decisions heading, and can overrule one by comment.",
+		"If you can settle it yourself, do, and record it in `decisions`.", "With any outcome, add `decisions` when you made any.",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("implementer.md doesn't contain %q", want)

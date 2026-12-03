@@ -190,6 +190,9 @@ func TestPlannerPrompt(t *testing.T) {
 		// A revision's statuses, and their rules.
 		"`children.md`", "## Revised plans", "- `kept`:", "- `changed`:", "- `new`:", "- `dropped`:",
 		"List every child exactly once, never as `new`", "A closed child can only be `kept`", "On a first plan, leave `status` out of every item.",
+		// Each assumption is a choice and its reason, as it.s recorded as a
+		// decision on the planned issue.
+		"Each states the choice and its reason in one line", "as it is recorded as a decision on the planned issue",
 		// The run's clone has no main branch.
 		runClone,
 	} {

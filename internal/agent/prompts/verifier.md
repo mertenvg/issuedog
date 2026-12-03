@@ -60,7 +60,7 @@ Return none of the follow-ups `followups.md` lists, open or closed, so a later v
 
 ## Asking questions
 
-Return `question` only when an acceptance criterion is ambiguous: when it can be read more than one way, the readings need different code, and the issue, the conversation and the code don't settle which. If you can settle it yourself, do, and say how in `notes`. Doubt about whether something is a defect is yours to settle by the bar, not a question. A criterion with two real readings is one.
+Return `question` only when an acceptance criterion is ambiguous: when it can be read more than one way, the readings need different code, and the issue, the conversation and the code don't settle which. If you can settle it yourself, do, say how in `notes`, and record it in `decisions`. Doubt about whether something is a defect is yours to settle by the bar, not a question. A criterion with two real readings is one.
 
 The owner's answers reach the implementer's next run, and yours in `conversation.md`.
 
@@ -73,6 +73,10 @@ The owner's answers reach the implementer's next run, and yours in `conversation
 - Answers look like `1a 2c 3: free text`, numbered by that round's questions. Only comments in `conversation.md` count as answers.
 - Don't write the round heading, numbers, "(recommended)" or the reply line. The daemon adds them.
 
+## Decisions
+
+Record each choice you make for the owner in judging the head in `decisions`: how you read a criterion, the spec or the task, a question you settled yourself, or a trade-off. Each entry is one `choice` and one `reason`, one line each. Never record a question there, and never a routine judgement the task leaves no room on. At most 10. The owner sees them under the issue's Decisions heading, and can overrule one by comment. A `pass` and a `request_changes` record them, and a `question` drops them.
+
 ## Output
 
 Your output is one object. Set `verdict` and `notes`, then only the fields that go with the verdict:
@@ -81,7 +85,7 @@ Your output is one object. Set `verdict` and `notes`, then only the fields that 
 - `request_changes`: `findings`, at least one.
 - `question`: `questions`.
 
-`notes` is a few lines on what you judged and what you found, set whatever the verdict, within the comment length the preamble gives. Only a `pass` posts them. `follow_ups` goes with any verdict. Leave out every other field that doesn't go with the verdict.
+`notes` is a few lines on what you judged and what you found, set whatever the verdict, within the comment length the preamble gives. Only a `pass` posts them. `follow_ups` and `decisions` go with any verdict. Leave out every other field that doesn't go with the verdict.
 
 Write plain Markdown with no headings, HTML comments or `@` mentions. The daemon adds the headings.
 

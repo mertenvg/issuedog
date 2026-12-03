@@ -38,6 +38,7 @@ type implementerOutput struct {
 	Summary   *implementerSummary       `json:"summary,omitempty"`
 	Questions []interviewQuestion       `json:"questions,omitempty"`
 	Handoff   *implementerHandoffFields `json:"handoff,omitempty"`
+	Decisions []decisionItem            `json:"decisions,omitempty"`
 }
 
 // implementerTitle is the PR title, <Type>: <Sentence> (SPEC §11.5).
@@ -116,14 +117,19 @@ type implementerFacts struct {
 //   - commits has a title and a summary, and no questions or hand-off. It
 //     needs commits past the run's start, a title type on pr.title_types,
 //     exactly as written, and a title on one line within GitHub's limit,
-//     and its comment, its text (renderCommits) and its pr-text marker
-//     together (commitsData), within maxText less textRoom.
+//     and its comment, its text (renderCommits), its pr-text marker
+//     (commitsData) and its decisions marker together, within maxText
+//     less textRoom.
 //   - question has questions, and no title, summary or hand-off. Its
 //     questions follow the interviewer's question rules (checkQuestions),
-//     and its comment (renderQuestions) fits within maxText less textRoom.
+//     and its comment (renderQuestions), with its decisions marker, fits
+//     within maxText less textRoom.
 //   - handoff has a hand-off, and no title, summary or questions. Every
 //     field of the hand-off is filled, as a human task's (checkHandoff),
-//     and its comment (renderHandoff) is within maxText less textRoom.
+//     and its comment (renderHandoff), with its decisions marker, is
+//     within maxText less textRoom.
+//
+// With any outcome, its decisions follow checkDecisions.
 func checkImplementer(out implementerOutput, f implementerFacts) error {
 	var errs []error
 	fail := func(rule, format string, args ...any) {
@@ -139,6 +145,7 @@ func checkImplementer(out implementerOutput, f implementerFacts) error {
 	default:
 		fail(ruleOutcome, "unknown outcome %q", out.Outcome)
 	}
+	checkDecisions(out.Decisions, fail)
 	if len(errs) == 0 {
 		return nil
 	}
@@ -177,7 +184,7 @@ func checkCommits(out implementerOutput, f implementerFacts, fail func(string, s
 		data, err := commitsData(*out.Title, *out.Summary)
 		if err != nil {
 			fail(ruleLength, "%v", err)
-		} else if n := textLen(renderCommits(*out.Title, *out.Summary, f.Head)) + textLen(data); n > maxText-textRoom {
+		} else if n := textLen(renderCommits(*out.Title, *out.Summary, f.Head)) + textLen(data) + decisionsLen(out.Decisions); n > maxText-textRoom {
 			fail(ruleLength, "the comment is %d characters, over %d", n, maxText-textRoom)
 		}
 	}
@@ -216,7 +223,7 @@ func checkImplementerQuestion(out implementerOutput, f implementerFacts, fail fu
 	}
 	checkQuestions(out.Questions, interviewFacts{MaxQuestions: f.MaxQuestions}, fail)
 	text := renderQuestions(interviewOutput{Questions: out.Questions}, f.Issue, len(f.Rounds)+1, f.Notify)
-	if n := textLen(text); n > maxText-textRoom {
+	if n := textLen(text) + decisionsLen(out.Decisions); n > maxText-textRoom {
 		fail(ruleLength, "the question round's comment is %d characters, over %d", n, maxText-textRoom)
 	}
 }
@@ -320,6 +327,10 @@ func runMoved(is state.Issue, r Result, triggers map[state.Stage]state.Trigger) 
 //   - handoff: in-progress → needs-human on implementer-blocked, and its
 //     comment the hand-off (renderHandoff), ending in the cc line.
 //
+// Each move with decisions carries their decisions marker last, which the
+// issue body's Decisions section reads (DecisionsVisit). One without has
+// none, and its comment is as it was.
+//
 // Each write is checked first, so it can run again after a crash part way
 // (SPEC §5.2). Once the run's move is written, it only finishes the move's
 // labels (Transition), at the stage the move put the issue at, whichever
@@ -353,6 +364,9 @@ func (im *Implementer) Apply(ctx context.Context, a *Applier, r Result) error {
 		}
 		m.Fields["round"], m.Fields["questions"] = strconv.Itoa(round), strconv.Itoa(len(out.Questions))
 		m.Text = renderQuestions(interviewOutput{Questions: out.Questions}, r.S.Number, round, f.Notify)
+		if m.Markers, err = withDecisions(m.Markers, out.Decisions); err != nil {
+			return wrap(err)
+		}
 		logr.Infof("%s/%s#%d: run %s asks round %d, of %d questions, moving to %s", a.Owner, a.Repo, r.S.Number, r.RunID, round, len(out.Questions), state.Clarifying)
 		if err := a.Transition(ctx, r.S, r.Dirt.Has, m); err != nil {
 			return wrap(err)
@@ -362,6 +376,9 @@ func (im *Implementer) Apply(ctx context.Context, a *Applier, r Result) error {
 	if out.Outcome == implementerHandoff {
 		m := r.Move(state.NeedsHuman, state.TriggerImplementerBlocked)
 		m.Text = renderHandoff(handoffIntro, *out.Handoff, f.Issue, f.Notify)
+		if m.Markers, err = withDecisions(m.Markers, out.Decisions); err != nil {
+			return wrap(err)
+		}
 		logr.Infof("%s/%s#%d: run %s hands off an owner action, moving to %s", a.Owner, a.Repo, r.S.Number, r.RunID, state.NeedsHuman)
 		if err := a.Transition(ctx, r.S, r.Dirt.Has, m); err != nil {
 			return wrap(err)
@@ -384,6 +401,9 @@ func (im *Implementer) Apply(ctx context.Context, a *Applier, r Result) error {
 		return wrap(err)
 	}
 	m.Markers = append(m.Markers, data)
+	if m.Markers, err = withDecisions(m.Markers, out.Decisions); err != nil {
+		return wrap(err)
+	}
 	logr.Infof("%s/%s#%d: run %s committed %s, moving to %s", a.Owner, a.Repo, r.S.Number, r.RunID, r.Head, state.Verifying)
 	if err := a.Transition(ctx, r.S, r.Dirt.Has, m); err != nil {
 		return wrap(err)

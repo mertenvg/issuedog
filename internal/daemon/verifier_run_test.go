@@ -191,6 +191,10 @@ func verifierOutput(t testing.TB, name string) map[string]any {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatal(err)
 	}
+	// The golden output's decisions are left out, so a comment the tests
+	// expect is the one an output with none posts. The tests of decisions
+	// add their own.
+	delete(out, "decisions")
 	return out
 }
 

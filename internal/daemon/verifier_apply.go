@@ -55,6 +55,7 @@ type verifierOutput struct {
 	Findings  []verifierFinding   `json:"findings"`
 	FollowUps []verifierFollowUp  `json:"follow_ups"`
 	Questions []interviewQuestion `json:"questions"`
+	Decisions []decisionItem      `json:"decisions,omitempty"`
 	NoVerdict string              `json:"no_verdict"`
 }
 
@@ -183,7 +184,9 @@ func changesComment(out verifierOutput, f verifierFacts) string {
 //     question rules (checkVerifierQuestions), and the comment it posts
 //     (questionComment) is within maxText less textRoom.
 //
-// Any other verdict's candidates aren't looked at, as it drops them.
+// Any other verdict's candidates aren't looked at, as it drops them. With
+// any verdict, its decisions follow checkDecisions, and a pass's comment
+// and a request_changes' count their decisions marker in their length.
 // A stand-in for a run with no readable verdict has nothing to check.
 func checkVerifier(out verifierOutput, f verifierFacts) error {
 	if out.NoVerdict != "" {
@@ -205,7 +208,7 @@ func checkVerifier(out verifierOutput, f verifierFacts) error {
 		text, notes, data, err := passText(f.Head, out)
 		if err != nil {
 			fail(ruleLength, "%v", err)
-		} else if n := textLen(text) + textLen(notes) + textLen(data); n > maxText-textRoom {
+		} else if n := textLen(text) + textLen(notes) + textLen(data) + decisionsLen(out.Decisions); n > maxText-textRoom {
 			fail(ruleLength, "the comment is %d characters, over %d", n, maxText-textRoom)
 		}
 	case verdictRequestChanges:
@@ -220,7 +223,7 @@ func checkVerifier(out verifierOutput, f verifierFacts) error {
 				fail(ruleOneLine, "the criterion of finding %d", i+1)
 			}
 		}
-		if n := textLen(changesComment(out, f)); n > maxText-textRoom {
+		if n := textLen(changesComment(out, f)) + decisionsLen(out.Decisions); n > maxText-textRoom {
 			fail(ruleLength, "the comment is %d characters, over %d", n, maxText-textRoom)
 		}
 	case verdictQuestion:
@@ -237,6 +240,7 @@ func checkVerifier(out verifierOutput, f verifierFacts) error {
 	default:
 		fail(ruleOutcome, "the verdict isn't one the schema names")
 	}
+	checkDecisions(out.Decisions, fail)
 	if len(errs) == 0 {
 		return nil
 	}
@@ -312,8 +316,9 @@ func verdictRun(is state.Issue, runID string) bool {
 // marker follows it, keeping the notes for the task's PR (SPEC §11.5). With
 // candidates, the verify-data marker follows that, so they're on GitHub for
 // the next pass's step 1 to file (FollowUpsVisit), and a restart loses
-// none. It files nothing itself, so a failed create can't fail the run's
-// apply, and moves nothing,
+// none. With decisions, their decisions marker goes last, for the issue
+// body's Decisions section (DecisionsVisit). It files nothing itself, so a
+// failed create can't fail the run's apply, and moves nothing,
 // whatever the checks say next: the task waits at verifying, holding the
 // worker, and the PR step of a later pass, once the checks hold on the head
 // and main, opens or updates its PR and moves it to pr-open (Runs.openPR),
@@ -322,12 +327,14 @@ func verdictRun(is state.Issue, runID string) bool {
 // A request_changes is the implementer attempt that made the head failing
 // verify, so it's one of the verify loop's moves (verifyLoopMove), and the
 // round goes on (SPEC §8.3). See applyChanges. Its notes and candidates are
-// dropped. On a person's head (personHead), no implementer made it, so it
+// dropped, and its decisions, with any, go on its move's comment as their
+// marker. On a person's head (personHead), no implementer made it, so it
 // counts no attempt: the task goes back to pr-open on person-pushed
 // instead, with the head's check a failure (Verifier.personChanges).
 //
 // A question is a question round, and the owner's answer starts a new round
-// of attempts. See applyQuestion. Its notes and candidates are dropped.
+// of attempts. See applyQuestion. Its notes, candidates and decisions are
+// dropped.
 func (v *Verifier) Apply(ctx context.Context, a *Applier, r Result) error {
 	wrap := func(err error) error {
 		return fmt.Errorf("apply verifier run %s on %s/%s#%d: %w", r.RunID, a.Owner, a.Repo, r.S.Number, err)
@@ -387,6 +394,13 @@ func (v *Verifier) Apply(ctx context.Context, a *Applier, r Result) error {
 	if data != "" {
 		marker += "\n" + data
 	}
+	dec, err := decisionsData(out.Decisions)
+	if err != nil {
+		return wrap(err)
+	}
+	if dec != "" {
+		marker += "\n" + dec
+	}
 	if err := a.comment(ctx, r.S, join(text, marker)); err != nil {
 		return wrap(err)
 	}
@@ -428,10 +442,16 @@ func applyQuestion(ctx context.Context, a *Applier, r Result, out verifierOutput
 //     which ends in the cc line for notify. That releases the worker
 //     (SPEC §8.1), and /done or a trusted 👍 on the hand-off sends the task
 //     back to ready, a new round (handback.go).
+//
+// Either move carries the run's decisions marker, if it has decisions.
 func applyChanges(ctx context.Context, a *Applier, r Result, out verifierOutput, f verifierFacts) error {
 	if f.atCap() {
 		m := r.Move(state.NeedsHuman, state.TriggerAttemptCap)
 		m.Text = changesComment(out, f)
+		var err error
+		if m.Markers, err = withDecisions(m.Markers, out.Decisions); err != nil {
+			return fmt.Errorf("hand off the verify cap: %w", err)
+		}
 		if err := a.Transition(ctx, r.S, r.Dirt.Has, m); err != nil {
 			return fmt.Errorf("hand off the verify cap: %w", err)
 		}
@@ -448,6 +468,10 @@ func applyChanges(ctx context.Context, a *Applier, r Result, out verifierOutput,
 		m.Fields[fieldAttempt] = strconv.Itoa(f.Attempt)
 	}
 	m.Text = changesComment(out, f)
+	var err error
+	if m.Markers, err = withDecisions(m.Markers, out.Decisions); err != nil {
+		return fmt.Errorf("move the task back on the verifier's findings: %w", err)
+	}
 	if err := a.Transition(ctx, r.S, r.Dirt.Has, m); err != nil {
 		return fmt.Errorf("move the task back on the verifier's findings: %w", err)
 	}

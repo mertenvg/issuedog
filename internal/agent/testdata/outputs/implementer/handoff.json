@@ -14,5 +14,11 @@
     ],
     "done_when": "The repo's Actions secrets list PAYMENTS_SANDBOX_KEY.",
     "estimated_time": "5 min"
-  }
+  },
+  "decisions": [
+    {
+      "choice": "The refund test uses the sandbox, not a recorded response",
+      "reason": "The task asks for a test against the provider, which a recording would not be."
+    }
+  ]
 }

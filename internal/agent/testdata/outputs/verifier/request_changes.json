@@ -12,5 +12,11 @@
       "class": "regression",
       "detail": "`writeError` in `api/booking.go` now returns before it writes the body, so every failure, not just `410 Gone`, answers with an empty body. `TestBookingAPIOutOfStock` no longer reads it."
     }
+  ],
+  "decisions": [
+    {
+      "choice": "The empty error body counts against the new-quote criterion",
+      "reason": "The criterion is how the customer learns of a new quote, which the body carries."
+    }
   ]
 }
