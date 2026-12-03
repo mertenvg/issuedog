@@ -194,10 +194,7 @@ func TestRedirectsStayOnHost(t *testing.T) {
 		}
 	}))
 	t.Cleanup(named.Close)
-	// It's reached with no proxy: the environment's HTTP_PROXY skips
-	// localhost, but not LOCALHOST, which the proxy can't serve.
-	nc, err := New(Config{AppID: 7, InstallationID: 42, Key: testKey(t), BaseURL: strings.Replace(named.URL, "127.0.0.1", "localhost", 1),
-		Transport: &http.Transport{}})
+	nc, err := New(Config{AppID: 7, InstallationID: 42, Key: testKey(t), BaseURL: strings.Replace(named.URL, "127.0.0.1", "localhost", 1)})
 	if err != nil {
 		t.Fatal(err)
 	}

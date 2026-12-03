@@ -24,6 +24,14 @@ func TestSinceHelpers(t *testing.T) {
 		{"repo comments", "/repos/o/r/issues/comments", `[{"id":1}]`,
 			func(c *Client) (int, error) { return count(c.CommentsSince(context.Background(), "o", "r", 0, since)) },
 			map[string]string{"since": "2026-10-01T12:00:00Z", "sort": "updated", "direction": "desc"}, 1},
+		{"issues from the start send no since", "/repos/o/r/issues", `[{"number":1}]`,
+			func(c *Client) (int, error) { return count(c.IssuesSince(context.Background(), "o", "r", time.Time{})) },
+			map[string]string{"since": "", "state": "all"}, 1},
+		{"repo comments from the start send no since", "/repos/o/r/issues/comments", `[{"id":1}]`,
+			func(c *Client) (int, error) {
+				return count(c.CommentsSince(context.Background(), "o", "r", 0, time.Time{}))
+			},
+			map[string]string{"since": "", "sort": "updated", "direction": "desc"}, 1},
 		{"timeline filters by creation time", "/repos/o/r/issues/5/timeline",
 			`[{"created_at":"2026-09-30T00:00:00Z"},{"created_at":"2026-10-01T12:00:00Z"},
 			  {"event":"committed"},{"created_at":"2026-10-02T00:00:00Z"},{"event":"reviewed","submitted_at":"2026-10-02T00:00:00Z"}]`,
@@ -56,7 +64,9 @@ func TestSinceHelpers(t *testing.T) {
 				t.Errorf("got %d items, want %d", n, tt.wantN)
 			}
 			for k, v := range tt.wantQuery {
-				if got.Get(k) != v {
+				if v == "" && got.Has(k) {
+					t.Errorf("query has %s = %q, want none", k, got.Get(k))
+				} else if got.Get(k) != v {
 					t.Errorf("query %s = %q, want %q", k, got.Get(k), v)
 				}
 			}

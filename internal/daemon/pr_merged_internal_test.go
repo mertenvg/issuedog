@@ -17,7 +17,7 @@ import (
 func TestRenderMergedMerger(t *testing.T) {
 	t.Parallel()
 	handoff := renderUntrustedMergeHandoff(1, 5, "https://github.com/o/r/pull/5", "eve@x<!--", false, []string{"owner"})
-	intro := "PR #5 for this task was merged into the story branch by `eve@​x&lt;!--`, who isn't trusted, and only the App's or a trusted user's merge closes the task, so it waits on you.\n\n"
+	intro := "PR #5 for this task was merged into the story branch by `eve@\u200bx&lt;!--`, who isn't trusted, and only the App's or a trusted user's merge closes the task, so it waits on you.\n\n"
 	if !strings.HasPrefix(handoff, intro) || strings.Contains(handoff, "<!--") || !strings.HasSuffix(handoff, "cc @owner") {
 		t.Errorf("the hand-off =\n%s\nwant it to start\n%s\nhold no marker opener, and end in the cc line", handoff, intro)
 	}

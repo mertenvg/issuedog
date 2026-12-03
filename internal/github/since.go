@@ -31,11 +31,15 @@ func (c *Client) IssuesSince(ctx context.Context, owner, repo string, since time
 // CommentsSince lists comments updated since then on one issue, or all if
 // number is 0, the newest first. The list pages by number, and a comment
 // edited while it pages moves to the front, so a later page repeats a
-// comment rather than skipping one, as oldest first would.
+// comment rather than skipping one, as oldest first would. A zero since
+// sends none, as GitHub refuses since=0001-01-01T00:00:00Z.
 func (c *Client) CommentsSince(ctx context.Context, owner, repo string, number int, since time.Time) ([]*gogithub.IssueComment, error) {
 	opts := &gogithub.IssueListCommentsOptions{
-		Sort: new("updated"), Direction: new("desc"), Since: &since,
+		Sort: new("updated"), Direction: new("desc"),
 		ListOptions: gogithub.ListOptions{PerPage: 100},
+	}
+	if !since.IsZero() {
+		opts.Since = &since
 	}
 	comments, err := collect(c.Issues.ListCommentsIter(ctx, owner, repo, number, opts))
 	if err != nil {
