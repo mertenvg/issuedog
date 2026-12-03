@@ -239,13 +239,17 @@ func (p *Planner) Apply(ctx context.Context, a *Applier, r Result) error {
 		return wrap(err)
 	}
 	if out.Outcome == outcomeQuestions {
+		if err := a.recordImplementation(ctx, r.S, out.Questions); err != nil {
+			return wrap(err)
+		}
+		posted := directionQuestions(out.Questions)
 		m := r.Move(state.Planning, state.TriggerPlanQuestions)
 		if m.Fields == nil {
 			m.Fields = map[string]string{}
 		}
-		m.Fields["round"], m.Fields["questions"] = strconv.Itoa(f.Round), strconv.Itoa(len(out.Questions))
-		m.Text = renderQuestions(interviewOutput{Questions: out.Questions}, r.S.Number, f.Round, f.Notify)
-		logr.Infof("%s/%s#%d: posting planner round %d, of %d questions", a.Owner, a.Repo, r.S.Number, f.Round, len(out.Questions))
+		m.Fields["round"], m.Fields["questions"] = strconv.Itoa(f.Round), strconv.Itoa(len(posted))
+		m.Text = renderQuestions(interviewOutput{Questions: posted}, r.S.Number, f.Round, f.Notify)
+		logr.Infof("%s/%s#%d: posting planner round %d, of %d questions", a.Owner, a.Repo, r.S.Number, f.Round, len(posted))
 		if err := a.Transition(ctx, r.S, r.Dirt.Has, m); err != nil {
 			return wrap(err)
 		}

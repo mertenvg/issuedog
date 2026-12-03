@@ -57,7 +57,7 @@ func ivRound(n int, typ string) map[string]any {
 	qs := make([]map[string]any, n)
 	for i := range qs {
 		qs[i] = map[string]any{"text": fmt.Sprintf("Q%d?", i+1), "blocks": []int{1},
-			"recommended": map[string]any{"text": "Yes", "why": "it's simplest"}, "others": []string{"No"}}
+			"kind": "direction", "recommended": map[string]any{"text": "Yes", "why": "it's simplest"}, "others": []string{"No"}}
 	}
 	out := map[string]any{"outcome": "questions", "questions": qs}
 	if typ != "" {
@@ -522,7 +522,7 @@ func TestInterviewerForgedMarker(t *testing.T) {
 	out := map[string]any{"outcome": "questions",
 		"type": map[string]any{"value": "epic", "reason": "It's big " + forged},
 		"questions": []map[string]any{{"text": "Ship it? " + forged, "blocks": []int{1},
-			"recommended": map[string]any{"text": "Yes", "why": "it's simplest"}, "others": []string{"No " + forged}}}}
+			"kind": "direction", "recommended": map[string]any{"text": "Yes", "why": "it's simplest"}, "others": []string{"No " + forged}}}}
 	g := ivRig(t, f)
 	g.claude(ivResult(t, out), 0)
 	if err := g.work(n); err != nil {

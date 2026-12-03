@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -274,4 +275,51 @@ func TestInterviewerPromptTaskBody(t *testing.T) {
 			t.Errorf("%s has properties %v, want the %q the prompt gives", name, props, fields)
 		}
 	}
+}
+
+// checkQuestionKind checks that stage's schema requires each question's
+// kind, direction or implementation, and takes either (SPEC §9.1).
+func checkQuestionKind(t *testing.T, stage string) {
+	t.Helper()
+	for _, kind := range []string{"direction", "implementation"} {
+		out := golden(t, stage, "questions")
+		set(t, out, kind, "questions", 0, "kind")
+		set(t, out, kind, "questions", 1, "kind")
+		if err := validateOutput(t, stage, out); err != nil {
+			t.Errorf("%s: every question %s: %v", stage, kind, err)
+		}
+	}
+	checkBad(t, stage, map[string]badOutput{
+		"no kind":      {"questions", remove, []any{"questions", 0, "kind"}, "at '/questions/0': missing property 'kind'"},
+		"unknown kind": {"questions", "choice", []any{"questions", 1, "kind"}, "at '/questions/1/kind': value must be one of"},
+	})
+}
+
+func TestInterviewerQuestionKind(t *testing.T) {
+	t.Parallel()
+	checkQuestionKind(t, "interviewer")
+}
+
+// unclassed is the interviewer's question item schema, items, without its
+// kind: the implementer's and the verifier's questions aren't classed, as
+// only the interviewer's and the planner's rounds hold implementation
+// questions (SPEC §9.1).
+func unclassed(t *testing.T, items any) map[string]any {
+	t.Helper()
+	m, ok := items.(map[string]any)
+	if !ok {
+		t.Fatalf("%v isn't a schema object", items)
+	}
+	out := maps.Clone(m)
+	props := maps.Clone(m["properties"].(map[string]any))
+	delete(props, "kind")
+	out["properties"] = props
+	var req []any
+	for _, r := range m["required"].([]any) {
+		if r != "kind" {
+			req = append(req, r)
+		}
+	}
+	out["required"] = req
+	return out
 }

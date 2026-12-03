@@ -1506,7 +1506,7 @@ func discRunDeletedAt(t testing.TB, f *githubtest.Fake, n int, key string) int64
 // #2.
 func discRunRound() map[string]any {
 	return map[string]any{"outcome": "questions", "questions": []map[string]any{{"text": "Q1?", "blocks": []int{2},
-		"recommended": map[string]any{"text": "Yes", "why": "it's simplest"}, "others": []string{"No"}}}}
+		"kind": "direction", "recommended": map[string]any{"text": "Yes", "why": "it's simplest"}, "others": []string{"No"}}}}
 }
 
 // discRunReplay is Replay of a whole run's loop, as a restart makes it:

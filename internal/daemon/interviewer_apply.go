@@ -489,6 +489,12 @@ func (iv *Interviewer) Apply(ctx context.Context, a *Applier, r Result) error {
 	// one too high, but Transition then writes no text or fields. The
 	// planner's rounds share the numbering (#253).
 	round := nextRound(allRounds(r.S, a.AppSlug, r.Dirt.Has))
+	if !moved {
+		if err := a.recordImplementation(ctx, r.S, out.Questions); err != nil {
+			return wrap(err)
+		}
+	}
+	out.Questions = directionQuestions(out.Questions)
 	m := hold.set(r.Move(to, trigger))
 	m.Text = renderQuestions(out, r.S.Number, round, notify)
 	if out.Outcome == outcomeTyped {
