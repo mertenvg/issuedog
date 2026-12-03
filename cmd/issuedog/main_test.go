@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -685,6 +686,10 @@ func TestNewStepSettingsUseCurrentTrust(t *testing.T) {
 	}
 }
 
+// modelsBlock matches a top-level models block in a config, with its
+// indented lines.
+var modelsBlock = regexp.MustCompile(`(?m)^models:.*\n(?:[ \t].*(?:\n|$))*`)
+
 // startDaemon wires /model to the daemon's config of the moment: the
 // startup config's models.allowed applies, then a reload's from main. Its
 // daemon, daemon.New's, has the digest and assignment on, and the trust
@@ -692,7 +697,10 @@ func TestNewStepSettingsUseCurrentTrust(t *testing.T) {
 func TestStartDaemonUsesCurrentModels(t *testing.T) {
 	const app = "issuedog-dev[bot]"
 	files := thisRepo(t)
-	files[".issuedog/config.yaml"] += "\nmodels:\n  allowed: [opus]\n"
+	// This repo's config has its own models block: drop it, as a second
+	// would be a duplicate key. Ours keeps fable, which stages.model names.
+	files[".issuedog/config.yaml"] = modelsBlock.ReplaceAllString(files[".issuedog/config.yaml"], "")
+	files[".issuedog/config.yaml"] += "\nmodels:\n  allowed: [fable, opus]\n"
 	f := fakeGitHub(t, files)
 	n := f.AddIssue("mertenvg", "Task", "do it")
 	f.AddLabel(n, app, "stage:ready")
@@ -769,7 +777,7 @@ func TestStartDaemonUsesCurrentModels(t *testing.T) {
 	work := filepath.Join(dir, "work")
 	gitIn(t, dir, "clone", "--quiet", gitRemote("mertenvg", "issuedog"), work)
 	path := filepath.Join(work, ".issuedog", "config.yaml")
-	if err := os.WriteFile(path, []byte(strings.Replace(files[".issuedog/config.yaml"], "[opus]", "[opus, sonnet]", 1)), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(strings.Replace(files[".issuedog/config.yaml"], "[fable, opus]", "[fable, opus, sonnet]", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gitIn(t, work, "commit", "--quiet", "-am", "allow sonnet")
