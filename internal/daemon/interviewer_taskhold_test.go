@@ -420,10 +420,11 @@ func TestTaskHoldContext(t *testing.T) {
 }
 
 // A task, a bug or a human task the interviewer asked a round of at the
-// clarifying after a hold waits for its answer: a pass makes no request
-// for it, a conditional read of the poll at most, answered 304, and starts
-// no run. Every request is counted, whatever its answer. An answer then
-// starts the next run.
+// clarifying after a hold waits for its answer: a pass makes only
+// conditional reads for it, answered 304, as the visit that reads the 👍s
+// on its round (AnswerByReaction) makes them, and starts no run. Every
+// request is counted, whatever its answer. An answer then starts the next
+// run.
 func TestTaskHoldRoundQuiet(t *testing.T) {
 	t.Parallel()
 	for kind, stage := range map[string]string{"plan": "ready", "bug": "verifying", "human": "needs-human"} {
@@ -441,8 +442,8 @@ func TestTaskHoldRoundQuiet(t *testing.T) {
 			g.pass()
 			reqs := f.Requests()[from:]
 			for _, r := range reqs {
-				if r.Method != http.MethodGet || !r.Conditional || r.Status != http.StatusNotModified || strings.HasPrefix(r.Path, "/issues/1") {
-					t.Errorf("an unchanged pass sent %+v; want only the poll's conditional reads, answered 304", r)
+				if r.Method != http.MethodGet || !r.Conditional || r.Status != http.StatusNotModified {
+					t.Errorf("an unchanged pass sent %+v; want only conditional reads, answered 304", r)
 				}
 			}
 			if len(reqs) == 0 || g.runs() != 1 {

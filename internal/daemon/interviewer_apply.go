@@ -223,8 +223,9 @@ func ivWordingOptions(s *github.Snapshot, appSlug string, dirty func(int64) bool
 
 // ivTrustedLogins returns the logins, each once, ignoring case, with a
 // clean comment on s by a trusted user: the people a spec's decision may
-// name, as Context lists them in the preamble. dirty is as for
-// state.Derive. The App's comments, and other bots', don't count.
+// name, as Context lists them in the preamble, then the users whose 👍
+// answered a round (roundAnswerLogins). dirty is as for state.Derive. The
+// App's comments, and other bots', don't count.
 func ivTrustedLogins(ctx context.Context, s *github.Snapshot, dirty func(int64) bool, appSlug string, tc trustCache) ([]string, error) {
 	var logins []string
 	for _, c := range s.Comments {
@@ -240,7 +241,7 @@ func ivTrustedLogins(ctx context.Context, s *github.Snapshot, dirty func(int64) 
 			logins = append(logins, c.Author.Login)
 		}
 	}
-	return logins, nil
+	return withLogins(logins, roundAnswerLogins(s, appSlug, dirty)), nil
 }
 
 // ivRoundCounts is the question count of each round in rounds, by its
