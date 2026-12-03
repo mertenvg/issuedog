@@ -190,7 +190,7 @@ func (r *Runs) personFindings(ctx context.Context, rd Ready, is state.Issue, hea
 		return nil
 	}
 	m := Move{To: state.PROpen, Trigger: state.TriggerPersonPushed, Key: key, Fields: fields}
-	res := r.Daemon.personFailed(s, state.Derive(s, a.AppSlug, d.Has), head, targetBase(t), findingsText(head, t.label(), 0, r.limit(), fs, cmds))
+	res := r.Daemon.personFailed(ctx, s, state.Derive(s, a.AppSlug, d.Has), d.Has, head, targetBase(t), findingsText(head, t.label(), 0, r.limit(), fs, cmds))
 	// The check names the newest main commit the commands ran with
 	// (checkedMain): the baseline, main's commit, or the story's, which is
 	// in the head's history as it's in its story branch's tip's.
@@ -232,7 +232,7 @@ func (r *Runs) personPass(ctx context.Context, rd Ready, is state.Issue, head st
 	if !ok {
 		return true, nil
 	}
-	_, body := r.prText(s, now, pass, head, t, logr.Warnf)
+	_, body := r.prText(ctx, s, now, d.Has, pass, head, t, logr.Warnf)
 	link := waitLink(a.Owner, a.Repo, n, pass.ID)
 	m := Move{To: state.PROpen, Trigger: state.TriggerPersonPushed, Key: state.Key{Field: "run", ID: run}, Fields: map[string]string{}}
 	if t.Branch != "" {
@@ -274,7 +274,7 @@ func (v *Verifier) personChanges(ctx context.Context, r Result, is state.Issue, 
 	if !named {
 		base = ""
 	}
-	res := v.Daemon.personFailed(r.S, is, f.Head, base, verdictText(f.Head, f.Attempt, f.Limit, out))
+	res := v.Daemon.personFailed(ctx, r.S, is, r.Dirt.Has, f.Head, base, verdictText(f.Head, f.Attempt, f.Limit, out))
 	// The verifier ran on a head whose checks passed against its target as
 	// the pass's sync left it (startAfterChecks): main's commit, or for a
 	// task in a story its story branch's tip, with the story's baseline.
@@ -297,15 +297,16 @@ func (v *Verifier) personChanges(ctx context.Context, r Result, is state.Issue, 
 // pr-open with, task s's, whose state is is, and whose PR's base is base,
 // prBase, or for a task in a story its story branch, or "" when that
 // can't be named (prBaseOf): its PR's body naming head as failing, with
-// the implementer's summary (prSummary, prSource.Failed), and for a task
+// the implementer's summary and the task's decisions, dirty as
+// for state.Derive (prSummary, prSource.Failed), and for a task
 // in a story, its first line naming the task and the story, s's parent,
 // and issuedog/verify failure, whose summary is findings, the checks' as
 // findingsText or the verifier's as verdictText gives them
 // (renderPersonCheck), linking the issue, where the move's comment
 // (renderPersonFailed) has them too.
-func (d *Daemon) personFailed(s *github.Snapshot, is state.Issue, head, base, findings string) personResult {
+func (d *Daemon) personFailed(ctx context.Context, s *github.Snapshot, is state.Issue, dirty func(int64) bool, head, base, findings string) personResult {
 	a, n := d.Step.Applier, s.Number
-	src := d.prSummary(s, is, logr.Warnf)
+	src := d.prSummary(ctx, s, is, dirty, logr.Warnf)
 	src.Head, src.Failed = head, true
 	src.Story = s.Parent
 	return personResult{Base: base, Body: renderPRBody(src), Conclusion: checkFailure, Summary: renderPersonCheck(n, head, findings),
