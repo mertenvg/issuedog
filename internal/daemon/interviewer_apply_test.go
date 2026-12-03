@@ -106,7 +106,7 @@ func ivRoundText(r, n int) string {
 	for i := 1; i <= n; i++ {
 		lines = append(lines, "", fmt.Sprintf("**%d. Q%d?** Blocks: #1", i, i), "   a. Yes (recommended): it's simplest", "   b. No")
 	}
-	return strings.Join(append(lines, "", "Reply in one comment, e.g. `1a 2c 3: free text`.", "", "cc @owner"), "\n")
+	return strings.Join(append(lines, "", "Reply in plain words, in one comment, or react 👍 to this comment to take every recommended option.", "", "cc @owner"), "\n")
 }
 
 // ivRoundMarker is the move of run's round r, of n questions, having seen

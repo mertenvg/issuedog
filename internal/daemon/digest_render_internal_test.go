@@ -42,7 +42,7 @@ func digestRenderKinds(t *testing.T) []waitItem {
 		1: waitSnap(1, []string{"priority:p0"}, "I can't move this issue from `clarifying` to `planning` on spec-approved: no row. It stays at `clarifying`.\n\n"+
 			"<!-- issuedog:error kind=transition key=50 -->"),
 		2: waitSnap(2, nil, waitRevision(1, "The spec.")),
-		3: waitSnap(3, []string{"priority:p1"}, join(renderQuestions(round, 3, 1, []string{"owner"}), waitRoundMarker(1, 2))),
+		3: waitSnap(3, []string{"priority:p1"}, join(renderQuestions(round, 3, 1, roundReplyThumb, []string{"owner"}), waitRoundMarker(1, 2))),
 		4: waitSnap(4, []string{"triage:ask"}, join(triageFlagText(flag, 4, []string{"owner"}), waitFlagMarker("handle"))),
 	}
 	snaps[1].Parent = 4
@@ -641,5 +641,45 @@ func TestDigestRenderNewsCut(t *testing.T) {
 	}
 	if got, err := digestRenderNews([]waitItem{{Kind: waitError}}, []string{"owner"}); err == nil || got != "" {
 		t.Errorf("an item with no key gave %q, %v, want an error", got, err)
+	}
+}
+
+// An interviewer's round and an implementer's round open at once: the
+// digest's item on the first says a plain reply or a 👍 on the round
+// comment answers it, and on the second, a task's, to reply in plain words
+// (SPEC §9.4).
+func TestDigestRenderRoundReplyByAsker(t *testing.T) {
+	t.Parallel()
+	round := interviewOutput{Outcome: outcomeQuestions, Questions: []interviewQuestion{
+		{Text: "Where?", Blocks: []int{3}, Recommended: interviewOption{Text: "Server", Why: "one place"}, Others: []string{"Client"}},
+	}}
+	iv := waitSnap(3, nil, join(renderQuestions(round, 3, 1, roundReplyThumb, []string{"owner"}), waitRoundMarker(1, 1)))
+	task := waitSnap(5, nil, join(renderQuestions(round, 5, 1, roundReplyPlain, []string{"owner"}),
+		"<!-- issuedog:transition from=in-progress to=clarifying run=i1 round=1 questions=1 -->"))
+	task.Type = "task"
+	var items []waitItem
+	for _, s := range []*github.Snapshot{iv, task} {
+		found, err := waitFind(waitIn(s, Dirt{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		items = append(items, found...)
+	}
+	if len(items) != 2 || items[0].Kind != waitQuestion || items[1].Kind != waitQuestion {
+		t.Fatalf("found %+v, want a question item on each", items)
+	}
+	body := digestRenderBody("", items)
+	for _, c := range []struct {
+		n         int
+		want, not string
+	}{{3, waitReplyThumb, roundReplyPlain}, {5, roundReplyPlain, waitReplyThumb}} {
+		_, item, _ := strings.Cut(body, fmt.Sprintf(". #%d: ", c.n))
+		item, _, _ = strings.Cut(item, "\n### ")
+		if !strings.Contains(item, "\n- "+c.want+"\n") || strings.Contains(item, c.not) {
+			t.Errorf("#%d's item =\n%s\nwant the line %q, and no %q", c.n, item, c.want, c.not)
+		}
+	}
+	if strings.Contains(body, "1a 2c") {
+		t.Errorf("the digest still gives the fixed reply syntax `1a 2c`:\n%s", body)
 	}
 }

@@ -251,7 +251,7 @@ func (p *Planner) Apply(ctx context.Context, a *Applier, r Result) error {
 			m.Fields = map[string]string{}
 		}
 		m.Fields["round"], m.Fields["questions"] = strconv.Itoa(f.Round), strconv.Itoa(len(posted))
-		m.Text = renderQuestions(interviewOutput{Questions: posted}, r.S.Number, f.Round, f.Notify)
+		m.Text = renderQuestions(interviewOutput{Questions: posted}, r.S.Number, f.Round, roundReplyThumb, f.Notify)
 		logr.Infof("%s/%s#%d: posting planner round %d, of %d questions", a.Owner, a.Repo, r.S.Number, f.Round, len(posted))
 		if err := a.Transition(ctx, r.S, r.Dirt.Has, m); err != nil {
 			return wrap(err)

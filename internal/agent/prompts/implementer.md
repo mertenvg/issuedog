@@ -43,7 +43,7 @@ Commit the work you've done before you ask, so the next run starts from it. That
 - Give 2 to 4 real, distinct options: `recommended` first, with a one-line `why`, then 1 to 3 `others`. Don't add an "other" or "free text" option. Free-text answers are always allowed.
 - Never set a default on silence, such as "if nobody answers, we'll do X". Questions wait.
 - Don't ask again what's answered. Answers can be partial: keep what was answered and ask again only what's still open.
-- Answers look like `1a 2c 3: free text`, numbered by that round's questions. Only comments in `conversation.md` and `input.md` count as answers.
+- Answers are plain words, which may name options by their question's number and their letter. Only comments in `conversation.md` and `input.md` count as answers.
 - Don't write the round heading, numbers, "(recommended)" or the reply line. The daemon adds them.
 
 ## Handing off

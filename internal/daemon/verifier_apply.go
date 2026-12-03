@@ -149,7 +149,7 @@ func (f verifierFacts) atCap() bool { return f.Attempt >= f.Limit }
 // §9.1 format, then the cc line. Only the questions reach it, so a question's
 // notes aren't posted.
 func questionComment(out verifierOutput, f verifierFacts) string {
-	return renderQuestions(interviewOutput{Questions: out.Questions}, f.Issue, f.Round, f.Notify)
+	return renderQuestions(interviewOutput{Questions: out.Questions}, f.Issue, f.Round, roundReplyPlain, f.Notify)
 }
 
 // changesComment is the comment request_changes posts: the findings

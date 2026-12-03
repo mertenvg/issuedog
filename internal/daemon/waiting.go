@@ -430,7 +430,11 @@ func waitFind(in waitInput) ([]waitItem, error) {
 		heading := fmt.Sprintf("### Questions for #%d (round %d)", s.Number, round)
 		lines = append(lines, waitQuestions(waitBody(s, comment), heading, n,
 			"I couldn't read them back from the round comment, so see it there.")...)
-		lines = append(lines, waitLine{Text: "Reply in one comment, e.g. `1a 2c 3: free text`."})
+		reply := waitReplyThumb
+		if taskRoundMove(m) {
+			reply = roundReplyPlain
+		}
+		lines = append(lines, waitLine{Text: reply})
 		add(waitQuestion, strconv.Itoa(round), comment, lines)
 	case is.Stage == state.PlanReview:
 		rev, comment, lines := waitPlanApprovalLines(in, is)
@@ -508,6 +512,11 @@ func waitItemOf(owner, repo string, s *github.Snapshot, kind waitKind, key strin
 		Title: s.Title, Lines: lines, Link: waitLink(owner, repo, s.Number, comment),
 		Priority: priority(s), Created: s.CreatedAt, Comment: comment}
 }
+
+// waitReplyThumb ends an interviewer's or a planner's round's item, which
+// a 👍 on the round comment answers too (SPEC §9.4); a task's round's
+// ends with roundReplyPlain.
+const waitReplyThumb = "Reply in plain words, or react 👍 to the round comment to take every recommended option."
 
 // waitKeyPrefix starts each kind's key.
 var waitKeyPrefix = map[waitKind]string{waitError: "err", waitHold: "hold", waitApproval: "rev", waitQuestion: "q", waitFlag: "flag",

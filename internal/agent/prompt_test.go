@@ -624,7 +624,7 @@ func TestTriageGolden(t *testing.T) {
 
 // The interviewer's and the planner's prompts class each question, say the
 // daemon records implementation questions, and take plain words or a 👍
-// as answers, with no fixed reply syntax left (SPEC §9.1). The
+// as answers, with no fixed reply syntax left in any prompt (SPEC §9.1). The
 // interviewer's carries the body's recorded decisions into its spec.
 func TestQuestionKindPrompts(t *testing.T) {
 	t.Parallel()
@@ -640,8 +640,22 @@ func TestQuestionKindPrompts(t *testing.T) {
 				t.Errorf("%s.md doesn't contain %q", name, want)
 			}
 		}
-		if strings.Contains(p, "1a 2c") {
+	}
+	// No shipped prompt gives the fixed reply syntax: answers are plain
+	// words, for the implementer's and the verifier's rounds too.
+	entries, err := fs.ReadDir(shipped, "prompts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		name := strings.TrimSuffix(e.Name(), ".md")
+		if strings.Contains(string(shippedPrompt(t, name)), "1a 2c") {
 			t.Errorf("%s.md still gives the fixed reply syntax `1a 2c`", name)
+		}
+	}
+	for _, name := range []string{"implementer", "verifier"} {
+		if want := "- Answers are plain words, which may name options by their question's number and their letter."; !strings.Contains(string(shippedPrompt(t, name)), want) {
+			t.Errorf("%s.md doesn't contain %q", name, want)
 		}
 	}
 	carry := "Decisions recorded under the body's Decisions heading, decided-not-asked lines and 👍 answers, are the owner's record: " +

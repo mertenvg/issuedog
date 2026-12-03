@@ -29,7 +29,7 @@ func answerRoundText(n, r, q int) string {
 	for i := 1; i <= q; i++ {
 		lines = append(lines, "", fmt.Sprintf("**%d. Q%d?** Blocks: #%d", i, i, n), "   a. Yes (recommended): it's simplest", "   b. No")
 	}
-	return strings.Join(append(lines, "", "Reply in one comment, e.g. `1a 2c 3: free text`."), "\n")
+	return strings.Join(append(lines, "", "Reply in plain words, in one comment, or react 👍 to this comment to take every recommended option."), "\n")
 }
 
 // answerAsked posts round r of q questions on issue n at stage, clarifying

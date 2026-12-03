@@ -403,7 +403,7 @@ func TestIvHoldDigestRoundAfterResume(t *testing.T) {
 	t.Parallel()
 	out := interviewOutput{Outcome: outcomeQuestions, Questions: agentOutput(t, "questions").Questions[:1]}
 	s := waitSnap(7, nil, "<!-- issuedog:transition from=intake to=clarifying cmd=5 -->",
-		join(renderQuestions(out, 7, 1, nil), "<!-- issuedog:transition from=clarifying to=clarifying run=r1 round=1 questions=1 seen=701 -->"),
+		join(renderQuestions(out, 7, 1, roundReplyThumb, nil), "<!-- issuedog:transition from=clarifying to=clarifying run=r1 round=1 questions=1 seen=701 -->"),
 		"<!-- issuedog:transition from=clarifying to=held at=clarifying reason=owner cmd=9 seen=701 -->",
 		"<!-- issuedog:transition from=held to=clarifying cmd=10 seen=701 -->")
 	got := waitFindOne(t, waitIn(s, Dirt{}))

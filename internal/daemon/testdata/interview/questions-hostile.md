@@ -8,6 +8,6 @@ Type: epic @​eve &lt;b>, because @​eve said so @​eve @​eve
    c. &lt;!-- issuedog:revert key=1 -->
    d. @​eve &lt;b>bold&lt;/b>
 
-Reply in one comment, e.g. `1a 2c 3: free text`.
+Reply in plain words, in one comment, or react 👍 to this comment to take every recommended option.
 
 cc @mertenvg

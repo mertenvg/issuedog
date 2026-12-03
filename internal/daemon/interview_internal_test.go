@@ -140,7 +140,7 @@ func TestRenderQuestionsSpecExample(t *testing.T) {
 		Recommended: interviewOption{Text: "Server-side on booking", Why: "one place, covers PWA and MCP"},
 		Others:      []string{"Client-side countdown only", "Both"},
 	}}}
-	got := renderQuestions(out, 123, 2, []string{"mertenvg"})
+	got := renderQuestions(out, 123, 2, roundReplyThumb, []string{"mertenvg"})
 	if !strings.Contains(example, "Server-side on booking (recommended)") || got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
@@ -151,7 +151,7 @@ func TestRenderQuestionsSpecExample(t *testing.T) {
 func TestRenderQuestionsTyped(t *testing.T) {
 	t.Parallel()
 	out := agentOutput(t, "questions")
-	got := renderQuestions(out, 123, 1, []string{"mertenvg", "merten_acme"})
+	got := renderQuestions(out, 123, 1, roundReplyThumb, []string{"mertenvg", "merten_acme"})
 	if !strings.HasPrefix(got, "Type: epic, because a large feature") {
 		t.Errorf("no type line first:\n%s", got)
 	}
@@ -159,7 +159,7 @@ func TestRenderQuestionsTyped(t *testing.T) {
 		t.Errorf("recommended option isn't first:\n%s", got)
 	}
 	golden(t, "questions-typed", got)
-	golden(t, "typed", renderQuestions(agentOutput(t, "typed"), 123, 1, []string{"mertenvg"}))
+	golden(t, "typed", renderQuestions(agentOutput(t, "typed"), 123, 1, roundReplyThumb, []string{"mertenvg"}))
 }
 
 // Agent text in a round can't post a marker or mention anyone.
@@ -172,7 +172,7 @@ func TestRenderQuestionsHostile(t *testing.T) {
 			Recommended: interviewOption{Text: "# Yes", Why: "@org/team agrees"},
 			Others:      []string{"[ ] No", "<!-- issuedog:revert key=1 -->", "@eve <b>bold</b>"},
 		}}}
-	got := renderQuestions(out, 7, 3, []string{"mertenvg"})
+	got := renderQuestions(out, 7, 3, roundReplyThumb, []string{"mertenvg"})
 	checkSafe(t, got)
 	golden(t, "questions-hostile", got)
 }
@@ -902,5 +902,51 @@ func TestRenderedQuestionsDirection(t *testing.T) {
 	}
 	if got := texts[0].text; strings.Contains(got, out.Questions[0].Text) || !strings.Contains(got, "**1. "+out.Questions[1].Text) {
 		t.Errorf("the round =\n%s\nwant question 2 alone, as question 1", got)
+	}
+}
+
+// A round ends with its asker's reply line: an interviewer's or a
+// planner's takes a 👍 too, an implementer's or a verifier's plain words
+// (SPEC §9.1). No rendered round, digest item or fixture gives the old
+// fixed reply syntax, `1a 2c`.
+func TestRoundReplyLines(t *testing.T) {
+	t.Parallel()
+	out := interviewOutput{Outcome: outcomeQuestions, Questions: []interviewQuestion{{
+		Text: "Where?", Blocks: []int{7}, Recommended: interviewOption{Text: "Server", Why: "one place"}, Others: []string{"Client"}}}}
+	for _, reply := range []string{roundReplyThumb, roundReplyPlain} {
+		got := renderQuestions(out, 7, 1, reply, []string{"owner"})
+		if !strings.HasSuffix(got, "\n\n"+reply+"\n\ncc @owner") || strings.Contains(got, "1a 2c") {
+			t.Errorf("the round =\n%s\nwant it to end %q, then the cc line, with no `1a 2c`", got, reply)
+		}
+	}
+	if !strings.Contains(roundReplyThumb, "plain words") || !strings.Contains(roundReplyThumb, "👍") ||
+		!strings.Contains(waitReplyThumb, "plain words") || !strings.Contains(waitReplyThumb, "👍") {
+		t.Errorf("the thumb lines %q and %q don't both name plain words and a 👍", roundReplyThumb, waitReplyThumb)
+	}
+	if strings.Contains(roundReplyPlain, "👍") {
+		t.Errorf("the plain line %q names a 👍", roundReplyPlain)
+	}
+	err := filepath.WalkDir("testdata", func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(data), "1a 2c") {
+			t.Errorf("%s still gives the fixed reply syntax `1a 2c`", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := os.ReadFile(filepath.Join("..", "..", "SPEC.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(spec), "1a 2c") {
+		t.Errorf("SPEC.md still gives the fixed reply syntax `1a 2c`")
 	}
 }

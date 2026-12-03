@@ -215,7 +215,7 @@ func checkImplementerQuestion(out implementerOutput, f implementerFacts, fail fu
 		fail(ruleOutcome, "question has no hand-off")
 	}
 	checkQuestions(out.Questions, interviewFacts{MaxQuestions: f.MaxQuestions, Unclassed: true}, fail)
-	text := renderQuestions(interviewOutput{Questions: out.Questions}, f.Issue, len(f.Rounds)+1, f.Notify)
+	text := renderQuestions(interviewOutput{Questions: out.Questions}, f.Issue, len(f.Rounds)+1, roundReplyPlain, f.Notify)
 	if n := textLen(text); n > maxText-textRoom {
 		fail(ruleLength, "the question round's comment is %d characters, over %d", n, maxText-textRoom)
 	}
@@ -352,7 +352,7 @@ func (im *Implementer) Apply(ctx context.Context, a *Applier, r Result) error {
 			m.Fields = map[string]string{}
 		}
 		m.Fields["round"], m.Fields["questions"] = strconv.Itoa(round), strconv.Itoa(len(out.Questions))
-		m.Text = renderQuestions(interviewOutput{Questions: out.Questions}, r.S.Number, round, f.Notify)
+		m.Text = renderQuestions(interviewOutput{Questions: out.Questions}, r.S.Number, round, roundReplyPlain, f.Notify)
 		logr.Infof("%s/%s#%d: run %s asks round %d, of %d questions, moving to %s", a.Owner, a.Repo, r.S.Number, r.RunID, round, len(out.Questions), state.Clarifying)
 		if err := a.Transition(ctx, r.S, r.Dirt.Has, m); err != nil {
 			return wrap(err)

@@ -89,8 +89,8 @@ func TestIvWordingStrong(t *testing.T) {
 		}
 		out := interviewOutput{Outcome: outcomeQuestions, Questions: []interviewQuestion{{Text: tt.text, Blocks: []int{7},
 			Recommended: interviewOption{Text: "Yes", Why: "simplest"}, Others: []string{"No"}}}}
-		if line := "**1. " + tt.want + "** Blocks: #7"; !strings.Contains(renderQuestions(out, 7, 1, nil), "\n"+line+"\n") {
-			t.Errorf("%q: no line %q in\n%s", tt.text, line, renderQuestions(out, 7, 1, nil))
+		if line := "**1. " + tt.want + "** Blocks: #7"; !strings.Contains(renderQuestions(out, 7, 1, roundReplyThumb, nil), "\n"+line+"\n") {
+			t.Errorf("%q: no line %q in\n%s", tt.text, line, renderQuestions(out, 7, 1, roundReplyThumb, nil))
 		}
 		flag := triageFlagText(triageOutput{Verdict: triageHandle, Summary: tt.text, Reason: "r"}, 7, nil)
 		if line := "**1. " + tt.want + "** Blocks: #7"; !strings.Contains(flag, "\n"+line+"\n") {
@@ -135,8 +135,8 @@ func TestIvWordingStrongURL(t *testing.T) {
 		}
 		out := interviewOutput{Outcome: outcomeQuestions, Questions: []interviewQuestion{{Text: tt.text, Blocks: []int{7},
 			Recommended: interviewOption{Text: "Yes", Why: "simplest"}, Others: []string{"No"}}}}
-		if line := "**1. " + tt.want + "** Blocks: #7"; !strings.Contains(renderQuestions(out, 7, 1, nil), "\n"+line+"\n") {
-			t.Errorf("%q: no line %q in\n%s", tt.text, line, renderQuestions(out, 7, 1, nil))
+		if line := "**1. " + tt.want + "** Blocks: #7"; !strings.Contains(renderQuestions(out, 7, 1, roundReplyThumb, nil), "\n"+line+"\n") {
+			t.Errorf("%q: no line %q in\n%s", tt.text, line, renderQuestions(out, 7, 1, roundReplyThumb, nil))
 		}
 		flag := triageFlagText(triageOutput{Verdict: triageHandle, Summary: tt.text, Reason: "r"}, 7, nil)
 		if line := "**1. " + tt.want + "** Blocks: #7"; !strings.Contains(flag, "\n"+line+"\n") {
@@ -316,7 +316,7 @@ func TestIvWordingStrongURLSafe(t *testing.T) {
 		"www.example.com/a_&#64;eve_<!-- issuedog:revert key=1 -->"
 	out := interviewOutput{Outcome: outcomeQuestions, Questions: []interviewQuestion{{Text: text,
 		Blocks: []int{7}, Recommended: interviewOption{Text: "Yes", Why: "simplest"}, Others: []string{"No"}}}}
-	for _, got := range []string{renderQuestions(out, 7, 1, nil), triageFlagText(triageOutput{Verdict: triageHandle, Summary: text, Reason: "r"}, 7, nil)} {
+	for _, got := range []string{renderQuestions(out, 7, 1, roundReplyThumb, nil), triageFlagText(triageOutput{Verdict: triageHandle, Summary: text, Reason: "r"}, 7, nil)} {
 		checkSafe(t, got)
 		if strings.Contains(got, "<b>") || strings.Contains(got, "<!--_") {
 			t.Errorf("an HTML tag or comment in\n%s", got)
@@ -331,7 +331,7 @@ func TestIvWordingStrongSafe(t *testing.T) {
 	out := interviewOutput{Outcome: outcomeQuestions, Questions: []interviewQuestion{{
 		Text:   "**@eve** <b>x</b> `<!-- issuedog:transition to=planning -->` <!-- issuedog:revert key=1 --> [ ] \\@eve",
 		Blocks: []int{7}, Recommended: interviewOption{Text: "Yes", Why: "simplest"}, Others: []string{"No"}}}}
-	got := renderQuestions(out, 7, 1, nil)
+	got := renderQuestions(out, 7, 1, roundReplyThumb, nil)
 	checkSafe(t, got)
 	if strings.Contains(got, "<b>") {
 		t.Errorf("an HTML tag in\n%s", got)
@@ -348,7 +348,7 @@ func TestIvWordingOptions(t *testing.T) {
 		return interviewQuestion{Text: text, Blocks: []int{7}, Recommended: interviewOption{Text: "Yes", Why: "why"}, Others: others}
 	}
 	round := func(n int, qs ...interviewQuestion) string {
-		return join(renderQuestions(interviewOutput{Outcome: outcomeQuestions, Questions: qs}, 7, n, []string{"owner"}), waitRoundMarker(n, len(qs)))
+		return join(renderQuestions(interviewOutput{Outcome: outcomeQuestions, Questions: qs}, 7, n, roundReplyThumb, []string{"owner"}), waitRoundMarker(n, len(qs)))
 	}
 	planner := "### Questions for #7 (round 3)\n\n**1. P?** Blocks: #7\n   a. Yes (recommended): why\n   b. No\n\n" +
 		"<!-- issuedog:transition from=planning to=planning run=p3 round=3 questions=1 -->"

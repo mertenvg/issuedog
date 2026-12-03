@@ -43,7 +43,7 @@ I couldn't pin this issue: `Resource not accessible by integration`. Pin it by h
 - **Question 2:** How long?
   - **a.** A day (recommended): short
   - b. A week
-- Reply in one comment, e.g. `1a 2c 3: free text`.
+- Reply in plain words, or react 👍 to the round comment to take every recommended option.
 - Answer here: https://github.com/o/r/issues/3#issuecomment-301
 
 <!-- issuedog:digest -->
