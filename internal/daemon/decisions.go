@@ -3,7 +3,9 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -17,14 +19,16 @@ import (
 )
 
 // This file keeps the issue body's Decisions section (SPEC §11.1, §11.2):
-// the assumptions of each plan revision a move into planned approved, and
-// the decisions runs record in their decisions markers, each one numbered
-// line under one "## Decisions" heading, after the interviewer's lines.
+// the assumptions of each plan revision a move into planned approved, the
+// decisions runs record in their decisions markers, and the trusted
+// comments that overrule one of them, each one numbered line under one
+// "## Decisions" heading, after the interviewer's lines.
 
 // The kinds of decision a record comes from.
 const (
-	decisionPlan = "plan" // a plan revision's assumption
-	decisionRun  = "run"  // an item of a run's decisions marker
+	decisionPlan     = "plan"     // a plan revision's assumption
+	decisionRun      = "run"      // an item of a run's decisions marker
+	decisionOverrule = "overrule" // a trusted comment that overrules a decision listed above it
 )
 
 // decisionsKind and decisionsVersion are the decisions data marker's
@@ -38,13 +42,18 @@ const (
 // which a plan assumption hasn't got, are agent text. By is the App's
 // slug, without "[bot]", and Where the run or revision that made it, such
 // as "plan rev 2" or "implementer attempt 1". CommentID is the comment it
-// was read from.
+// was read from. An overrule's Choice is its comment's first non-empty
+// line, Text the whole comment, By its author's login, When the day it was
+// posted, in UTC, and Overrules the number of the decision it names.
 type decision struct {
 	Kind      string
 	Choice    string
 	Reason    string
 	By        string
 	Where     string
+	When      string
+	Text      string
+	Overrules int
 	CommentID int64
 }
 
@@ -174,8 +183,27 @@ var decisionRoles = map[state.Stage]string{
 // comments, in comment order: for each move into planned with a rev, the
 // assumptions of that revision's plan data, each choice once, and the
 // items of each decisions marker, named by the stage and attempt of its
-// comment's run (decisionWhere). dirty is as for state.Derive.
-func decisionsOf(s *github.Snapshot, is state.Issue, appSlug string, dirty func(int64) bool) ([]decision, error) {
+// comment's run (decisionWhere). With trusted set, it adds the overrules
+// of s's comments (overrules), asking it about their authors. dirty is as
+// for state.Derive. Data that doesn't read back is an errDecisionsData.
+func decisionsOf(s *github.Snapshot, is state.Issue, appSlug string, dirty func(int64) bool, trusted func(login string) (bool, error)) ([]decision, error) {
+	out, err := decisionRecords(s, is, appSlug, dirty)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errDecisionsData, err)
+	}
+	if trusted == nil {
+		return out, nil
+	}
+	return overrules(s, out, dirty, trusted)
+}
+
+// errDecisionsData is decisionsOf's error for a plan or decisions marker
+// whose data doesn't read back.
+var errDecisionsData = errors.New("decisions data")
+
+// decisionRecords are decisionsOf's records of is's markers, without the
+// overrules.
+func decisionRecords(s *github.Snapshot, is state.Issue, appSlug string, dirty func(int64) bool) ([]decision, error) {
 	var out []decision
 	assumed := map[string]bool{}
 	read := map[int64]bool{} // the comments whose decisions marker is read
@@ -273,11 +301,117 @@ func planRevisionHash(c github.Comment, rev int, appSlug string) string {
 	return hash
 }
 
+// overruleRE is the word overrule, in any form and case, and decisionIDRE
+// a decision's ID, such as D3.
+var (
+	overruleRE   = regexp.MustCompile(`(?i)\boverrul(?:e|es|ed|ing)\b`)
+	decisionIDRE = regexp.MustCompile(`\bD([1-9][0-9]*)\b`)
+)
+
+// overruleOf is the decisions c overrules, in the order it names them,
+// each once: c isn't a command or a bot's, has the word overrule
+// (overruleRE), and names decisions by ID, of which it keeps those in
+// 1..listed, the ones listed above it. It reports false when none is
+// kept. The caller asks whether c is clean and its author trusted.
+func overruleOf(c github.Comment, listed int) (ids []int, ok bool) {
+	if _, cmd := state.ParseCommand(c.Body); cmd || c.Author.Type == "Bot" || !overruleRE.MatchString(c.Body) {
+		return nil, false
+	}
+	for _, m := range decisionIDRE.FindAllStringSubmatch(c.Body, -1) {
+		if n, err := strconv.Atoi(m[1]); err == nil && n <= listed && !slices.Contains(ids, n) {
+			ids = append(ids, n)
+		}
+	}
+	return ids, len(ids) > 0
+}
+
+// overruleRecord is c's record overruling decision id.
+func overruleRecord(c github.Comment, id int) decision {
+	first := ""
+	for _, l := range strings.Split(strings.ReplaceAll(c.Body, "\r\n", "\n"), "\n") {
+		if strings.TrimSpace(l) != "" {
+			first = l
+			break
+		}
+	}
+	return decision{Kind: decisionOverrule, Choice: first, Text: c.Body, By: c.Author.Login,
+		When: c.CreatedAt.UTC().Format("2006-01-02"), Overrules: id, CommentID: c.ID}
+}
+
+// overrules is recs, s's records of markers in comment order, with the
+// overrules of s's clean comments by trusted users, each after the records
+// of the comments before it, one record for each decision it names
+// (overruleOf). A comment names one listed above it: one of the Decisions
+// section's own lines, which decisionsBody keeps first, or a record
+// before it. trusted is asked only about the authors of comments that
+// name one.
+func overrules(s *github.Snapshot, recs []decision, dirty func(int64) bool, trusted func(login string) (bool, error)) ([]decision, error) {
+	var found []github.Comment
+	derived := map[string]bool{}
+	for _, r := range recs {
+		derived[renderDecision(r)] = true
+	}
+	for _, c := range s.Comments {
+		ids, ok := overruleOf(c, math.MaxInt)
+		if !ok || dirty(c.ID) {
+			continue
+		}
+		t, err := trusted(c.Author.Login)
+		if err != nil {
+			return nil, fmt.Errorf("overrules: trust %s: %w", c.Author.Login, err)
+		}
+		if !t {
+			continue
+		}
+		found = append(found, c)
+		for _, id := range ids {
+			derived[renderDecision(overruleRecord(c, id))] = true
+		}
+	}
+	if len(found) == 0 {
+		return recs, nil
+	}
+	_, lines, _, _ := decisionsSection(s.Body)
+	listed := 0
+	for _, l := range lines {
+		if !derived[decisionText(l)] {
+			listed++
+		}
+	}
+	var out []decision
+	seen := map[string]bool{}
+	add := func(d decision) {
+		out = append(out, d)
+		if l := renderDecision(d); !seen[l] {
+			seen[l] = true
+			listed++
+		}
+	}
+	i := 0
+	for _, c := range found {
+		for ; i < len(recs) && recs[i].CommentID < c.ID; i++ {
+			add(recs[i])
+		}
+		ids, _ := overruleOf(c, listed)
+		for _, id := range ids {
+			add(overruleRecord(c, id))
+		}
+	}
+	for ; i < len(recs); i++ {
+		add(recs[i])
+	}
+	return out, nil
+}
+
 // renderDecision is d's line under the Decisions heading, without its
 // bullet and number: "<choice>: <reason> (<by>, <where>)", or for a plan
-// assumption, which has no reason, "<assumption> (<by>, plan rev N)". Its
-// agent text is escaped and defused.
+// assumption, which has no reason, "<assumption> (<by>, plan rev N)", or
+// for an overrule "Overruled D3 (<login>, <date>): <its first line>". Its
+// text the App didn't write is escaped and defused.
 func renderDecision(d decision) string {
+	if d.Kind == decisionOverrule {
+		return github.Escape(fmt.Sprintf("Overruled D%d (%s, %s): %s", d.Overrules, inline(d.By), d.When, inline(d.Choice)))
+	}
 	line := inline(d.Choice)
 	if d.Kind != decisionPlan {
 		line += ": " + inline(d.Reason)
@@ -348,6 +482,32 @@ func decisionsSection(body string) (head, lines []string, tail string, found boo
 	return trimBlank(all[:at]), lines, strings.Join(all[next:], "\n"), true
 }
 
+// decisionText is a line of the Decisions section without its bullet and
+// D<n> number.
+func decisionText(line string) string {
+	return decisionNumRE.ReplaceAllString(strings.TrimPrefix(line, "- "), "")
+}
+
+// numberedDecisions are the lines of body's Decisions section with derived
+// in it, as decisionsBody numbers them, without bullet or number: its own
+// lines first, as written and in order, but for any equal to a derived
+// line, then each derived line once. Decision D<n> is the nth.
+func numberedDecisions(body string, derived []string) []string {
+	_, lines, _, _ := decisionsSection(body)
+	var kept []string
+	for _, l := range lines {
+		if l = decisionText(l); !slices.Contains(derived, l) {
+			kept = append(kept, l)
+		}
+	}
+	for _, l := range derived {
+		if !slices.Contains(kept, l) {
+			kept = append(kept, l)
+		}
+	}
+	return kept
+}
+
 // trimBlank is lines without their trailing blank lines.
 func trimBlank(lines []string) []string {
 	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
@@ -366,21 +526,9 @@ func decisionsBody(body string, derived []string) (string, bool) {
 	if len(derived) == 0 {
 		return body, false
 	}
-	head, lines, tail, _ := decisionsSection(body)
-	var kept []string
-	for _, l := range lines {
-		l = decisionNumRE.ReplaceAllString(strings.TrimPrefix(l, "- "), "")
-		if !slices.Contains(derived, l) {
-			kept = append(kept, l)
-		}
-	}
-	for _, l := range derived {
-		if !slices.Contains(kept, l) {
-			kept = append(kept, l)
-		}
-	}
+	head, _, tail, _ := decisionsSection(body)
 	section := []string{decisionsHeading, ""}
-	for i, l := range kept {
+	for i, l := range numberedDecisions(body, derived) {
 		section = append(section, fmt.Sprintf("- D%d. %s", i+1, l))
 	}
 	parts := []string{strings.Join(section, "\n")}
@@ -427,7 +575,11 @@ func (st *Step) DecisionsVisit(ctx context.Context, s *github.Snapshot) error {
 	if e := s.BodyEdit; e.At.IsZero() && !state.IsApp(s.Author, st.AppSlug) || !e.At.IsZero() && !state.IsApp(e.By, st.AppSlug) {
 		return skip("its body isn't the App's text")
 	}
-	recs, err := decisionsOf(s, is, st.AppSlug, d.Has)
+	trust := st.trustOnceTrust()
+	recs, err := decisionsOf(s, is, st.AppSlug, d.Has, func(login string) (bool, error) { return trust.Trusted(ctx, login) })
+	if err != nil && !errors.Is(err, errDecisionsData) {
+		return wrap(err)
+	}
 	if err != nil {
 		logr.Warnf("%s/%s#%d: its decisions aren't written into its body, as they don't read back: %v", st.Owner, st.Repo, s.Number, err)
 		return nil
@@ -448,4 +600,104 @@ func (st *Step) DecisionsVisit(ctx context.Context, s *github.Snapshot) error {
 	s.Body, s.BodyEdit = got.GetBody(), github.Edit{By: github.Author{Login: st.AppSlug + "[bot]", Type: "Bot"}, At: got.GetUpdatedAt().Time}
 	st.touch(s.Number)
 	return nil
+}
+
+// decisionCount is how many decisions s's Decisions section lists with its
+// records of markers in it (numberedDecisions), the IDs an overrule can
+// name (overruleOf). Marker data that doesn't read back adds none.
+func decisionCount(s *github.Snapshot, is state.Issue, appSlug string, dirty func(int64) bool) int {
+	recs, _ := decisionsOf(s, is, appSlug, dirty, nil)
+	var derived []string
+	for _, r := range recs {
+		derived = append(derived, renderDecision(r))
+	}
+	return len(numberedDecisions(s.Body, derived))
+}
+
+// overrulesFor are the lines of the Overruled decisions section of issue
+// s, at is, with dirty content d (contextOverrules, SPEC §12): the
+// overrules on s, then those on its parent, when it has one in this repo
+// that isn't the digest (SPEC §5.1, #527), each newer than is.Round, the
+// latest move's bound, marked new. The parent is the snapshot the daemon
+// holds of it, which this pass's poll read again if anything on it
+// changed, or else one read now, with its edits read as Dirty does, which
+// costs no request when nothing on it was edited, or none for a parent
+// gone since s was read. Trust is asked through tc.
+func overrulesFor(ctx context.Context, dm *Daemon, s *github.Snapshot, is state.Issue, d Dirt, tc trustCache) ([]string, error) {
+	a := dm.Step.Applier
+	trusted := func(login string) (bool, error) { return tc.trusted(ctx, github.Author{Login: login}) }
+	lines, err := overruleLines(a, s, is, d.Has, trusted, is.Round)
+	if err != nil || s.Parent == 0 || s.ParentRepo != "" || dm.digest.has(s.Parent) {
+		return lines, err
+	}
+	ps := dm.snaps[s.Parent]
+	if ps == nil || dm.stale[s.Parent] {
+		switch ps, err = a.Client.Snapshot(ctx, a.Owner, a.Repo, s.Parent); {
+		case gone(err):
+			logr.Infof("%s/%s#%d: its parent #%d is gone, so its overrules aren't read: %v", a.Owner, a.Repo, s.Number, s.Parent, err)
+			return lines, nil
+		case err != nil:
+			return nil, fmt.Errorf("overrules on its parent: %w", err)
+		}
+	}
+	pd, err := a.Dirty(ctx, ps, dm.Step.Trust)
+	if err != nil {
+		return nil, fmt.Errorf("overrules on its parent: read its edits: %w", err)
+	}
+	more, err := overruleLines(a, ps, state.Derive(ps, a.AppSlug, pd.Has), pd.Has, trusted, is.Round)
+	return append(lines, more...), err
+}
+
+// overruleLines are the lines of the overrules on s, at is, for
+// overrulesFor: "D3 on #N, <decision>, overruled by <login> on <date>:
+// <comment>", the decision as numberedDecisions lists it and the
+// comment's text on one line, escaped and defused, then " (new since this
+// issue's latest move)" for a comment above round. Marker data that
+// doesn't read back only leaves its records out, with a warning.
+func overruleLines(a *Applier, s *github.Snapshot, is state.Issue, dirty func(int64) bool, trusted func(string) (bool, error), round int64) ([]string, error) {
+	recs, err := decisionsOf(s, is, a.AppSlug, dirty, nil)
+	if err != nil {
+		logr.Warnf("%s/%s#%d: its decisions don't read back, so its overrules are numbered without them: %v", a.Owner, a.Repo, s.Number, err)
+	}
+	if recs, err = overrules(s, recs, dirty, trusted); err != nil {
+		return nil, err
+	}
+	var derived []string
+	for _, r := range recs {
+		derived = append(derived, renderDecision(r))
+	}
+	listed := numberedDecisions(s.Body, derived)
+	var lines []string
+	for _, r := range recs {
+		if r.Kind != decisionOverrule || r.Overrules > len(listed) {
+			continue
+		}
+		line := github.Escape(fmt.Sprintf("D%d on #%d, %s, overruled by %s on %s: %s",
+			r.Overrules, s.Number, listed[r.Overrules-1], ivLogin(r.By), r.When, inline(r.Text)))
+		if r.CommentID > round {
+			line += " (new since this issue's latest move)"
+		}
+		lines = append(lines, line)
+	}
+	return lines, nil
+}
+
+// contextOverrules is the Overruled decisions section of a run's context
+// for lines (overrulesFor), each a bullet, fenced, or "" with none.
+func contextOverrules(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	return "## Overruled decisions\n\n" + overrulesIntro + "\n\n" + ivFenced("- "+strings.Join(lines, "\n- "))
+}
+
+// overrulesIntro introduces the Overruled decisions section.
+const overrulesIntro = "Decisions under the Decisions heading of this issue or its parent that a trusted person overruled, " +
+	"each with the decision, who overruled it and when, and their comment. The overrule is the owner's direction for this run."
+
+// overrulesRule is the preamble's rule on the Overruled decisions section
+// in file.
+func overrulesRule(file string) string {
+	return "- An `## Overruled decisions` section in " + file + ", when there is one, lists decisions that a trusted person overruled " +
+		"on this issue or its parent. Each overrule is the owner's direction for this run: follow it over the decision it names."
 }
