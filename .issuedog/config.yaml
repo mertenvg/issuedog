@@ -22,9 +22,12 @@ verify:
 escalate:
   paths: ["go.mod", "Dockerfile", "**/firewall/**"]
 stages:
+  model: { planner: fable, implementer: opus, verifier: fable }
+  effort: { implementer: high, verifier: medium }
   timeouts: { interviewer: 10m, planner: 20m, implementer: 60m, verifier: 30m }
   max_turns: { interviewer: 30, planner: 60, implementer: 200, verifier: 80 }
   max_budget_usd: {}
+  max_effort: xhigh
 loop:
   idle_sleep: 60s
   max_attempts: 5
@@ -33,3 +36,5 @@ network:
   allow: [api.anthropic.com, proxy.golang.org, sum.golang.org]
 usage_limit:
   pattern: "(?i)((usage|session|weekly|opus|sonnet|fable) limit|you('|’)?ve (hit|reached) your [a-z ]*limit|you have (hit|reached) your [a-z ]*limit)"
+models:
+  allowed: [fable, opus, sonnet]
