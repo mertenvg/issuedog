@@ -1381,6 +1381,12 @@ The interviewer's `spec` output fills these sections, and the daemon renders the
 
   A decision the interviewer made without asking reads `- Added, not asked: <summary>`. An answer names a login with a clean, trusted comment on the issue, and the round it was answered in, which is no earlier than the question's. Only questions on clean round markers count as asked (9.1). An answer's letter names one of its question's options, as the round's clean comment reads back in the 9.1 format, the way the digest copies them (9.4). A round whose comment doesn't read back allows `a` to `d`.
 
+  The daemon records decisions of its own in two forms:
+  - decided, not asked: `- Decided, not asked: <question> → <option>, because <why> (issuedog)`
+  - answered by a 👍: `- Q3.1 → a: <option> (mertenvg's 👍, round 3)`, the login defused
+
+  It appends them under the body's one `## Decisions` heading, after its last bullet or in place of a lone "None.". A body with none, as a story's from a plan, gets the heading after its content and before its trailing origin marker, which stays the last line. A line the body already has is skipped, and with nothing new the body isn't edited. Agent text in them is escaped (5.1), and the App's edit leaves the body clean.
+
 ### 11.2 Task
 
 ```
@@ -1561,6 +1567,7 @@ The daemon writes each child of an approved plan from its plan item (5.2):
   <!-- issuedog:origin plan=#N rev=1 item=S2 -->
   ```
 
+  It has no Decisions section until the daemon records a decision, which adds one before the origin marker (11.1).
 - **A task's body** follows 11.2, and a human task's 9.3. Each body's last line is its `origin` marker, with `human=1` for a human task (section 5).
 - **Agent text** is escaped as a spec's is (11.1): headings demoted, `[ ]` boxes stripped, mentions defused, and tags and markers escaped, so the `origin` marker is the body's only one. An empty section reads "None.".
 - **Labels.** The type, as the `type:story` or `type:task` label, or on a `types: issue-types` repo as the `Story` or `Task` issue type; `scope:*` for a task; `priority:*`, the item's, else the parent's, else `p2`; the label of its first stage, `planning`, `ready` or `needs-human` (7.2); and `model:*` and `effort:*` when the item sets them (11.3).
