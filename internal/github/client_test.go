@@ -194,7 +194,10 @@ func TestRedirectsStayOnHost(t *testing.T) {
 		}
 	}))
 	t.Cleanup(named.Close)
-	nc, err := New(Config{AppID: 7, InstallationID: 42, Key: testKey(t), BaseURL: strings.Replace(named.URL, "127.0.0.1", "localhost", 1)})
+	// No proxy: Go bypasses HTTP_PROXY for localhost in lower case only, so
+	// a proxy would get the redirect to LOCALHOST.
+	nc, err := New(Config{AppID: 7, InstallationID: 42, Key: testKey(t), BaseURL: strings.Replace(named.URL, "127.0.0.1", "localhost", 1),
+		Transport: &http.Transport{}})
 	if err != nil {
 		t.Fatal(err)
 	}

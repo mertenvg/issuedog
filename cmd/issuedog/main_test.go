@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -691,7 +692,11 @@ func TestNewStepSettingsUseCurrentTrust(t *testing.T) {
 func TestStartDaemonUsesCurrentModels(t *testing.T) {
 	const app = "issuedog-dev[bot]"
 	files := thisRepo(t)
-	files[".issuedog/config.yaml"] += "\nmodels:\n  allowed: [opus]\n"
+	// These models replace the repo's own, if its config has any, and its
+	// stages' models, which must be among them, give way to the defaults.
+	repo := regexp.MustCompile(`(?m)^models:\n(?:[ \t].*(?:\n|$))*`).ReplaceAllString(files[".issuedog/config.yaml"], "")
+	repo = regexp.MustCompile(`(?m)^[ \t]+(?:fallback_)?model:.*\n`).ReplaceAllString(repo, "")
+	files[".issuedog/config.yaml"] = repo + "\nmodels:\n  allowed: [opus]\n"
 	f := fakeGitHub(t, files)
 	n := f.AddIssue("mertenvg", "Task", "do it")
 	f.AddLabel(n, app, "stage:ready")
