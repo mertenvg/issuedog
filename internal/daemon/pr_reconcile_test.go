@@ -593,7 +593,9 @@ func TestPRReconcileMerge(t *testing.T) {
 
 // A merge of a PR whose "Closes #N" someone edited out closes nothing, and
 // is no close without merging either: the task stays at pr-open with no
-// hand-off, and its item ends, as the PR isn't open (SPEC §7.2).
+// hand-off, and its item ends, as the PR isn't open (SPEC §7.2). The task
+// has no story, so its merge into main is no retarget: the PR isn't read
+// for it (prMergeRead).
 func TestPRReconcileMergeClosingNothing(t *testing.T) {
 	t.Parallel()
 	_, f, d := prReconcileRig(t)
@@ -601,8 +603,12 @@ func TestPRReconcileMergeClosingNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.MergePR(2, digestRunOwner)
+	from := len(f.Requests())
 	iterate(t, d)
 	iterate(t, d)
+	if got := mergedPRReads(f, from, 2); got != 0 {
+		t.Errorf("the passes after the merge read PR #2 %d times; want never", got)
+	}
 	task := f.State().Issues[0]
 	if task.Closed || pickStage(f, 1) != "stage:pr-open" || len(prReconcileMoves(f)) != 0 || strings.Contains(f.State().Issues[2].Body, "#1:") {
 		t.Errorf("after the merge, the task is closed %t, at %s, its moves %q, the digest\n%s\nwant it open at pr-open, no hand-off, and no item",

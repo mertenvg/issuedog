@@ -28,10 +28,11 @@ type Step struct {
 	// as SettingCommands does. Unset, no model resolves.
 	Models func() config.Models
 	// PROpenOf, if set, reports the PR of task is (taskPR), and whether
-	// the poll lists it open, as the PR the App opened: a revision's drop
-	// holds such a task for its PR in place of its close (droppedOne, SPEC
-	// §6.4). The Daemon sets it, from what the poll listed (Daemon.prs), at
-	// no request. Unset, no PR is open.
+	// the poll lists it open or merged, as the PR the App opened: a
+	// revision's drop holds such a task for its PR in place of its close
+	// (droppedOne, SPEC §6.4), so a PR merged since the last pass closes
+	// the task for its merge (droppedPass). The Daemon sets it, from what
+	// the poll listed (Daemon.prs), at no request. Unset, no PR is open.
 	PROpenOf func(is state.Issue) (int, bool)
 
 	trustOnce *trustOnceVisit // the trust of Iterate's visit under way, if any (#174)

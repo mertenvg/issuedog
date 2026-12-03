@@ -353,9 +353,11 @@ func TestDroppedPREnd(t *testing.T) {
 	}
 }
 
-// A drop while T2's PR is listed closed, or merged with no "Closes" line,
-// closes T2's child as not planned, as any dropped child: only an open PR
-// holds it.
+// A drop while T2's PR is listed closed closes T2's child as not planned,
+// as any dropped child. One while it's listed merged into main with no
+// "Closes" line, as a task in a story's PR an admin retargeted there,
+// holds it for its PR, as an open PR does, not closing it as not planned,
+// and the next pass closes it as completed, for the owner's merge.
 func TestDroppedPRNotOpen(t *testing.T) {
 	t.Parallel()
 	o := droppedPROrigin(t)
@@ -371,7 +373,20 @@ func TestDroppedPRNotOpen(t *testing.T) {
 			f, r := droppedPRFake(t, o, "pr-open")
 			end(f)
 			f.ForgetWrites()
-			iterate(t, droppedPRDaemon(t, f, o, false, false))
+			d := droppedPRDaemon(t, f, o, false, false)
+			iterate(t, d)
+			if name == "merged" {
+				if t2 := f.State().Issues[r.t2-1]; t2.Closed || pickStage(f, r.t2) != "stage:held" {
+					t.Fatalf("T2's child is closed %t, at %s; want it held for its merged PR", t2.Closed, pickStage(f, r.t2))
+				}
+				iterate(t, d)
+				if t2 := f.State().Issues[r.t2-1]; !t2.Closed || droppedReason(t, f, r.t2) != "completed" ||
+					!strings.HasPrefix(droppedPRNewest(f, r.t2), "PR #6 was retargeted from the story branch to `main`, and `owner` merged it there, ") {
+					t.Errorf("T2's child is closed %t, as %q, its newest comment\n%s\nwant it closed as completed for its merge into main",
+						t2.Closed, droppedReason(t, f, r.t2), droppedPRNewest(f, r.t2))
+				}
+				return
+			}
 			if t2 := f.State().Issues[r.t2-1]; !t2.Closed || droppedReason(t, f, r.t2) != "not_planned" ||
 				!strings.HasPrefix(droppedPRNewest(f, r.t2), "Closed as not planned, since #1's plan, rev 2, drops T2 ") {
 				t.Errorf("T2's child is closed %t, as %q, its newest comment\n%s\nwant it closed as not planned by the revision",
@@ -381,25 +396,64 @@ func TestDroppedPRNotOpen(t *testing.T) {
 	}
 }
 
-// A merged PR is left for its "Closes #N" to close the task: on a pass
-// whose poll lists the PR merged while the task is still open, as when
-// GitHub closes the issue a moment after the merge, or never, as with no
-// "Closes" line, the held task gets no write, and isn't closed as not
-// planned.
-func TestDroppedPRMergedOpen(t *testing.T) {
+// A held T2's child whose PR merged into main with no "Closes" line, as a
+// task in a story's PR an admin retargeted there: nothing on GitHub closes
+// it, so it isn't left held. The next pass reads the PR once and closes
+// it, keyed apart from its hold, its comment naming the retarget: for the
+// owner's merge, a trusted user's, as completed, with its branch deleted
+// and its link to the bug kept; for mallory's, as not planned, with its
+// branch kept and its links removed. A pass after the close's judging
+// writes nothing to it. Each crash, then a fresh daemon, writes nothing
+// twice.
+func TestDroppedPRMergedMain(t *testing.T) {
 	t.Parallel()
-	o := droppedPROrigin(t)
-	f, r := droppedPRSettled(t, o)
-	f.EditBody(6, app, "What changed.")
-	f.MergePR(6, "owner")
-	f.ForgetWrites()
-	d := droppedPRDaemon(t, f, o, false, false)
-	iterate(t, d)
-	iterate(t, d)
-	if t2 := f.State().Issues[r.t2-1]; t2.Closed || pickStage(f, r.t2) != "stage:held" {
-		t.Errorf("T2's child is closed %t, at %s; want it held still, for its merge's close", t2.Closed, pickStage(f, r.t2))
+	for _, tt := range []struct {
+		by, reason, text string
+	}{
+		{"owner", "completed", "PR #6 was retargeted from the story branch to `main`, and `owner` merged it there, so this task is complete, " +
+			"though its work isn't on the story branch. A plan's revision dropped it, but its PR merged first."},
+		{"mallory", "not_planned", "Closed as not planned: its PR #6 was retargeted from the story branch to `main` and merged there by `mallory`, " +
+			"who isn't trusted, and a plan's revision dropped it."},
+	} {
+		t.Run(tt.by, func(t *testing.T) {
+			t.Parallel()
+			o := droppedPROrigin(t)
+			head := gitIn(t, o.url, "rev-parse", "refs/heads/"+droppedPRBranch)
+			setup := func(tb testing.TB) *githubtest.Fake {
+				gitIn(t, o.url, "update-ref", "refs/heads/"+droppedPRBranch, head)
+				f, _ := droppedPRSettled(tb, o)
+				f.EditBody(6, app, "What changed.")
+				f.MergePR(6, tt.by)
+				f.ForgetWrites()
+				return f
+			}
+			f := setup(t)
+			p, _ := changedApproval(t, f)
+			d := droppedPRDaemon(t, f, o, false, false)
+			from := len(f.Requests())
+			iterate(t, d)
+			if got := mergedPRReads(f, from, 6); got != 1 {
+				t.Errorf("the pass read PR #6 %d times; want once", got)
+			}
+			if t2 := f.State().Issues[2]; !t2.Closed || droppedReason(t, f, 3) != tt.reason {
+				t.Errorf("T2's child is closed %t, as %q, at %s; want it closed as %s", t2.Closed, droppedReason(t, f, 3), pickStage(f, 3), tt.reason)
+			}
+			want := fmt.Sprintf("%s\n\n<!-- issuedog:transition from=held to=closed reason=%s event=p%d-closed -->", tt.text, tt.reason, p)
+			if got := droppedPRNewest(f, 3); got != want {
+				t.Errorf("T2's child's newest comment is\n%s\nwant\n%s", got, want)
+			}
+			kept := gitIn(t, o.url, "for-each-ref", "--format=%(objectname)", "refs/heads/"+droppedPRBranch)
+			links := f.State().Issues[4].BlockedBy
+			if completed := tt.reason == "completed"; (kept == "") != completed || (len(links) == 1) != completed {
+				t.Errorf("T2's branch is at %q, the bug blocked by %v; want the branch deleted and the link kept %t", kept, links, completed)
+			}
+			iterate(t, d) // judges the close
+			f.ForgetWrites()
+			iterate(t, d)
+			droppedNoWrite(t, f, 3, "closed for its PR's merge into main")
+			githubtest.Replay(t, setup, droppedPRPass(t, o, false))
+		})
 	}
-	droppedNoWrite(t, f, r.t2, "held, its PR merged")
 }
 
 // /resume on the held T2's child, or on the story above it, ends no hold
