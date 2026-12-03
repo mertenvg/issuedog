@@ -555,6 +555,11 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 		if err == nil {
 			err = d.Step.FollowUpsVisit(ctx, s)
 		}
+		// DecisionsVisit writes the plan's and the runs' decisions into the
+		// body's Decisions section, after every move above (decisions.go).
+		if err == nil {
+			err = d.Step.DecisionsVisit(ctx, s)
+		}
 		// The open errors and what waits on the owner are read from the
 		// snapshot as the visits left it, with one look at its dirty content.
 		var dirt Dirt

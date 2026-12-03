@@ -225,11 +225,11 @@ func TestReplanRun(t *testing.T) {
 		childWrites(epic, 3, 4, 5), blockWrites(4, 5), []string{recordWrite(epic), "PATCH /issues/2", "DELETE /issues/1/assignees"})...)
 	l.outs(replanRunOneTask(t), plGolden(t, "story-plan"), replanRunOneTask(t))
 	l.step("S1's plan", 2, "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:planning")
-	l.step("S2's plan", 3, slices.Concat(childWrites(3, 6), []string{recordWrite(3),
+	l.step("S2's plan", 3, slices.Concat(childWrites(3, 6), []string{recordWrite(3), "PATCH /issues/3",
 		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:planning"})...)
-	l.step("S3's plan", 4, slices.Concat(childWrites(4, 7, 8, 9), blockWrites(8, 8), []string{recordWrite(4),
+	l.step("S3's plan", 4, slices.Concat(childWrites(4, 7, 8, 9), blockWrites(8, 8), []string{recordWrite(4), "PATCH /issues/4",
 		"POST /issues/5/comments", "POST /issues/5/labels", "DELETE /issues/5/labels/stage:planning"})...)
-	l.step("S3's tasks", 4, slices.Concat(childWrites(5, 10), []string{recordWrite(5), "PATCH /issues/2", "POST /issues/9/assignees"})...)
+	l.step("S3's tasks", 4, slices.Concat(childWrites(5, 10), []string{recordWrite(5), "PATCH /issues/5", "PATCH /issues/2", "POST /issues/9/assignees"})...)
 	for n, subs := range map[int][]int{1: {3, 4, 5}, 3: {6}, 4: {7, 8, 9}, 5: {10}} {
 		if is := f.State().Issues[n-1]; !slices.Contains(is.Labels, "stage:planned") || !slices.Equal(is.SubIssues, subs) || len(records(is)) != 1 {
 			t.Fatalf("the setup: #%d is labelled %v, with sub-issues %v and records %q; want it planned, with %v and one record", n, is.Labels, is.SubIssues, records(is), subs)
@@ -338,42 +338,47 @@ func TestReplanRun(t *testing.T) {
 	l.digest("the epic's revision approved", 2, []string{"#9 Human task p2 2"}, 9)
 
 	// The pass after, the close judge sets stage:discarded on #5 and #10,
-	// two label writes each, and the planner posts S2's own revision, of
-	// its tasks, which waits at plan-review. The pass after lists it, and
-	// the planner plans S4, whose first plan skips review, and the pass
-	// after that files its task, #12. The epic and S1 get no write.
+	// two label writes each, and S2, rewritten by the revision, gets its
+	// plan's assumptions back under its Decisions (#896), which skips its
+	// stage work that pass, so the planner plans S4, whose first plan skips
+	// review. The pass after files S4's task, #12, writes S4's Decisions,
+	// and the planner posts S2's own revision, of its tasks, which waits at
+	// plan-review. The pass after that lists it. The epic and S1 get no
+	// write.
 	from = len(f.Writes())
-	l.outs(replanRunStoryRevision(t), replanRunOneTask(t))
-	l.step("S2's revision", 7, "POST /issues/5/labels", "DELETE /issues/5/labels/stage:planned", "POST /issues/10/labels", "DELETE /issues/10/labels/stage:ready",
-		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:planning")
-	l.labels("S2's revision", 5, true, "effort:medium", "priority:p2", "stage:discarded", "type:story")
-	l.labels("S2's revision", 10, true, "effort:medium", "model:sonnet", "priority:p2", "scope:booking", "stage:discarded", "type:task")
-	srev := replanRunRevision(l, "S2's revision", 4, 7, []string{"priority:p2", "stage:plan-review", "type:story"}, []string{
+	l.outs(replanRunOneTask(t), replanRunStoryRevision(t))
+	l.step("S2's decisions", 7, "POST /issues/5/labels", "DELETE /issues/5/labels/stage:planned", "POST /issues/10/labels", "DELETE /issues/10/labels/stage:ready",
+		"PATCH /issues/4", "POST /issues/11/comments", "POST /issues/11/labels", "DELETE /issues/11/labels/stage:planning")
+	l.labels("S2's decisions", 5, true, "effort:medium", "priority:p2", "stage:discarded", "type:story")
+	l.labels("S2's decisions", 10, true, "effort:medium", "model:sonnet", "priority:p2", "scope:booking", "stage:discarded", "type:task")
+	l.step("S2's revision", 8, slices.Concat(childWrites(11, 12), []string{recordWrite(11), "PATCH /issues/11",
+		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:planning"})...)
+	srev := replanRunRevision(l, "S2's revision", 4, 8, []string{"priority:p2", "stage:plan-review", "type:story"}, []string{
 		"**T1. Record when each quote expires** · kept", "**T2. Refuse an expired quote at booking, saying when it expired** · changed · scope:booking · p1",
 		"**T3. Set the quote lifetime in production** · dropped", "**T4. Approve the default quote lifetime** · new · scope:infra · p2 · human"})
-	l.step("S4's plan", 8, "PATCH /issues/2", "POST /issues/4/assignees", "POST /issues/11/comments", "POST /issues/11/labels", "DELETE /issues/11/labels/stage:planning")
-	l.step("S4's task", 8, slices.Concat(childWrites(11, 12), []string{recordWrite(11)})...)
+	l.step("S2's revision listed", 8, "PATCH /issues/2", "POST /issues/4/assignees")
 	replanRunUntouched(t, f, "the passes after the approval", from, epic, 3)
-	l.digest("S4's task", 2, []string{"#4 Plan approval p2 4", "#9 Human task p2 2"}, 4, 9)
+	l.digest("S2's revision listed", 2, []string{"#4 Plan approval p2 4", "#9 Human task p2 2"}, 4, 9)
 	l.quiet("S2's revision")
 
 	// 5. mertenvg's 👍 applies S2's revision the same way: T4 filed as the
 	// human task #13, linked and moved; T2's #8 rewritten, kept at ready,
 	// then blocked by #13, and no longer by T3's #9; #9 closed as not
 	// planned, which ends its item; and the record on S2. T1's #7 gets no
-	// write. The pass after, the close judge sets #9's closed stage, and
-	// #13 is listed and assigned.
+	// write. Then revision 2's assumption goes under S2's Decisions, after
+	// revision 1's (#896). The pass after, the close judge sets #9's closed
+	// stage, S2, written to, is unassigned, and #13 is listed and assigned.
 	from = len(f.Writes())
 	up = f.AddReaction(srev, childrenRunOwner, "+1")
 	l.step("S2's revision approved", 8, "POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:plan-review",
 		"POST /issues", "POST /issues/4/sub_issues", "POST /issues/13/comments", "PATCH /issues/8", "POST /issues/8/comments",
 		"POST /issues/8/dependencies/blocked_by", "DELETE /issues/8/dependencies/blocked_by/700009", "POST /issues/9/comments", "PATCH /issues/9",
-		recordWrite(4), "PATCH /issues/2", "DELETE /issues/4/assignees")
+		recordWrite(4), "PATCH /issues/4", "PATCH /issues/2")
 	sApproval := replanRunApproval(l, "S2's revision approved", 4, srev, up)
 	replanRunUntouched(t, f, "S2's revision approved", from, 7)
 	is = f.State().Issues
 	if t2 := is[7]; t2.Title != "Refuse an expired quote at booking, saying when it expired" || !slices.Equal(t2.BlockedBy, []int{7, 13}) ||
-		!strings.HasPrefix(t2.Body, "<!-- issuedog:rewrite run=run7 -->\n**Parent:** #4   **Scope:** scope:booking   **Priority:** p1\n\n## Context\n\n") ||
+		!strings.HasPrefix(t2.Body, "<!-- issuedog:rewrite run=run8 -->\n**Parent:** #4   **Scope:** scope:booking   **Priority:** p1\n\n## Context\n\n") ||
 		!strings.HasSuffix(t2.Body, "\n\n<!-- issuedog:origin plan=#4 rev=2 item=T2 -->") {
 		t.Errorf("S2's revision approved: #8 is %q, blocked by %v, with body\n%s\nwant revision 2's T2, rewritten whole, blocked by #7 and #13", t2.Title, t2.BlockedBy, t2.Body)
 	}
@@ -399,7 +404,11 @@ func TestReplanRun(t *testing.T) {
 		t.Errorf("S2's revision approved: S2's records %q; want revision 1's, then\n%s", got, record)
 	}
 	l.labels("S2's revision approved", 4, false, "priority:p2", "stage:planned", "type:story")
-	l.step("S2's revision applied", 8, "POST /issues/9/labels", "DELETE /issues/9/labels/stage:needs-human", "PATCH /issues/2", "POST /issues/13/assignees")
+	if body := is[3].Body; !strings.HasSuffix(body, " (issuedog, plan rev 1)\n- D3. A default of 24 hours is right for every environment that sets none. "+
+		"(issuedog, plan rev 2)\n\n<!-- issuedog:origin plan=#1 rev=2 item=S2 -->") {
+		t.Errorf("S2's revision approved: S2's body =\n%s\nwant revision 1's assumptions, then revision 2's new one, under its Decisions", body)
+	}
+	l.step("S2's revision applied", 8, "POST /issues/9/labels", "DELETE /issues/9/labels/stage:needs-human", "PATCH /issues/2", "DELETE /issues/4/assignees", "POST /issues/13/assignees")
 	l.labels("S2's revision applied", 9, true, "priority:p2", "scope:infra", "stage:discarded", "type:task")
 	// #9 keeps its assignee, as any closed issue does (SPEC §9.6).
 	l.digest("S2's revision applied", 2, []string{"#13 Human task p2 2"}, 9, 13)
