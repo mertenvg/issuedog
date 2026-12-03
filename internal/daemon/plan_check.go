@@ -117,8 +117,8 @@ func checkPlan(out planOutput, f planFacts) error {
 		if out.Plan != nil || len(out.Questions) == 0 {
 			fail(ruleOutcome, "a question round has questions, and no plan")
 		}
-		checkQuestions(out.Questions, interviewFacts{MaxQuestions: f.MaxQuestions}, fail)
-		text := renderQuestions(interviewOutput{Questions: out.Questions}, f.Issue, f.Round, f.Notify)
+		checkQuestions(out.Questions, interviewFacts{MaxQuestions: f.MaxQuestions, Class: f.Class}, fail)
+		text := renderQuestions(interviewOutput{Questions: directionQuestions(out.Questions)}, f.Issue, f.Round, f.Notify)
 		if n := textLen(text); n > maxText-textRoom {
 			fail(ruleLength, "the question round's comment is %d characters, over %d", n, maxText-textRoom)
 		}

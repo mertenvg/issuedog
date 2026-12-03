@@ -650,6 +650,10 @@ func interviewerPreamble(maxQuestions int, rounds, planned []interviewerRound, l
 			"If the spec changes, write the spec; if you need answers first, ask a round. Never return `plan`: "+
 			"only an epic or a story back from a hold from `planning`, `plan-review` or `planned` may.", origin)
 	}
+	kindLine := questionKinds
+	if task || human {
+		kindLine = ivTaskKinds
+	}
 	outcomes := make([]string, len(o.outcomes))
 	for i, name := range o.outcomes {
 		outcomes[i] = "`" + name + "`"
@@ -693,6 +697,7 @@ func interviewerPreamble(maxQuestions int, rounds, planned []interviewerRound, l
 		"- issuedog also checks it against the limits below. Output that breaks one fails the run, and nothing is posted.",
 		"## Limits",
 		"- At most " + strconv.Itoa(maxQuestions) + " questions in a round, each with 2 to 4 options.",
+		"- " + kindLine,
 		"- " + asked,
 		"- " + by,
 		"- " + typing,

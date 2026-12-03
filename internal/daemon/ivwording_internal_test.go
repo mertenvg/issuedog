@@ -368,7 +368,7 @@ func TestIvWordingOptions(t *testing.T) {
 // same option rule (SPEC §11.3).
 func TestIvWordingPlannerDuplicates(t *testing.T) {
 	t.Parallel()
-	out := planOutput{Outcome: outcomeQuestions, Questions: []interviewQuestion{{Text: "Which?", Blocks: []int{7},
+	out := planOutput{Outcome: outcomeQuestions, Questions: []interviewQuestion{{Kind: kindDirection, Text: "Which?", Blocks: []int{7},
 		Recommended: interviewOption{Text: "Server", Why: "one place"}, Others: []string{"Client", " server"}}}}
 	err := checkPlan(out, planFacts{Issue: 7, MaxQuestions: 7})
 	if err == nil || !strings.Contains(err.Error(), `rule options: question 1: option c is the same as option a, "Server"`) {

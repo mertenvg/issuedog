@@ -134,3 +134,20 @@ func decidedLine(question, option, why string) string {
 func thumbLine(q questionID, letter byte, option, login string, round int) string {
 	return github.Escape(fmt.Sprintf("%s → %c: %s (%s's 👍, round %d)", q, letter, inline(option), defuse(login), round))
 }
+
+// recordImplementation records each of qs's implementation questions
+// under s's body's Decisions heading (RecordDecisions), decided by its
+// recommended option, for its why, and not asked (SPEC §9.1), before the
+// round that leaves them out is posted.
+func (a *Applier) recordImplementation(ctx context.Context, s *github.Snapshot, qs []interviewQuestion) error {
+	var lines []string
+	for _, q := range qs {
+		if q.Kind == kindImplementation {
+			lines = append(lines, decidedLine(q.Text, q.Recommended.Text, q.Recommended.Why))
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	return a.RecordDecisions(ctx, s, lines)
+}

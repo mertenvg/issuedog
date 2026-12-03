@@ -214,7 +214,7 @@ func checkImplementerQuestion(out implementerOutput, f implementerFacts, fail fu
 	if out.Handoff != nil {
 		fail(ruleOutcome, "question has no hand-off")
 	}
-	checkQuestions(out.Questions, interviewFacts{MaxQuestions: f.MaxQuestions}, fail)
+	checkQuestions(out.Questions, interviewFacts{MaxQuestions: f.MaxQuestions, Unclassed: true}, fail)
 	text := renderQuestions(interviewOutput{Questions: out.Questions}, f.Issue, len(f.Rounds)+1, f.Notify)
 	if n := textLen(text); n > maxText-textRoom {
 		fail(ruleLength, "the question round's comment is %d characters, over %d", n, maxText-textRoom)

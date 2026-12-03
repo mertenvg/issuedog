@@ -673,6 +673,7 @@ func plannerPreamble(c *config.Config, s *github.Snapshot, children int, prior *
 		subIssues,
 		strings.Join(revision, "\n\n"),
 		"- " + asked + fmt.Sprintf(" At most %d questions in a round, each with 2 to 4 options.", c.Loop.MaxQuestionsPerRound),
+		"- " + questionKinds,
 		"- Each item's `id` is its own: `S1`, `S2` and so on in a plan of `stories`, `T1`, `T2` and so on in a plan of `tasks`, with no leading zero.",
 		"- A human task's `done_when.check`, if set, is one of five kinds, with exactly that kind's fields: " +
 			fmt.Sprintf("`label`, with `label`, a label's name of at most %d characters; ", planMaxLabel) +

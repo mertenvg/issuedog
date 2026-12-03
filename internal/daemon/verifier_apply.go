@@ -268,7 +268,7 @@ func checkFollowUps(fs []verifierFollowUp, scopes []string, fail func(rule, form
 // decoder's words.
 func checkVerifierQuestions(qs []interviewQuestion, f verifierFacts) []error {
 	var errs []error
-	checkQuestions(qs, interviewFacts{MaxQuestions: f.MaxQuestions}, func(rule, format string, args ...any) {
+	checkQuestions(qs, interviewFacts{MaxQuestions: f.MaxQuestions, Unclassed: true}, func(rule, format string, args ...any) {
 		public := &ruleError{Rule: rule, Detail: "a question breaks the interviewer's question rules"}
 		errs = append(errs, fmt.Errorf("%w: %s", public, fmt.Sprintf(format, args...)))
 	})
