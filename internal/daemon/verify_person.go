@@ -256,11 +256,16 @@ func (r *Runs) personPass(ctx context.Context, rd Ready, is state.Issue, head st
 // with issuedog/verify failure on the head, the verdict as verdictText
 // gives it (personBack, personFailed). Its PR is found among those to its
 // base, main, or for a task in a story its story branch (prBaseOf). Its
-// notes and candidates are dropped, as any request_changes' are.
+// notes and candidates are dropped, as any request_changes' are, and its
+// decisions, with any, go on its move's comment as their marker.
 func (v *Verifier) personChanges(ctx context.Context, r Result, is state.Issue, out verifierOutput, f verifierFacts) error {
 	m := r.Move(state.PROpen, state.TriggerPersonPushed)
 	if m.Fields == nil {
 		m.Fields = map[string]string{}
+	}
+	var err error
+	if m.Markers, err = withDecisions(m.Markers, out.Decisions); err != nil {
+		return fmt.Errorf("move a person's head back on the verifier's findings: %w", err)
 	}
 	base, named, err := v.Daemon.prBaseOf(ctx, r.S)
 	if err != nil {

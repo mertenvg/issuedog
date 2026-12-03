@@ -63,6 +63,77 @@ func decisionsMarker(items []decisionItem) (github.Marker, error) {
 	return github.Marker{Kind: decisionsKind, Fields: map[string]string{"v": decisionsVersion, "data": data}}, nil
 }
 
+// maxDecisions is the most decisions a run's output may hold, as the
+// implementer's and the verifier's schemas have it, and ruleDecisions the
+// rule that holds it.
+const (
+	maxDecisions  = 10
+	ruleDecisions = "decisions"
+)
+
+// checkDecisions checks a run's decisions after its schema: at most
+// maxDecisions, and each one's choice and reason on one line and not
+// blank (oneLine), and their marker one that can be written. Each cause
+// names the entry, never its text, as a verifier's cause reaches a public
+// comment (noVerdict).
+func checkDecisions(items []decisionItem, fail func(rule, format string, args ...any)) {
+	if len(items) > maxDecisions {
+		fail(ruleDecisions, "%d decisions, over %d", len(items), maxDecisions)
+	}
+	for i, d := range items {
+		if !oneLine(d.Choice) {
+			fail(ruleOneLine, "the choice of decision %d is empty, blank or more than one line", i+1)
+		}
+		if !oneLine(d.Reason) {
+			fail(ruleOneLine, "the reason of decision %d is empty, blank or more than one line", i+1)
+		}
+	}
+	if _, err := decisionsData(items); err != nil {
+		fail(ruleLength, "%v", err)
+	}
+}
+
+// withDecisions is markers with the decisions marker of items after them,
+// or markers as they are when there are none.
+func withDecisions(markers []github.Marker, items []decisionItem) ([]github.Marker, error) {
+	if len(items) == 0 {
+		return markers, nil
+	}
+	m, err := decisionsMarker(items)
+	if err != nil {
+		return nil, err
+	}
+	return append(markers, m), nil
+}
+
+// decisionsData is the decisions marker of items as written, or "" when
+// there are none, so a run's check measures the comment it posts.
+func decisionsData(items []decisionItem) (string, error) {
+	if len(items) == 0 {
+		return "", nil
+	}
+	m, err := decisionsMarker(items)
+	if err != nil {
+		return "", fmt.Errorf("the comment's %w", err)
+	}
+	data, err := github.FormatMarker(m)
+	if err != nil {
+		return "", fmt.Errorf("the comment's decisions marker: %w", err)
+	}
+	return data, nil
+}
+
+// decisionsLen is the length of the decisions marker of items as written,
+// which a comment's length rule counts, or 0 when there are none or it
+// can't be written, which checkDecisions reports.
+func decisionsLen(items []decisionItem) int {
+	data, err := decisionsData(items)
+	if err != nil {
+		return 0
+	}
+	return textLen(data)
+}
+
 // readDecisionsData reads the items back from c's decisions marker, as
 // decisionsMarker wrote it, as readPlanData reads a plan: false, with no
 // error, when c has no such marker the App wrote, and an error for a

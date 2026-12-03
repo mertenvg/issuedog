@@ -111,8 +111,8 @@ func TestVerifierSchemaShape(t *testing.T) {
 }
 
 // The schema has what SPEC §12 says it holds: verdict and notes always, the
-// three verdicts, a finding's three fields and a candidate's five, each
-// required, and nothing else at any of those levels.
+// three verdicts, a finding's three fields, a candidate's five and a
+// decision's two, each required, and nothing else at any of those levels.
 func TestVerifierSchemaFields(t *testing.T) {
 	t.Parallel()
 	doc := verifierSchemaDoc(t)
@@ -123,12 +123,13 @@ func TestVerifierSchemaFields(t *testing.T) {
 		t.Errorf("verdict is one of %q, want %q", got, verifierVerdicts)
 	}
 	props, ok := valueAt(t, doc, "properties").(map[string]any)
-	if want := []string{"verdict", "notes", "findings", "follow_ups", "questions"}; !ok || len(props) != len(want) {
+	if want := []string{"verdict", "notes", "findings", "follow_ups", "questions", "decisions"}; !ok || len(props) != len(want) {
 		t.Errorf("the top level has properties %v, want exactly %q", props, want)
 	}
 	for name, want := range map[string][]string{
 		"findings":   {"criterion", "class", "detail"},
 		"follow_ups": {"title", "scope", "scenario", "likelihood", "impact"},
+		"decisions":  {"choice", "reason"},
 	} {
 		if got := verifierStringList(t, doc, "properties", name, "items", "required"); !slices.Equal(got, want) {
 			t.Errorf("%s requires %q, want %q", name, got, want)
@@ -239,6 +240,15 @@ func TestVerifierBadOutputs(t *testing.T) {
 		"no recommended why":         {"question", remove, []any{"questions", 0, "recommended", "why"}, "missing property 'why'"},
 		"options in place of others": {"question", []any{"Accepted"}, []any{"questions", 0, "options"}, "additional properties 'options' not allowed"},
 	})
+}
+
+// The decisions go with any verdict, and each is a one-line choice and a
+// one-line reason, at most ten of them.
+func TestVerifierDecisions(t *testing.T) {
+	t.Parallel()
+	for _, name := range verifierVerdicts {
+		checkDecisions(t, "verifier", name)
+	}
 }
 
 func TestVerifierPrompt(t *testing.T) {

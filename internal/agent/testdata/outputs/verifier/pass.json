@@ -9,5 +9,11 @@
       "likelihood": "Rare: the window is the few milliseconds between the check and the write.",
       "impact": "One booking at a price that has just expired, which support can refund."
     }
+  ],
+  "decisions": [
+    {
+      "choice": "Booking at the exact expiry time counts as expired",
+      "reason": "The round's answer settled it, and the criterion reads the same way."
+    }
   ]
 }

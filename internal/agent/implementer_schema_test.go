@@ -202,6 +202,15 @@ func TestImplementerBadOutputs(t *testing.T) {
 	})
 }
 
+// The decisions go with any outcome, and each is a one-line choice and a
+// one-line reason, at most ten of them.
+func TestImplementerDecisions(t *testing.T) {
+	t.Parallel()
+	for _, name := range implementerOutcomes {
+		checkDecisions(t, "implementer", name)
+	}
+}
+
 // implementerPlanLabel matches a plan's labels, such as T6, S2, Q2b or
 // assumption 3, which neither the prompt nor the schema names.
 var implementerPlanLabel = regexp.MustCompile(`\b[TS][0-9]+\b|\bQ[0-9]+[a-z]\b|(?i)\bassumption [0-9]+\b`)
