@@ -45,6 +45,8 @@ sandbox-test:
 	docker build -t $(IMAGE) .
 	@user=$$(docker image inspect --format '{{.Config.User}}' $(IMAGE)); \
 	if [ "$$user" = issuedog ]; then echo "PASS image user"; else echo "FAIL image user: want 'issuedog', got '$$user'"; exit 1; fi
+	@entry=$$(docker image inspect --format '{{json .Config.Entrypoint}}' $(IMAGE)); \
+	if [ "$$entry" = '["/usr/bin/tini","-s","--","/usr/local/bin/issuedog"]' ]; then echo "PASS tini starts the daemon, and reaps orphans"; else echo "FAIL image entrypoint: want tini starting the daemon, got $$entry"; exit 1; fi
 	@if docker run --rm --cap-add NET_ADMIN $(IMAGE) --version >/dev/null; then echo "PASS the image starts the daemon"; else echo "FAIL the image starts the daemon"; exit 1; fi
 	@if docker run --rm $(IMAGE) --version >/dev/null 2>&1; then echo "FAIL the image starts without NET_ADMIN"; exit 1; else echo "PASS the image refuses to start without NET_ADMIN"; fi
 	@key=$$(mktemp) && openssl genrsa 2048 >"$$key" 2>/dev/null && chmod 0644 "$$key" && \

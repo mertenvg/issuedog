@@ -24,7 +24,7 @@ RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
 
 FROM debian:trixie-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git iptables libcap2-bin \
+ && apt-get install -y --no-install-recommends ca-certificates git iptables libcap2-bin tini \
  && rm -rf /var/lib/apt/lists/*
 
 # Fixed uids and gids, so files on mounted volumes keep their owners across
@@ -65,4 +65,11 @@ RUN chown root:issuedog /usr/local/bin/issuedog \
 # Nothing in the container runs as root.
 USER issuedog
 ENV HOME=/work
-ENTRYPOINT ["/usr/local/bin/issuedog"]
+
+# tini is the container's PID 1 and starts the daemon. PID 1 inherits every
+# process whose parent exits, such as git's detached maintenance after a
+# fetch, and tini reaps each as it exits. The daemon reaps only what it
+# starts, so as PID 1 it would keep the rest as zombies until the container
+# ran out of PIDs. -s makes tini a subreaper when it isn't PID 1, as under
+# docker run --init.
+ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/usr/local/bin/issuedog"]
