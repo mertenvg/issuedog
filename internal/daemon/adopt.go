@@ -47,16 +47,17 @@ type adoptPost struct {
 // login must be a trusted user (SPEC §6.1) by tr: a login ending [bot],
 // the App's included, is refused before trust is asked, as tr never trusts
 // a bot. A pipeline issue is an open issue with a stage:* label, not a pull
-// request. Each is read once, even one the listing gives twice, with its dirty content (Dirty), and
-// state.Adopt says which of login's sources it reposts, which an earlier
-// run reposted already, and why it must be fixed first, if it must. Every
-// refusal is gathered and logged before any write: while one stands,
-// Adopt posts nothing, and returns them in the report with a nil error.
-// Otherwise it posts each source's App comment, issues by number and
-// sources in their order, logging each. With dryRun it logs each comment
-// it would post and posts nothing. A source an App comment reposted is
-// done (state.Adoption.Done), so a second run posts nothing, and a rerun
-// after a crash posts the rest once, in order. The counts are logged last.
+// request. Each is read once, even one the listing gives twice, with its
+// dirty content (Dirty), and state.Adopt says which of login's sources it
+// reposts, which an earlier run reposted already, and why it must be fixed
+// first, if it must. Every refusal is gathered and logged before any
+// write: while one stands, Adopt posts nothing, and returns them in the
+// report with a nil error. Otherwise it posts each source's App comment,
+// issues by number and sources in their order, logging each. With dryRun
+// it logs each comment it would post and posts nothing. A source an App
+// comment reposted is done (state.Adoption.Done), so a second run posts
+// nothing, and a rerun after a crash posts the rest once, in order. The
+// counts are logged last.
 func (a *Applier) Adopt(ctx context.Context, tr github.Trust, login string, dryRun bool) (AdoptReport, error) {
 	if login == "" {
 		return AdoptReport{}, errors.New("adopt: no login")
@@ -131,9 +132,9 @@ func (a *Applier) Adopt(ctx context.Context, tr github.Trust, login string, dryR
 		logr.Infof("%s/%s#%d: adopt posted %s, as comment %d", a.Owner, a.Repo, p.s.Number, what, p.s.Comments[len(p.s.Comments)-1].ID)
 	}
 	if dryRun {
-		logr.Infof("adopt would post %d comments, and found %d sources reposted already", r.Posted, r.Done)
+		logr.Infof("adopt would post %d %s, and found %d %s reposted already", r.Posted, plural(r.Posted, "comment", "comments"), r.Done, plural(r.Done, "source", "sources"))
 	} else {
-		logr.Infof("adopt posted %d comments, and found %d sources reposted already", r.Posted, r.Done)
+		logr.Infof("adopt posted %d %s, and found %d %s reposted already", r.Posted, plural(r.Posted, "comment", "comments"), r.Done, plural(r.Done, "source", "sources"))
 	}
 	return r, nil
 }

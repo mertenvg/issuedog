@@ -6,7 +6,7 @@ WORKDIR /src
 # carries too, so the linter and the toolchain it checks with agree.
 ARG GOLANGCI_LINT_VERSION=v2.15.0
 RUN CGO_ENABLED=0 GOBIN=/out go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}" \
- && /out/golangci-lint --version | grep -F "version ${GOLANGCI_LINT_VERSION#v} built with $(go env GOVERSION)"
+ && /out/golangci-lint --version | grep -F "version ${GOLANGCI_LINT_VERSION#v} built with $(go env GOVERSION) from"
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .

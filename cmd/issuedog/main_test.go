@@ -1764,7 +1764,7 @@ func TestRunAdopt(t *testing.T) {
 			f.AddComment(n, "mertenvg", "<!-- issuedog:transition from=planning to=plan-review run=p1 -->")
 		}, code: 1, want: "mertenvg/issuedog#2: adopt refuses it until it's fixed: stage:plan-review: "},
 		"posts": {args: []string{"adopt", "-login", "mertenvg"}, setup: planned, code: 0,
-			want: "adopt posted 1 comments, and found 0 sources reposted already", writes: []string{"POST /issues/1/comments"}},
+			want: "adopt posted 1 comment, and found 0 sources reposted already", writes: []string{"POST /issues/1/comments"}},
 		"lists": {args: []string{"adopt", "-n", "-login", "mertenvg"}, setup: planned, code: 0,
 			want: "mertenvg/issuedog#1: adopt would post the transition markers of mertenvg's comment "},
 	} {
