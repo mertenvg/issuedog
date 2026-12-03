@@ -95,10 +95,10 @@ type prWant struct {
 // (Daemon.prStallSet, SPEC §9.4). A head that changes nothing on its base
 // gets none of those writes, but the move to needs-human with its
 // hand-off (prNothingMove).
-func (r *Runs) openPR(ctx context.Context, rd Ready, is state.Issue, head string, t VerifyTarget) (bool, error) {
+func (r *Runs) openPR(ctx context.Context, rd Ready, is state.Issue, dirty func(int64) bool, head string, t VerifyTarget) (bool, error) {
 	a, n := r.Daemon.Step.Applier, rd.S.Number
 	wrap := func(err error) error { return fmt.Errorf("open or update the PR: %w", err) }
-	want, ok, err := r.prWant(ctx, rd.S, is, head, t, logr.Debugf)
+	want, ok, err := r.prWant(ctx, rd.S, is, dirty, head, t, logr.Debugf)
 	if err != nil || !ok {
 		if err != nil {
 			return false, wrap(err)
@@ -151,7 +151,7 @@ func (r *Runs) openPR(ctx context.Context, rd Ready, is state.Issue, head string
 		logr.Infof("%s/%s#%d moved to %s since its pass, so it gets no PR", a.Owner, a.Repo, n, now.Stage)
 		return true, nil
 	}
-	if want, ok, err = r.prWant(ctx, s, now, head, t, logr.Warnf); err != nil || !ok {
+	if want, ok, err = r.prWant(ctx, s, now, d.Has, head, t, logr.Warnf); err != nil || !ok {
 		if err != nil {
 			return true, wrap(err)
 		}
@@ -235,7 +235,7 @@ func (r *Runs) openPR(ctx context.Context, rd Ready, is state.Issue, head string
 // (prWarnOnce). Text of the PR's that doesn't read back is logged with
 // warnf (prText): a warning before a write, and else at debug, so it isn't
 // warned of on every pass.
-func (r *Runs) prWant(ctx context.Context, s *github.Snapshot, is state.Issue, head string, t VerifyTarget, warnf func(string, ...any) string) (prWant, bool, error) {
+func (r *Runs) prWant(ctx context.Context, s *github.Snapshot, is state.Issue, dirty func(int64) bool, head string, t VerifyTarget, warnf func(string, ...any) string) (prWant, bool, error) {
 	a, n, clone := r.Daemon.Step.Applier, s.Number, r.Daemon.Clone
 	run, pass, ok := r.prPassReady(s, is, head)
 	if !ok {
@@ -288,7 +288,7 @@ func (r *Runs) prWant(ctx context.Context, s *github.Snapshot, is state.Issue, h
 	delete(r.prWarned, n)
 	r.Daemon.prStallEnd(s, is, stalledTip)
 	want.Branch, want.Tip, want.Push = branch, tip, push
-	want.Title, want.Body = r.prText(s, is, pass, head, t, warnf)
+	want.Title, want.Body = r.prText(ctx, s, is, dirty, pass, head, t, warnf)
 	want.Label = fmt.Sprintf("priority:p%d", priority(s))
 	return want, true, nil
 }
@@ -526,9 +526,9 @@ func (r *Runs) prPush(ctx context.Context, n int, head string, want prWant) erro
 // doesn't read back is left out, and logged with warnf: the move's gives
 // the fallback title and body, and the pass's no notes, so the PR still
 // opens.
-func (r *Runs) prText(s *github.Snapshot, is state.Issue, pass github.Comment, head string, t VerifyTarget, warnf func(string, ...any) string) (string, string) {
+func (r *Runs) prText(ctx context.Context, s *github.Snapshot, is state.Issue, dirty func(int64) bool, pass github.Comment, head string, t VerifyTarget, warnf func(string, ...any) string) (string, string) {
 	a, n := r.Daemon.Step.Applier, s.Number
-	src := r.Daemon.prSummary(s, is, warnf)
+	src := r.Daemon.prSummary(ctx, s, is, dirty, warnf)
 	src.Head, src.Main, src.Results, src.VerifierLink = head, t.SHA, r.passed[n].Results, waitLink(a.Owner, a.Repo, n, pass.ID)
 	if t.Branch != "" {
 		src.Story, src.Base = s.Parent, t.Branch
@@ -548,12 +548,13 @@ func (r *Runs) prText(s *github.Snapshot, is state.Issue, pass github.Comment, h
 // prSummary is what task s's PR is rendered from that its implementer's
 // move gives (SPEC §11.5): the task's number, and the title and summary
 // from the pr-text marker on its latest move to verifying, as is reads its
-// markers, with SummaryLink, that move's comment. A move on a new head
-// (newHeadMove) is looked through: a head someone else pushed has no
-// summary of its own, so its PR keeps the implementer's (personBack). Text
-// that doesn't read back is left out, and logged with warnf, so the PR
-// gets the fallback.
-func (d *Daemon) prSummary(s *github.Snapshot, is state.Issue, warnf func(string, ...any) string) prSource {
+// markers, with SummaryLink, that move's comment, and the decisions
+// recorded on the task, as s reads them now (prDecisions), with dirty as
+// for state.Derive. A move on a new head (newHeadMove) is looked through:
+// a head someone else pushed has no summary of its own, so its PR keeps
+// the implementer's (personBack). Text that doesn't read back is left out,
+// and logged with warnf, so the PR gets the fallback.
+func (d *Daemon) prSummary(ctx context.Context, s *github.Snapshot, is state.Issue, dirty func(int64) bool, warnf func(string, ...any) string) prSource {
 	a, n := d.Step.Applier, s.Number
 	src := prSource{Task: n}
 	move := -1
@@ -573,7 +574,35 @@ func (d *Daemon) prSummary(s *github.Snapshot, is state.Issue, warnf func(string
 			src.Title, src.Summary = &title, &sum
 		}
 	}
+	src.Decisions = d.prDecisions(ctx, s, is, dirty, warnf)
 	return src
+}
+
+// prDecisions are the decisions recorded on task s, whose state is is, as
+// its PR's Decisions lists them (SPEC §11.5): its records, with the
+// overrules of trusted people, asked about through Step.Trust
+// (decisionsOf), rendered (renderDecision) and numbered as its body's
+// Decisions section numbers them (numberedDecisions), "D<n>. ...", so the
+// IDs match the issue's. dirty is as for state.Derive. Records that don't
+// read back, or trust that can't be asked, are logged with warnf and give
+// none, so the PR still opens.
+func (d *Daemon) prDecisions(ctx context.Context, s *github.Snapshot, is state.Issue, dirty func(int64) bool, warnf func(string, ...any) string) []string {
+	a := d.Step.Applier
+	tc := trustCache{st: d.Step, verdicts: map[string]bool{}}
+	recs, err := decisionsOf(s, is, a.AppSlug, dirty, func(login string) (bool, error) { return tc.trusted(ctx, github.Author{Login: login}) })
+	if err != nil {
+		warnf("%s/%s#%d: its decisions don't read back, so its PR lists none: %v", a.Owner, a.Repo, s.Number, err)
+		return nil
+	}
+	var derived []string
+	for _, r := range recs {
+		derived = append(derived, renderDecision(r))
+	}
+	var out []string
+	for i, l := range numberedDecisions(s.Body, derived) {
+		out = append(out, fmt.Sprintf("D%d. %s", i+1, l))
+	}
+	return out
 }
 
 // prFind is the task's PR (SPEC §7.5): of the PRs whose head is branch,

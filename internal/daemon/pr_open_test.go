@@ -83,6 +83,9 @@ func prVerified(head, main string, pass int64) string {
 	return "Verified at `" + head + "`, against `main` at `" + main + "`: https://github.com/o/r/issues/1#issuecomment-" + strconv.FormatInt(pass, 10)
 }
 
+// prNoDecisions is the PR body's Decisions for a task with none.
+const prNoDecisions = "## Decisions\n\nNone.\n\n"
+
 // prResults is the PR body's Results for v's two commands, all passed.
 func (v *verdictRig) prResults() string {
 	return "## Results\n\n| Check | Result |\n|---|---|\n" +
@@ -96,7 +99,7 @@ func (v *verdictRig) prResults() string {
 func (v *verdictRig) prFallbackBody(head, main string, pass int64) string {
 	return "Closes #1\n\n## What changed\n\n" +
 		"The implementer's summary isn't on #1: the task's move to `verifying` keeps no `pr-text` data, as a move made by hand doesn't.\n\n" +
-		v.prResults() + "\n\n## Verifier notes\n\nFine.\n\n" + prVerified(head, main, pass)
+		prNoDecisions + v.prResults() + "\n\n## Verifier notes\n\nFine.\n\n" + prVerified(head, main, pass)
 }
 
 // prRequests counts the requests to /pulls since from, and the writes.
@@ -194,7 +197,7 @@ func TestPROpenWholeRun(t *testing.T) {
 	whatChanged, _ := sum["what_changed"].(string)
 	why, _ := sum["why"].(string)
 	body := "Closes #1\n\n## What changed\n\n" + whatChanged + "\n\n## Why\n\n" + why + "\n\n## Tests\n\n" + strings.Join(tests, "\n") + "\n\n" +
-		v.prResults() + "\n\n## Verifier notes\n\n" + notes + "\n\n" + prVerified(head, main, pass)
+		prNoDecisions + v.prResults() + "\n\n## Verifier notes\n\n" + notes + "\n\n" + prVerified(head, main, pass)
 	want := githubtest.PRState{Number: pr.Number, Head: prBranch, Base: "main", HeadSHA: head,
 		Title: "feat: refuse booking an expired quote, with a link to a new one", Body: body, State: "open"}
 	if pr != want {
@@ -572,7 +575,7 @@ func TestPROpenCutsTheSummary(t *testing.T) {
 	v.passes(2)
 	prs := f.State().PRs
 	want := "## What changed\n\nThe implementer's summary is too long for this description, so it's left out. It's in [its comment](https://github.com/o/r/issues/1#issuecomment-" +
-		strconv.FormatInt(move, 10) + ").\n\n## Results"
+		strconv.FormatInt(move, 10) + ").\n\n" + prNoDecisions + "## Results"
 	if len(prs) != 1 || !strings.Contains(prs[0].Body, want) || prs[0].Title != "feat: refuse booking an expired quote, with a link to a new one" {
 		t.Errorf("the PRs = %+v; want one, the implementer's title, its body holding\n%s", prs, want)
 	}
@@ -881,6 +884,70 @@ func TestPROpenReplay(t *testing.T) {
 				if got := f.State().Issues[prs[0].Number-1].Assignees; !slices.Equal(got, []string{wholeRunOwner}) {
 					t.Errorf("after the replay, the PR's assignees = %q; want %s", got, wholeRunOwner)
 				}
+			}
+		})
+	}
+}
+
+// prDecisionsTask files task 1 at verifying on a new head, as prTask does,
+// but with a decisions marker on the implementer's move and a trusted
+// overrule of it, then a clean pass of the verifier's, and returns the
+// head and the pass comment's ID.
+func (v *verdictRig) prDecisionsTask() (string, int64) {
+	v.t.Helper()
+	head := v.head()
+	n := v.f.AddIssue("owner", "Refuse an expired quote", "Booking an expired quote returns 410.", "type:task", "priority:p1", "scope:booking")
+	v.f.AddLabel(n, app, "stage:verifying")
+	v.f.AddComment(n, app, "The implementer committed.\n\n<!-- issuedog:transition from=in-progress to=verifying attempt=1 run=r1 head="+head+" -->\n"+
+		decDataMarker(v.t, "decisions", []map[string]string{{"choice": "Refuse at the second", "reason": "the task says expired"}}))
+	v.f.AddComment(n, wholeRunOwner, "Overrule D1: refuse a second later.")
+	return head, v.f.AddComment(n, app, prPassComment(v.t, "rv", head, "Fine."))
+}
+
+// prDecisionsWant is the Decisions of prDecisionsTask's PR, with more, the
+// lines of decisions added after them, each "- D<n>. ...".
+func prDecisionsWant(more ...string) string {
+	lines := append([]string{
+		"- D1. Refuse at the second: the task says expired (" + slug + ", implementer attempt 1)",
+		"- D2. Overruled D1 (" + wholeRunOwner + ", 2026-01-01): Overrule D1: refuse a second later.",
+	}, more...)
+	return "## Decisions\n\n" + strings.Join(lines, "\n") + "\n\n## Results"
+}
+
+// A task's PR lists the decisions recorded on it, the implementer's from
+// its move's decisions marker and a trusted overrule, numbered as its
+// body's Decisions section numbers them (SPEC §11.5). A pass on an
+// unchanged set writes no body; a decision recorded since, here a second
+// overrule, makes the next pass update the body alone.
+func TestPROpenListsTheDecisions(t *testing.T) {
+	t.Parallel()
+	for _, changed := range []bool{false, true} {
+		t.Run(strconv.FormatBool(changed), func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			v := newVerdictRig(t, f, 3)
+			head, _ := v.prDecisionsTask()
+			v.prOpensAtVerifying(head)
+			if prs := f.State().PRs; len(prs) != 1 || !strings.Contains(prs[0].Body, prDecisionsWant()) {
+				t.Fatalf("the PRs = %+v; want one, its body holding\n%s", prs, prDecisionsWant())
+			}
+			want := prDecisionsWant()
+			if changed {
+				f.AddComment(1, wholeRunOwner, "I overrule D2 too.")
+				want = prDecisionsWant("- D3. Overruled D2 (" + wholeRunOwner + ", 2026-01-01): I overrule D2 too.")
+			}
+			writes := len(f.Writes())
+			v.pass()
+			prs := f.State().PRs
+			if len(prs) != 1 || !strings.Contains(prs[0].Body, want) {
+				t.Errorf("the PRs = %+v; want one, its body holding\n%s", prs, want)
+			}
+			wantWrites := prMoveWrites
+			if changed {
+				wantWrites = append([]string{"PATCH /pulls/" + strconv.Itoa(prs[0].Number)}, prMoveWrites...)
+			}
+			if got := writesOf(f)[writes:]; !slices.Equal(got, wantWrites) {
+				t.Errorf("the pass wrote %q; want %q", got, wantWrites)
 			}
 		})
 	}

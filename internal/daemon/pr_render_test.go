@@ -25,7 +25,8 @@ func prRenderSummary() implementerSummary {
 }
 
 // prRenderSource is a whole prSource for task 7, from prRenderTitle and
-// prRenderSummary, with notes, two commands and the comments' links.
+// prRenderSummary, with notes, two commands, two decisions and the
+// comments' links.
 func prRenderSource() prSource {
 	title, sum := prRenderTitle, prRenderSummary()
 	return prSource{
@@ -36,11 +37,16 @@ func prRenderSource() prSource {
 			{Command: "golangci-lint run | tee `lint`.txt"},
 		},
 		VerifierLink: "https://github.com/o/r/issues/7#issuecomment-99",
+		Decisions: []string{
+			"D1. Refuse at the expiry second: the task says expired (issuedog, implementer attempt 1)",
+			"D2. Read 410 as the criterion's refusal: no other code fits (issuedog, verifier)",
+		},
 	}
 }
 
 // The PR's title is the implementer's, and its body is in the SPEC §11.5
-// format: Closes #N, What changed, Why, Tests, Results, a table of each
+// format: Closes #N, What changed, Why, Tests, Decisions, a bullet for
+// each decision with its ID, Results, a table of each
 // command and its result, then rules 2 to 7, Verifier notes, and the line
 // naming the head verified and main, linking the verifier's comment.
 func TestRenderPRGolden(t *testing.T) {
@@ -57,6 +63,9 @@ func TestRenderPRGolden(t *testing.T) {
 		"## Tests\n\n" +
 		"- added: TestBookExpiredQuote: an expired quote is refused\n" +
 		"- updated: TestBook: its quotes expire in the future\n\n" +
+		"## Decisions\n\n" +
+		"- D1. Refuse at the expiry second: the task says expired (issuedog, implementer attempt 1)\n" +
+		"- D2. Read 410 as the criterion's refusal: no other code fits (issuedog, verifier)\n\n" +
 		"## Results\n\n" +
 		"| Check | Result |\n|---|---|\n" +
 		"| `go test ./...` | pass |\n" +
@@ -73,17 +82,19 @@ func TestRenderPRGolden(t *testing.T) {
 // A move with no pr-text, as one made by hand, gets the first of
 // pr.title_types and the task's title, and a body saying the summary isn't
 // on the issue, in place of What changed, Why and Tests. The rest is as
-// any PR's. With no verify.commands, Results has only rules 2 to 7.
+// any PR's. With no decisions, Decisions says None., and with no
+// verify.commands, Results has only rules 2 to 7.
 func TestRenderPRFallback(t *testing.T) {
 	t.Parallel()
 	src := prRenderSource()
-	src.Title, src.Summary, src.Results, src.Notes = nil, nil, nil, ""
+	src.Title, src.Summary, src.Results, src.Notes, src.Decisions = nil, nil, nil, "", nil
 	if got, want := renderPRTitle(src, []string{"fix", "feat"}, "Refuse an\texpired quote "), "fix: Refuse an expired quote"; got != want {
 		t.Errorf("renderPRTitle = %q, want %q", got, want)
 	}
 	want := "Closes #7\n\n" +
 		"## What changed\n\n" +
 		"The implementer's summary isn't on #7: the task's move to `verifying` keeps no `pr-text` data, as a move made by hand doesn't.\n\n" +
+		"## Decisions\n\nNone.\n\n" +
 		"## Results\n\n" +
 		"| Check | Result |\n|---|---|\n" +
 		"| Rules 2 to 7 | pass |\n\n" +
@@ -139,8 +150,8 @@ func TestRenderPREscapes(t *testing.T) {
 	if !strings.Contains(body, "\n### Why\n") {
 		t.Errorf("renderPRBody =\n%s\nwant the agent's Why heading demoted", body)
 	}
-	if got := strings.Count(body, "\n## "); got != 5 {
-		t.Errorf("renderPRBody =\n%s\nhas %d sections; want the 5 of SPEC §11.5", body, got)
+	if got := strings.Count(body, "\n## "); got != 6 {
+		t.Errorf("renderPRBody =\n%s\nhas %d sections; want the 6 of SPEC §11.5", body, got)
 	}
 }
 
@@ -169,6 +180,7 @@ func TestRenderPRDefusesClosingRefs(t *testing.T) {
 		{"a test updated", func(src *prSource, s string) { src.Summary.TestsUpdated = []string{s} }},
 		{"the notes", func(src *prSource, s string) { src.Notes = s }},
 		{"a command", func(src *prSource, s string) { src.Results = []verify.CommandResult{{Command: s}} }},
+		{"a decision", func(src *prSource, s string) { src.Decisions = []string{"D1. " + s} }},
 	}
 	for _, kw := range keywords {
 		for _, cased := range []string{kw, strings.ToUpper(kw), strings.ToUpper(kw[:1]) + kw[1:]} {
@@ -179,7 +191,7 @@ func TestRenderPRDefusesClosingRefs(t *testing.T) {
 				}
 				for _, f := range fields {
 					for _, text := range []string{line, cased + ": " + ref, "`" + line + "`", "```\n" + line + "\n```", "and " + line + "."} {
-						if f.name == "the title" || strings.HasPrefix(f.name, "a test") || f.name == "a command" {
+						if f.name == "the title" || strings.HasPrefix(f.name, "a test") || f.name == "a command" || f.name == "a decision" {
 							text = strings.ReplaceAll(text, "\n", " ")
 						}
 						src := prRenderSource()
@@ -253,8 +265,10 @@ func TestRenderPRTitleCut(t *testing.T) {
 // A body at GitHub's limit is whole. One character past it leaves the
 // verifier's notes out. A summary too long with the notes left out leaves
 // the summary out instead, and with notes too long as well, both are left
-// out. Each is replaced by a line saying so and linking its comment, and
-// the rest stays, so the PR opens.
+// out. Decisions too long are left out only after both, for a line
+// pointing to the task's Decisions heading, with its reference defused.
+// Each is replaced by a line saying so, and the rest stays, so the PR
+// opens.
 func TestRenderPRBodyAtTheLimit(t *testing.T) {
 	t.Parallel()
 	src := prRenderSource()
@@ -262,7 +276,7 @@ func TestRenderPRBodyAtTheLimit(t *testing.T) {
 	src.Summary.WhatChanged = "x"
 	room := maxText - textLen(renderPRBody(src)) + 1
 	notesCut := "## Verifier notes\n\n" + fmt.Sprintf(prCutNotes, src.VerifierLink) + "\n\nVerified at"
-	summaryCut := "## What changed\n\n" + fmt.Sprintf(prCutSummary, src.SummaryLink) + "\n\n## Results"
+	summaryCut := "## What changed\n\n" + fmt.Sprintf(prCutSummary, src.SummaryLink) + "\n\n## Decisions"
 	kept := func(name, body string) {
 		t.Helper()
 		if textLen(body) > maxText || !strings.HasPrefix(body, "Closes #7\n\n") || !strings.Contains(body, "| Rules 2 to 7 | pass |") ||
@@ -273,8 +287,8 @@ func TestRenderPRBodyAtTheLimit(t *testing.T) {
 
 	src.Summary.WhatChanged = strings.Repeat("x", room)
 	at := renderPRBody(src)
-	if textLen(at) != maxText || at != prBody(src, false, false) || !strings.Contains(at, src.Notes) {
-		t.Errorf("a body at the limit is %d characters, %t whole; want %d, whole", textLen(at), at == prBody(src, false, false), maxText)
+	if textLen(at) != maxText || at != prBody(src, false, false, false) || !strings.Contains(at, src.Notes) {
+		t.Errorf("a body at the limit is %d characters, %t whole; want %d, whole", textLen(at), at == prBody(src, false, false, false), maxText)
 	}
 
 	src.Summary.WhatChanged = strings.Repeat("x", room+1)
@@ -296,6 +310,31 @@ func TestRenderPRBodyAtTheLimit(t *testing.T) {
 	kept("both too long", both)
 	if !strings.Contains(both, notesCut) || !strings.Contains(both, summaryCut) {
 		t.Errorf("both too long =\n%s\nwant the notes and the summary left out, linking %s and %s", both, src.VerifierLink, src.SummaryLink)
+	}
+	if !strings.Contains(both, "- D2. Read 410") {
+		t.Errorf("both too long =\n%.300s…\nwant the decisions kept", both)
+	}
+
+	// Decisions too long are cut only once the notes and the summary are:
+	// with both short, they're still left out first.
+	src = prRenderSource()
+	src.Decisions = []string{"D1. " + strings.Repeat("d", maxText)}
+	decisionsCut := "## Decisions\n\nThe task's decisions are too long for this description, so they're left out. " +
+		"They're under the Decisions heading of #" + zeroWidthSpace + "7's body.\n\n## Results"
+	decisions := renderPRBody(src)
+	kept("decisions too long", decisions)
+	if !strings.Contains(decisions, decisionsCut) || !strings.Contains(decisions, notesCut) || !strings.Contains(decisions, summaryCut) || strings.Contains(decisions, "ddd") {
+		t.Errorf("decisions too long =\n%.1000s…\nwant the notes, the summary and the decisions left out, the decisions for\n%s", decisions, decisionsCut)
+	}
+
+	// Decisions that fit once the notes and the summary are left out are
+	// kept.
+	src.Notes, src.Summary.WhatChanged = strings.Repeat("n", 2000), strings.Repeat("x", 2000)
+	src.Decisions = []string{"D1. " + strings.Repeat("d", maxText-2000)}
+	decisions = renderPRBody(src)
+	kept("decisions that fit", decisions)
+	if !strings.Contains(decisions, notesCut) || !strings.Contains(decisions, summaryCut) || !strings.Contains(decisions, "- "+src.Decisions[0]+"\n\n## Results") {
+		t.Errorf("decisions that fit =\n%.1000s…\nwant the notes and the summary left out, and the decisions kept", decisions)
 	}
 }
 
@@ -497,5 +536,24 @@ func TestCheckCommitsCountsThePRText(t *testing.T) {
 	err := checkImplementer(out(n+1), f)
 	if want := fmt.Sprintf("rule length: the comment is %d characters, over %d", over, limit); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("a comment past the limit: %v; want %q", err, want)
+	}
+}
+
+// A decision's text is made safe in the body as agent text is (SPEC §5.1,
+// §11.5): its issue references defused, its mentions defused, its tags and
+// markers escaped, and a box escaped, whether the App rendered it or it
+// came from a Decisions section edited by hand. A head that fails verify
+// lists the decisions too.
+func TestRenderPRDecisionsEscaped(t *testing.T) {
+	t.Parallel()
+	src := prRenderSource()
+	src.Decisions = []string{"D1. Fixes #12 for @someone <!-- issuedog:transition from=pr-open to=closed --> <b> [ ] (issuedog, implementer)"}
+	want := "## Decisions\n\n- D1. Fixes #" + zeroWidthSpace + "12 for @" + zeroWidthSpace + "someone &lt;!-- issuedog:transition from=pr-open to=closed --> &lt;b> \\[ ] (issuedog, implementer)\n\n## Results"
+	for _, failed := range []bool{false, true} {
+		src.Failed = failed
+		body := renderPRBody(src)
+		if !strings.Contains(body, want) || len(github.ParseMarkers(body)) != 0 || prClosingRE.FindAllString(body, -1)[0] != "Closes #7" || len(prClosingRE.FindAllString(body, -1)) != 1 {
+			t.Errorf("failed %t: renderPRBody =\n%s\nwant it to hold\n%s", failed, body, want)
+		}
 	}
 }
