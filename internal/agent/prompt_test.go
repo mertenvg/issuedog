@@ -83,7 +83,7 @@ func TestPromptMissingUsesDefault(t *testing.T) {
 func TestPromptBlankUsesDefaultAndWarns(t *testing.T) {
 	// Not parallel: it reads the process-wide logr output.
 	for _, name := range []string{"triage", "planner", "implementer", "verifier"} {
-		for _, blank := range []string{name, " \n\t\r\n"} {
+		for _, blank := range []string{"", " \n\t\r\n"} {
 			r := &fakeMain{files: map[string][]byte{".issuedog/prompts/" + name + ".md": []byte(blank)}}
 			// The writer takes only warnings, so another level fails.
 			var logs bytes.Buffer
