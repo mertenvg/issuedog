@@ -1717,7 +1717,7 @@ Changes to this file go through a human-authored PR (section 6.3).
 
    In the repo's general settings, allow only squash merging and set its default commit message to "Pull request title and description", so the PR title becomes the commit subject and the description its body (11.5).
 
-   **Interim.** While the pipeline is run by hand with the owner's token, the owner authors every PR and cannot approve it. Until the App runs, the ruleset requires only a pull request with squash merging and blocks force pushes; code-owner review and the check are added then.
+   **Interim.** The manual runs, where the pipeline was run by hand with the owner's token, ended when the repo went live (`adopt`, #840's step). Code-owner review and the check come from the human task that follows the App's first real `issuedog/verify`, which adds the full ruleset on `main`. Until then, the owner's own PRs and story PRs, until phase 4, merge through the admin bypass.
 
 4. **Ruleset on `issuedog/*`**, named `issuedog branches`. Its target is the branch pattern `issuedog/*`, so it covers story and task branches alike, since they share `issuedog/<n>-<slug>` (3.2, 7.5). The ruleset:
    - enforcement status: Active
@@ -1733,7 +1733,7 @@ Changes to this file go through a human-authored PR (section 6.3).
 
    Unlike the `main` ruleset's, this bypass list includes the App. The App is trusted to move these branches: it merges task PRs and `main` into story branches, as anyone with write access can, and beyond that creates story and task branches, pushes a new run's result over a task head it dropped and deletes a branch once its PR has merged, which need the bypass (3.4, 7.5). `main` still needs the owner's review, which a bypass there would let the App skip. The App's token stays with the daemon, never with an agent (3.1), so no agent can use the bypass. An admin can change the rulesets anyway, so their bypass gives them nothing new.
 
-   **Interim.** While the pipeline is run by hand with the owner's token, the admin bypass covers the dispatcher's creation of story and task branches, and its resets and deletes of task branches, so the ruleset can go in at once.
+   **Interim.** The dispatcher's creations and deletes of branches by hand, under the admin bypass, ended with the manual runs, when the repo went live.
 
 5. **CODEOWNERS** including `/.github/CODEOWNERS`. The App is never a code owner.
 6. **Labels.** `stage:*`, the closed stages `stage:completed` and `stage:discarded` (6.4) included, `priority:*`, `scope:*`, `approved`, `review:high-risk`, and `type:*` for personal-account repos. `model:<suffix>` and `verifier-model:<suffix>` for each entry in `models.allowed`, and `effort:<level>` and `verifier-effort:<level>` for each effort level (section 13). The daemon creates any that are missing on startup, and a new model's after a reload (8.1). It never edits or deletes a label, so a model dropped from the list keeps its labels.
@@ -1824,7 +1824,7 @@ Changes to this file go through a human-authored PR (section 6.3).
 - **A removal's issue type.** GitHub's REST description gives the timeline's `issue_type_removed` event only `prev_issue_type`, and the fakes give it the same (5.1). Confirm on real GitHub whether it also carries an `issue_type`, and if so, which type it names. Either way, a removal counts as leaving no type (#246). The webhook's payload is another shape, and isn't the timeline.
 - **Cross-owner dependencies.** Do native blocked-by links work across owners? One report says GitHub returns 422. If they do work, they could replace the `depends-on` marker.
 - **Listing the App's check runs.** The client lists a commit's `issuedog/verify` runs with the App's `app_id` and `filter=all`, every page, and orders them newest first by ID itself, as GitHub's docs give the list no order (10.4). Confirm live that `app_id` leaves out another App's runs, that `filter=all` lists every run of the name, not only the newest, and what GitHub answers to a check run on a commit no branch holds, which the fakes refuse with a 422.
-- **Pinning the check source.** The ruleset can only pin the App as the source of `issuedog/verify` once the App "has recently submitted a check run". Setup must post one bootstrap check run before adding the rule.
+- **Pinning the check source.** The ruleset can only pin the App as the source of `issuedog/verify` once the App "has recently submitted a check run". No code posts a bootstrap check run: only `Daemon.prCheck`, `Runs.prMainCheck` and `Daemon.tipPost` post check runs. The App's first real `issuedog/verify`, on a task's PR, lets the ruleset pin it, and a human task, reaching the owner only then, adds the ruleset with a `ruleset` check.
 - **Pinning the digest.** The daemon pins the digest with GraphQL `pinIssue` (9.4), but the permission `pinIssue` needs from an App is not documented. Test it with Issues write on a real run. A refusal there is logged and named in the digest's pin note, and becomes a `type:bug` issue. Confirm too that GitHub never answers a refusal of `isPinned` or `pinIssue`, such as for a missing permission, with `NOT_FOUND` at the issue's path, `repository.issue` or `pinIssue`. The daemon takes that as the digest gone (9.4), so a refusal that came so would drop the digest and find it again on every pass, listing every issue again each time (#580). Checked live (#154): pinning doesn't change an issue's `updated_at`.
 - **Finding the digest across a restart.** Changes made while no daemon runs can lead to a second digest (9.4):
   - The marker removed and the title changed. The old digest isn't found, so a new one is created, and the old one is an issue like any other, which triage runs on. Decided not worth closing (#527): it takes two edits of the digest by someone with write access while no daemon runs, and it shows, as the old digest is triaged beside the new one. Closing it would mean reading, on each start, the edit history of App issues that are neither marked nor titled `issuedog digest`.
@@ -1871,7 +1871,7 @@ Changes to this file go through a human-authored PR (section 6.3).
 
 ## 17. Build phases
 
-Rumi Black first; DMCN after phase 3.
+Phase 3 ends live on this repo, then Rumi Black, then DMCN. The first live run is on this repo: the daemon works the first task in a story the App merges into its story branch, and its PR carries the App's first real `issuedog/verify`.
 
 1. GitHub App setup, daemon skeleton, Go GitHub client, sandbox uids and egress rule, trust checks, label and marker reading rules, transition table, leases, intake → clarifying → spec-review, digest. GitHub interactions are tested against `httptest` fakes only, and passing them is the acceptance bar.
 2. Planning, plan review, human tasks from the planner, idempotent sub-issue creation, dependencies, scopes, priority, model and effort for each plan item (11.3).
