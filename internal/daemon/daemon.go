@@ -209,7 +209,8 @@ type Daemon struct {
 	prHeadWarned map[int]string
 	// prMergeLogged is the key of the last log of why each task's PR into
 	// its story branch isn't merged, by task, so a wait that lasts, or a
-	// refusal of one head, is logged once (prMergeOnce).
+	// refusal of one head, is logged once (prMergeOnce). A closed task's
+	// is pruned (Runs.pruneClosed).
 	prMergeLogged map[int]string
 	// prMergeFailed is, for each task at pr-open whose verified head a
 	// person pushed, by task, the head the App's newest issuedog/verify was
@@ -233,16 +234,21 @@ type Daemon struct {
 	// tips is each story branch's tip as step 4 last judged it, or read its
 	// App issuedog/tip naming the branch after a restart, by branch, so an
 	// unchanged tip is checked once and costs no request (Runs.tipCheck,
-	// tipSuccess).
+	// tipSuccess). A closed story's branch is pruned (Runs.pruneClosed).
 	tips map[string]tipJudged
 	// tipsMerged is, by story branch, the tip the App last merged a task's
 	// PR onto, which is the branch's tip no more, though the bare clone
 	// names it till the next sync, which forgets it (reload,
-	// tipMergedOnto).
+	// tipMergedOnto). A closed story's branch is pruned (Runs.pruneClosed).
 	tipsMerged map[string]string
+	// tipFailed is, by story branch, the tip whose checks last failed to
+	// run or post, and when, so step 4 backs it off for tipBackoff
+	// (tipBackedOff), in memory alone. A closed story's branch is pruned
+	// (Runs.pruneClosed).
+	tipFailed map[string]tipFailure
 	// storyWarned is the key of the last warning logged for each story, or
 	// task in one, by issue number, so a wait that lasts is warned of once
-	// (storyWarnOnce).
+	// (storyWarnOnce). A closed issue's is pruned (Runs.pruneClosed).
 	storyWarned map[int]string
 	// storyMainLogged is the key of the last log of why main isn't merged
 	// into each story's branch, by story, so a wait that lasts, as on a
