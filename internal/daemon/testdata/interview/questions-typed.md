@@ -11,6 +11,6 @@ Type: epic, because a large feature with several user-visible outcomes.
    a. Kept, marked expired (recommended): reports need them
    b. Deleted after 30 days
 
-Reply in one comment, e.g. `1a 2c 3: free text`.
+Reply in plain words, in one comment, or react 👍 to this comment to take every recommended option.
 
 cc @mertenvg @merten_acme

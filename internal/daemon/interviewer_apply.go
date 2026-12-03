@@ -500,9 +500,9 @@ func (iv *Interviewer) Apply(ctx context.Context, a *Applier, r Result) error {
 	}
 	out.Questions = directionQuestions(out.Questions)
 	m := hold.set(r.Move(to, trigger))
-	m.Text = renderQuestions(out, r.S.Number, round, notify)
+	m.Text = renderQuestions(out, r.S.Number, round, roundReplyThumb, notify)
 	if out.Outcome == outcomeTyped {
-		m.Text = strings.Join(append([]string{renderQuestions(out, r.S.Number, round, nil), ivTypedWaits}, ccLines(notify)...), "\n\n")
+		m.Text = strings.Join(append([]string{renderQuestions(out, r.S.Number, round, roundReplyThumb, nil), ivTypedWaits}, ccLines(notify)...), "\n\n")
 	} else {
 		if m.Fields == nil {
 			m.Fields = map[string]string{}

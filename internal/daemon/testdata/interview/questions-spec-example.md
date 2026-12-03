@@ -5,6 +5,6 @@
    b. Client-side countdown only
    c. Both
 
-Reply in one comment, e.g. `1a 2c 3: free text`.
+Reply in plain words, in one comment, or react 👍 to this comment to take every recommended option.
 
 cc @mertenvg

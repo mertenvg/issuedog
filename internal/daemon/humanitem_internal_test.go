@@ -262,7 +262,7 @@ func TestWaitHumanDigestGolden(t *testing.T) {
 	}}
 	flag := triageOutput{Verdict: triageHandle, Reason: "it's a bug", Summary: "Crash on save"}
 	snaps := map[int]*github.Snapshot{
-		3:  waitSnap(3, []string{"priority:p3"}, join(renderQuestions(round, 3, 1, []string{"owner"}), waitRoundMarker(1, 1))),
+		3:  waitSnap(3, []string{"priority:p3"}, join(renderQuestions(round, 3, 1, roundReplyThumb, []string{"owner"}), waitRoundMarker(1, 1))),
 		4:  waitSnap(4, []string{"triage:ask", "priority:p0"}, "Triage ran.", join(triageFlagText(flag, 4, []string{"owner"}), waitFlagMarker("handle"))),
 		50: waitHumanSnap(t, 50, waitHumanHostile(t)),
 	}

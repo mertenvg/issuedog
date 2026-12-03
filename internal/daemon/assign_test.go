@@ -161,7 +161,7 @@ func TestAssignPlanRound(t *testing.T) {
 	f.AddLabel(n, app, "stage:planning")
 	f.AddComment(n, app, "<!-- issuedog:transition from=spec-review to=planning cmd=r7 rev=1 body=abcd1234 -->")
 	f.AddComment(n, app, fmt.Sprintf("### Questions for #%d (round 3)\n\n**1. Which scope?** Blocks: #%d\n   a. daemon (recommended): it's listed\n   b. web\n\n"+
-		"Reply in one comment, e.g. `1a 2c 3: free text`.\n\ncc @%s\n\n"+
+		"Reply in plain words, in one comment, or react 👍 to this comment to take every recommended option.\n\ncc @%s\n\n"+
 		"<!-- issuedog:transition from=planning to=planning run=p1 round=3 questions=1 -->", n, n, digestRunOwner))
 	d := assignDaemon(t, f, o, nil)
 	assignStep(t, f, d, "the first pass", assignAdd(n, digestRunOwner))

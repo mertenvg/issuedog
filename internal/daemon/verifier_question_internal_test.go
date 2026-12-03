@@ -104,7 +104,7 @@ func TestVerifierAppLabel(t *testing.T) {
 func TestWaitFindVerifierRound(t *testing.T) {
 	t.Parallel()
 	asked := renderQuestions(interviewOutput{Questions: []interviewQuestion{{Text: "Where?", Blocks: []int{3},
-		Recommended: interviewOption{Text: "Server", Why: "one place"}, Others: []string{"Client"}}}}, 3, 2, []string{"owner"})
+		Recommended: interviewOption{Text: "Server", Why: "one place"}, Others: []string{"Client"}}}}, 3, 2, roundReplyPlain, []string{"owner"})
 	round := join(asked, verifierRoundMarker(2, 1))
 	for _, tt := range []struct {
 		name     string
@@ -196,7 +196,7 @@ func TestQuestionComment(t *testing.T) {
 		Recommended: interviewOption{Text: "Server", Why: "one place"}, Others: []string{"Client"}}}}
 	got := questionComment(out, verifierFacts{Issue: 7, Round: 3, Notify: []string{"owner"}})
 	want := "### Questions for #7 (round 3)\n\n**1. Where?** Blocks: #7\n   a. Server (recommended): one place\n   b. Client\n\n" +
-		"Reply in one comment, e.g. `1a 2c 3: free text`.\n\ncc @owner"
+		"Reply in plain words, in one comment.\n\ncc @owner"
 	if got != want {
 		t.Errorf("questionComment =\n%s\nwant\n%s", got, want)
 	}

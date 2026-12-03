@@ -586,7 +586,7 @@ func renderedTexts(out interviewOutput, f interviewFacts) ([]rendered, error) {
 	if out.Outcome != outcomeSpec {
 		posted := out
 		posted.Questions = directionQuestions(out.Questions)
-		return []rendered{{"comment", renderQuestions(posted, f.Issue, len(f.Rounds)+1, f.Notify)}}, nil
+		return []rendered{{"comment", renderQuestions(posted, f.Issue, len(f.Rounds)+1, roundReplyThumb, f.Notify)}}, nil
 	}
 	texts := []rendered{{"revision comment", discCC(renderSpecNote(out), f.Notify)}}
 	if out.Spec != nil {
@@ -637,13 +637,21 @@ func (q questionID) askedBy(rounds []int) bool {
 
 func (q questionID) String() string { return fmt.Sprintf("Q%d.%d", q.round, q.n) }
 
+// The line a round ends with (SPEC §9.1): an interviewer's or a planner's
+// round takes a 👍 as its recommended options too (SPEC §9.2), an
+// implementer's or a verifier's plain words only.
+const (
+	roundReplyThumb = "Reply in plain words, in one comment, or react 👍 to this comment to take every recommended option."
+	roundReplyPlain = "Reply in plain words, in one comment."
+)
+
 // renderQuestions renders a question round of out, as round round on issue
 // (SPEC §9.1): the type line first when out sets a type, then the
-// questions with the recommended option first, then the cc line for
-// notify (SPEC §9). A typed output renders as the type
+// questions with the recommended option first and the reply line, then the
+// cc line for notify (SPEC §9). A typed output renders as the type
 // line and the cc line. A question's text goes inside the App's bold, so
 // it's escaped for it first (ivWordingStrong).
-func renderQuestions(out interviewOutput, issue, round int, notify []string) string {
+func renderQuestions(out interviewOutput, issue, round int, reply string, notify []string) string {
 	var parts []string
 	if t := out.Type; t != nil {
 		parts = append(parts, renderTypeLine(*t))
@@ -661,7 +669,7 @@ func renderQuestions(out interviewOutput, issue, round int, notify []string) str
 				lines = append(lines, "   "+string(rune('b'+j))+". "+inline(o))
 			}
 		}
-		parts = append(parts, strings.Join(append(lines, "", "Reply in one comment, e.g. `1a 2c 3: free text`."), "\n"))
+		parts = append(parts, strings.Join(append(lines, "", reply), "\n"))
 	}
 	return github.Escape(strings.Join(append(parts, ccLines(notify)...), "\n\n"))
 }
