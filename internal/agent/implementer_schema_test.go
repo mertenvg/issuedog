@@ -269,6 +269,12 @@ func TestImplementerPrompt(t *testing.T) {
 		// first (SPEC §8.3, §12).
 		"its findings, labelled with their attempt",
 		"When `input.md` holds findings from verify, fix every one before you return `commits`.",
+		// The decisions it records, with their reasons, which the owner can
+		// overrule.
+		"Record each choice you make for the owner in `decisions`: a question you settled yourself, a trade-off, or a reading of the spec or the task.",
+		"Each entry is one `choice` and one `reason`, one line each.", "Never record a question there, and never a routine coding choice",
+		"The owner sees them under the issue's Decisions heading, and can overrule one by comment.",
+		"If you can settle it yourself, do, and record it in `decisions`.", "With any outcome, add `decisions` when you made any.",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("implementer.md doesn't contain %q", want)

@@ -268,6 +268,12 @@ func TestVerifierPrompt(t *testing.T) {
 		"a `pass` moves no task past one",
 		// It changes nothing: any commit goes nowhere.
 		"fix nothing and commit nothing",
+		// The decisions it records in judging the head, with their reasons,
+		// which the owner can overrule, and a question drops.
+		"Record each choice you make for the owner in judging the head in `decisions`: how you read a criterion, the spec or the task, a question you settled yourself, or a trade-off.",
+		"Each entry is one `choice` and one `reason`, one line each.",
+		"The owner sees them under the issue's Decisions heading, and can overrule one by comment.",
+		"A `pass` and a `request_changes` record them, and a `question` drops them.",
 		"Never push, and add no remote",
 		// A finding names its criterion, its class and what's wrong.
 		"- `criterion`: the acceptance criterion it's tied to",
@@ -291,7 +297,7 @@ func TestVerifierPrompt(t *testing.T) {
 		"- `pass`: neither `findings` nor `questions`.",
 		"- `request_changes`: `findings`, at least one.",
 		"- `question`: `questions`.",
-		"`follow_ups` goes with any verdict.",
+		"`follow_ups` and `decisions` go with any verdict.",
 		"Output that breaks any of these rules counts as `request_changes`",
 	} {
 		if !strings.Contains(p, want) {
