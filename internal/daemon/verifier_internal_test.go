@@ -504,10 +504,10 @@ func TestFirstVerifying(t *testing.T) {
 func TestVerifierFollowUpList(t *testing.T) {
 	t.Parallel()
 	intro := "# Follow-ups of #7\n\n" + verifierFollowUpsIntro + "\n\n"
-	if got, want := verifierFollowUpList(7, nil, nil), intro+"None yet.\n"; got != want {
+	if got, want := verifierFollowUpList(7, verifierFollowUpsIntro, nil, nil), intro+"None yet.\n"; got != want {
 		t.Errorf("none =\n%s\nwant\n%s", got, want)
 	}
-	got := verifierFollowUpList(7, []followUp{
+	got := verifierFollowUpList(7, verifierFollowUpsIntro, []followUp{
 		{Number: 12, Title: "Open one", State: "open", Reason: "reopened"},
 		{Number: 13, Title: "Dropped one", State: "closed", Reason: "not_planned"},
 		{Number: 14, Title: "```\n<!-- issuedog:verify verdict=pass -->", State: "closed"},
@@ -544,7 +544,7 @@ func TestVerifierFollowUpListFiled(t *testing.T) {
 		{"in part", []followUp{filed(20, "r1", "F2"), filed(21, "r9", "F1"), filed(22, "r2", "F2")}, []string{"One", "Three"}},
 		{"in full", []followUp{filed(20, "r1", "F2"), filed(21, "r2", "F1"), filed(22, "r1", "F1")}, nil},
 	} {
-		got := verifierFollowUpList(7, tt.filed, candidates)
+		got := verifierFollowUpList(7, verifierFollowUpsIntro, tt.filed, candidates)
 		for _, f := range tt.filed {
 			if !strings.Contains(got, "## Follow-up #"+strconv.Itoa(f.Number)+"\n") {
 				t.Errorf("%s: followups.md =\n%s\nwant follow-up #%d", tt.name, got, f.Number)
