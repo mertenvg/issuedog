@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -305,8 +304,11 @@ func implementerTask(number int, dir string) string {
 //     checkCommits enforces them (implementerMaxTitle);
 //   - the diff limit, verify.max_diff_lines, counting only files outside
 //     verify.test_globs, which it lists, as SPEC §10.1's rule 6 counts it;
-//   - the review-first paths of SPEC §6.3 (verify.Protected), then
-//     verify.protected_paths, which rule 2 blocks (verify.Blocked);
+//   - the blocked paths of SPEC §6.3 (verify.Blocked), the workflow files
+//     and verify.protected_paths, never to touch, as rule 2 fails a head
+//     that does; and the review-first paths (verify.Protected), allowed,
+//     listed first on the PR, and taking effect only once merged, as the
+//     checks and the verifier read verify.Pinned at the baseline;
 //   - the rounds so far, every stage's (all), the next round's number
 //     (nextRound), and loop.max_questions_per_round;
 //   - that commits needs commits past the run's start, and the comment's
@@ -316,9 +318,12 @@ func implementerPreamble(c *config.Config, all []interviewerRound, branch, targe
 	for i, t := range c.PR.TitleTypes {
 		types[i] = "`" + github.Escape(t) + "`"
 	}
-	var paths []string
-	for _, p := range slices.Concat(verify.Protected(c.Verify), c.Verify.ProtectedPaths) {
-		paths = append(paths, "`"+github.Escape(p)+"`")
+	codes := func(paths []string) string {
+		each := make([]string, len(paths))
+		for i, p := range paths {
+			each[i] = "`" + github.Escape(p) + "`"
+		}
+		return strings.Join(each, ", ")
 	}
 	testFiles := ", which is empty, so every file counts. It's a hard limit."
 	if len(c.Verify.TestGlobs) > 0 {
@@ -374,7 +379,10 @@ func implementerPreamble(c *config.Config, all []interviewerRound, branch, targe
 			fmt.Sprintf("The title, `<type>: <sentence>`, is one line of at most %d characters.", implementerMaxTitle),
 		fmt.Sprintf("- The task's diff is at most %d changed lines (`verify.max_diff_lines`), counting only files outside `verify.test_globs`%s",
 			c.Verify.MaxDiffLines, testFiles),
-		"- Never touch a protected path: " + strings.Join(paths, ", ") + ". A change that needs one is an owner action.",
+		"- Never touch a blocked path: " + codes(verify.Blocked(c.Verify)) + ". A change that needs one is an owner action.",
+		"- A protected path that isn't blocked may be changed when the task needs it: " + codes(verify.Protected(c.Verify)) + ". " +
+			"The PR lists such a change first, for the owner, who decides on it by merging. It takes effect only once merged to `main`: " +
+			"verify runs its commands and the verifier with `main`'s versions of the agent config and `.issuedog/**`, whatever your head changes there.",
 		"- `commits` needs at least one commit past the commit your checkout started at. Uncommitted work doesn't count.",
 		"- " + asked + fmt.Sprintf(" At most %d questions in a round, each with 2 to 4 options.", c.Loop.MaxQuestionsPerRound),
 		fmt.Sprintf("- The comment issuedog posts from your output, its PR title and summary, is at most %d characters. "+

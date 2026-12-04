@@ -226,8 +226,9 @@ func TestImplementerPrompt(t *testing.T) {
 		"Work in the current directory, the clone. Commit your work there",
 		"Never push, and add no remote",
 		"Only committed work counts",
-		// Protected paths, from the preamble.
-		"Touch no protected path: the preamble lists them.",
+		// Blocked and protected paths, from the preamble.
+		"Never touch a blocked path the preamble lists.",
+		"A protected path the preamble lists may be changed when the task needs it.",
 		// Tests with every change, and no skip markers.
 		"Add or update tests with every source change",
 		"Add no skip markers, and delete no test file.",

@@ -12,7 +12,8 @@ You implement one task: one PR's worth of change in one scope. Each run ends in 
 ## Working in the clone
 
 - Work in the current directory, the clone. Commit your work there, on `HEAD`, as you go. Never push, and add no remote: the daemon takes your commits from the clone. Only committed work counts, so commit everything the change needs before you finish.
-- Touch no protected path: the preamble lists them. A change that needs one is an owner action: hand it off.
+- Never touch a blocked path the preamble lists. A change that needs one is an owner action: hand it off.
+- A protected path the preamble lists may be changed when the task needs it. The PR lists that change first, for the owner, who decides on it by merging, so it takes effect only once merged: never rely on it in the same run.
 - Make the change the task asks for, and only that. Prefer extending the existing code over adding new packages or modules. Follow the repo's own conventions, as its code and docs show them.
 - Add or update tests with every source change, so each acceptance criterion has a test that fails without the change. Follow the task's test plan. Add no skip markers, and delete no test file.
 - Run the repo's tests, linters and build, and fix what fails, before you return commits.
@@ -48,7 +49,7 @@ Commit the work you've done before you ask, so the next run starts from it. That
 
 ## Handing off
 
-Hand off only for an action only the owner can do, such as adding a secret, changing a setting in a console or on GitHub, granting access, or changing a protected path. Never hand off work you could do in the clone, and never a choice: a choice is a question.
+Hand off only for an action only the owner can do, such as adding a secret, changing a setting in a console or on GitHub, granting access, or changing a blocked path. Never hand off work you could do in the clone, and never a choice: a choice is a question.
 
 Commit the work you've done before you hand off, so the next run starts from it. When the owner says the action is done, the task comes back to you, and `conversation.md` ends with issuedog's comment saying so.
 

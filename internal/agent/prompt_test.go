@@ -621,3 +621,32 @@ func TestTriageGolden(t *testing.T) {
 		"no summary":         {"handle", remove, []any{"summary"}, "missing property 'summary'"},
 	})
 }
+
+// The shipped implementer's prompt tells blocked paths, never to touch and
+// a hand-off to change, from protected ones, allowed when the task needs
+// them, listed first on the PR and effective only once merged, and no
+// longer forbids protected paths (SPEC §6.3, §12). The verifier's judges a
+// change to agent config or the daemon's config by the task's criteria.
+func TestPromptsBlockedProtected(t *testing.T) {
+	t.Parallel()
+	impl := string(shippedPrompt(t, "implementer"))
+	for _, want := range []string{
+		"- Never touch a blocked path the preamble lists. A change that needs one is an owner action: hand it off.",
+		"- A protected path the preamble lists may be changed when the task needs it. The PR lists that change first, for the owner, " +
+			"who decides on it by merging, so it takes effect only once merged: never rely on it in the same run.",
+		"granting access, or changing a blocked path.",
+	} {
+		if !strings.Contains(impl, want) {
+			t.Errorf("implementer.md doesn't contain %q", want)
+		}
+	}
+	for _, old := range []string{"Touch no protected path", "changing a protected path"} {
+		if strings.Contains(impl, old) {
+			t.Errorf("implementer.md contains %q", old)
+		}
+	}
+	want := "A change to agent config or to the daemon's config, the paths the preamble says your checkout holds as `main`'s, is judged like any other change: by the task's criteria."
+	if v := string(shippedPrompt(t, "verifier")); !strings.Contains(v, want) {
+		t.Errorf("verifier.md doesn't contain %q", want)
+	}
+}

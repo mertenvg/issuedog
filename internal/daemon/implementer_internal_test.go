@@ -12,10 +12,11 @@ import (
 // The implementer's preamble gives every value its prompt defers to it,
 // with the config's values: the PR title types and the title's limit, the
 // diff limit, counting only files outside verify.test_globs, which it
-// lists (SPEC §10.1, rule 6), the protected paths
-// of SPEC §6.3 and verify.protected_paths, and the questions per round with
-// the rounds so far and the next round's number, which follows every
-// stage's rounds (nextRound).
+// lists (SPEC §10.1, rule 6), the blocked paths of SPEC §6.3, the workflow
+// files and verify.protected_paths, never to touch, the review-first paths,
+// allowed, listed first on the PR and judged under main's versions, and
+// the questions per round with the rounds so far and the next round's
+// number, which follows every stage's rounds (nextRound).
 func TestImplementerPreamble(t *testing.T) {
 	t.Parallel()
 	c := config.Defaults()
@@ -31,8 +32,10 @@ func TestImplementerPreamble(t *testing.T) {
 			"The title, `<type>: <sentence>`, is one line of at most 256 characters.",
 		"- The task's diff is at most 300 changed lines (`verify.max_diff_lines`), counting only files outside `verify.test_globs`: " +
 			"`**/*_test.go`, `e2e/**`, `fix&lt;!--`/**`. Test files don't count. It's a hard limit.",
-		"- Never touch a protected path: `CODEOWNERS`, `.github/CODEOWNERS`, `docs/CODEOWNERS`, `.github/**`, `.issuedog/**`, " +
-			"`.claude/**`, `**/CLAUDE.md`, `**/CLAUDE.local.md`, `.mcp.json`, `secrets/**`, `deploy/<prod>`, `ops/&lt;!--`x`. A change that needs one is an owner action.",
+		"- Never touch a blocked path: `.github/workflows/**`, `secrets/**`, `deploy/<prod>`, `ops/&lt;!--`x`. A change that needs one is an owner action.",
+		"- A protected path that isn't blocked may be changed when the task needs it: `CODEOWNERS`, `.github/CODEOWNERS`, `docs/CODEOWNERS`, `.github/**`, `.issuedog/**`, " +
+			"`.claude/**`, `**/CLAUDE.md`, `**/CLAUDE.local.md`, `.mcp.json`. The PR lists such a change first, for the owner, who decides on it by merging. " +
+			"It takes effect only once merged to `main`: verify runs its commands and the verifier with `main`'s versions of the agent config and `.issuedog/**`, whatever your head changes there.",
 		"- Questions so far on this issue: round 1 (Q1.1–1.2), round 2 (Q2.1). A question round now is round 3. " +
 			"At most 4 questions in a round, each with 2 to 4 options.",
 		"- `commits` needs at least one commit past the commit your checkout started at.",
@@ -42,6 +45,9 @@ func TestImplementerPreamble(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("the preamble =\n%s\nwant it to say\n%s", got, want)
 		}
+	}
+	if old := "Never touch a protected path"; strings.Contains(got, old) {
+		t.Errorf("the preamble =\n%s\nwant it not to say %q", got, old)
 	}
 	if none := implementerPreamble(c, nil, "main", "", "", ""); !strings.Contains(none, "No questions have been asked on this issue yet, so a question round now is round 1.") {
 		t.Errorf("the preamble with no rounds =\n%s\nwant round 1 next", none)
