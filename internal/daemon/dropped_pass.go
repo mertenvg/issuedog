@@ -14,20 +14,21 @@ import (
 )
 
 // This file is step 2 for the issues a revision held for a PR in place of
-// their close (droppedOne, SPEC §6.4): a task whose PR was open when its
-// parent's newly approved revision dropped it, and each open issue above
-// it in the dropped subtree, each held with reason=dropped. Such a hold
-// ends only with the issue's close:
-//   - a task's PR that merges into main closes it by its "Closes #N",
-//     which the close judge accepts (closingAccepted), held or not, and so
-//     does a trusted user's close, the owner's included: neither is this
-//     file's;
-//   - a task's PR that merges into its story branch, as the poll lists it
-//     (Daemon.prs), closes nothing on GitHub, so it's read once, for its
-//     merger, and closes the task here: as completed for the App's or a
-//     trusted user's merge, after its check carried over and its branch
-//     deleted as any task in a story's (prMergedWrites), and as not
-//     planned for anyone else's (droppedPass);
+// their close (droppedOne, SPEC §6.4): a task whose PR was open, or merged
+// since the last pass, when its parent's newly approved revision dropped
+// it, and each open issue above it in the dropped subtree, each held with
+// reason=dropped. Such a hold ends only with the issue's close:
+//   - a task with no story's PR that merges into main closes it by its
+//     "Closes #N", which the close judge accepts (closingAccepted), held
+//     or not, and so does a trusted user's close, the owner's included:
+//     neither is this file's;
+//   - a task in a story's PR that merges into its story branch, or into
+//     main once retargeted there, as the poll lists it (Daemon.prs),
+//     closes nothing on GitHub, as it has no "Closes #N", so it's read
+//     once, for its merger, and closes the task here: as completed for the
+//     App's or a trusted user's merge, after its check carried over and
+//     its branch deleted as any task in a story's (prMergedWrites), and as
+//     not planned for anyone else's (droppedPass);
 //   - a task's PR closed without merging, as the poll lists it, closes it
 //     as not planned, here;
 //   - an issue above it closes the same way once nothing below it is
@@ -57,11 +58,14 @@ func (d *Daemon) droppedSet(s *github.Snapshot, dirt Dirt) {
 }
 
 // droppedPROpen is Step.PROpenOf: the PR of task is (taskPR), and whether
-// the poll lists it open, as one the App opened (Daemon.prs).
+// the poll lists it open or merged, as one the App opened (Daemon.prs). A
+// PR merged since the last pass, as by the App's merge on it, holds the
+// task as an open one does, so droppedPass closes it for its merge, not as
+// not planned.
 func (d *Daemon) droppedPROpen(is state.Issue) (int, bool) {
 	pr := taskPR(is)
 	p, ok := d.prs[pr]
-	return pr, ok && p.Open && !p.Merged
+	return pr, ok && (p.Open || p.Merged)
 }
 
 // droppedPass closes each issue held for a PR (droppedSet) whose hold has
@@ -70,10 +74,11 @@ func (d *Daemon) droppedPROpen(is state.Issue) (int, bool) {
 // same pass. A held issue whose step 1 failed this pass, or that a
 // command touched, waits for its next pass, as in prPass. One ends when:
 //   - its PR (taskPR), as the poll lists it, is closed without merging, or
-//     merged into the task's story branch, as one read of it says
-//     (droppedMerge), or it names none the App opened, as an issue above a
-//     task has none. A PR listed open, or merged into main, whose "Closes
-//     #N" closes the task, leaves it held; and
+//     merged into the task's story branch, or into main once retargeted
+//     there, as one read of it says (droppedMerge), or it names none the
+//     App opened, as an issue above a task has none. A PR listed open
+//     leaves it held, and so does the merged PR of a task with no story,
+//     whose "Closes #N" closes the task; and
 //   - no open issue is below it, as the snapshots held show (droppedBelow).
 //
 // Its close removes every dependency link to and from it first
@@ -139,10 +144,11 @@ func (d *Daemon) droppedPass(ctx context.Context) (map[int]bool, error) {
 
 // droppedMerge reads p, the PR of task s, held for it, which the poll
 // lists merged, and returns it with its merger judged, and true, once it
-// merged into s's story branch (prMergeRead), which ends the hold. A PR
-// merged into main, whose "Closes #N" closes the task, and a task with no
-// story, leave it held, false. The read is one conditional request, made
-// only while the task is held for the PR, as the close ends that.
+// merged into s's story branch, or into main once retargeted there
+// (prMergeRead), which ends the hold. A task with no story, whose PR's
+// "Closes #N" closes it, leaves it held, false. The read is one
+// conditional request, made only while the task is held for the PR, as
+// the close ends that.
 func (d *Daemon) droppedMerge(ctx context.Context, s *github.Snapshot, p listedPR) (*prMerge, bool, error) {
 	a, n := d.Step.Applier, s.Number
 	mg, ok, err := d.prMergeRead(ctx, s, p)
@@ -150,7 +156,7 @@ func (d *Daemon) droppedMerge(ctx context.Context, s *github.Snapshot, p listedP
 		return nil, false, fmt.Errorf("its PR's merge: %w", err)
 	}
 	if !ok {
-		logr.Debugf("%s/%s#%d: held for a PR whose merge isn't into its story branch, so it stays held for its \"Closes #%d\"", a.Owner, a.Repo, n, n)
+		logr.Debugf("%s/%s#%d: held for a PR whose merge isn't judged here, so it stays held for its \"Closes #%d\"", a.Owner, a.Repo, n, n)
 		return nil, false, nil
 	}
 	return &mg, true, nil
@@ -158,15 +164,17 @@ func (d *Daemon) droppedMerge(ctx context.Context, s *github.Snapshot, p listedP
 
 // droppedEnd closes s, held for a PR by hold with dirt, whose state is is,
 // once its task PR, pr, closed without merging, or merged into its story
-// branch, merge, or with pr naming none, nothing below it is open: its
-// links go first (droppedUnlink), then it moves to closed, as not planned,
-// keyed apart from hold (droppedClosedKey). A merge by the App or a
-// trusted user closes it as completed instead, as any task in a story
-// (SPEC §6.4, §7.5): the check carried over, for the App's, and the task's
+// branch, or into main once retargeted there, merge, or with pr naming
+// none, nothing below it is open: its links go first (droppedUnlink), then
+// it moves to closed, as not planned, keyed apart from hold
+// (droppedClosedKey). A merge by the App or a trusted user closes it as
+// completed instead, as any task in a story (SPEC §6.4, §7.5): the check
+// carried over, for the App's into the story branch, and the task's
 // branch deleted first (prMergedWrites), and its links kept, as a close
 // that completes the task leaves its dependents' links, which it no longer
 // blocks. Anyone else's merge closes it as not planned, as its plan
-// dropped it. A state error is logged, and left as Transition reported it.
+// dropped it. Each comment names the retarget, for a merge into main. A
+// state error is logged, and left as Transition reported it.
 func (d *Daemon) droppedEnd(ctx context.Context, s *github.Snapshot, dirt Dirt, is state.Issue, hold github.Marker, pr int, merge *prMerge) error {
 	a, n := d.Step.Applier, s.Number
 	key, ok := droppedHoldKey(hold)
@@ -186,13 +194,13 @@ func (d *Daemon) droppedEnd(ctx context.Context, s *github.Snapshot, dirt Dirt, 
 		if merge.App {
 			by = ""
 		}
-		reason, text = "completed", renderMergedClose(pr, merge.PR.MergeCommitSHA, by)+" A plan's revision dropped it, but its PR merged first."
+		reason, text = "completed", renderMergedClose(pr, merge.PR.MergeCommitSHA, by, merge.Main)+" A plan's revision dropped it, but its PR merged first."
 	case merge != nil:
 		who := "`" + defuse(merge.PR.MergedBy) + "`, who isn't trusted"
 		if merge.PR.MergedBy == "" {
 			who = "someone GitHub doesn't name"
 		}
-		text = fmt.Sprintf("Closed as not planned: its PR #%d was merged into the story branch by %s, and a plan's revision dropped it.", pr, who)
+		text = fmt.Sprintf("Closed as not planned: its PR #%d was %s, and a plan's revision dropped it.", pr, mergedBy(merge.Main, who))
 	}
 	if reason == "not_planned" {
 		listed, _, err := a.Client.Issues.Get(ctx, a.Owner, a.Repo, n)

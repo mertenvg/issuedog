@@ -516,8 +516,8 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 	// as held, at no request (FollowUpByReaction).
 	d.Step.heldSnap = func(n int) *github.Snapshot { return d.snaps[n] }
 	defer func() { d.Step.heldSnap = nil }()
-	// A revision's drop holds a task whose PR the poll lists open, in place
-	// of its close (droppedOne), at no request.
+	// A revision's drop holds a task whose PR the poll lists open or
+	// merged, in place of its close (droppedOne), at no request.
 	d.Step.PROpenOf = d.droppedPROpen
 	defer func() { d.Step.PROpenOf = nil }()
 	for _, n := range slices.Sorted(maps.Keys(d.snaps)) {

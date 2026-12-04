@@ -437,11 +437,12 @@ func TestPRMergedBranchMoved(t *testing.T) {
 }
 
 // mergedReplaySetup is a fake for Replay on base's origin: task #1 in story
-// #2 at pr-open, its PR from prBranch into the story branch open at head,
-// verified against tip, which has the App's issuedog/tip as success. The
-// origin is shared, so it puts the story branch back at tip and the task's
-// branch at head first.
-func mergedReplaySetup(t *testing.T, base *verdictRig, tip, head string) func(testing.TB) *githubtest.Fake {
+// #2 at pr-open, its PR from prBranch into into, the story branch, or main
+// as after an admin retargeted it there, open at head, verified against
+// tip, which has the App's issuedog/tip as success. The origin is shared,
+// so it puts the story branch back at tip and the task's branch at head
+// first.
+func mergedReplaySetup(t *testing.T, base *verdictRig, tip, head, into string) func(testing.TB) *githubtest.Fake {
 	return func(tb testing.TB) *githubtest.Fake {
 		gitIn(t, base.o.url, "update-ref", "refs/heads/"+storyVerifyBranch, tip)
 		gitIn(t, base.o.url, "update-ref", "refs/heads/"+prBranch, head)
@@ -455,7 +456,7 @@ func mergedReplaySetup(t *testing.T, base *verdictRig, tip, head string) func(te
 			Title: "t", Summary: "s", ExternalID: "branch=" + storyVerifyBranch}); err != nil {
 			tb.Fatal(err)
 		}
-		pr, err := c.CreatePullRequest(ctx, "o", "r", github.NewPullRequest{Title: storyPRTitle, Head: prBranch, Base: storyVerifyBranch, Body: "Task #1, in story #2"})
+		pr, err := c.CreatePullRequest(ctx, "o", "r", github.NewPullRequest{Title: storyPRTitle, Head: prBranch, Base: into, Body: "Task #1, in story #2"})
 		if err != nil {
 			tb.Fatal(err)
 		}
@@ -467,58 +468,68 @@ func mergedReplaySetup(t *testing.T, base *verdictRig, tip, head string) func(te
 	}
 }
 
+// mergedReplay runs Replay on a newStoryVerifyRig's origin, with
+// mergedReplaySetup's PR into into merged by by. Each run is a fresh
+// daemon on the fake's own bare clone: its first pass judges the story's
+// tip, then the PR merges, if it's still open, then two passes judge the
+// merge and read what they wrote. It returns the clean run's fake, each
+// run's, and the pass, for a fresh daemon's pass after.
+func mergedReplay(t *testing.T, into, by string) (*githubtest.Fake, []*githubtest.Fake, func(*githubtest.Fake) error) {
+	t.Helper()
+	_, base := newStoryVerifyRig(t)
+	_, tip := base.storyCut()
+	head := base.storyHead(tip, map[string]string{"quote.txt": "expired\n"})
+	gitIn(t, base.o.work, "push", "--quiet", base.o.url, head+":refs/heads/"+prBranch)
+	roots, clones := map[*githubtest.Fake]string{}, map[*githubtest.Fake]*repo.Repo{}
+	setup := mergedReplaySetup(t, base, tip, head, into)
+	pass := func(f *githubtest.Fake) error {
+		g := newRig(t, f, base.o, roots[f])
+		if clones[f] == nil {
+			clones[f] = g.d.Clone
+		}
+		g.d.Clone, g.r.Workspace.Bare = clones[f], clones[f].Dir()
+		v := &verdictRig{rig: g, o: base.o, cfg: base.cfg, ran: base.ran}
+		v.wire()
+		// The digest links the hand-off by its comment's ID, which a
+		// replay is free to change.
+		v.d.Digest = false
+		if err := v.d.Iterate(context.Background()); err != nil {
+			return err
+		}
+		if pr := f.State().PRs[0]; pr.State == "open" {
+			f.MergePR(pr.Number, by)
+		}
+		for range 2 {
+			if err := v.d.Iterate(context.Background()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	var clean *githubtest.Fake
+	githubtest.Replay(t, func(tb testing.TB) *githubtest.Fake {
+		f := setup(tb)
+		roots[f] = t.TempDir()
+		if clean == nil {
+			clean = f
+		}
+		return f
+	}, pass)
+	return clean, slices.Collect(maps.Keys(roots)), pass
+}
+
 // The merge's writes, a crash at each, then a fresh daemon (SPEC §5.2):
 // the App's merge, whose clean run carries the check over, deletes the
 // branch and closes the task; a trusted merge, which deletes and closes;
-// and an untrusted one, which hands off. Each run is a fresh daemon on the
-// fake's own bare clone: its first pass judges the story's tip, then the
-// PR merges, if it's still open, then two passes judge the merge and read
-// what they wrote. A restart after a crash holds no tip's judging, so it
-// carries nothing over, and step 4 checks the merged tip with the same
-// conclusion instead.
+// and an untrusted one, which hands off (mergedReplay). A restart after a
+// crash holds no tip's judging, so it carries nothing over, and step 4
+// checks the merged tip with the same conclusion instead.
 func TestPRMergedReplay(t *testing.T) {
 	t.Parallel()
 	for _, by := range []string{app, wholeRunOwner, "mallory"} {
 		t.Run(by, func(t *testing.T) {
 			t.Parallel()
-			_, base := newStoryVerifyRig(t)
-			_, tip := base.storyCut()
-			head := base.storyHead(tip, map[string]string{"quote.txt": "expired\n"})
-			gitIn(t, base.o.work, "push", "--quiet", base.o.url, head+":refs/heads/"+prBranch)
-			roots, clones := map[*githubtest.Fake]string{}, map[*githubtest.Fake]*repo.Repo{}
-			setup := mergedReplaySetup(t, base, tip, head)
-			var clean *githubtest.Fake
-			githubtest.Replay(t, func(tb testing.TB) *githubtest.Fake {
-				f := setup(tb)
-				roots[f] = t.TempDir()
-				if clean == nil {
-					clean = f
-				}
-				return f
-			}, func(f *githubtest.Fake) error {
-				g := newRig(t, f, base.o, roots[f])
-				if clones[f] == nil {
-					clones[f] = g.d.Clone
-				}
-				g.d.Clone, g.r.Workspace.Bare = clones[f], clones[f].Dir()
-				v := &verdictRig{rig: g, o: base.o, cfg: base.cfg, ran: base.ran}
-				v.wire()
-				// The digest links the hand-off by its comment's ID, which a
-				// replay is free to change.
-				v.d.Digest = false
-				if err := v.d.Iterate(context.Background()); err != nil {
-					return err
-				}
-				if pr := f.State().PRs[0]; pr.State == "open" {
-					f.MergePR(pr.Number, by)
-				}
-				for range 2 {
-					if err := v.d.Iterate(context.Background()); err != nil {
-						return err
-					}
-				}
-				return nil
-			})
+			clean, runs, _ := mergedReplay(t, storyVerifyBranch, by)
 			// The clean run's merge writes, in order, before the task's
 			// labels and step 4's check on the merged tip, if any.
 			want := map[string][]string{
@@ -529,7 +540,7 @@ func TestPRMergedReplay(t *testing.T) {
 			if got := mergedWrites(clean, 0); len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
 				t.Errorf("the clean run's writes = %q; want them to start %q", got, want)
 			}
-			for f := range roots {
+			for _, f := range runs {
 				st, closed := f.State(), by != "mallory"
 				if pr := st.PRs[0]; !pr.Merged || pr.MergedBy != by || st.Issues[0].Closed != closed {
 					t.Fatalf("after the replay, the PR = %+v, the task closed %t; want it merged by %s, and the task closed %t", pr, st.Issues[0].Closed, by, closed)
@@ -547,14 +558,13 @@ func TestPRMergedReplay(t *testing.T) {
 // which T2's PR targets here, as a task in a story's does.
 const mergedDroppedBranch = "issuedog/1-story"
 
-// mergedDroppedSettled is droppedPRSettled, but T2's PR #6, from
-// droppedPRBranch on o, is into story #1's branch, mergedDroppedBranch,
-// naming its task with no closing keyword (SPEC §11.5): two passes hold
-// T2's child for it, as a revision dropped it, with no write logged since.
-func mergedDroppedSettled(t testing.TB, o *origin) *githubtest.Fake {
-	t.Helper()
-	f := newFake(t)
-	changedStoryWith(t, f, false, func(f *githubtest.Fake, r changedIDs) {
+// mergedDroppedAt is changedStory's edit that puts T2's child at pr-open,
+// its PR #6, from droppedPRBranch on o, into story #1's branch,
+// mergedDroppedBranch, naming its task with no closing keyword (SPEC
+// §11.5), and the bug blocked by it. With by set, by then merges the PR,
+// before the owner's 👍 on the revision that drops T2 is handled.
+func mergedDroppedAt(t testing.TB, o *origin, by string) func(*githubtest.Fake, changedIDs) {
+	return func(f *githubtest.Fake, r changedIDs) {
 		f.SetGitRemote(o.url)
 		pr, err := f.Client(t).CreatePullRequest(context.Background(), "o", "r",
 			github.NewPullRequest{Title: droppedPRTitle, Head: droppedPRBranch, Base: mergedDroppedBranch, Body: fmt.Sprintf("Task #%d, in story #1\n\nWhat changed.", r.t2)})
@@ -569,7 +579,19 @@ func mergedDroppedSettled(t testing.TB, o *origin) *githubtest.Fake {
 		f.RemoveLabel(r.t2, app, "stage:in-progress")
 		f.AddLabel(r.t2, app, "stage:pr-open")
 		f.SetBlockedBy(r.other, r.t2)
-	}, changedPlanData(t, droppedRunRevision(t)))
+		if by != "" {
+			f.MergePR(6, by)
+		}
+	}
+}
+
+// mergedDroppedSettled is droppedPRSettled, but T2's PR #6 is into story
+// #1's branch (mergedDroppedAt): two passes hold T2's child for it, as a
+// revision dropped it, with no write logged since.
+func mergedDroppedSettled(t testing.TB, o *origin) *githubtest.Fake {
+	t.Helper()
+	f := newFake(t)
+	changedStoryWith(t, f, false, mergedDroppedAt(t, o, ""), changedPlanData(t, droppedRunRevision(t)))
 	d := droppedPRDaemon(t, f, o, false, false)
 	for range 2 {
 		if err := d.Iterate(context.Background()); err != nil {
@@ -639,6 +661,152 @@ func TestPRMergedDropped(t *testing.T) {
 				t.Errorf("T2's branch is at %q, the bug blocked by %v; want the branch deleted and the link kept %t", kept, links, completed)
 			}
 			githubtest.Replay(t, setup, droppedPRPass(t, o, false))
+		})
+	}
+}
+
+// A revision that drops T2 once its PR #6 merged into story #1's branch,
+// as after the App's merge on the pass before (SPEC §6.4): the poll lists
+// the PR merged, so the drop holds T2's child for it, as for an open PR,
+// in place of closing it as not planned, and the next pass reads the PR
+// once and closes the child, keyed apart from its hold. For the App's
+// merge it's as completed, naming the merge commit, with its branch
+// deleted and no link removed; for mallory's, who isn't trusted, it's as
+// not planned, as before, with its branch kept and its links removed. A
+// pass after writes nothing and reads no PR. Each crash in the close, then
+// a fresh daemon, writes nothing twice.
+func TestPRMergedDroppedAfterMerge(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		by, reason, text string
+	}{
+		{app, "completed", "The App merged PR #6 into the story branch as `%s`, so this task is complete. A plan's revision dropped it, but its PR merged first."},
+		{"mallory", "not_planned", "Closed as not planned: its PR #6 was merged into the story branch by `mallory`, who isn't trusted, and a plan's revision dropped it."},
+	} {
+		t.Run(tt.by, func(t *testing.T) {
+			t.Parallel()
+			o := droppedPROrigin(t)
+			gitIn(t, o.work, "push", "--quiet", o.url, "main:refs/heads/"+mergedDroppedBranch)
+			cut := gitIn(t, o.url, "rev-parse", "main")
+			head := gitIn(t, o.url, "rev-parse", "refs/heads/"+droppedPRBranch)
+			merged := func(tb testing.TB) *githubtest.Fake {
+				gitIn(t, o.url, "update-ref", "refs/heads/"+mergedDroppedBranch, cut)
+				gitIn(t, o.url, "update-ref", "refs/heads/"+droppedPRBranch, head)
+				f := newFake(tb)
+				changedStoryWith(tb, f, false, mergedDroppedAt(tb, o, tt.by), changedPlanData(tb, droppedRunRevision(tb)))
+				f.ForgetWrites()
+				return f
+			}
+			f := merged(t)
+			commit := gitIn(t, o.url, "rev-parse", "refs/heads/"+mergedDroppedBranch)
+			d := droppedPRDaemon(t, f, o, false, false)
+			iterate(t, d)
+			if t2 := f.State().Issues[2]; t2.Closed || pickStage(f, 3) != "stage:held" {
+				t.Fatalf("after the drop, T2's child is closed %t, at %s; want it held for its merged PR", t2.Closed, pickStage(f, 3))
+			}
+			p, _ := changedApproval(t, f)
+			from, writes := len(f.Requests()), len(f.Writes())
+			iterate(t, d)
+			if got := mergedPRReads(f, from, 6); got != 1 {
+				t.Errorf("the pass read PR #6 %d times; want once", got)
+			}
+			if t2 := f.State().Issues[2]; !t2.Closed || droppedReason(t, f, 3) != tt.reason {
+				t.Errorf("T2's child is closed %t, as %q; want it closed as %s", t2.Closed, droppedReason(t, f, 3), tt.reason)
+			}
+			text := tt.text
+			if tt.reason == "completed" {
+				text = fmt.Sprintf(tt.text, commit)
+			}
+			want := fmt.Sprintf("%s\n\n<!-- issuedog:transition from=held to=closed reason=%s event=p%d-closed -->", text, tt.reason, p)
+			if got := droppedPRNewest(f, 3); got != want {
+				t.Errorf("T2's child's newest comment is\n%s\nwant\n%s", got, want)
+			}
+			completed, got := tt.reason == "completed", writesOf(f)[writes:]
+			deleted := slices.Contains(got, "DELETE /git/refs/heads/"+droppedPRBranch)
+			unlinked := slices.ContainsFunc(got, func(w string) bool { return strings.Contains(w, "/dependencies/") })
+			if deleted != completed || unlinked == completed || (len(f.State().Issues[4].BlockedBy) == 1) != completed {
+				t.Errorf("the close wrote %q, leaving the bug blocked by %v; want the branch deleted and no link removed %t", got, f.State().Issues[4].BlockedBy, completed)
+			}
+			iterate(t, d) // judges the close
+			iterate(t, d) // reads its own writes
+			from = len(f.Requests())
+			droppedPRQuiet(t, f, d, "after the close")
+			if got := mergedPRReads(f, from, 6); got != 0 {
+				t.Errorf("the pass after the close read PR #6 %d times; want never", got)
+			}
+			githubtest.Replay(t, func(tb testing.TB) *githubtest.Fake {
+				f := merged(tb)
+				if err := droppedPRDaemon(tb, f, o, false, false).Iterate(context.Background()); err != nil {
+					tb.Fatal(err)
+				}
+				f.ForgetWrites()
+				return f
+			}, droppedPRPass(t, o, false))
+		})
+	}
+}
+
+// A task in a story whose PR an admin retargeted from its story branch to
+// main, then merged there (SPEC §6.4's Merges into a story branch): its
+// body names its task with no "Closes #1", so nothing on GitHub closes the
+// task, and step 2 reads the PR once and judges its merge as one into the
+// story branch, but for the retarget. For the App's merge or a trusted
+// user's, it deletes the task's branch, carrying no check over, as the
+// merge commit isn't on the story branch, then closes the task as
+// completed, keyed event=g<PR>, its comment naming the retarget; for
+// mallory's, who isn't trusted, it hands the task to the owner at
+// needs-human, naming the retarget and the merger, and keeps the branch.
+// Step 4 checks nothing, as the story branch didn't move. Each crash,
+// then a fresh daemon, writes nothing twice, and a fresh daemon's passes
+// after read no PR and write nothing.
+func TestPRMergedMain(t *testing.T) {
+	t.Parallel()
+	closed := []string{"DELETE /git/refs/heads/" + prBranch, "POST /issues/1/comments", "PATCH /issues/1"}
+	for _, tt := range []struct {
+		by, text string
+		writes   []string
+	}{
+		{app, "PR #%d was retargeted from the story branch to `main`, and the App merged it there, so this task is complete, though its work isn't on the story branch.\n\n", closed},
+		{wholeRunOwner, "PR #%d was retargeted from the story branch to `main`, and `" + wholeRunOwner + "` merged it there, so this task is complete, though its work isn't on the story branch.\n\n", closed},
+		{"mallory", "PR #%d for this task was retargeted from the story branch to `main` and merged there by `mallory`, who isn't trusted, " +
+			"and only the App's or a trusted user's merge closes the task, so it waits on you.\n\n",
+			[]string{"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:pr-open"}},
+	} {
+		t.Run(tt.by, func(t *testing.T) {
+			t.Parallel()
+			f, runs, pass := mergedReplay(t, "main", tt.by)
+			pr := f.State().PRs[0].Number
+			got := mergedWrites(f, 0)
+			if len(got) < len(tt.writes) || !slices.Equal(got[:len(tt.writes)], tt.writes) || slices.Contains(got, "POST /check-runs") {
+				t.Errorf("the clean run's writes = %q; want them to start %q, with no check run", got, tt.writes)
+			}
+			move, fields := mergedMove(t, f, pr)
+			text := fmt.Sprintf(tt.text, pr)
+			want := map[string]string{"from": "pr-open", "to": "closed", "reason": "completed", "event": "g" + strconv.Itoa(pr)}
+			if tt.by == "mallory" {
+				want = map[string]string{"from": "pr-open", "to": "needs-human", "event": "g" + strconv.Itoa(pr)}
+				goal := "**Goal:** Decide what becomes of this task, whose PR was retargeted from the story branch to `main` and merged there by someone who isn't trusted.\n"
+				if !strings.Contains(move.Body, goal) {
+					t.Errorf("the hand-off =\n%s\nwant it to hold\n%s", move.Body, goal)
+				}
+			}
+			if !maps.Equal(fields, want) || !strings.HasPrefix(move.Body, text) {
+				t.Errorf("the merge's move =\n%s\nwith %v; want %v, starting\n%s", move.Body, fields, want, text)
+			}
+			for _, f := range runs {
+				st, closed := f.State(), tt.by != "mallory"
+				kept := slices.ContainsFunc(st.Branches, func(b githubtest.BranchState) bool { return b.Name == prBranch })
+				if st.Issues[0].Closed != closed || kept == closed {
+					t.Errorf("after the replay, the task is closed %t, the branches %+v; want it closed, and its branch deleted, %t", st.Issues[0].Closed, st.Branches, closed)
+				}
+			}
+			from, writes := len(f.Requests()), len(f.Writes())
+			if err := pass(f); err != nil {
+				t.Fatal(err)
+			}
+			if got := mergedPRReads(f, from, pr); got != 0 || len(mergedWrites(f, writes)) != 0 {
+				t.Errorf("a fresh daemon's passes after read PR #%d %d times, and wrote %q; want neither", pr, got, mergedWrites(f, writes))
+			}
 		})
 	}
 }
