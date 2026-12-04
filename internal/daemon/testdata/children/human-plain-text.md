@@ -1,6 +1,7 @@
 **Parent:** #124   **Scope:** scope:infra   **Priority:** p2
 
 **Goal:** Set the quote lifetime to 24 hours in production's settings.
+**Kind:** settings
 **Why it blocks:** #124 can't proceed until production has a quote lifetime, because the booking service won't start without one, and the deploy settings are a path only the owner can change.
 **Steps:**
 1. On a new branch, open `deploy/production.env`.

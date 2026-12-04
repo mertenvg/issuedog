@@ -569,7 +569,7 @@ func TestVerifierCapHandsOff(t *testing.T) {
 	for _, part := range []string{
 		"This task's 1 attempts in this round failed, so I've stopped running the implementer here.\n\n" +
 			"The verifier asked for changes on attempt 1 of 1, at `" + head + "`.\n\n### A quote past its expiry time can't be booked\n\nClass: `criterion`\n\n",
-		"**Goal:** Find out why this task fails verify, and change what makes it fail.",
+		"**Goal:** Set what only you hold that this task's head is verified by: the attempt cap, `loop.max_attempts`, the verify commands, `verify.commands`, and the effort limit, `stages.max_effort`, in `.issuedog/config.yaml` on `main`, this task's criteria, and the Claude account's limits.\n**Kind:** settings",
 		"\n\ncc @" + wholeRunOwner + "\n\n<!-- issuedog:transition ",
 	} {
 		if !strings.Contains(body, part) {

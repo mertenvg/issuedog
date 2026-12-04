@@ -19,7 +19,8 @@ import (
 
 // This file is step 2 for a task's PR, to main or into its story branch
 // (SPEC §6.4, §7.2, §8.1): a PR closed without merging, or reopened by
-// someone untrusted after a close, hands its task at pr-open to the owner at needs-human, and a
+// someone untrusted after a close, hands its task at pr-open to the owner at needs-human, with
+// the kind settings, as the PR's state is the owner's to set, and a
 // trusted user's reopen sends it back to pr-open. A merge into main is no
 // close here: its "Closes #N" closes the task, which the close judge
 // accepts (closingAccepted). A merge into a story branch closes nothing on
@@ -482,11 +483,14 @@ func prClosedByReopen(m github.Marker) bool {
 
 // prClosedFields are the fields of the hand-off for a task's PR closed
 // without merging (SPEC §9.3), in the daemon's own words, as no run gave
-// any, with the PR as its link. Its first step says what the PR waits for
-// once the task is back at pr-open (prBackWaits).
+// any, with the PR as its link: the kind settings, and what only the owner
+// holds, the PR's state on GitHub, which only a trusted user may set. Its
+// first step says what the PR waits for once the task is back at pr-open
+// (prBackWaits).
 func prClosedFields(link string, story bool) implementerHandoffFields {
 	return implementerHandoffFields{
-		Goal:      "Decide what becomes of this task, whose PR was closed without merging.",
+		Kind:      humanKindSettings,
+		Goal:      "Set what only you hold for this task: the state of its PR on GitHub, which only a trusted user may set, and which was closed without merging.",
 		WhyBlocks: "its PR is reopened, or the task is started over or closed",
 		Steps: []string{
 			"To keep the PR, reopen it: the task goes back to `pr-open`, " + prBackWaits(story) + ".",
@@ -494,7 +498,7 @@ func prClosedFields(link string, story bool) implementerHandoffFields {
 			"If the task isn't needed, close this issue.",
 		},
 		Links:         []string{link},
-		DoneWhen:      "The PR is reopened, a new round is asked for, or the issue is closed.",
+		DoneWhen:      "The PR's state on GitHub is as you want it: reopened, or closed with a new round asked for or the issue closed.",
 		EstimatedTime: "A few minutes.",
 	}
 }
@@ -503,8 +507,9 @@ func prClosedFields(link string, story bool) implementerHandoffFields {
 // pr, at link, was closed without merging, or with reopened, reopened
 // after a close by by, who isn't trusted, or by nobody GitHub names for
 // "" (SPEC §7.2, §9.3), escaped: renderHandoffEnding with
-// prClosedFields, opening with what happened to the PR, and ending with
-// the three ways on: reopen the PR, or for an untrusted reopen close and
+// prClosedFields, of the kind settings and naming what only the owner
+// holds, the PR's state, opening with what happened to the PR, and ending
+// with the three ways on: reopen the PR, or for an untrusted reopen close and
 // reopen it, which sends the task back to pr-open; /done or a 👍 for a
 // new round; or close the issue. With story, for a task in a story, its
 // PR is into its story branch, so back at pr-open it waits for the App's
@@ -520,10 +525,10 @@ func renderPRClosedHandoff(n, pr int, link string, reopened bool, by string, sto
 			who = "someone GitHub doesn't name"
 		}
 		intro = fmt.Sprintf("PR #%d for this task was reopened after a close by %s, and only a trusted user's reopen keeps it, so the task waits on you.", pr, who)
-		f.Goal = "Decide what becomes of this task, whose PR someone who isn't trusted reopened."
+		f.Goal = "Set what only you hold for this task: the state of its PR on GitHub, which only a trusted user may set, and which someone who isn't trusted reopened."
 		f.WhyBlocks = "its PR is closed and reopened by you, or the task is started over or closed"
 		f.Steps[0] = "To keep the PR, close it and reopen it yourself: the task goes back to `pr-open`, " + prBackWaits(story) + "."
-		f.DoneWhen = "The PR is closed and reopened by you, a new round is asked for, or the issue is closed."
+		f.DoneWhen = "The PR's state on GitHub is as you want it: closed and reopened by you, or a new round asked for or the issue closed."
 		keep = "Closing and reopening the PR yourself sends the task back to `pr-open`."
 	}
 	finish := keep + " Replying `/done` on this issue or reacting 👍 to this comment sends it back to `ready` for a new round. Closing this issue ends the task."

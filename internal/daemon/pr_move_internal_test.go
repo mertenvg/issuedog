@@ -50,19 +50,21 @@ func TestPRChecked(t *testing.T) {
 	}
 }
 
-// The hand-off for a head that changes nothing is verifying → needs-human,
+// The hand-off for a head that changes nothing, as the daemon posted it
+// before such a head closed its task, is verifying → needs-human,
 // keyed run= with head=, and neither cap's hand-off from verifying is one,
 // nor is it the verify cap's (SPEC §9.3).
 func TestNothingHandoffMove(t *testing.T) {
 	t.Parallel()
 	for marker, want := range map[string]bool{
-		"<!-- issuedog:transition from=verifying to=needs-human run=rv head=abc seen=101 -->":   true,
-		"<!-- issuedog:transition from=verifying to=needs-human run=rv seen=101 -->":            false,
-		"<!-- issuedog:transition from=verifying to=needs-human event=v101 head=abc -->":        false,
-		"<!-- issuedog:transition from=verifying to=needs-human event=averifying-101 -->":       false,
-		"<!-- issuedog:transition from=verifying to=pr-open run=rv head=abc pr=3 seen=101 -->":  false,
-		"<!-- issuedog:transition from=in-progress to=needs-human run=r1 head=abc seen=101 -->": false,
-		"<!-- issuedog:error kind=attempts key=verifying-101 -->":                               false,
+		"<!-- issuedog:transition from=verifying to=needs-human run=rv head=abc seen=101 -->":             true,
+		"<!-- issuedog:transition from=verifying to=needs-human run=rv seen=101 -->":                      false,
+		"<!-- issuedog:transition from=verifying to=needs-human event=v101 head=abc -->":                  false,
+		"<!-- issuedog:transition from=verifying to=needs-human event=averifying-101 -->":                 false,
+		"<!-- issuedog:transition from=verifying to=pr-open run=rv head=abc pr=3 seen=101 -->":            false,
+		"<!-- issuedog:transition from=verifying to=closed reason=completed run=rv head=abc seen=101 -->": false,
+		"<!-- issuedog:transition from=in-progress to=needs-human run=r1 head=abc seen=101 -->":           false,
+		"<!-- issuedog:error kind=attempts key=verifying-101 -->":                                         false,
 	} {
 		m := github.ParseMarkers(marker)[0]
 		if got := nothingHandoffMove(m); got != want {
@@ -74,17 +76,33 @@ func TestNothingHandoffMove(t *testing.T) {
 	}
 }
 
-// The hand-off for a head that changes nothing is in the SPEC §9.3 form:
-// it names the head and why it gets no PR, then the daemon's own fields,
-// how to end it, and the cc line. Its last line says /done or a 👍 is for
-// a change, and closing the issue for none, so a 👍 out of habit isn't
-// taken for a yes.
-func TestRenderNothingHandoff(t *testing.T) {
+// The close of a task whose head changes nothing names the head and its
+// base, main or its story branch, a code span with its markers escaped,
+// says the head's own diff from their merge base is empty, that nothing is
+// needed from the owner, and that the task is closed as completed with no
+// PR (SPEC §10.2). It has no cc line: nothing waits on anyone.
+func TestRenderNothingClose(t *testing.T) {
 	t.Parallel()
 	head := strings.Repeat("ab", 20)
-	want := "The verifier passed `" + head + "`, but it changes nothing on `main`: its own diff from its merge base with `main` is empty, so it gets no PR.\n\n" +
+	for base, want := range map[string]string{
+		prBase: "The verifier passed `" + head + "`, and it changes nothing on `main`: its own diff from its merge base with `main` is empty. " +
+			"Nothing is needed from you, so this task is closed as completed, with no PR.",
+		"issuedog/2-quotes`<!--": "The verifier passed `" + head + "`, and it changes nothing on ``issuedog/2-quotes`&lt;!--``: its own diff from its merge base with ``issuedog/2-quotes`&lt;!--`` is empty. " +
+			"Nothing is needed from you, so this task is closed as completed, with no PR.",
+	} {
+		if got := renderNothingClose(head, base); got != want {
+			t.Errorf("the close on %s =\n%s\nwant\n%s", base, got, want)
+		}
+	}
+}
+
+// nothingHandoffOld is the hand-off for a head that changes nothing, on
+// task 1, as the daemon posted it before such a head closed its task, with
+// no cc line, and its marker.
+func nothingHandoffOld(head string) string {
+	return "The verifier passed `" + head + "`, but it changes nothing on `main`: its own diff from its merge base with `main` is empty, so it gets no PR.\n\n" +
 		"**Goal:** Decide whether this task needs a change on `main`, as its verified head makes none.\n" +
-		"**Why it blocks:** #4 can't proceed until it's decided whether it needs a change on `main`\n" +
+		"**Why it blocks:** #1 can't proceed until it's decided whether it needs a change on `main`\n" +
 		"**Steps:**\n" +
 		"1. Read the task's acceptance criteria, and the verifier's pass above.\n" +
 		"2. If nothing needs to change, close this issue.\n" +
@@ -92,23 +110,19 @@ func TestRenderNothingHandoff(t *testing.T) {
 		"**Links:**\nNone.\n\n" +
 		"**Done when:** The issue is closed, or a new round is asked for.\n" +
 		"**Estimated time:** A few minutes.\n\n" +
-		"If something needs to change, reply `/done` on this issue or react 👍 to this comment, and the task goes back to `ready`. If not, close this issue.\n\n" +
-		"cc @owner"
-	if got := renderNothingHandoff(head, prBase, 4, []string{"owner"}); got != want {
-		t.Errorf("the hand-off =\n%s\nwant\n%s", got, want)
-	}
+		"If something needs to change, reply `/done` on this issue or react 👍 to this comment, and the task goes back to `ready`. If not, close this issue." +
+		"\n\n<!-- issuedog:transition from=verifying to=needs-human run=rv head=" + head + " seen=101 -->"
 }
 
-// A task waiting on the hand-off for a head that changes nothing has the
-// hand-off's item, which says the verifier passed a head that changes
-// nothing on main, so it gets no PR, with its Goal and "Done when" copied
-// from the comment, and ends as the hand-off does: /done or a 👍 for a
-// change, a close for none (SPEC §9.4).
+// A task still waiting on a hand-off for a head that changes nothing,
+// posted before such a head closed its task, has the hand-off's item,
+// which says the verifier passed a head that changes nothing on main, so
+// it gets no PR, with its Goal and "Done when" copied from the comment,
+// and ends as the hand-off does: /done or a 👍 for a change, a close for
+// none (SPEC §9.4).
 func TestWaitFindNothingHandoff(t *testing.T) {
 	t.Parallel()
-	body := renderNothingHandoff(strings.Repeat("ab", 20), prBase, 1, nil) +
-		"\n\n<!-- issuedog:transition from=verifying to=needs-human run=rv head=" + strings.Repeat("ab", 20) + " seen=101 -->"
-	it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
+	it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, nothingHandoffOld(strings.Repeat("ab", 20))), Dirt{}))
 	want := []string{"A hand-off waits for you: the verifier passed a head that changes nothing on `main`, so it gets no PR.",
 		"Goal: Decide whether this task needs a change on `main`, as its verified head makes none.",
 		"Done when: The issue is closed, or a new round is asked for.",

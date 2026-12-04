@@ -167,7 +167,8 @@ func TestInterviewerTaskIsAPlansTask(t *testing.T) {
 }
 
 // The human outcome's body has every field of SPEC §9.3's template, each
-// required, in the implementer's hand-off's order, and nothing else. Each
+// required, in the implementer's hand-off's order, and nothing else, but
+// the hand-off's kind, which the human outcome has none of yet. Each
 // accepts what the hand-off's field accepts, so the daemon checks and
 // renders it as it does a hand-off.
 func TestInterviewerHumanIsTheHandoff(t *testing.T) {
@@ -178,8 +179,8 @@ func TestInterviewerHumanIsTheHandoff(t *testing.T) {
 	if got := stringList(t, doc, "properties", "human", "required"); !slices.Equal(got, interviewerHumanFields) {
 		t.Errorf("human requires %q, want %q", got, interviewerHumanFields)
 	}
-	if want, ok := valueAt(t, handoff, "required").([]any); !ok || len(want) != len(interviewerHumanFields) {
-		t.Errorf("the hand-off requires %v, want %q", want, interviewerHumanFields)
+	if got, want := stringList(t, stageSchemaDoc(t, "implementer"), "properties", "handoff", "required"), append([]string{"kind"}, interviewerHumanFields...); !slices.Equal(got, want) {
+		t.Errorf("the hand-off requires %q, want %q", got, want)
 	}
 	props, ok := valueAt(t, human, "properties").(map[string]any)
 	if !ok || len(props) != len(interviewerHumanFields) {

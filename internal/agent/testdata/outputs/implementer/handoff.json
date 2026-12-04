@@ -1,6 +1,7 @@
 {
   "outcome": "handoff",
   "handoff": {
+    "kind": "credentials",
     "goal": "Give the booking tests the payment provider's sandbox key, as a repository secret.",
     "why_blocks": "the repo has the secret PAYMENTS_SANDBOX_KEY, which the expired-quote refund test calls the sandbox with, and only the owner can add a secret",
     "steps": [

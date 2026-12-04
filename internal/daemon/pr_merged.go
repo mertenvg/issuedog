@@ -34,7 +34,8 @@ import (
 //   - last, the move, keyed event=g<PR> (mergedKey): to closed as
 //     completed, or for anyone else's merge, with neither write before
 //     it, to needs-human with a hand-off naming the merger, and for a
-//     merge into main, the retarget. Once it's
+//     merge into main, the retarget, of the kind settings, as the PR's
+//     state is the owner's to set. Once it's
 //     written, the task is closed, or waits on the hand-off with the PR
 //     read no more, so a pass after costs nothing here (SPEC §8.1).
 
@@ -388,22 +389,25 @@ func mergedBy(main bool, who string) string {
 // mergedHandoffFields are the fields of the hand-off for a task's PR
 // merged into its story branch, or for main, into main once retargeted
 // there, by someone untrusted (SPEC §9.3), in the daemon's own words, as
-// no run gave any, with the PR as its link.
+// no run gave any, with the PR as its link: the kind settings, and what
+// only the owner holds, the PR's state on GitHub, which only a trusted
+// user may set.
 func mergedHandoffFields(link string, main bool) implementerHandoffFields {
-	goal, on := "whose PR someone who isn't trusted merged into the story branch", "the story branch"
+	merged, on := "which someone who isn't trusted merged into the story branch", "the story branch"
 	if main {
-		goal, on = "whose PR was "+mergedBy(main, "someone who isn't trusted"), "`"+prBase+"`"
+		merged, on = "which was "+mergedBy(main, "someone who isn't trusted"), "`"+prBase+"`"
 	}
 	return implementerHandoffFields{
-		Goal:      "Decide what becomes of this task, " + goal + ".",
+		Kind:      humanKindSettings,
+		Goal:      "Set what only you hold for this task: the state of its PR on GitHub, which only a trusted user may set, and " + merged + ".",
 		WhyBlocks: "its merge is accepted, or the task is started over",
 		Steps: []string{
-			"Check the merged work on " + on + ".",
-			"If it's right, close this issue as completed.",
+			"Read the merged work on " + on + ".",
+			"If it's right, accept the merge as yours: close this issue as completed.",
 			"If it isn't, say what to change in a comment, then reply `/done`: a new round on this task.",
 		},
 		Links:         []string{link},
-		DoneWhen:      "The issue is closed, or a new round is asked for.",
+		DoneWhen:      "The PR's merge is accepted, with the issue closed, or a new round is asked for.",
 		EstimatedTime: "A few minutes.",
 	}
 }
@@ -412,7 +416,8 @@ func mergedHandoffFields(link string, main bool) implementerHandoffFields {
 // PR, pr, at link, was merged into its story branch, or for main, into
 // main once retargeted there, by by, who isn't trusted, or by nobody
 // GitHub names for "" (SPEC §7.5, §9.3), escaped:
-// renderHandoffEnding with mergedHandoffFields, opening with the merge,
+// renderHandoffEnding with mergedHandoffFields, of the kind settings and
+// naming what only the owner holds, the PR's state, opening with the merge,
 // and ending with the ways on: close the issue to accept the merge, or
 // /done or a 👍 for a new round. The merger's login isn't the App's text:
 // it's in code, defused.

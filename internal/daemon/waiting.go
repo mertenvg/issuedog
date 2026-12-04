@@ -703,9 +703,10 @@ func waitHumanTask(is state.Issue) bool {
 }
 
 // waitHumanLines returns a human task's lines (#287): that it waits, then
-// its Goal and "Done when", copied from its body (waitLine.Copied), and
-// last how to finish it. They're copied only from the App's clean body:
-// the App's, not dirty, and edited last by the App or by nobody. That's
+// its Kind, when its body has one, and its Goal and "Done when", copied
+// from its body (waitLine.Copied), and last how to finish it. They're
+// copied only from the App's clean body: the App's, not dirty, and
+// edited last by the App or by nobody. That's
 // the body Derive reads the origin marker from, so today a human task's
 // body is always one, but once the marker can be read from a comment
 // (SPEC §5, Where it's read; #195), a body someone else edited isn't the
@@ -713,46 +714,64 @@ func waitHumanTask(is state.Issue) bool {
 // has changed, a line says to see the issue instead. Each field is the
 // first line that starts with its bold name, as humanBody writes them
 // (#284): no line above "Done when" starts so, as each field is one line,
-// steps are numbered and links are bullets (waitGoalDone). A check's "Done
-// when" is copied without humanDoneTail, which says to react on "this
-// issue": in the digest that's the digest, and the last line says how to
-// finish.
+// steps are numbered and links are bullets (waitFields). A body with no
+// Kind line, as one filed before kinds, shows no Kind line, and the rest
+// as before. A check's "Done when" is copied without humanDoneTail, which
+// says to react on "this issue": in the digest that's the digest, and the
+// last line says how to finish.
 func waitHumanLines(in waitInput) []waitLine {
 	s := in.S
 	lines := []waitLine{{Text: "A human task waits for you."}}
-	var goal, done string
+	var goal, kind, done string
 	if e := s.BodyEdit; state.IsApp(s.Author, in.AppSlug) && !in.Dirt.Has(state.BodyID) && (e.At.IsZero() || state.IsApp(e.By, in.AppSlug)) {
-		goal, done = waitGoalDone(s.Body)
+		goal, kind, done = waitFields(s.Body)
 		done = strings.TrimSpace(strings.TrimSuffix(done, humanDoneTail))
 	}
 	if goal != "" && done != "" {
-		lines = append(lines, waitLine{Text: "Goal: " + goal, Copied: true}, waitLine{Text: "Done when: " + done, Copied: true})
+		lines = append(lines, waitFieldLines(goal, kind, done)...)
 	} else {
 		lines = append(lines, waitLine{Text: "See the issue for what to do."})
 	}
 	return append(lines, waitLine{Text: "When it's done, reply `/done` or react 👍 to the issue."})
 }
 
-// waitGoalDone returns the Goal and "Done when" of body, a human task's
-// or a hand-off's, as humanFields writes them: each the first line that
-// starts with its bold name, after it, trimmed, or "" if there's none.
-func waitGoalDone(body string) (goal, done string) {
+// waitFields returns the Goal, Kind and "Done when" of body, a human
+// task's or a hand-off's, as humanFields writes them: each the first line
+// that starts with its bold name, after it, trimmed, or "" if there's
+// none. The Kind line follows the Goal line, so a hand-off's fields read
+// from its last Goal line on hold it too.
+func waitFields(body string) (goal, kind, done string) {
 	for _, l := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
 		if v, ok := strings.CutPrefix(l, "**Goal:** "); ok && goal == "" {
 			goal = strings.TrimSpace(v)
+		}
+		if v, ok := strings.CutPrefix(l, "**Kind:** "); ok && kind == "" {
+			kind = strings.TrimSpace(v)
 		}
 		if v, ok := strings.CutPrefix(l, "**Done when:** "); ok && done == "" {
 			done = strings.TrimSpace(v)
 		}
 	}
-	return goal, done
+	return goal, kind, done
+}
+
+// waitFieldLines are a human task's or a hand-off's fields as copied lines
+// (waitLine.Copied): its Kind, when it has one, then its Goal and "Done
+// when".
+func waitFieldLines(goal, kind, done string) []waitLine {
+	var lines []waitLine
+	if kind != "" {
+		lines = append(lines, waitLine{Text: "Kind: " + kind, Copied: true})
+	}
+	return append(lines, waitLine{Text: "Goal: " + goal, Copied: true}, waitLine{Text: "Done when: " + done, Copied: true})
 }
 
 // waitHandoffLines returns the lines of the hand-off in comment id on s
-// (SPEC §9.4): that it waits, and why, then its Goal and "Done when",
-// copied from the comment (waitLine.Copied, waitGoalDone), and last how to
-// finish it. The comment is the App's and clean, as latestHandoff found
-// it. Why it waits is the implementer's need of an owner action, or the
+// (SPEC §9.4): that it waits, and why, then its Kind, when the comment
+// has one, and its Goal and "Done when", copied from the comment
+// (waitLine.Copied, waitFields), and last how to finish it. A hand-off
+// with no Kind line, as one posted before kinds, shows none. The comment
+// is the App's and clean, as latestHandoff found it. Why it waits is the implementer's need of an owner action, or the
 // task's round of attempts failing (SPEC §8.3): for the attempt cap's
 // hand-off at in-progress (capHandoffMove), the last a run that failed,
 // whose cause the hand-off gives, but only when it does
@@ -767,18 +786,22 @@ func waitGoalDone(body string) (goal, done string) {
 // hand-off always says why. Or it's the verifier passing a head that
 // changes nothing on main, or for a task in a story, on its story branch,
 // so it gets no PR (nothingHandoffMove), which verifyCapMove leaves out,
-// though both are keyed run=. Or it's a head
+// though both are keyed run=: such a head closes its task now
+// (prNothingMove), so only a task handed off for one before that change
+// waits on this hand-off. Or it's a head
 // someone else pushed failing rule 2 (personRule2Move), which verifyCapMove
 // leaves out, though both are keyed event=v: its hand-off names the paths
 // before its fields, so they're read from its last Goal line on, as for
-// the verify cap's. With either field not found, as for a format that has
-// changed, a line says to see the hand-off instead. Or it's the task's PR, closed without merging, or
+// the verify cap's. For both, the Kind line follows the Goal line, so
+// it's read from there too. With either field not found, as for a format
+// that has changed, a line says to see the hand-off instead. Or it's the task's PR, closed without merging, or
 // reopened after a close by someone who isn't trusted (prClosedMove,
 // prClosedByReopen), or merged into its story branch by someone who isn't
 // trusted (mergedHandoffMove), whose last line says closing the issue
 // accepts the merge. The last line says how to end it, as the hand-off
 // does: for a head that changes nothing, that /done or a 👍 is for a
-// change, and closing the issue for none (nothingHandoffFinish), so a 👍
+// change, and closing the issue for none, as that hand-off's own last
+// line says, so a 👍
 // out of habit isn't taken for a yes; for the PR's, that reopening it, or
 // closing and reopening it for an untrusted reopen, sends the task back to
 // pr-open, /done or a 👍 starts a new round, or the issue can be closed.
@@ -822,8 +845,8 @@ func waitHandoffLines(s *github.Snapshot, id int64) []waitLine {
 		finish = "Reopen the PR to send the task back to `pr-open`, or reply `/done` on the issue or react 👍 to the hand-off for a new round, or close the issue."
 	}
 	lines := []waitLine{{Text: "A hand-off waits for you: " + why}}
-	if goal, done := waitGoalDone(fields); goal != "" && done != "" {
-		lines = append(lines, waitLine{Text: "Goal: " + goal, Copied: true}, waitLine{Text: "Done when: " + done, Copied: true})
+	if goal, kind, done := waitFields(fields); goal != "" && done != "" {
+		lines = append(lines, waitFieldLines(goal, kind, done)...)
 	} else {
 		lines = append(lines, waitLine{Text: "See the hand-off for what to do."})
 	}
@@ -952,9 +975,11 @@ func stalledHead(is state.Issue) string {
 //     st.To, once already, so it moves it no more, after a stage set by
 //     hand, or with st.Reset, after its branch was put back at the pass's
 //     head. At pr-open: set stage:pr-open back to wait on its PR, or
-//     stage:ready for a new round. At needs-human, a stage set back by
-//     hand has no hand-off to answer, so: close the issue if nothing needs
-//     to change, or set stage:ready for a new round. A pushed head isn't
+//     stage:ready for a new round. At closed, as a head that changes
+//     nothing closes its task (prNothingMove), or at needs-human, as its
+//     hand-off did before that, a stage set back by hand has no hand-off
+//     to answer, so: close the issue if nothing needs to change, or set
+//     stage:ready for a new round. A pushed head isn't
 //     one of them: it moves nothing at verifying, as step 2 judges a
 //     task's branch only at pr-open (SPEC §7.2).
 //   - stalledPR: someone else's open PR from its branch to st.Base, main
