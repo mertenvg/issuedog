@@ -27,7 +27,8 @@ func taskRef(n int) string { return repo.TasksRef + strconv.Itoa(n) }
 // is what its head passed the checks against, main's commit or a story
 // branch's tip (VerifyTarget), and empty for any other's. For a
 // Committer's run on a task in a story, StoryTip is its story branch's
-// tip, which the run names as its base (storyStart), and "" for any other
+// tip, which the run names as its base (storyStart), for a story verifier
+// run the commit it judges (StoryVerifier.Start), and "" for any other
 // run. Branch is the branch a Committer's run's base is on, main or the
 // story branch, which the preamble names with a target or a dropped head
 // (SPEC §3.4, §7.5, §12). For a conflict bug's run, Conflict is the main
@@ -61,10 +62,16 @@ type runStart struct {
 // When the task's latest move names a head its head follows, as a
 // review's with the branch's tip does, the task's head moves there first,
 // if it's behind (taskHeadFollow). An AfterChecks Stage's run starts from
-// the head the checks judge (startAfterChecks). Any other Stage's run
-// starts from main's commit. Only a Committer's run may name a target, or
-// have its head dropped.
-func (r *Runs) start(ctx context.Context, st Stage, is state.Issue, n int, story runStart) (runStart, error) {
+// the head the checks judge (startAfterChecks). A Starter names its own
+// (Starter.Start), before any of these. Any other Stage's run starts from
+// main's commit. Only a Committer's run may name a target, or have its
+// head dropped. in is the run's Input, as RunStage has it before the issue
+// is read again.
+func (r *Runs) start(ctx context.Context, st Stage, in Input, story runStart) (runStart, error) {
+	is, n := in.Issue, in.S.Number
+	if s, ok := st.(Starter); ok {
+		return s.Start(ctx, in)
+	}
 	if _, ok := st.(AfterChecks); ok {
 		return r.startAfterChecks(ctx, is, n)
 	}

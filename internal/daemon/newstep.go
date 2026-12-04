@@ -30,8 +30,9 @@ func New(a *Applier, clone *repo.Repo, cfg *config.Config, tr github.Trust) *Dae
 
 // RegisterStages returns the Stages to register on d, by stage, and the
 // Unlabeled stage: the interviewer at clarifying, the planner at planning,
-// the implementer at in-progress, the verifier at verifying (SPEC §12), and
-// triage for open issues with no stage label (SPEC §6.2).
+// the implementer at in-progress, the verifier at verifying, the story
+// verifier at planned (SPEC §10.3, §12), and triage for open issues with
+// no stage label (SPEC §6.2).
 // main's stageWork and the whole-run tests both register them with it
 // (#330).
 func RegisterStages(d *Daemon) (map[state.Stage]Stage, Stage) {
@@ -40,6 +41,7 @@ func RegisterStages(d *Daemon) (map[state.Stage]Stage, Stage) {
 		state.Planning:   &Planner{Daemon: d},
 		state.InProgress: &Implementer{Daemon: d},
 		state.Verifying:  &Verifier{Daemon: d},
+		state.Planned:    &StoryVerifier{Daemon: d},
 	}, &Triage{Daemon: d}
 }
 

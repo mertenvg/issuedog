@@ -461,6 +461,15 @@ func applyChanges(ctx context.Context, a *Applier, r Result, out verifierOutput,
 // text too.
 func renderPass(head, notes string, fs []verifierFollowUp) string {
 	parts := []string{"The verifier passed `" + head + "`.", block(notes)}
+	return strings.Join(append(parts, candidateSections(fs)...), "\n\n")
+}
+
+// candidateSections are fs as a pass's comment lists them, the task
+// verifier's and the story verifier's (renderStoryVerdict): a heading, then
+// each numbered from F1, its fields the agent's text. With none, there are
+// none.
+func candidateSections(fs []verifierFollowUp) []string {
+	var parts []string
 	if len(fs) > 0 {
 		parts = append(parts, "**Follow-up candidates, not filed yet:**")
 	}
@@ -468,7 +477,7 @@ func renderPass(head, notes string, fs []verifierFollowUp) string {
 		parts = append(parts, fmt.Sprintf("**F%d. %s** · scope:%s\n%s", i+1, inline(ivWordingStrong(c.Title)), inline(c.Scope),
 			bullets([]string{"Scenario: " + c.Scenario, "Likelihood: " + c.Likelihood, "Impact: " + c.Impact})))
 	}
-	return strings.Join(parts, "\n\n")
+	return parts
 }
 
 // passText is what a pass posts around its verify marker: its text, escaped

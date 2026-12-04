@@ -4,9 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"hash/fnv"
 	"maps"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -89,13 +89,14 @@ type storyStand struct {
 }
 
 // storyPass is the results of verify.story_commands on a due story's
-// commit, Tip, with Children its sub-issue list then, and the key it was
-// judged due with, so a pass where that's unchanged reads no list
-// (Runs.storyPassed).
+// commit, Tip, on its branch Branch, or "" for main's commit with no
+// branch, with Children its sub-issue list then, and the key it was judged
+// due with, so a pass where that's unchanged reads no list
+// (Daemon.storyPassed).
 type storyPass struct {
-	Tip, Children string
-	Results       []verify.CommandResult
-	key           storyKey
+	Tip, Branch, Children string
+	Results               []verify.CommandResult
+	key                   storyKey
 }
 
 // holds reports whether p is of tip with the sub-issue list children.
@@ -213,11 +214,12 @@ func (d *Daemon) storyVerifyDue(ctx context.Context, s *github.Snapshot) (storyV
 // pass. A story whose clean story-verify marker names its commit and its
 // sub-issue list (storyVerified) is verified, and is kept as such
 // (Daemon.storyStands), as is one whose commands' results are kept for
-// them (storyPassed): while its key is unchanged, it makes no request.
+// them (Daemon.storyPassed): while its key is unchanged, it makes no request.
 // Otherwise its sub-issue list is read, one request. A story whose results
 // are kept for its commit and that list goes to the Stage registered at
-// planned, if any, through RunStage. Otherwise verify.story_commands run on
-// its commit, as agent, in a fresh checkout named by a new ID, every one
+// planned, the story verifier (StoryVerifier), if any, through RunStage,
+// which runs it on that commit. Otherwise verify.story_commands run on its
+// commit, as agent, in a fresh checkout named by a new ID, every one
 // even after one fails (verify.Commands.Run), and their results are kept
 // for the commit and the list. With no story commands, nothing runs, and
 // the story is kept with no results. With no Commands, no story is
@@ -247,7 +249,7 @@ func (r *Runs) storyVerify(ctx context.Context, ready []Ready, skip int) (bool, 
 		if _, ok := d.storyStands[n]; ok {
 			continue
 		}
-		p, kept := r.storyPassed[n]
+		p, kept := d.storyPassed[n]
 		list := p.Children
 		if !kept || p.key != t.Key {
 			if list, err = d.storyChildrenList(ctx, s); err != nil {
@@ -264,7 +266,7 @@ func (r *Runs) storyVerify(ctx context.Context, ready []Ready, skip int) (bool, 
 		}
 		if kept && p.holds(t.Tip, list) {
 			p.key = t.Key
-			r.storyPassed[n] = p
+			d.storyPassed[n] = p
 			st, ok := r.Stages[state.Planned]
 			if !ok {
 				logr.Debugf("%s/%s#%d: its story commands passed on %s with its children %s, and no story verifier runs yet", a.Owner, a.Repo, n, t.Tip, list)
@@ -285,10 +287,10 @@ func (r *Runs) storyVerify(ctx context.Context, ready []Ready, skip int) (bool, 
 				return true, fmt.Errorf("#%d: run its story commands on %s: %w", n, t.Tip, err)
 			}
 		}
-		if r.storyPassed == nil {
-			r.storyPassed = map[int]storyPass{}
+		if d.storyPassed == nil {
+			d.storyPassed = map[int]storyPass{}
 		}
-		r.storyPassed[n] = storyPass{Tip: t.Tip, Children: list, Results: results, key: t.Key}
+		d.storyPassed[n] = storyPass{Tip: t.Tip, Branch: t.Branch, Children: list, Results: results, key: t.Key}
 		on := "its branch " + t.Branch + "'s tip " + t.Tip
 		if t.Branch == "" {
 			on = "main's " + t.Tip + ", as it has no branch"
