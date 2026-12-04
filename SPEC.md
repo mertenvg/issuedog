@@ -497,7 +497,7 @@ A command counts once. If its comment is edited after the daemon applied it (its
   - `.issuedog/**`, the daemon's config directory
   - the agent-config paths: `.claude/**`, `**/CLAUDE.md`, `**/CLAUDE.local.md` and `.mcp.json`
 
-  A change to one doesn't fail rule 2, unless the path is blocked too, but needs a person's review: code-owner review on `main` covers CODEOWNERS and whatever it lists. Built: the list, `verify.Protected`, which the implementer's preamble names with `verify.protected_paths` (12), and `.issuedog/**` and the agent-config paths named apart, `verify.Pinned`. Not built yet: a task's PR lists each review-first path its diff changes, and an agent's checkout pins `verify.Pinned` to the versions at its baseline, so a run never reads agent config or daemon config a task's own diff changed.
+  A change to one doesn't fail rule 2, unless the path is blocked too, but needs a person's review: code-owner review on `main` covers CODEOWNERS and whatever it lists. Built: the list, `verify.Protected`, which the implementer's preamble names with `verify.protected_paths` (12), and `.issuedog/**` and the agent-config paths named apart, `verify.Pinned`. Built too: a task's PR lists each review-first path its own diff changes first, with the `review:high-risk` label (9.5, 11.5). Not built yet: an agent's checkout pins `verify.Pinned` to the versions at its baseline, so a run never reads agent config or daemon config a task's own diff changed.
 
 - Each blocked or review-first path is a path pattern, matched as section 13 says.
 
@@ -1214,6 +1214,8 @@ Deterministic rules decide what needs the owner. An LLM may add items to the esc
 
 Escalation triggers come from config (`escalate` in section 13), for example changes to dependency manifests, migrations, deployment files or payment code. A triggered PR gets the `review:high-risk` label and a "Look at these first" section listing the matched files and rules. The daemon computes the matched files from the PR's diff, read from the bare clone without renames, so a rename is a deletion and an addition: each file that matches an `escalate.paths` pattern or a review-first path of 6.3, once, sorted by path, with its change kind, added, modified or deleted, whether it's review-first, and the first `escalate.paths` pattern it matches. Only a PR to `main` is reviewed, so a story's PR is triggered by any change on its branch that matches, and a task's PR into a story branch is merged by the App as usual (7.5).
 
+Built for a task's PR, to `main` or into a story branch: the files come from the head's own diff, from its merge base with its target, or for a conflict bug from its conflicted merge, and the section opens the PR's body (11.5). The PR gets `review:high-risk` when the section is there, keeps it as the body is updated, and loses it once a later head of the task, the implementer's or a person's, has no such file. A head whose files don't read leaves the label as it is, and so does a person's head the verifier sent back, whose target isn't known then. Not built yet: the story's PR to `main`, which S10 builds, and an LLM's additions.
+
 ### 9.6 Assignment
 
 The owner finds everything waiting on them in GitHub's own "assigned to me" view. The daemon assigns every user in `notify` to an issue or PR while it waits on them, and unassigns them as soon as it doesn't:
@@ -1522,6 +1524,10 @@ A plan contains either stories or tasks (11.3); the template shows both forms. I
 The title is `<type>: <short sentence>`, where `<type>` is one of `pr.title_types` (section 13; default `feat`, `fix`, `chore`). The implementer names the type in its structured output, and output naming a type outside the list fails validation (3.3), as does a title over 256 characters, GitHub's limit, or not on one line. With squash merging (section 15) the title becomes the commit subject on `main`. A pass opens or updates the PR (10.2).
 
 ```
+## Look at these first   (only when escalated)
+- `<path>`, <added, modified or deleted>: <a protected path, the escalation pattern it matches, or both>
+A change to a protected path takes effect only once it's merged to `main` ...
+
 Closes #N
 
 ## What changed
@@ -1535,12 +1541,11 @@ Closes #N
 | `go test ./...` | pass |
 | Rules 2 to 7 | pass |
 ## Verifier notes
-## Look at these first   (only when escalated)
 
 Verified at `<head>`, against `main` at `<SHA>`: <the verifier comment's link>
 ```
 
-- **Where the text comes from.** Only from GitHub, so a restart loses none of it. The title and the summary, What changed, Why and Tests, are the implementer's, from the `pr-text` marker on its move to `verifying`, and the verifier notes are the verifier's, from the `verify-notes` marker on its pass comment (section 5). Results lists each of `verify.commands`, up to its first 200 characters, and its result, then rules 2 to 7. The last line names the head the pass verified and `main`'s SHA its checks ran against, or for a task in a story its story branch and that branch's tip, and links the verifier comment. "Look at these first" comes with escalation (9.5), which is phase 4's (section 17), so no PR has it yet.
+- **Where the text comes from.** Only from GitHub, so a restart loses none of it. The title and the summary, What changed, Why and Tests, are the implementer's, from the `pr-text` marker on its move to `verifying`, and the verifier notes are the verifier's, from the `verify-notes` marker on its pass comment (section 5). Results lists each of `verify.commands`, up to its first 200 characters, and its result, then rules 2 to 7. The last line names the head the pass verified and `main`'s SHA its checks ran against, or for a task in a story its story branch and that branch's tip, and links the verifier comment. "Look at these first" comes first, before the line that closes the task, and only when the head's own diff changes a review-first path (6.3) or a file an `escalate.paths` pattern matches (9.5): each such file as a code span, its change's kind, and why it's listed, then a line saying a change to a protected path takes effect only once it's merged to `main`, as issuedog reads its config and the agents' config from `main`, at the baseline. A head that fails verify keeps it, for its own diff.
 - **A head a person pushed** (7.2) has no summary of its own, so its body keeps the implementer's, from its latest move to `verifying` other than step 2's on a new head, and its title is never updated. A pass names that head on the last line, with its notes. A head that fails verify has a line naming it as failing in place of Results, saying its check has the findings, and "None, as the head didn't pass." for the notes, and no last line.
 - **A move with no `pr-text`**, as one made by hand, gets the first of `pr.title_types` and the task's title as its title, and a line saying the implementer's summary isn't on the issue in place of What changed, Why and Tests.
 - **Agent text** in the body is escaped as a comment's is (5.1, section 9), and so are the commands, as text the App didn't write. The title isn't Markdown, so it's only made one line, with its mentions defused and its markers escaped, the task's title too. Issue references in all of these are defused as well, inside code too: a zero-width space goes after a `#` before a number, as in `#12` and `owner/repo#12`, and after `/issues/` and `/pull/` in a URL. A squash merge's commit takes the PR's title and body (section 15), and a closing keyword works on a reference anywhere in a commit message, so only the daemon's `Closes #N` closes anything. A `#` before anything else, as a heading's, and one whose digits run into a letter, as a hex colour's such as `#0969DA`, are left as they are.
@@ -1695,7 +1700,7 @@ Model and effort keys:
 - `stages.model` and `stages.fallback_model` must name full names on `models.allowed`, in exact case.
 - A file that breaks any of these rules is refused. At startup that stops the daemon (3.5); on a reload the last good config stays (8.1).
 
-Changes to this file go through a human-authored PR (section 6.3).
+An agent's PR may change this file, as `.issuedog/**` is a review-first path, not a blocked one (6.3): its PR lists the change first, with the `review:high-risk` label (9.5). The daemon reads the file only from `main` (8.1), so the change takes effect only once the PR is merged, never while it's open.
 
 ## 14. Cross-repo work
 

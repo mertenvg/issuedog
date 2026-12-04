@@ -786,3 +786,67 @@ func TestPersonHeadVerifierReplay(t *testing.T) {
 		})
 	}
 }
+
+// personCommit commits a person's change on top of base in v's origin,
+// writing each of write and removing each of remove, pushes it to the
+// task's branch, and runs the pass whose step 2 moves task 1 to verifying
+// on it. It returns the new head.
+func (v *verdictRig) personCommit(base string, write map[string]string, remove ...string) string {
+	v.t.Helper()
+	gitIn(v.t, v.o.work, "checkout", "--quiet", "-B", "person", base)
+	for path, content := range write {
+		if err := os.WriteFile(filepath.Join(v.o.work, path), []byte(content), 0o644); err != nil {
+			v.t.Fatal(err)
+		}
+		gitIn(v.t, v.o.work, "add", path)
+	}
+	for _, path := range remove {
+		gitIn(v.t, v.o.work, "rm", "--quiet", path)
+	}
+	gitIn(v.t, v.o.work, "commit", "--quiet", "-m", "a person's change")
+	tip := gitIn(v.t, v.o.work, "rev-parse", "HEAD")
+	gitIn(v.t, v.o.work, "push", "--quiet", v.o.url, "person:refs/heads/"+prBranch)
+	gitIn(v.t, v.o.work, "checkout", "--quiet", "main")
+	v.pass()
+	if pickStage(v.f, 1) != "stage:verifying" {
+		v.t.Fatalf("after the push of %s, the task is at %s; want verifying", tip, pickStage(v.f, 1))
+	}
+	return tip
+}
+
+// A person's head that changes CLAUDE.md, an agent-config path, and fails
+// a command: its PR's body, naming it as failing, opens with Look at these
+// first, listing CLAUDE.md, as its target, main, is known, and the PR gets
+// review:high-risk (SPEC §9.5, §11.5). A later person's head that removes
+// it again passes, and its PR's body, from personPass, has no such
+// section, and the PR loses the label.
+func TestPersonHeadReviewFirst(t *testing.T) {
+	t.Parallel()
+	f, v, head := personRig(t)
+	pr := f.State().PRs[0].Number
+	tip := v.personCommit(head, map[string]string{"CLAUDE.md": "Be terse.\n", "broken.txt": "broken\n"})
+	v.pass()
+	personBack(t, f, tip)
+	section := "## Look at these first\n\n- `CLAUDE.md`, added: a protected path\n\n" + prReviewFirstMain
+	if got, want := f.State().PRs[0].Body, section+"\n\n"+personFailedBody(tip); got != want {
+		t.Errorf("the PR's body =\n%s\nwant\n%s", got, want)
+	}
+	if got := f.State().Issues[pr-1].Labels; !slices.Contains(got, prHighRiskLabel) {
+		t.Errorf("the PR's labels = %q; want %s among them", got, prHighRiskLabel)
+	}
+
+	v.passes(2)
+	fixed := v.personCommit(tip, nil, "CLAUDE.md", "broken.txt")
+	v.pass()
+	v.out(1, verifierPass(t, "Fine."))
+	v.pass()
+	passes := personComments(t, f, "<!-- issuedog:verify verdict=pass ")
+	v.pass()
+	personBack(t, f, fixed)
+	if got, want := f.State().PRs[0].Body, v.personPassedBody(fixed, v.mainSHA(), passes[len(passes)-1].ID); got != want {
+		t.Errorf("the PR's body =\n%s\nwant\n%s", got, want)
+	}
+	if got := f.State().Issues[pr-1].Labels; slices.Contains(got, prHighRiskLabel) {
+		t.Errorf("the PR's labels = %q; want no %s", got, prHighRiskLabel)
+	}
+}

@@ -161,7 +161,9 @@ func oneDataMarker(c github.Comment, appSlug, kind, version string) (github.Mark
 // Story, the story's number, which are empty for a task with no parent;
 // and the checks' results on them, each of verify.commands. Failed is set
 // for a head someone else pushed that fails verify (personBack): Head is
-// that head, and nothing but the summary and Story is read.
+// that head, and nothing but the summary, Story and Review is read. Review
+// is the head's review-first and escalation paths (verify.ReviewFirst),
+// which open the body, or none.
 type prSource struct {
 	Task         int
 	Story        int
@@ -174,6 +176,7 @@ type prSource struct {
 	Results      []verify.CommandResult
 	VerifierLink string
 	Failed       bool
+	Review       []verify.ReviewPath
 }
 
 // renderPRTitle is the PR's title (SPEC §11.5): the implementer's
@@ -205,7 +208,9 @@ const (
 	prNoNotes    = "None, as the head didn't pass."
 )
 
-// renderPRBody is the PR's body, in the SPEC §11.5 format: "Closes #N",
+// renderPRBody is the PR's body, in the SPEC §11.5 format: first, when the
+// head changes any, its review-first and escalation paths
+// (renderReviewFirst), then "Closes #N",
 // or for a task in a story, "Task #N, in story #S", with no closing
 // keyword, as the PR merges into the story branch (SPEC §7.5), then What
 // changed, Why and Tests from the implementer's summary, Results, a table
@@ -240,10 +245,15 @@ func renderPRBody(src prSource) string {
 // prBody is renderPRBody's body, with the summary left out when cutSummary,
 // and the notes when cutNotes, each for a line saying so.
 func prBody(src prSource, cutSummary, cutNotes bool) string {
-	parts := []string{fmt.Sprintf("Closes #%d", src.Task)}
+	first := fmt.Sprintf("Closes #%d", src.Task)
 	if src.Story != 0 {
-		parts[0] = fmt.Sprintf("Task #%d, in story #%d", src.Task, src.Story)
+		first = fmt.Sprintf("Task #%d, in story #%d", src.Task, src.Story)
 	}
+	var parts []string
+	if len(src.Review) > 0 {
+		parts = append(parts, renderReviewFirst(src.Review))
+	}
+	parts = append(parts, first)
 	switch {
 	case src.Title == nil || src.Summary == nil:
 		parts = append(parts, "## What changed\n\n"+fmt.Sprintf(prNoSummary, src.Task))
@@ -295,6 +305,50 @@ func prResults(results []verify.CommandResult) string {
 	}
 	rows = append(rows, "| Rules 2 to 7 | pass |")
 	return strings.Join(rows, "\n")
+}
+
+// prReviewMain ends the review-first section: why a change to a protected
+// path does nothing till it's merged (SPEC §6.3, §13).
+const prReviewMain = "A change to a protected path takes effect only once it's merged to `main`: issuedog reads its config and the agents' config from `main`, at the baseline."
+
+// renderReviewFirst is the "Look at these first" section of a PR (SPEC
+// §9.5, §11.5) for paths, a diff's review-first and escalation paths
+// (verify.ReviewFirst): a heading, then each path, a code span with its
+// issue references defused (checkCode, defuseRefs), with its change's
+// kind, and whether it's a protected path or matches an escalate.paths
+// pattern, naming the pattern, then prReviewMain. A path is text the App
+// didn't write, and a pattern is the repo's config, so each is a code
+// span, and the caller escapes the whole, as prBody does. The story's PR
+// is to render it too.
+func renderReviewFirst(paths []verify.ReviewPath) string {
+	lines := []string{"## Look at these first", ""}
+	for _, p := range paths {
+		var why []string
+		if p.Protected {
+			why = append(why, "a protected path")
+		}
+		if p.Escalation != "" {
+			why = append(why, "matches the escalation pattern "+checkCode(defuseRefs(p.Escalation)))
+		}
+		lines = append(lines, fmt.Sprintf("- %s, %s: %s", checkCode(defuseRefs(p.Path)), reviewKind(p.Status), strings.Join(why, ", and ")))
+	}
+	return strings.Join(append(lines, "", prReviewMain), "\n")
+}
+
+// reviewKind names a change's kind, git's status letter s, as
+// verify.ReviewPath's Status has it.
+func reviewKind(s byte) string {
+	switch s {
+	case 'A':
+		return "added"
+	case 'D':
+		return "deleted"
+	case 'M':
+		return "modified"
+	case 'T':
+		return "changed type"
+	}
+	return "changed"
 }
 
 // zeroWidthSpace is what defuse and defuseRefs put in agent text to break a

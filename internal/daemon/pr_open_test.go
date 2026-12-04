@@ -13,6 +13,7 @@ import (
 
 	"github.com/mertenvg/logr/v2"
 
+	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/logtest"
@@ -883,5 +884,82 @@ func TestPROpenReplay(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// prHighRiskLabel is the label of a PR whose head changes a review-first
+// or an escalation path (SPEC §9.5).
+const prHighRiskLabel = "review:high-risk"
+
+// prReviewFirstMain is the line that ends a PR's Look at these first.
+const prReviewFirstMain = "A change to a protected path takes effect only once it's merged to `main`: issuedog reads its config and the agents' config from `main`, at the baseline."
+
+// A head that changes the daemon's config file, with another
+// max_diff_lines, and go.mod, which escalate.paths names, passes the
+// checks and the verifier, and its PR's body opens with Look at these
+// first, listing both, each with its kind and why, before Closes #1, and
+// the PR gets review:high-risk with its priority (SPEC §9.5, §11.5). The
+// daemon reloads its config from main on every pass while that PR is open,
+// so it holds main's max_diff_lines, never the head's (SPEC §13). A later
+// head of the task that puts both back as main has them has a body with
+// no such section, and the PR loses the label; the pass after writes
+// neither again.
+func TestPROpenReviewFirst(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	v := newVerdictRigWith(t, f, 3, "escalate: {paths: [go.mod]}\n", "")
+	cfgText, err := os.ReadFile(filepath.Join(v.o.work, config.Path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := startHead(t, v.o, map[string]string{"quote.txt": "expired\n", config.Path: string(cfgText) + "  max_diff_lines: 7\n", "go.mod": "module quote\n"}, false)
+	fetchStartHead(t, v.rig, v.o, first)
+	verifierTask(f, first)
+	f.AddComment(1, app, prPassComment(t, "rv", first, "Fine."))
+	v.prOpensAtVerifying(first)
+
+	pr := f.State().PRs[0]
+	section := "## Look at these first\n\n" +
+		"- `.issuedog/config.yaml`, modified: a protected path\n" +
+		"- `go.mod`, added: matches the escalation pattern `go.mod`\n\n" + prReviewFirstMain
+	if !strings.HasPrefix(pr.Body, section+"\n\nCloses #1\n\n") {
+		t.Errorf("the PR's body =\n%s\nwant it to open with\n%s\nthen Closes #1", pr.Body, section)
+	}
+	if got := f.State().Issues[pr.Number-1].Labels; !slices.Equal(got, []string{"priority:p1", prHighRiskLabel}) {
+		t.Errorf("the PR's labels = %q; want priority:p1 and %s", got, prHighRiskLabel)
+	}
+	if got := gitIn(t, v.d.Clone.Dir(), "show", first+":"+config.Path); !strings.Contains(got, "max_diff_lines: 7") {
+		t.Fatalf("the head's config =\n%s\nwant max_diff_lines: 7", got)
+	}
+	if got := v.d.Config.Verify.MaxDiffLines; got != 400 {
+		t.Errorf("after the reloads of the passes that opened the PR, max_diff_lines = %d; want main's 400, not the head's 7", got)
+	}
+
+	gitIn(t, v.o.work, "checkout", "--quiet", "-B", "second", first)
+	if err := os.WriteFile(filepath.Join(v.o.work, config.Path), cfgText, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, v.o.work, "rm", "--quiet", "go.mod")
+	gitIn(t, v.o.work, "commit", "--quiet", "-am", "put the config back, and drop go.mod")
+	second := gitIn(t, v.o.work, "rev-parse", "HEAD")
+	gitIn(t, v.o.work, "checkout", "--quiet", "main")
+	gitIn(t, v.d.Clone.Dir(), "fetch", "--quiet", "--no-tags", v.o.work, "+refs/heads/second:"+repo.TasksRef+"1")
+	f.AddComment(1, app, "Verify failed.\n\n<!-- issuedog:transition from=verifying to=in-progress attempt=1 event=v1 head="+first+" -->")
+	f.AddComment(1, app, "The implementer committed.\n\n<!-- issuedog:transition from=in-progress to=verifying attempt=2 run=r2 head="+second+" -->")
+	pass := f.AddComment(1, app, prPassComment(t, "rv2", second, "Fine."))
+	v.passes(2)
+	now := f.State().PRs
+	if len(now) != 1 || now[0].HeadSHA != second || now[0].Body != v.prFallbackBody(second, v.mainSHA(), pass) {
+		t.Errorf("the PRs = %+v; want the one, at %s, with no Look at these first", now, second)
+	}
+	if got := f.State().Issues[pr.Number-1].Labels; !slices.Equal(got, []string{"priority:p1"}) {
+		t.Errorf("the PR's labels = %q; want priority:p1 alone, %s removed", got, prHighRiskLabel)
+	}
+	writes := len(f.Writes())
+	v.passes(2)
+	for _, w := range writesOf(f)[writes:] {
+		if strings.HasPrefix(w, "POST /issues/"+strconv.Itoa(pr.Number)+"/labels") || strings.HasPrefix(w, "DELETE /issues/"+strconv.Itoa(pr.Number)+"/labels") {
+			t.Errorf("a pass after wrote %s; want no label write on the PR", w)
+		}
 	}
 }
