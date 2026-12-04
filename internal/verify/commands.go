@@ -61,20 +61,22 @@ func (r CommandResult) Failure() string {
 }
 
 // Run runs cmds, in order, in id's fresh checkout of head, which Workspace
-// makes as agent: a clone of head alone, with no remote (SPEC §3.2). Every
+// makes as agent: a clone of head alone, with no remote (SPEC §3.2), with
+// its Pinned paths pinned to baseline's, which it fetches too, so the
+// commands load no agent config the head changed (SPEC §10.1). Every
 // command runs, even after one fails, and gives one result. The commands get
 // RunsDir/<id>-home, made empty as agent, as HOME, and a tmp dir in it as
 // TMPDIR. Both dirs are removed afterwards, also on an error, and a crash's
 // leftover is the startup sweep's. A failure to make them, to start or end a
 // command, or the caller's ctx ending, is an error, not a result.
-func (c *Commands) Run(ctx context.Context, id, head string, cmds []string) (results []CommandResult, err error) {
+func (c *Commands) Run(ctx context.Context, id, head, baseline string, cmds []string) (results []CommandResult, err error) {
 	home := id + HomeSuffix
 	defer func() {
 		// The caller's ctx may be done, and the dirs must go anyway.
 		clean := context.WithoutCancel(ctx)
 		err = errors.Join(err, c.Workspace.Cleanup(clean, id), c.Workspace.Cleanup(clean, home))
 	}()
-	if err := c.Workspace.Prepare(ctx, id, workspace.Commits{Start: head}, nil); err != nil {
+	if err := c.Workspace.Prepare(ctx, id, workspace.Commits{Start: head, Baseline: baseline, Pin: Pinned}, nil); err != nil {
 		return nil, fmt.Errorf("verify %s: %w", id, err)
 	}
 	if err := c.Workspace.PrepareHome(ctx, home); err != nil {

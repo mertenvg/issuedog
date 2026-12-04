@@ -116,7 +116,7 @@ func TestCommandsRun(t *testing.T) {
 				`stat -c %a "$HOME"`,
 				"kill -KILL $$",
 			}
-			got, err := c.Run(context.Background(), "v1", head, cmds)
+			got, err := c.Run(context.Background(), "v1", head, head, cmds)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -139,6 +139,44 @@ func TestCommandsRun(t *testing.T) {
 	}
 }
 
+// TestCommandsRunPinned runs the commands in a checkout of a head that
+// changes CLAUDE.md, adds .mcp.json and changes f.txt, pinned to its
+// baseline: a command that prints CLAUDE.md prints the baseline's text,
+// .mcp.json is absent, f.txt is the head's, and HEAD is still the head.
+func TestCommandsRunPinned(t *testing.T) {
+	t.Parallel()
+	c, _ := newCommands(t, currentUser(), 10*time.Second)
+	src := filepath.Join(filepath.Dir(c.Workspace.Bare), "src")
+	commit := func(files map[string]string) string {
+		t.Helper()
+		for name, text := range files {
+			if err := os.WriteFile(filepath.Join(src, name), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		git(t, src, "add", "--all")
+		git(t, src, "commit", "--quiet", "-m", "change")
+		return git(t, src, "rev-parse", "HEAD")
+	}
+	baseline := commit(map[string]string{"CLAUDE.md": "baseline's"})
+	head := commit(map[string]string{"CLAUDE.md": "head's", ".mcp.json": "{}", "f.txt": "head"})
+	git(t, src, "push", "--quiet", c.Workspace.Bare, "main")
+	cmds := []string{"cat CLAUDE.md", "test -e .mcp.json || echo absent", "cat f.txt; git rev-parse HEAD"}
+	got, err := c.Run(context.Background(), "v1", head, baseline, cmds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CommandResult{
+		{Command: cmds[0], Exit: 0, Timeout: 10 * time.Second, Output: "baseline's"},
+		{Command: cmds[1], Exit: 0, Timeout: 10 * time.Second, Output: "absent\n"},
+		{Command: cmds[2], Exit: 0, Timeout: 10 * time.Second, Output: "head" + head + "\n"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("results:\n%+v\nwant:\n%+v", got, want)
+	}
+	checkNothingLeft(t, c)
+}
+
 // TestCommandsEnvHoldsNoCredential gives each command only the proxy, a
 // fixed PATH, its fresh HOME and TMPDIR: no Claude or GitHub credential the
 // daemon holds reaches it. It sets the daemon's environment, so it can't
@@ -149,7 +187,7 @@ func TestCommandsEnvHoldsNoCredential(t *testing.T) {
 		t.Setenv(k, v)
 	}
 	c, head := newCommands(t, nil, 10*time.Second)
-	got, err := c.Run(context.Background(), "v1", head, []string{"env"})
+	got, err := c.Run(context.Background(), "v1", head, head, []string{"env"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +273,7 @@ func TestCommandsTimeoutKillsGroup(t *testing.T) {
 			c.waitDelay = time.Hour
 			cmds := []string{`sh -c 'trap "" TERM; sleep 60' & echo $!; wait`, "echo after"}
 			start := time.Now()
-			got, err := c.Run(context.Background(), "v1", head, cmds)
+			got, err := c.Run(context.Background(), "v1", head, head, cmds)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -278,7 +316,7 @@ func TestCommandsExitWithinTimeoutHoldingOutput(t *testing.T) {
 			t.Parallel()
 			c, head := newCommands(t, tt.cred, time.Second)
 			c.waitDelay = 2 * time.Second
-			got, err := c.Run(context.Background(), "v1", head, []string{tt.command})
+			got, err := c.Run(context.Background(), "v1", head, head, []string{tt.command})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -323,7 +361,7 @@ func TestCommandsKillLeftovers(t *testing.T) {
 				done
 				echo alive`,
 			}
-			got, err := c.Run(context.Background(), "v1", head, cmds)
+			got, err := c.Run(context.Background(), "v1", head, head, cmds)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -345,7 +383,7 @@ func TestCommandsOutputKeepsTheEnd(t *testing.T) {
 	t.Parallel()
 	c, head := newCommands(t, nil, 10*time.Second)
 	cmd := `i=0; while [ $i -lt 600 ]; do printf '%03d\n' $i; i=$((i+1)); done; exit 2`
-	got, err := c.Run(context.Background(), "v1", head, []string{cmd})
+	got, err := c.Run(context.Background(), "v1", head, head, []string{cmd})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +429,7 @@ func TestCommandsSetupFailures(t *testing.T) {
 				head = h
 			}
 			marker := filepath.Join(t.TempDir(), "ran")
-			got, err := c.Run(context.Background(), "v1", head, []string{"touch " + marker})
+			got, err := c.Run(context.Background(), "v1", head, head, []string{"touch " + marker})
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) || got != nil {
 				t.Fatalf("Run = %+v, %v; want no results and an error containing %q", got, err, tt.wantErr)
 			}
@@ -437,7 +475,7 @@ func TestCommandsCallerCancel(t *testing.T) {
 				cancel()
 			}()
 			cmds := append(slices.Clone(tt.before), "sleep 60 & echo $! >"+pidFile+"; wait")
-			got, err := c.Run(ctx, "v1", head, cmds)
+			got, err := c.Run(ctx, "v1", head, head, cmds)
 			if !errors.Is(err, context.Canceled) || got != nil {
 				t.Fatalf("Run = %+v, %v; want no results and the caller's cancellation", got, err)
 			}

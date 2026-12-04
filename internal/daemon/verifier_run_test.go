@@ -21,6 +21,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/repo"
 	"github.com/mertenvg/issuedog/internal/state"
 	"github.com/mertenvg/issuedog/internal/verify"
+	"github.com/mertenvg/issuedog/internal/workspace"
 )
 
 // A verifier run after the checks (SPEC §8.1, §8.2, §10.2), on a rig wired
@@ -34,9 +35,11 @@ import (
 // verifierRunClaude is wholeRunClaude, but each run first commits in its
 // clone. Only a verifier run has a HOME in the rig's environment. It keeps
 // that HOME as $FAKE/home.<n>, what's in it as $FAKE/homelist.<n>, and
-// what's in its tmp as $FAKE/hometmp.<n>, then leaves a settings file
-// there, and makes a commit of its own, with an identity it names, as it
-// gets none, kept as $FAKE/commit.<n>. Any other run commits as
+// what's in its tmp as $FAKE/hometmp.<n>, its clone's CLAUDE.md as
+// $FAKE/claudemd.<n> and the clone's top-level files, one a line, as
+// $FAKE/ls.<n>, then leaves a settings file there, and makes a commit of
+// its own, with an identity it names, as it gets none, kept as
+// $FAKE/commit.<n>. Any other run commits as
 // implementerRunClaude's do. A run sleeps for as long as $FAKE/sleep.<n>
 // says, if it's there, and exits with $FAKE/exit.<n>, or else 0.
 var verifierRunClaude = strings.Replace(wholeRunClaude, `[ -f "$FAKE/out.$n" ] || exit 4`,
@@ -45,6 +48,8 @@ if [ -n "$HOME" ]; then
 	echo "$HOME" > "$FAKE/home.$n"
 	ls -A "$HOME" > "$FAKE/homelist.$n"
 	ls -A "$HOME/tmp" > "$FAKE/hometmp.$n"
+	cat CLAUDE.md > "$FAKE/claudemd.$n" 2>/dev/null
+	ls -A > "$FAKE/ls.$n"
 	mkdir "$HOME/.claude" && echo '{}' > "$HOME/.claude/settings.json" || exit 6
 	echo "$n" > "verifier.$n.txt" && git add "verifier.$n.txt" &&
 		git -c user.name=verifier -c user.email=verifier@example.com commit --quiet -m "verifier $n" &&
@@ -315,14 +320,17 @@ func TestVerifierWholeRun(t *testing.T) {
 		t.Fatalf("after the verifier's pass: %d claude runs, and the commands ran %d times; want two, and once", v.runs(), v.checksRan())
 	}
 	l := v.leaseOf("2")
-	if l.Issue != n || l.Stage != state.Verifying || l.Start != head || l.Target != "" || l.Attempt != 1 {
-		t.Errorf("the verifier's lease = %+v; want #%d at verifying, attempt 1, start %s, no target", l, n, head)
+	if l.Issue != n || l.Stage != state.Verifying || l.Start != head || l.Target != "" || l.Baseline != main || l.Attempt != 1 {
+		t.Errorf("the verifier's lease = %+v; want #%d at verifying, attempt 1, start %s, no target, and main's %s as its baseline", l, n, head, main)
+	}
+	if l := v.leaseOf("1"); l.Baseline != "" {
+		t.Errorf("the implementer's lease names the baseline %s; want none, so its clone isn't pinned", l.Baseline)
 	}
 	if got := v.trimmed("head.2"); got != head {
 		t.Errorf("the verifier's clone was at %s, want the head %s", got, head)
 	}
-	if got := v.trimmed("refs.2"); got != "" {
-		t.Errorf("the verifier's clone has refs:\n%s\nwant none: the head alone, detached", got)
+	if got := v.trimmed("refs.2"); got != main+" "+workspace.BaselineRef {
+		t.Errorf("the verifier's clone has refs:\n%s\nwant only its baseline, main's %s, at %s: the head detached", got, main, workspace.BaselineRef)
 	}
 	v.checkFlags(1, "sonnet", "low", "")
 	v.checkFlags(2, "opus", "high", "")
@@ -402,6 +410,55 @@ func TestVerifierWholeRun(t *testing.T) {
 	v.passes(2)
 	for _, step := range []string{"first", "second"} {
 		v.quietPass(step)
+	}
+}
+
+// A head that changes CLAUDE.md and adds .mcp.json passes the checks, as
+// neither is blocked, but the commands and the verifier run in clones
+// pinned to its baseline, main's commit: a command that prints CLAUDE.md
+// prints main's, and the verifier's clone, at the head, holds main's
+// CLAUDE.md and no .mcp.json, and its lease names that baseline. The
+// implementer's lease names none, so its clone holds the head as it is
+// (SPEC §3.4, §10.1, §12).
+func TestVerifierRunPinned(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	printed := filepath.Join(t.TempDir(), "claude-md")
+	v := newVerdictRigWith(t, f, 3, "", `, "cat CLAUDE.md > '`+printed+`'"`).conflictRunWire()
+	v.o.commit("CLAUDE.md", "main's\n")
+	v.out(1, ivResult(t, implementerOutput(t, "commits")))
+	v.conflictRunScript(1, "printf \"the head's\\n\" > CLAUDE.md && echo '{}' > .mcp.json && git add CLAUDE.md .mcp.json\n")
+	v.out(2, verifierPass(t, "It works."))
+	n := f.AddIssue(wholeRunOwner, "Refuse an expired quote", "Booking an expired quote returns 410.", "type:task", "priority:p1", "scope:booking")
+	f.AddLabel(n, wholeRunOwner, "stage:in-progress")
+
+	v.pass()
+	head, main := v.trimmed("commit.1"), gitIn(t, v.d.Clone.Dir(), "rev-parse", "main")
+	if got := gitIn(t, v.d.Clone.Dir(), "show", head+":CLAUDE.md"); v.runs() != 1 || pickStage(f, n) != "stage:verifying" || got != "the head's" {
+		t.Fatalf("after pass 1: %d runs, the task at %s, and the head's CLAUDE.md %q; want one, at verifying, and the head's", v.runs(), pickStage(f, n), got)
+	}
+	if l := v.leaseOf("1"); l.Baseline != "" {
+		t.Errorf("the implementer's lease names the baseline %s; want none", l.Baseline)
+	}
+	v.pass()
+	if got, err := os.ReadFile(printed); err != nil || string(got) != "main's\n" {
+		t.Errorf("the command printed CLAUDE.md as %q, %v; want main's, the baseline's", got, err)
+	}
+	v.pass()
+	if v.runs() != 2 {
+		t.Fatalf("after the verifier's pass: %d claude runs; want two", v.runs())
+	}
+	if l := v.leaseOf("2"); l.Start != head || l.Baseline != main {
+		t.Errorf("the verifier's lease = %+v; want the head %s, with main's %s as its baseline", l, head, main)
+	}
+	if got := v.trimmed("head.2"); got != head {
+		t.Errorf("the verifier's clone was at %s, want the head %s", got, head)
+	}
+	if got := v.file("claudemd.2"); got != "main's\n" {
+		t.Errorf("the verifier's clone's CLAUDE.md = %q; want main's", got)
+	}
+	if got := strings.Fields(v.file("ls.2")); slices.Contains(got, ".mcp.json") || !slices.Contains(got, "run.1.txt") {
+		t.Errorf("the verifier's clone holds %q; want the head's run.1.txt, and no .mcp.json, which main lacks", got)
 	}
 }
 
