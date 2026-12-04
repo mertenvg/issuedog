@@ -100,7 +100,8 @@ func storyRunTarget(sha string) string {
 // storyRunDropped is the preamble's line saying the task's head was
 // dropped for failing rule 2, so the checkout starts from the story
 // branch, before rule 2's finding (SPEC §3.4, §12).
-const storyRunDropped = "- The head your earlier runs left on this task fails verify's rule 2, as the finding below says, so issuedog dropped it: " +
+const storyRunDropped = "- The head your earlier runs left on this task fails verify's rule 2: it changes a blocked path, a GitHub Actions workflow file or a path in `verify.protected_paths`, " +
+	"or has no baseline, as the finding below says, so issuedog dropped it: " +
 	"your checkout starts from `" + tipBranch + "`, as a first run's does, and holds none of their work. Do the task again from here. " +
 	"Rule 2's finding on the dropped head:\n\n```text\n"
 

@@ -800,7 +800,7 @@ func waitHandoffLines(s *github.Snapshot, id int64) []waitLine {
 		why = "the verifier passed a head that changes nothing on " + on + ", so it gets no PR."
 		finish = "If something needs to change, reply `/done` on the issue or react 👍 to the hand-off, and the task goes back to `ready`. If not, close the issue."
 	case slices.ContainsFunc(markers, personRule2Move):
-		why = "a head someone else pushed to the task's branch changes a protected path, so it fails rule 2, and the hand-off names the paths."
+		why = "a head someone else pushed to the task's branch changes a blocked path, a GitHub Actions workflow file or a path in `verify.protected_paths`, so it fails rule 2, and the hand-off names the paths."
 		if i := strings.LastIndex(body, "\n**Goal:** "); i >= 0 {
 			fields = body[i+1:]
 		}

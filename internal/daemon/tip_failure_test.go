@@ -106,43 +106,54 @@ func (v *verdictRig) tipFailureFailed(cut, tip string, commands int, want []stri
 	}
 }
 
-// A tip that fails rule 2 files one human task under its story, before its
-// check: the App's, a sub-issue of the story, with type:task, the story's
-// priority and stage:needs-human, its body the hand-off template, naming
-// the tip and the protected path rule 2 found, saying to revert the change
-// on the story branch with a new commit and to land it on main in a PR of
-// its own if it's wanted, its "Done when" its tip check, then the cc line,
-// and its origin with human=1, and its first move intake → needs-human,
-// keyed event=t<SHA>. The passes after file nothing more, and once they've
-// read what it wrote, make no request for the tip.
+// A tip that fails rule 2, as it changes a blocked path, a GitHub Actions
+// workflow file or a path in verify.protected_paths, files one human task
+// under its story, before its check: the App's, a sub-issue of the story,
+// with type:task, the story's priority and stage:needs-human, titled to
+// revert the blocked-path change, its body the hand-off template, naming
+// the tip and the blocked path rule 2 found, saying only a person may
+// change one, and to revert the change on the story branch with a new
+// commit and to land it on main in a PR of its own if it's wanted, its
+// "Done when" its tip check, then the cc line, and its origin with human=1,
+// and its first move intake → needs-human, keyed event=t<SHA>. The passes
+// after file nothing more, and once they've read what it wrote, make no
+// request for the tip.
 func TestTipFailureRule2(t *testing.T) {
 	t.Parallel()
-	f := newFake(t)
-	v := newVerdictRig(t, f, 3)
-	cut := v.tipFailureCut()
-	tip := v.tipPush(tipBranch, map[string]string{"secrets/key.txt": "a key\n"})
-	v.tipFailureFailed(cut, tip, 0, tipFailureWrites(tipFailureFirst))
-	body := v.tipFailureFiled(tipFailureFirst, tip, "needs-human", true, []string{"priority:p1", "stage:needs-human", "type:task"},
-		"**Parent:** #1   **Scope:** none   **Priority:** p1",
-		"Story #1's branch `"+tipBranch+"` fails rule 2 at `"+tip+"`",
-		"### Rule 2: blocked paths", "secrets/key.txt",
-		"**Goal:** Take the change to protected paths at `"+tip+"` off the story branch `"+tipBranch+"`",
-		"**Why it blocks:** #1 can't proceed until its branch's tip passes its checks",
-		"2. Revert those changes on `"+tipBranch+"` with a new commit, and push it to the branch.",
-		"3. If the change is wanted, land it on `main` in a PR of its own.",
-		"- https://github.com/o/r/commit/"+tip,
-		"**Done when:** The story branch's tip is no longer `"+tip+"`. I check this when you reply `/done` or react 👍 to this issue.",
-		"cc @"+wholeRunOwner)
-	if f.State().Issues[tipFailureFirst-1].Title != "Revert the protected path change at "+tip[:7]+" on story #1's branch" {
-		t.Errorf("the human task's title = %q", f.State().Issues[tipFailureFirst-1].Title)
-	}
-	if strings.Contains(body, "- [ ]") {
-		t.Errorf("the human task's body =\n%s\nwant no checkbox", body)
-	}
-	v.tipSettle()
-	v.tipQuiet("after the filing")
-	if got := len(f.State().Issues); got != tipFailureFirst {
-		t.Errorf("the fake has %d issues; want the human task alone filed", got)
+	for _, path := range []string{"secrets/key.txt", ".github/workflows/ci.yml"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			v := newVerdictRig(t, f, 3)
+			cut := v.tipFailureCut()
+			tip := v.tipPush(tipBranch, map[string]string{path: "a person's change\n"})
+			v.tipFailureFailed(cut, tip, 0, tipFailureWrites(tipFailureFirst))
+			body := v.tipFailureFiled(tipFailureFirst, tip, "needs-human", true, []string{"priority:p1", "stage:needs-human", "type:task"},
+				"**Parent:** #1   **Scope:** none   **Priority:** p1",
+				"Story #1's branch `"+tipBranch+"` fails rule 2 at `"+tip+"`: it changes a blocked path against the story's baseline, "+
+					"a GitHub Actions workflow file or a path in `verify.protected_paths`, which only a person may change.",
+				"### Rule 2: blocked paths", "- "+path,
+				"**Goal:** Take the change to blocked paths, GitHub Actions workflow files or paths in `verify.protected_paths`, at `"+tip+
+					"` off the story branch `"+tipBranch+"`",
+				"**Why it blocks:** #1 can't proceed until its branch's tip passes its checks, and only a person can change a blocked path",
+				"1. Read rule 2's finding above: it names each blocked path, a workflow file or a path in `verify.protected_paths`, the tip changes",
+				"2. Revert those changes on `"+tipBranch+"` with a new commit, and push it to the branch.",
+				"3. If the change is wanted, land it on `main` in a PR of its own.",
+				"- https://github.com/o/r/commit/"+tip,
+				"**Done when:** The story branch's tip is no longer `"+tip+"`. I check this when you reply `/done` or react 👍 to this issue.",
+				"cc @"+wholeRunOwner)
+			if got := f.State().Issues[tipFailureFirst-1].Title; got != "Revert the blocked-path change at "+tip[:7]+" on story #1's branch" {
+				t.Errorf("the human task's title = %q", got)
+			}
+			if strings.Contains(body, "- [ ]") || strings.Contains(body, "protected path") {
+				t.Errorf("the human task's body =\n%s\nwant no checkbox, and no protected path named as such", body)
+			}
+			v.tipSettle()
+			v.tipQuiet("after the filing")
+			if got := len(f.State().Issues); got != tipFailureFirst {
+				t.Errorf("the fake has %d issues; want the human task alone filed", got)
+			}
+		})
 	}
 }
 

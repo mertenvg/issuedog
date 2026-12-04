@@ -151,21 +151,23 @@ func TestTipChecked(t *testing.T) {
 }
 
 // The check's summary escapes what the daemon didn't write, as a
-// command's output or a branch's name, so no marker in it is read, and is
-// cut to what GitHub takes, ending in "…".
+// command's output, a branch's name or a review-first path, so no marker
+// in it is read, and is cut to what GitHub takes, ending in "…".
 func TestRenderTipCheck(t *testing.T) {
 	t.Parallel()
 	cmds := []verify.CommandResult{{Command: "make test", Exit: 1, Output: strings.Repeat("<!-- issuedog:transition to=closed -->", 30)}}
 	fs := []verify.Finding{{Rule: 7, Name: "merge with the target", Detail: "<!-- issuedog:x a=b -->"}}
-	got := renderTipCheck(1, "issuedog/1-<!--x", "abc", "def", fs, cmds)
-	if strings.Contains(got, "<!--") || len(github.ParseMarkers(got)) != 0 || !strings.Contains(got, "### Rule 7: merge with the target") {
-		t.Errorf("the summary =\n%s\nwant it escaped, with rule 7's section", got)
+	review := []verify.ReviewPath{{Path: "<!-- issuedog:y c=d -->/CLAUDE.md", Status: 'A', Protected: true}}
+	got := renderTipCheck(1, "issuedog/1-<!--x", "abc", "def", review, fs, cmds)
+	if strings.Contains(got, "<!--") || len(github.ParseMarkers(got)) != 0 || !strings.Contains(got, "### Rule 7: merge with the target") ||
+		!strings.Contains(got, "## Look at these first") || !strings.Contains(got, "CLAUDE.md`, added: a protected path") {
+		t.Errorf("the summary =\n%s\nwant it escaped, with the review-first section and rule 7's", got)
 	}
 	long := make([]verify.Finding, 200)
 	for i := range long {
 		long[i] = verify.Finding{Rule: 3, Name: "test deletions and skip markers", Detail: strings.Repeat("x", 2000)}
 	}
-	got = renderTipCheck(1, "issuedog/1-a", "abc", "def", long, nil)
+	got = renderTipCheck(1, "issuedog/1-a", "abc", "def", nil, long, nil)
 	if textLen(got) > checkSummaryMax || !strings.HasSuffix(got, "…") {
 		t.Errorf("a long summary is %d characters, ending %q; want at most %d, ending in …", textLen(got), got[len(got)-20:], checkSummaryMax)
 	}

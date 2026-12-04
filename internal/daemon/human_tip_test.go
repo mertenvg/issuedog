@@ -37,7 +37,7 @@ func humanTipTask(tip string, more func(t testing.TB, f *githubtest.Fake)) func(
 // comment ID is move, and returns its number.
 func humanTipFile(t testing.TB, f *githubtest.Fake, tip string, move int64) int {
 	t.Helper()
-	n := f.AddIssue(app, "Revert the protected change on story #9's branch",
+	n := f.AddIssue(app, "Revert the blocked-path change on story #9's branch",
 		"Revert it.\n\n<!-- issuedog:origin human=1 story=#9 tip="+tip+" -->")
 	f.SetType(n, "task")
 	f.AddLabel(n, app, "stage:needs-human")
