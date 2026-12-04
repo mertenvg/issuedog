@@ -143,7 +143,7 @@ func (st *Step) followUpsFile(ctx context.Context, s *github.Snapshot, run strin
 			return fmt.Errorf("pass comment %d: %w", pass.ID, err)
 		}
 		cause := fmt.Errorf("follow-ups of %s/%s#%d, pass comment %d: %w", st.Owner, st.Repo, s.Number, pass.ID, err)
-		if err := st.followUpsStuckReport(ctx, s, link, key, stuck, cause); err != nil {
+		if err := st.followUpsStuckReport(ctx, s, fmt.Sprintf("the follow-ups of [this pass](%s)", link), key, stuck, cause); err != nil {
 			return fmt.Errorf("pass comment %d: %w", pass.ID, err)
 		}
 		return nil
@@ -160,7 +160,7 @@ func (st *Step) followUpsFile(ctx context.Context, s *github.Snapshot, run strin
 	if err != nil {
 		return fail(err)
 	}
-	found, err := st.followUpsFind(ctx, s, run, pass.CreatedAt)
+	found, err := st.followUpsFind(ctx, s.Number, s.Parent, run, pass.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("pass comment %d: %w", pass.ID, err)
 	}
@@ -190,7 +190,8 @@ func (st *Step) followUpsFile(ctx context.Context, s *github.Snapshot, run strin
 		}
 		filed[k] = filedChild{Item: c.Item, Number: f.Number, Title: c.Title}
 	}
-	if err := st.followUpsRecord(ctx, s, run, link, filed); err != nil {
+	intro := fmt.Sprintf("I've filed the follow-ups of [this pass](%s), each waiting at `intake` for its approval:", link)
+	if err := st.followUpsRecord(ctx, s, run, intro, filed); err != nil {
 		return fmt.Errorf("pass comment %d: %w", pass.ID, err)
 	}
 	return nil
@@ -242,11 +243,12 @@ func followUpsDescribe(task int, link, run string, fs []verifierFollowUp, issueT
 	return children, nil
 }
 
-// followUpsFind lists the follow-ups of run's pass on task s filed
-// already, by item: the repo's issues updated since the pass comment was
-// posted, at since, as no follow-up of it can come before it, and for a
-// task with a parent, its story, the story's sub-issues too, which say
-// whether each is linked under it. A sub-issue in another repo, as inRepo
+// followUpsFind lists the follow-ups of run's pass on task filed already,
+// by item: the repo's issues updated since the pass comment was posted, at
+// since, as no follow-up of it can come before it, and with parent, the
+// task's story, or the story itself as it files its own findings
+// (storyFindingsFile), parent's sub-issues too, which say whether each is
+// linked under it. A sub-issue in another repo, as inRepo
 // tells by its repository_url, is skipped, as its number isn't this
 // repo's. Both lists are consistent, unlike search, which lags behind
 // writes, so they also hold a follow-up filed just before a crash (SPEC
@@ -257,18 +259,17 @@ func followUpsDescribe(task int, link, run string, fs []verifierFollowUp, issueT
 // and a pull request in the listing is skipped. Should two issues name one
 // item, the lower number wins, and the other is logged. A follow-up found
 // among the story's sub-issues is Linked.
-func (st *Step) followUpsFind(ctx context.Context, s *github.Snapshot, run string, since time.Time) (map[string]childFound, error) {
-	task := s.Number
+func (st *Step) followUpsFind(ctx context.Context, task, parent int, run string, since time.Time) (map[string]childFound, error) {
 	listed, err := st.Client.IssuesSince(ctx, st.Owner, st.Repo, since)
 	if err != nil {
 		return nil, fmt.Errorf("find the follow-ups filed: %w", err)
 	}
 	listed = slices.Clone(listed)
 	linked := map[int]bool{}
-	if s.Parent != 0 {
-		subs, err := st.Client.SubIssues(ctx, st.Owner, st.Repo, s.Parent)
+	if parent != 0 {
+		subs, err := st.Client.SubIssues(ctx, st.Owner, st.Repo, parent)
 		if err != nil {
-			return nil, fmt.Errorf("find the follow-ups filed under #%d: %w", s.Parent, err)
+			return nil, fmt.Errorf("find the follow-ups filed under #%d: %w", parent, err)
 		}
 		for _, is := range subs {
 			if st.inRepo(is.GetRepositoryURL()) {
@@ -414,16 +415,17 @@ func (st *Step) followUpAddendum(ctx context.Context, s *github.Snapshot, link s
 	return nil
 }
 
-// followUpsRecord posts the filed record of run's pass on task s, whose
-// comment is at link (SPEC §5, filed): one App comment listing each of
-// filed, in the pass's order (filedText), then the marker
-// filed run=<run> children=<n>,<n>, which state.FiledRecord reads back.
-func (st *Step) followUpsRecord(ctx context.Context, s *github.Snapshot, run, link string, filed []filedChild) error {
+// followUpsRecord posts the filed record of run's pass on task s (SPEC §5,
+// filed): one App comment, intro, then each of filed, in the pass's order
+// (filedText), then the marker filed run=<run> children=<n>,<n>, which
+// state.FiledRecord reads back. A story records its findings' tasks on
+// itself by it too (storyFindingsFile).
+func (st *Step) followUpsRecord(ctx context.Context, s *github.Snapshot, run, intro string, filed []filedChild) error {
 	marker, err := github.FormatMarker(github.Marker{Kind: filedKind, Fields: map[string]string{"run": run, "children": filedChildren(filed)}})
 	if err != nil {
 		return fmt.Errorf("record the follow-ups: %w", err)
 	}
-	if err := st.comment(ctx, s, join(filedText(link, filed), marker)); err != nil {
+	if err := st.comment(ctx, s, join(filedText(intro, filed), marker)); err != nil {
 		return fmt.Errorf("record the follow-ups: %w", err)
 	}
 	logr.Infof("%s/%s#%d: recorded the follow-ups of run %s's pass: %s", st.Owner, st.Repo, s.Number, run, filedChildren(filed))
@@ -446,20 +448,22 @@ func (e *followUpsStuck) Unwrap() error { return e.err }
 
 // followUpsStuckReport posts the followups state error for stuck on task s,
 // keyed by key, the pass comment's and the task's latest move's
-// (followUpsErrKey). FollowUpsVisit calls it only while none was posted or
-// acknowledged with that key (state.Issue.Reported). Its why is the
-// daemon's text alone, which names a candidate by its place in the pass,
-// never by its text, and link is the pass comment's, so it quotes nothing
-// of the pass's data or of an error, which may carry it. cause, the full
+// (followUpsErrKey), saying it can't file of, such as "the follow-ups of
+// [this pass](<link>)". FollowUpsVisit calls it only while none was posted
+// or acknowledged with that key (state.Issue.Reported), and so does
+// StoryFindingsVisit on a story, for its verification's comment. Its why
+// is the daemon's text alone, which names a candidate or a finding by its
+// place in the comment, never by its text, and of links the comment, so it
+// quotes nothing of the comment's data or of an error, which may carry it. cause, the full
 // error, is logged as an error as the comment is posted, and the comment
 // says the log has it, as childrenStuckReport's does.
-func (st *Step) followUpsStuckReport(ctx context.Context, s *github.Snapshot, link, key string, stuck *followUpsStuck, cause error) error {
+func (st *Step) followUpsStuckReport(ctx context.Context, s *github.Snapshot, of, key string, stuck *followUpsStuck, cause error) error {
 	marker, err := github.FormatMarker(github.Marker{Kind: "error", Fields: map[string]string{"kind": followUpsErrKind, "key": key}})
 	if err != nil {
 		return fmt.Errorf("report why the follow-ups can't be filed: %w", err)
 	}
-	text := fmt.Sprintf("I can't file the follow-ups of [this pass](%s), as %s, so I've stopped filing them. "+
-		"I won't try again until this issue moves, as by `/hold` and `/resume`. The daemon's log has the error.", link, stuck.why)
+	text := fmt.Sprintf("I can't file %s, as %s, so I've stopped filing them. "+
+		"I won't try again until this issue moves, as by `/hold` and `/resume`. The daemon's log has the error.", of, stuck.why)
 	if err := st.comment(ctx, s, join(github.Escape(text), marker)); err != nil {
 		return fmt.Errorf("report why the follow-ups can't be filed: %w", err)
 	}

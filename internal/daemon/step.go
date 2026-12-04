@@ -78,7 +78,7 @@ func (st *Step) HeldSnap(n int) *github.Snapshot {
 // ErrLabelsHeld.
 // After a Run that succeeds, the loop calls ReviewVisit, then IntakeVisit,
 // then FlagVisit, then AnswerVisit, then ChildrenVisit, then
-// FollowUpsVisit.
+// FollowUpsVisit, then StoryFindingsVisit.
 func (st *Step) Run(ctx context.Context, s *github.Snapshot) ([]github.Comment, error) {
 	wrap := func(err error) error { return fmt.Errorf("step 1 on %s/%s#%d: %w", st.Owner, st.Repo, s.Number, err) }
 	d, err := st.Dirty(ctx, s, st.trustOnceTrust())
