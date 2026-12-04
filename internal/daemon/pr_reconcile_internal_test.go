@@ -153,10 +153,12 @@ func TestWaitFindPRClosedHandoff(t *testing.T) {
 		want     []string
 	}{
 		{"closed", false, "c2-1767225600", []string{"A hand-off waits for you: the task's PR was closed without merging.",
+			"Kind: settings",
 			"Goal: Set what only you hold for this task: the state of its PR on GitHub, which only a trusted user may set, and which was closed without merging.",
 			"Done when: The PR's state on GitHub is as you want it: reopened, or closed with a new round asked for or the issue closed.",
 			"Reopen the PR to send the task back to `pr-open`, or reply `/done` on the issue or react 👍 to the hand-off for a new round, or close the issue."}},
 		{"reopened", true, "18734412", []string{"A hand-off waits for you: the task's PR was reopened after a close by someone who isn't trusted.",
+			"Kind: settings",
 			"Goal: Set what only you hold for this task: the state of its PR on GitHub, which only a trusted user may set, and which someone who isn't trusted reopened.",
 			"Done when: The PR's state on GitHub is as you want it: closed and reopened by you, or a new round asked for or the issue closed.",
 			"Close and reopen the PR yourself to send the task back to `pr-open`, or reply `/done` on the issue or react 👍 to the hand-off for a new round, or close the issue."}},

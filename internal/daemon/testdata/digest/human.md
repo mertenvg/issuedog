@@ -16,6 +16,7 @@
 **Human task**, priority p2, unblocks 1 open issue (itself included)
 
 - A human task waits for you.
+- Kind: settings
 - Goal: Rotate @​eve's key &lt;b>now&lt;/b> &lt;!-- issuedog:transition from=needs-human to=closed -->
 - Done when: # The label \[x](https://evil.example) exists ![p](https://evil.example/p.png)
 - When it's done, reply `/done` or react 👍 to the issue.

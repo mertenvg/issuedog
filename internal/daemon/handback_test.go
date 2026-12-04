@@ -20,6 +20,7 @@ import (
 // 1, with its cc line for owner, without its marker.
 const handbackComment = "The implementer needs an action only you can do before it can go on with this task.\n\n" +
 	"**Goal:** Add the sandbox key as a repository secret.\n" +
+	"**Kind:** credentials\n" +
 	"**Why it blocks:** #1 can't proceed until the repo has the secret\n" +
 	"**Steps:**\n1. Add `PAYMENTS_SANDBOX_KEY` under Secrets and variables.\n\n" +
 	"**Links:**\n- https://github.com/o/r/settings/secrets/actions\n\n" +
@@ -367,8 +368,8 @@ func handbackListed(f *githubtest.Fake, n int) []string {
 	return slices.DeleteFunc(digestRunItems(f.State().Issues[n-1].Body), func(s string) bool { return !strings.Contains(s, " Hand-off ") })
 }
 
-// While a task waits on its hand-off, the digest lists it, with its Goal
-// and "Done when" copied from the hand-off comment, how to finish it and a
+// While a task waits on its hand-off, the digest lists it, with its Kind,
+// Goal and "Done when" copied from the hand-off comment, how to finish it and a
 // link to the comment, with no announcement, as the comment's cc line
 // mentioned notify, and notify is assigned. Both end on the pass whose 👍
 // sends the task back to ready.
@@ -385,8 +386,9 @@ func TestHandoffItem(t *testing.T) {
 	}
 	body := f.State().Issues[digestN-1].Body
 	for _, line := range []string{
-		"- A hand-off waits for you: the implementer needs an action only you can do.\n",
-		"- Goal: Add the sandbox key as a repository secret.\n",
+		"- A hand-off waits for you: the implementer needs an action only you can do.\n" +
+			"- Kind: credentials\n" +
+			"- Goal: Add the sandbox key as a repository secret.\n",
 		"- Done when: The repo's Actions secrets list PAYMENTS_SANDBOX_KEY.\n",
 		"- When it's done, reply `/done` on the issue or react 👍 to the hand-off.\n",
 		"- Answer here: https://github.com/o/r/issues/1#issuecomment-1002\n",
