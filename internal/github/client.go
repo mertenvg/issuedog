@@ -12,6 +12,7 @@ import (
 
 	"github.com/bradleyfalzon/ghinstallation/v2"
 	gogithub "github.com/google/go-github/v92/github"
+	"github.com/mertenvg/issuedog/internal/evidence"
 	"github.com/mertenvg/logr/v2"
 )
 
@@ -37,7 +38,11 @@ type Client struct {
 	// daemon logs what it counted after each pass (SPEC §8.1, Polling
 	// cost). The App's own requests, such as GET /app, aren't counted,
 	// nor is the minting of a token.
-	Meter        *Meter
+	Meter *Meter
+	// Observer is told of what the client observes of GitHub's behaviour
+	// (SPEC §16, Self-evidence). New sets it to do nothing, and the daemon
+	// sets its recorder.
+	Observer     evidence.Observer
 	installation *ghinstallation.Transport
 	app          *gogithub.Client // as the App itself, for GET /app
 	clock        *githubClock
@@ -118,7 +123,7 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("github app client: %w", err)
 	}
-	return &Client{Client: client, Meter: meter, installation: itr, app: app, clock: clock, appID: cfg.AppID}, nil
+	return &Client{Client: client, Meter: meter, Observer: evidence.Nop{}, installation: itr, app: app, clock: clock, appID: cfg.AppID}, nil
 }
 
 // ErrCrossHostRedirect is wrapped by the error for a redirect to another
