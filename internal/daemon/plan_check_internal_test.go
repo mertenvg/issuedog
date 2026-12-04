@@ -228,6 +228,25 @@ func TestCheckPlanRules(t *testing.T) {
 		{"verify goal in capitals", "story-plan", ruleHumanGoal, `T3's goal starts with "VERIFY:"`, func(o *planOutput, _ *planFacts) {
 			humanTask(o).Goal = "VERIFY: the App can read secrets"
 		}},
+		// Inflected forms count as the bare verb does.
+		{"testing goal", "story-plan", ruleHumanGoal, `T3's goal starts with "Testing"`, func(o *planOutput, _ *planFacts) {
+			humanTask(o).Goal = "Testing the login flow end to end"
+		}},
+		{"checking goal", "story-plan", ruleHumanGoal, `T3's goal starts with "Checking"`, func(o *planOutput, _ *planFacts) {
+			humanTask(o).Goal = "Checking that the deploy succeeded"
+		}},
+		{"tests goal", "story-plan", ruleHumanGoal, `T3's goal starts with "Tests"`, func(o *planOutput, _ *planFacts) {
+			humanTask(o).Goal = "Tests the refund flow in the sandbox"
+		}},
+		{"please confirming goal", "story-plan", ruleHumanGoal, `T3's goal starts with "confirming"`, func(o *planOutput, _ *planFacts) {
+			humanTask(o).Goal = "Please confirming the webhook fires"
+		}},
+		{"making sure goal", "story-plan", ruleHumanGoal, `T3's goal starts with "Making sure"`, func(o *planOutput, _ *planFacts) {
+			humanTask(o).Goal = "Making sure the token works"
+		}},
+		{"verified goal", "story-plan", ruleHumanGoal, `T3's goal starts with "Verified:"`, func(o *planOutput, _ *planFacts) {
+			humanTask(o).Goal = "Verified: the App can read secrets"
+		}},
 
 		// done-when: each bound is in TestValidCheck, which this calls.
 		{"check path with ..", "story-plan", ruleDoneWhen, `T3's file check: path "deploy/../production.env" has the segment ".."`, func(o *planOutput, _ *planFacts) {
@@ -326,6 +345,7 @@ func TestCheckPlanHumanKindsAndGoals(t *testing.T) {
 		"Please add the secret PAYMENTS_KEY, so the tests can check refunds.",
 		"Testflight access for the release account.",
 		"Seed the sandbox account with a spending ceiling of $20.",
+		"Testers get access to the release account.",
 	} {
 		out := plannerOutput(t, "story-plan")
 		h := humanTask(&out)

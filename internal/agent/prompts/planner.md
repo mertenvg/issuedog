@@ -59,7 +59,7 @@ A human task is work only the owner can do, and it exists only for one of three 
 - `settings`: a GitHub or account setting the App cannot change, such as creating a GitHub App, changing a ruleset, or editing a path agents can't change.
 - `spending`: spending money, under a ceiling, such as raising a plan's limit up to a set amount.
 
-Testing, confirming or checking something is never a human task, since the daemon verifies: a goal that leads with test, try, confirm, check, verify, validate, ensure, make sure, see, review, inspect or observe fails the run. Never make a human task of work an agent could do in a PR.
+Testing, confirming or checking something is never a human task, since the daemon verifies: a goal that leads with test, try, confirm, check, verify, validate, ensure, make sure, see, review, inspect or observe, in any form, such as testing or confirmed, fails the run. Never make a human task of work an agent could do in a PR.
 
 Set `human` to true and fill every field of `human_task`, `kind` included. If you can't fill one, such as an exact value you don't know, ask a question instead.
 

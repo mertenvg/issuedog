@@ -370,13 +370,24 @@ func checkHumanTask(at string, h planHumanTask, kinded bool, fail func(string, s
 }
 
 // humanGoalVerbs are the verbs a human task's goal may not lead with (rule
-// human-goal, SPEC §11.3): testing, confirming or checking something is
-// never a human task. The rule reads only the leading verb, after an
-// optional "Please", so a goal such as "Add a ruleset requiring the check
-// issuedog/verify" passes.
+// human-goal, SPEC §11.3), each in its bare, -s, -ing and past forms, so
+// "Testing the login flow" fails as "Test the login flow" does: testing,
+// confirming or checking something is never a human task. The rule reads
+// only the leading verb, after an optional "Please", so a goal such as "Add
+// a ruleset requiring the check issuedog/verify" passes.
 var humanGoalVerbs = []string{
-	"test", "try", "confirm", "check", "verify", "validate", "ensure", "make sure",
-	"see", "review", "inspect", "observe",
+	"test", "tests", "testing", "tested",
+	"try", "tries", "trying", "tried",
+	"confirm", "confirms", "confirming", "confirmed",
+	"check", "checks", "checking", "checked",
+	"verify", "verifies", "verifying", "verified",
+	"validate", "validates", "validating", "validated",
+	"ensure", "ensures", "ensuring", "ensured",
+	"make sure", "makes sure", "making sure", "made sure",
+	"see", "sees", "seeing", "saw", "seen",
+	"review", "reviews", "reviewing", "reviewed",
+	"inspect", "inspects", "inspecting", "inspected",
+	"observe", "observes", "observing", "observed",
 }
 
 // humanGoalVerb is the verb of humanGoalVerbs that goal leads with, after

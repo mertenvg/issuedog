@@ -240,6 +240,7 @@ func TestCheckHandoffKinds(t *testing.T) {
 		{"review", "Add the secret PAYMENTS_SANDBOX_KEY", `rule human-kind: the hand-off's kind "review" isn't one of credentials, settings, spending`},
 		{"settings", "Confirm the deploy works", `rule human-goal: the hand-off's goal starts with "Confirm"`},
 		{"credentials", "Please test the refund flow", `rule human-goal: the hand-off's goal starts with "test"`},
+		{"settings", "Testing the refund flow", `rule human-goal: the hand-off's goal starts with "Testing"`},
 	} {
 		if got := check(handoff(tt.kind, tt.goal)); len(got) != 1 || !strings.HasPrefix(got[0], tt.want) {
 			t.Errorf("kind %q, goal %q: %q, want one failure starting %q", tt.kind, tt.goal, got, tt.want)

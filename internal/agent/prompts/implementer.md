@@ -54,7 +54,7 @@ Hand off only for an action only the owner can do, and only for one of three kin
 - `settings`: a GitHub or account setting the App cannot change, such as a setting in a console, a ruleset, granting access, or changing a protected path.
 - `spending`: spending money, under a ceiling, such as raising a plan's limit up to a set amount.
 
-Never hand off testing, confirming or checking something: the daemon's verification does that. A goal that leads with test, try, confirm, check, verify, validate, ensure, make sure, see, review, inspect or observe fails the run. Never hand off work you could do in the clone, and never a choice: a choice is a question.
+Never hand off testing, confirming or checking something: the daemon's verification does that. A goal that leads with test, try, confirm, check, verify, validate, ensure, make sure, see, review, inspect or observe, in any form, such as testing or confirmed, fails the run. Never hand off work you could do in the clone, and never a choice: a choice is a question.
 
 Commit the work you've done before you hand off, so the next run starts from it. When the owner says the action is done, the task comes back to you, and `conversation.md` ends with issuedog's comment saying so.
 
