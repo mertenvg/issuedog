@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mertenvg/logr/v2"
 
@@ -60,7 +61,9 @@ const (
 // sync left it (storyBranch), and its tip that branch's, at no request.
 // It's skipped, with no request, when it has no branch yet, or when its
 // tip is the one judged last (Daemon.tips), so an unchanged tip costs
-// nothing. Two branches with its prefix get no check, and that's warned of
+// nothing, or when it's backed off (tipBackedOff): its checks failed to
+// run or post less than tipBackoff ago, by GitHub's clock, so they don't
+// run again every pass, and the pass goes on to the next story. Two branches with its prefix get no check, and that's warned of
 // once (storyWarnOnce). Then an epic, read with its dirty content, counts
 // only when its approved plan is of tasks (storyIssue); one whose plan
 // data doesn't read back is warned of once too, and gets no check.
@@ -73,7 +76,9 @@ const (
 // the branch (tipChecked), as after a restart, or for a tip the App's merge
 // carried a check to, judges the tip, and nothing runs. A tip pushed by a
 // person is checked as any other is. Then the tip is checked (tipJudge),
-// and its check posted.
+// and its check posted. A failure there backs the tip off (tipFail), and
+// is returned on this pass alone, which Work returns once the rest of
+// step 4 has run.
 func (r *Runs) tipCheck(ctx context.Context, ready []Ready, skip int) (bool, error) {
 	if r.Commands == nil {
 		return false, nil
@@ -99,6 +104,11 @@ func (r *Runs) tipCheck(ctx context.Context, ready []Ready, skip int) (bool, err
 			continue
 		}
 		if j, ok := d.tips[branch]; ok && j.Tip == tip {
+			continue
+		}
+		if at, ok := d.tipBackedOff(branch, tip, a.Client.Now()); ok {
+			logr.Debugf("%s/%s#%d: its branch %s's tip %s isn't checked again till %s, as its checks failed to run or post at %s",
+				a.Owner, a.Repo, n, branch, tip, at.Add(tipBackoff).Format(time.RFC3339), at.Format(time.RFC3339))
 			continue
 		}
 		dirt, err := a.Dirty(ctx, s, d.Step.Trust)
@@ -137,11 +147,50 @@ func (r *Runs) tipCheck(ctx context.Context, ready []Ready, skip int) (bool, err
 			return false, fmt.Errorf("the tip of #%d's branch %s: read main: %w", n, branch, err)
 		}
 		if err := r.tipJudge(ctx, s, branch, tip, main); err != nil {
+			d.tipFail(branch, tip, a.Client.Now())
 			return true, fmt.Errorf("the tip of #%d's branch %s: %w", n, branch, err)
 		}
 		return true, nil
 	}
 	return false, nil
+}
+
+// tipBackoff is how long a story branch's tip whose checks failed to run
+// or post waits before step 4 checks it again (tipBackedOff), unless the
+// branch moves on to a new tip first.
+const tipBackoff = 5 * time.Minute
+
+// tipFailure is the tip of a story branch whose checks failed to run or
+// post, and when, by GitHub's clock (Daemon.tipFailed).
+type tipFailure struct {
+	Tip string
+	At  time.Time
+}
+
+// tipFail backs off tip, branch's tip, whose checks failed to run or post
+// at now (tipBackedOff).
+func (d *Daemon) tipFail(branch, tip string, now time.Time) {
+	if d.tipFailed == nil {
+		d.tipFailed = map[string]tipFailure{}
+	}
+	d.tipFailed[branch] = tipFailure{Tip: tip, At: now}
+}
+
+// tipBackedOff reports whether tip, branch's tip, is backed off at now,
+// and when its checks failed: they failed to run or post on that tip less
+// than tipBackoff before now (tipFail). A new tip, or the end of the wait,
+// ends it and forgets the failure, as a judgment of the tip does
+// (Daemon.tipJudge).
+func (d *Daemon) tipBackedOff(branch, tip string, now time.Time) (time.Time, bool) {
+	f, ok := d.tipFailed[branch]
+	if !ok {
+		return time.Time{}, false
+	}
+	if f.Tip != tip || !now.Before(f.At.Add(tipBackoff)) {
+		delete(d.tipFailed, branch)
+		return time.Time{}, false
+	}
+	return f.At, true
 }
 
 // tipJudge checks tip, story's branch's tip, by SPEC §10.1's rules 1, 2, 3

@@ -21,6 +21,15 @@ const taskSlugMax = 40
 // issuedog/<n>-, by which its branch is found (SPEC §7.5).
 func taskBranchPrefix(n int) string { return repo.BranchPrefix + strconv.Itoa(n) + "-" }
 
+// branchIssue is the issue n whose prefix, issuedog/<n>-, branch has
+// (taskBranchPrefix), and true, or false for a branch of no issue.
+func branchIssue(branch string) (int, bool) {
+	rest, ok := strings.CutPrefix(branch, repo.BranchPrefix)
+	num, _, dash := strings.Cut(rest, "-")
+	n, err := strconv.Atoi(num)
+	return n, ok && dash && err == nil && n > 0
+}
+
 // taskSlug is the slug of a new branch for a task titled title (SPEC
 // §7.5): its lower-case ASCII letters and digits, any other run of
 // characters a single "-", with none at either end, cut to taskSlugMax
