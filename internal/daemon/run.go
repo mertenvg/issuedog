@@ -348,6 +348,11 @@ type Runs struct {
 	// (Daemon.prPolls) when it last tried, so it tries again only once a
 	// poll lists one changed (openPR).
 	prExists map[int]int
+
+	// spendLogged is the key of the last log of the wait for the spending
+	// ceiling, its month and ceiling, so a wait that lasts is logged once
+	// a month (spendHeld).
+	spendLogged string
 }
 
 // checksPassed is a pass of SPEC §10.1's checks: the head, and the target
@@ -370,7 +375,8 @@ func (p checksPassed) holds(head, target string) bool {
 // closed issues (pruneClosed). On its first pass it then removes what a crash
 // left (sweep). Then it finishes a lease a run left, after a
 // restart or a failed apply (resume). Then, unless a usage limit closed
-// the gate, it runs the first issue, by priority then number, whose stage
+// the gate, or the month's spend reached the spending ceiling, which holds
+// stage work as the gate does (spendHeld), it runs the first issue, by priority then number, whose stage
 // has a Stage with work pending, other than a Committer. If none ran, it
 // runs Unlabeled, if set, on the newest issue, by number, with no stage
 // label and no transition marker that it has work for. If none ran either,
@@ -435,6 +441,8 @@ func (r *Runs) Work(ctx context.Context, ready []Ready) (err error) {
 	}
 	if now := r.now(); !r.Gate.Open(now) {
 		logr.Debugf("stage work waits for a usage limit until %s", r.Gate.OpenAt().Format(time.RFC3339))
+		return nil
+	} else if r.spendHeld(now) {
 		return nil
 	}
 	ready = slices.Clone(ready)
@@ -799,6 +807,7 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 		}
 	}
 	raw, runErr := r.run(ctx, st, in, l.settings(), l.commits(), stderr)
+	r.spendAdd(l.RunID, raw)
 	var setup *agent.SetupError
 	switch {
 	case ctx.Err() != nil && runErr == nil:
@@ -1395,6 +1404,7 @@ func (r *Runs) resume(ctx context.Context, ready []Ready) (int, error) {
 	raw, err := os.ReadFile(r.resultPath(l.RunID))
 	var out json.RawMessage
 	if err == nil {
+		r.spendAdd(l.RunID, raw)
 		var schema *agent.Schema
 		if schema, err = agent.CompileSchema(st.Schema()); err != nil {
 			return 0, fmt.Errorf("resume run %s: %w", l.RunID, err)
@@ -2258,6 +2268,40 @@ func (r *Runs) pruneClosed() {
 	maps.DeleteFunc(d.tips, func(b string, _ tipJudged) bool { return closedBranch(b) })
 	maps.DeleteFunc(d.tipsMerged, func(b, _ string) bool { return closedBranch(b) })
 	maps.DeleteFunc(d.tipFailed, func(b string, _ tipFailure) bool { return closedBranch(b) })
+}
+
+// spendAdd adds the cost raw, run runID's result, reports to the month's
+// spend (Daemon.Spend), once per run ID. A failure to keep the record is
+// logged: it never fails the run.
+func (r *Runs) spendAdd(runID string, raw []byte) {
+	if r.Daemon.Spend == nil || len(raw) == 0 {
+		return
+	}
+	if err := r.Daemon.Spend.Add(r.now(), runID, agent.CostUSD(raw)); err != nil {
+		logr.Warnf("run %s's cost isn't added to the month's spend: %v", runID, err)
+	}
+}
+
+// spendHeld reports whether the month's spend is at or above the spending
+// ceiling, so stage work waits for the next UTC month, or for a higher
+// ceiling or none (SPEC §3.3). The wait is logged once per month and
+// ceiling (spendLogged), and at debug on the passes after.
+func (r *Runs) spendHeld(now time.Time) bool {
+	sp := r.Daemon.Spend
+	if sp == nil {
+		return false
+	}
+	ceiling, set := r.Daemon.Config.Spending.Ceiling()
+	if !set || !sp.Reached(now, ceiling) {
+		return false
+	}
+	logf := logr.Debugf
+	if key := sp.Month(now) + "/" + strconv.FormatFloat(ceiling, 'g', -1, 64); r.spendLogged != key {
+		r.spendLogged, logf = key, logr.Infof
+	}
+	logf("stage work waits for the spending ceiling: the month's spend is $%.2f, at or above the ceiling of $%.2f, until %s",
+		sp.Total(now), ceiling, sp.NextMonth(now).Format(time.RFC3339))
+	return true
 }
 
 func (r *Runs) now() time.Time {
