@@ -277,7 +277,7 @@ func (r *Runs) verifyChecks(ctx context.Context, s *github.Snapshot, head string
 		base, err = verify.BaseOf(ctx, f)
 		switch {
 		case errors.Is(err, verify.ErrMergeBases):
-			return []verify.Finding{{Rule: 2, Name: "protected paths", Detail: targetBasesDetail(baseline, target, err)}}, nil, nil
+			return []verify.Finding{{Rule: 2, Name: "blocked paths", Detail: targetBasesDetail(baseline, target, err)}}, nil, nil
 		case err != nil:
 			return nil, nil, fmt.Errorf("read the head's base: %w", err)
 		}
@@ -296,7 +296,7 @@ func (r *Runs) verifyChecks(ctx context.Context, s *github.Snapshot, head string
 	if protected != nil {
 		return []verify.Finding{*protected}, nil, nil
 	}
-	results, err := r.Commands.Run(ctx, r.newID(), head, cfg.Commands)
+	results, err := r.Commands.Run(ctx, r.newID(), head, baseline, cfg.Commands)
 	if err != nil {
 		return nil, nil, fmt.Errorf("rule 1: %w", err)
 	}

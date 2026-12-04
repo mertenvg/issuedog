@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -304,8 +305,8 @@ func implementerTask(number int, dir string) string {
 //     checkCommits enforces them (implementerMaxTitle);
 //   - the diff limit, verify.max_diff_lines, counting only files outside
 //     verify.test_globs, which it lists, as SPEC §10.1's rule 6 counts it;
-//   - the protected paths of SPEC §6.3, then verify.protected_paths
-//     (verify.Protected);
+//   - the review-first paths of SPEC §6.3 (verify.Protected), then
+//     verify.protected_paths, which rule 2 blocks (verify.Blocked);
 //   - the rounds so far, every stage's (all), the next round's number
 //     (nextRound), and loop.max_questions_per_round;
 //   - that commits needs commits past the run's start, and the comment's
@@ -316,7 +317,7 @@ func implementerPreamble(c *config.Config, all []interviewerRound, branch, targe
 		types[i] = "`" + github.Escape(t) + "`"
 	}
 	var paths []string
-	for _, p := range verify.Protected(c.Verify) {
+	for _, p := range slices.Concat(verify.Protected(c.Verify), c.Verify.ProtectedPaths) {
 		paths = append(paths, "`"+github.Escape(p)+"`")
 	}
 	testFiles := ", which is empty, so every file counts. It's a hard limit."
@@ -353,7 +354,8 @@ func implementerPreamble(c *config.Config, all []interviewerRound, branch, targe
 		if conflict != "" {
 			from = "`main` at `" + conflict + "`, with `target` to merge,"
 		}
-		clone = append(clone, "- The head your earlier runs left on this task fails verify's rule 2, as the finding below says, so issuedog dropped it: "+
+		clone = append(clone, "- The head your earlier runs left on this task fails verify's rule 2: it changes a blocked path, a GitHub Actions workflow file or a path in `verify.protected_paths`, "+
+			"or has no baseline, as the finding below says, so issuedog dropped it: "+
 			"your checkout starts from "+from+" as a first run's does, and holds none of their work. Do the task again from here. "+
 			"Rule 2's finding on the dropped head:\n\n"+ivFenced(dropped))
 	}

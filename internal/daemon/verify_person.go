@@ -21,7 +21,7 @@ import (
 // the verifier, on that head, as any head does. But nothing on it counts
 // an attempt, pushes anything, or sends the task to in-progress (SPEC
 // §8.3). A rule 2 failure hands the task off at needs-human, naming the
-// head and the protected paths (personFindings). Any other result, a
+// head and the blocked paths (personFindings). Any other result, a
 // pass, findings of the checks or the verifier, or no readable verdict,
 // takes it back to pr-open on person-pushed (personBack): first the PR's
 // body names the head and the new notes, then issuedog/verify on that
@@ -55,13 +55,15 @@ func personHead(is state.Issue) bool {
 // personResult is what a person's head goes back to pr-open with
 // (personBack): its PR's base, which it's found by (prFind), prBase, or
 // for a task in a story its story branch, its body, its issuedog/verify
-// check's conclusion, summary and details URL, main's commit its checks
-// ran against, or for a task in a story the story's baseline, which the
-// check names (prCheck), and the move's comment, given the PR's number, or
-// 0 for none found.
+// check's conclusion, summary and details URL, its head's review-first and
+// escalation paths, which review:high-risk follows (prRiskLabel), main's
+// commit its checks ran against, or for a task in a story the story's
+// baseline, which the check names (prCheck), and the move's comment, given
+// the PR's number, or 0 for none found.
 type personResult struct {
 	Base                      string
 	Body                      string
+	Review                    reviewFirst
 	Conclusion, Summary, Link string
 	Main                      string
 	Text                      func(pr int) string
@@ -164,7 +166,9 @@ func stepSeen(s *github.Snapshot) int64 {
 //     task back to ready, a new round (handback.go), whose run never
 //     starts from this head (startFrom, SPEC §3.4).
 //   - any other failure goes back to pr-open on person-pushed, with
-//     issuedog/verify failure on the head (personBack, personFailed).
+//     issuedog/verify failure on the head (personBack, personFailed), its
+//     body opening with the head's review-first and escalation paths
+//     against t (prReviewOf).
 func (r *Runs) personFindings(ctx context.Context, rd Ready, is state.Issue, head string, t VerifyTarget, fs []verify.Finding, cmds []verify.CommandResult) error {
 	a, n := r.Daemon.Step.Applier, rd.S.Number
 	s, d, ok, err := r.personRead(ctx, rd, is)
@@ -190,7 +194,8 @@ func (r *Runs) personFindings(ctx context.Context, rd Ready, is state.Issue, hea
 		return nil
 	}
 	m := Move{To: state.PROpen, Trigger: state.TriggerPersonPushed, Key: key, Fields: fields}
-	res := r.Daemon.personFailed(s, state.Derive(s, a.AppSlug, d.Has), head, targetBase(t), findingsText(head, t.label(), 0, r.limit(), fs, cmds))
+	res := r.Daemon.personFailed(s, state.Derive(s, a.AppSlug, d.Has), head, targetBase(t), findingsText(head, t.label(), 0, r.limit(), fs, cmds),
+		r.Daemon.prReviewOf(ctx, n, head, t, logr.Warnf))
 	// The check names the newest main commit the commands ran with
 	// (checkedMain): the baseline, main's commit, or the story's, which is
 	// in the head's history as it's in its story branch's tip's.
@@ -232,7 +237,7 @@ func (r *Runs) personPass(ctx context.Context, rd Ready, is state.Issue, head st
 	if !ok {
 		return true, nil
 	}
-	_, body := r.prText(s, now, pass, head, t, logr.Warnf)
+	_, body, rv := r.prText(ctx, s, now, pass, head, t, logr.Warnf)
 	link := waitLink(a.Owner, a.Repo, n, pass.ID)
 	m := Move{To: state.PROpen, Trigger: state.TriggerPersonPushed, Key: state.Key{Field: "run", ID: run}, Fields: map[string]string{}}
 	if t.Branch != "" {
@@ -241,7 +246,7 @@ func (r *Runs) personPass(ctx context.Context, rd Ready, is state.Issue, head st
 	if seen := stepSeen(rd.S); seen > 0 {
 		m.Fields[state.FieldSeen] = strconv.FormatInt(seen, 10)
 	}
-	res := personResult{Base: targetBase(t), Body: body, Conclusion: checkSuccess, Summary: renderPRCheck(n, head, t, r.passed[n].Results, link), Link: link,
+	res := personResult{Base: targetBase(t), Body: body, Review: rv, Conclusion: checkSuccess, Summary: renderPRCheck(n, head, t, r.passed[n].Results, link), Link: link,
 		Main: t.Baseline, Text: func(pr int) string { return renderPersonPassed(head, pr, t.Branch != "") }}
 	if err := r.Daemon.personBack(ctx, s, d, m, head, res); err != nil {
 		return true, fmt.Errorf("move a person's head back on its pass: %w", err)
@@ -269,7 +274,7 @@ func (v *Verifier) personChanges(ctx context.Context, r Result, is state.Issue, 
 	if !named {
 		base = ""
 	}
-	res := v.Daemon.personFailed(r.S, is, f.Head, base, verdictText(f.Head, f.Attempt, f.Limit, out))
+	res := v.Daemon.personFailed(r.S, is, f.Head, base, verdictText(f.Head, f.Attempt, f.Limit, out), reviewFirst{})
 	// The verifier ran on a head whose checks passed against its target as
 	// the pass's sync left it (startAfterChecks): main's commit, or for a
 	// task in a story its story branch's tip, with the story's baseline.
@@ -297,13 +302,16 @@ func (v *Verifier) personChanges(ctx context.Context, r Result, is state.Issue, 
 // and issuedog/verify failure, whose summary is findings, the checks' as
 // findingsText or the verifier's as verdictText gives them
 // (renderPersonCheck), linking the issue, where the move's comment
-// (renderPersonFailed) has them too.
-func (d *Daemon) personFailed(s *github.Snapshot, is state.Issue, head, base, findings string) personResult {
+// (renderPersonFailed) has them too. rv is head's review-first and
+// escalation paths, which open the body, read by a caller that knows the
+// head's target (prReviewOf), or for one that doesn't, none, not read,
+// so the PR's review:high-risk stays as it is.
+func (d *Daemon) personFailed(s *github.Snapshot, is state.Issue, head, base, findings string, rv reviewFirst) personResult {
 	a, n := d.Step.Applier, s.Number
 	src := d.prSummary(s, is, logr.Warnf)
 	src.Head, src.Failed = head, true
-	src.Story = s.Parent
-	return personResult{Base: base, Body: renderPRBody(src), Conclusion: checkFailure, Summary: renderPersonCheck(n, head, findings),
+	src.Story, src.Review = s.Parent, rv.Paths
+	return personResult{Base: base, Body: renderPRBody(src), Review: rv, Conclusion: checkFailure, Summary: renderPersonCheck(n, head, findings),
 		Link: waitLink(a.Owner, a.Repo, n, state.BodyID), Text: func(pr int) string { return renderPersonFailed(head, pr, findings) }}
 }
 
@@ -323,6 +331,9 @@ func renderPersonCheck(n int, head, findings string) string {
 //     found by the task's branch and res.Base (prFind), its title left as
 //     it is. No PR, or a branch or base the daemon can't name (prTip,
 //     prBaseOf), updates none.
+//   - the PR found carries review:high-risk while res.Review has any
+//     paths, and loses it while it has none, unless they weren't read
+//     (prRiskLabel).
 //   - issuedog/verify on head gets res.Conclusion, unless the App's newest
 //     there has it (prCheck). A head the bare repo lacks gets none, as
 //     there's nothing to post it on.
@@ -358,6 +369,11 @@ func (d *Daemon) personBack(ctx context.Context, s *github.Snapshot, dirt Dirt, 
 		logr.Infof("%s/%s#%d: its PR #%d's body names its head %s", a.Owner, a.Repo, n, pr.Number, head)
 	default:
 		number = pr.Number
+	}
+	if pr != nil {
+		if err := d.prRiskLabel(ctx, n, pr, res.Review); err != nil {
+			return wrap(err)
+		}
 	}
 	has, err := d.Clone.HasCommit(ctx, head)
 	if err != nil {
@@ -425,25 +441,25 @@ func renderPersonFailed(head string, pr int, findings string) string {
 // that fails rule 2 (SPEC §3.4, §9.3), in the daemon's own words. It has
 // no links: the paths are above them.
 var personRule2Fields = implementerHandoffFields{
-	Goal:      "Decide what to do about the head someone pushed to this task's branch, which changes a protected path.",
-	WhyBlocks: "its branch's head changes no protected path, or it's started over",
+	Goal:      "Decide what to do about the head someone pushed to this task's branch, which changes a blocked path.",
+	WhyBlocks: "its branch's head changes no blocked path, or it's started over",
 	Steps: []string{
-		"Read the protected paths above. Only a change on `main` may change them.",
+		"Read the blocked paths above: GitHub Actions workflow files and paths in `verify.protected_paths`. Only a person may change them, on `main`.",
 		"If the change to them is wanted, make it on `main`, in a PR of its own.",
 		"Reply `/done` or react 👍 for a new round. Its run never starts from a head that fails rule 2, so it starts from the task's base, and its result replaces the task's branch.",
 	},
-	DoneWhen:      "The protected paths are as you want them on `main`, and the task can start over.",
+	DoneWhen:      "The blocked paths are as you want them on `main`, and the task can start over.",
 	EstimatedTime: "A few minutes, unless a change on `main` is wanted.",
 }
 
 // renderPersonRule2Handoff is the hand-off comment on task n when a head
 // someone else pushed, head, fails rule 2 (SPEC §3.4, §9.3), escaped:
 // renderHandoff with personRule2Fields, opening with the head, that it
-// changes a protected path, so no command or verifier ran on it and the
+// changes a blocked path, so no command or verifier ran on it and the
 // task doesn't go back to pr-open, then the finding, which names each
 // path, fenced (findingSection).
 func renderPersonRule2Handoff(head string, f verify.Finding, n int, notify []string) string {
-	intro := fmt.Sprintf("`%s`, a head the daemon didn't push to this task's branch, fails rule 2: it changes a protected path, which only a change on `main` may. So no command or verifier ran on it, and the task doesn't go back to `pr-open`.\n\n%s",
+	intro := fmt.Sprintf("`%s`, a head the daemon didn't push to this task's branch, fails rule 2: it changes a blocked path, a GitHub Actions workflow file or a path in `verify.protected_paths`, which only a person may change, on `main`. So no command or verifier ran on it, and the task doesn't go back to `pr-open`.\n\n%s",
 		head, findingSection(f))
 	return renderHandoff(intro, personRule2Fields, n, notify)
 }

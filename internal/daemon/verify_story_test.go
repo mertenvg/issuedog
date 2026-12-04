@@ -269,7 +269,7 @@ func TestVerifyStoryProtected(t *testing.T) {
 		v.storyTipJudged(tip)
 		v.pass()
 		body := storyFindings(t, f)
-		for _, want := range []string{"checked against " + storyAgainst(tip) + ".", "### Rule 2: protected paths", "secrets/new.txt"} {
+		for _, want := range []string{"checked against " + storyAgainst(tip) + ".", "### Rule 2: blocked paths", "secrets/new.txt"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("the findings comment =\n%s\nwant it to hold\n%s", body, want)
 			}
@@ -510,7 +510,7 @@ func TestVerifyStoryNoMergeBase(t *testing.T) {
 	v.storyTipJudged(tip)
 	v.pass()
 	body := storyFindings(t, f)
-	for _, want := range []string{"checked against " + storyAgainst(tip) + ".", "### Rule 2: protected paths",
+	for _, want := range []string{"checked against " + storyAgainst(tip) + ".", "### Rule 2: blocked paths",
 		"The head doesn't have exactly one merge base with its story branch's tip " + tip + ", so the task's own diff has no start"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the findings comment =\n%s\nwant it to hold\n%s", body, want)
