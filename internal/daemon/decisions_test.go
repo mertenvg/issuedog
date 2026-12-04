@@ -140,3 +140,32 @@ func TestRecordDecisionsSkipsDuplicates(t *testing.T) {
 		}
 	}
 }
+
+// A body with \r\n line endings, as a human's edit may leave, keeps them,
+// and the added lines end in \r\n too, so no line ends in a bare \n.
+func TestRecordDecisionsCRLF(t *testing.T) {
+	t.Parallel()
+	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+	for _, c := range []struct{ name, body, want string }{
+		{
+			"after bullets",
+			"## Problem\n\nIt breaks.\n\n## Decisions\n\n- Q1.1 → a: yes (owner, round 1)\n\n## Notes\n\nSome.",
+			"## Problem\n\nIt breaks.\n\n## Decisions\n\n- Q1.1 → a: yes (owner, round 1)\n- new\n\n## Notes\n\nSome.",
+		},
+		{"last bullet", "Text.\n\n## Decisions\n\n- old", "Text.\n\n## Decisions\n\n- old\n- new"},
+		{"none", "Text.\n\n## Decisions\n\nNone.\n", "Text.\n\n## Decisions\n\n- new\n"},
+		{"at end", "The issue.\n", "The issue.\n\n## Decisions\n\n- new\n"},
+		{
+			"before origin",
+			"The story.\n\n<!-- issuedog:origin plan=#123 rev=1 item=S2 -->",
+			"The story.\n\n## Decisions\n\n- new\n\n<!-- issuedog:origin plan=#123 rev=1 item=S2 -->",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got, want := record(t, crlf(c.body), "new"), crlf(c.want); got != want {
+				t.Errorf("body = %q, want %q", got, want)
+			}
+		})
+	}
+}

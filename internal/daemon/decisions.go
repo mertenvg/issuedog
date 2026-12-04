@@ -57,22 +57,32 @@ func (a *Applier) RecordDecisions(ctx context.Context, s *github.Snapshot, lines
 }
 
 // withDecisions is body with the bullets add under its Decisions heading,
-// as RecordDecisions places them.
+// as RecordDecisions places them. A body with any \r\n line ending, as a
+// human's edit may leave, comes back with \r\n ending every line, the
+// added ones too, so its endings aren't mixed.
 func withDecisions(body string, add []string) string {
+	eol := "\n"
+	if strings.Contains(body, "\r\n") {
+		eol = "\r\n"
+	}
+	return strings.ReplaceAll(placeDecisions(strings.ReplaceAll(body, "\r\n", "\n"), add), "\n", eol)
+}
+
+// placeDecisions is withDecisions of a body whose lines end in \n.
+func placeDecisions(body string, add []string) string {
 	lines := strings.Split(body, "\n")
-	bare := func(i int) string { return strings.TrimRight(lines[i], "\r") }
 	blank := func(i int) bool { return strings.TrimSpace(lines[i]) == "" }
 	// end is where the trailing markers, and the blank lines before them,
 	// start. A first line that is a marker, as a rewrite's, stays first.
 	first := 0
-	if trailerRE.MatchString(bare(0)) {
+	if trailerRE.MatchString(lines[0]) {
 		first = 1
 	}
 	end := len(lines)
-	for end > first && (blank(end-1) || trailerRE.MatchString(bare(end-1))) {
+	for end > first && (blank(end-1) || trailerRE.MatchString(lines[end-1])) {
 		end--
 	}
-	h := slices.IndexFunc(lines[:end], func(l string) bool { return strings.TrimRight(l, "\r") == decisionsHeading })
+	h := slices.Index(lines[:end], decisionsHeading)
 	if h < 0 {
 		return splice(lines, end, append([]string{decisionsHeading, ""}, add...), true)
 	}
@@ -93,7 +103,7 @@ func withDecisions(body string, add []string) string {
 	// lines, or after its last other text, which a blank line separates.
 	at, sep, bullet := h+1, true, false
 	for _, j := range text {
-		l := bare(j)
+		l := lines[j]
 		switch {
 		case strings.HasPrefix(l, "- "):
 			at, sep, bullet = j+1, false, true
