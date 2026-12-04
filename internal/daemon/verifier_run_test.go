@@ -86,11 +86,18 @@ func newVerdictRig(t *testing.T, f *githubtest.Fake, attempts int) *verdictRig {
 // before it.
 func newVerdictRigWith(t *testing.T, f *githubtest.Fake, attempts int, more, commands string) *verdictRig {
 	t.Helper()
+	return newVerdictRigVerify(t, f, attempts, more, commands, "")
+}
+
+// newVerdictRigVerify is newVerdictRigWith, with verify, whole lines of
+// its config's verify section, after the rest.
+func newVerdictRigVerify(t *testing.T, f *githubtest.Fake, attempts int, more, commands, verify string) *verdictRig {
+	t.Helper()
 	ran := filepath.Join(t.TempDir(), "ran")
 	text := "types: labels\nnotify: [" + wholeRunOwner + "]\nscopes: [booking]\npr: {title_types: [feat, fix, docs]}\n" +
 		"models: {allowed: [opus, sonnet]}\nloop: {max_attempts: " + strconv.Itoa(attempts) + "}\n" + more +
 		"verify:\n  commands: [\"echo ran >> '" + ran + "'\", \"echo " + verifierRunPrinted + "\"" + commands + "]\n" +
-		"  source_globs: [\"**/*.go\"]\n  test_globs: [\"**/*_test.go\"]\n  protected_paths: [\"secrets/**\"]\n"
+		"  source_globs: [\"**/*.go\"]\n  test_globs: [\"**/*_test.go\"]\n  protected_paths: [\"secrets/**\"]\n" + verify
 	cfg, err := config.Parse([]byte(text))
 	if err != nil {
 		t.Fatal(err)
