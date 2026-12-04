@@ -778,18 +778,15 @@ func TestVerifierHandoffReplay(t *testing.T) {
 	}
 }
 
-// Only the Stages at verifying and planned, the verifier and the story
-// verifier, are AfterChecks Stages, and the cap's hand-off is only at
-// verifying (atCap), so no other stage's cap is the verifier's hand-off:
-// triage's, the Unlabeled stage's, and the story verifier's included.
+// Only the Stage at verifying is an AfterChecks Stage, so no other stage's
+// cap is the verifier's hand-off: triage's, the Unlabeled stage's, included.
 func TestOnlyTheVerifierRunsAfterChecks(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
 	v := newVerdictRig(t, f, 3)
 	for at, st := range v.r.Stages {
-		want := at == state.Verifying || at == state.Planned
-		if _, ok := st.(daemon.AfterChecks); ok != want {
-			t.Errorf("the Stage at %s is AfterChecks: %t, want %t", at, ok, want)
+		if _, ok := st.(daemon.AfterChecks); ok != (at == state.Verifying) {
+			t.Errorf("the Stage at %s is AfterChecks: %t, want %t", at, ok, at == state.Verifying)
 		}
 	}
 	if _, ok := v.r.Unlabeled.(daemon.AfterChecks); ok {

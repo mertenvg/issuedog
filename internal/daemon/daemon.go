@@ -256,12 +256,6 @@ type Daemon struct {
 	// list for it (Runs.storyVerify). A closed story's is pruned
 	// (Runs.pruneClosed).
 	storyStands map[int]storyStand
-	// storyPassed holds the results of verify.story_commands on each due
-	// story, by issue number, keyed by the commit they ran on and the
-	// story's sub-issue list, so they don't run again until either
-	// changes, and the story verifier reads what they gave (storyVerify).
-	// A closed story's is pruned (Runs.pruneClosed).
-	storyPassed map[int]storyPass
 	// storyMainLogged is the key of the last log of why main isn't merged
 	// into each story's branch, by story, so a wait that lasts, as on a
 	// stale lease, is logged once (storyMainOnce).

@@ -91,7 +91,7 @@ type storyStand struct {
 // storyPass is the results of verify.story_commands on a due story's
 // commit, Tip, with Children its sub-issue list then, and the key it was
 // judged due with, so a pass where that's unchanged reads no list
-// (Daemon.storyPassed), and Branch its branch, or "" for main.
+// (Runs.storyPassed), and Branch its branch, or "" for main.
 type storyPass struct {
 	Tip, Children string
 	Branch        string
@@ -248,7 +248,7 @@ func (r *Runs) storyVerify(ctx context.Context, ready []Ready, skip int) (bool, 
 		if _, ok := d.storyStands[n]; ok {
 			continue
 		}
-		p, kept := d.storyPassed[n]
+		p, kept := r.storyPassed[n]
 		list := p.Children
 		if !kept || p.key != t.Key {
 			if list, err = d.storyChildrenList(ctx, s); err != nil {
@@ -265,7 +265,7 @@ func (r *Runs) storyVerify(ctx context.Context, ready []Ready, skip int) (bool, 
 		}
 		if kept && p.holds(t.Tip, list) {
 			p.key = t.Key
-			d.storyPassed[n] = p
+			r.storyPassed[n] = p
 			st, ok := r.Stages[state.Planned]
 			if !ok {
 				logr.Debugf("%s/%s#%d: its story commands passed on %s with its children %s, and no story verifier runs yet", a.Owner, a.Repo, n, t.Tip, list)
@@ -286,10 +286,10 @@ func (r *Runs) storyVerify(ctx context.Context, ready []Ready, skip int) (bool, 
 				return true, fmt.Errorf("#%d: run its story commands on %s: %w", n, t.Tip, err)
 			}
 		}
-		if d.storyPassed == nil {
-			d.storyPassed = map[int]storyPass{}
+		if r.storyPassed == nil {
+			r.storyPassed = map[int]storyPass{}
 		}
-		d.storyPassed[n] = storyPass{Tip: t.Tip, Branch: t.Branch, Children: list, Results: results, key: t.Key}
+		r.storyPassed[n] = storyPass{Tip: t.Tip, Branch: t.Branch, Children: list, Results: results, key: t.Key}
 		on := "its branch " + t.Branch + "'s tip " + t.Tip
 		if t.Branch == "" {
 			on = "main's " + t.Tip + ", as it has no branch"

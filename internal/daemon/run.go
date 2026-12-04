@@ -83,12 +83,6 @@ type AfterChecks interface {
 	RunsAfterChecks()
 }
 
-// Starter is a Stage that names its run's start itself, which start asks
-// first, such as the story verifier (StoryVerifier.Start).
-type Starter interface {
-	Start(ctx context.Context, in Input) (runStart, error)
-}
-
 // FailClosed is a Stage for which a run that finished with no readable
 // output (agent.ErrOutput) is an output of its own, as the verifier's
 // counts as request_changes (SPEC §10.2), not a failed run. Any other
@@ -232,8 +226,7 @@ type Lease struct {
 	Target string `json:"target,omitempty"`
 	// StoryTip is the story branch's tip an implementer run on a task in a
 	// story named when it started, as its start, its target, or the tip its
-	// head was judged against, for a story verifier run its commit judged,
-	// and "" for any other run (SPEC §3.4, §7.5, §10.3).
+	// head was judged against, and "" for any other run (SPEC §3.4, §7.5).
 	// The apply drops the result when the branch's tip has moved from it to
 	// one that fails rule 2 (storyTipMoved).
 	StoryTip string `json:"story_tip,omitempty"`
@@ -341,6 +334,13 @@ type Runs struct {
 	// don't run again until either changes (verifyTask), and a verifier
 	// run reads what they gave (checksPassed).
 	passed map[int]checksPassed
+
+	// storyPassed holds the results of verify.story_commands on each due
+	// story, by issue number, keyed by the commit they ran on and the
+	// story's sub-issue list, so they don't run again until either
+	// changes, and the story verifier reads what they gave (storyVerify).
+	// A closed story's is pruned (pruneClosed).
+	storyPassed map[int]storyPass
 
 	// startWaited is the key of the last log of why a task's run doesn't
 	// start, by issue number, as it waits for its story branch's tip
@@ -742,7 +742,7 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 	// run, so they need none, and their state error doesn't wait on one.
 	var commits runStart
 	if badLabels == nil {
-		if commits, err = r.start(ctx, st, in, story); err != nil {
+		if commits, err = r.start(ctx, st, is, n, story); err != nil {
 			return false, wrap(fmt.Errorf("name the run's start: %w", err))
 		}
 	}
@@ -795,9 +795,6 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 	if _, after := st.(AfterChecks); after {
 		// start refused a head with no pass, so passed holds this one's.
 		in.Head, in.Against, in.Checks = commits.Start, commits.Against, r.passed[n].Results
-		if _, ok := st.(Starter); ok { // a story verifier's, which Start refused without them
-			in.Checks = r.Daemon.storyPassed[n].Results
-		}
 	}
 	l := Lease{Issue: n, Stage: is.Stage, RunID: in.RunID, Clone: r.Workspace.Dir(in.RunID),
 		Started: r.now(), Polled: r.Daemon.polled, Edits: map[int64]time.Time{}, BodyEdit: rd.S.BodyEdit.At, AttemptKey: errKey, Attempt: in.Attempt,
@@ -1096,8 +1093,7 @@ func (e *step1Wait) Unwrap() error { return e.err }
 //     an answer step 1 👍'd that the apply's own read doesn't list yet.
 //   - when the run named its story branch's tip, l.StoryTip, and the
 //     branch's tip has moved to one that fails rule 2 (storyTipMoved): the
-//     task waits where it is until a tip passes (SPEC §3.4, §8.2), or for
-//     a story verifier run, any other commit as the story's (storyMoved).
+//     task waits where it is until a tip passes (SPEC §3.4, §8.2).
 //
 // Then, for a Committer, the run's commits are handed to the bare repo
 // (handoff): a failed fetch is a failure to apply like any other. Then a
@@ -1242,13 +1238,9 @@ func (r *Runs) apply(ctx context.Context, l Lease, st Stage, raw []byte, out jso
 // tip the daemon would name (storyStart). So does a tip with no merge base
 // with main, or more than one, as it has no baseline, a branch gone, and
 // two branches with the story's prefix, as no tip is the story's. A task
-// with no parent left keeps the result. A story verifier run judges its
-// own story (storyMoved). It reads only the bare repo, so it costs no
-// request.
+// with no parent left keeps the result. It reads only the bare repo, so it
+// costs no request.
 func (r *Runs) storyTipMoved(ctx context.Context, l Lease, s *github.Snapshot) (string, error) {
-	if l.StoryTip != "" && l.Stage == state.Planned {
-		return r.Daemon.storyMoved(ctx, s, l.StoryTip)
-	}
 	if l.StoryTip == "" || s.Parent == 0 {
 		return "", nil
 	}
@@ -1298,7 +1290,7 @@ func (r *Runs) storyTipMoved(ctx context.Context, l Lease, s *github.Snapshot) (
 // (SPEC §8.2). A crash after that write leaves a run that's only to finish,
 // neither dropped nor counted as failed.
 func runApplied(is state.Issue, runID string) bool {
-	return is.Moved(state.Key{Field: "run", ID: runID}) || verdictRun(is, runID) || storyVerdictRun(is, runID)
+	return is.Moved(state.Key{Field: "run", ID: runID}) || verdictRun(is, runID)
 }
 
 // checkError is a Checker's rejection of a run's result, which applyLease
@@ -2271,7 +2263,7 @@ func (r *Runs) pruneClosed() {
 		maps.DeleteFunc(m, func(n int, _ string) bool { return closed(n) })
 	}
 	maps.DeleteFunc(d.storyStands, func(n int, _ storyStand) bool { return closed(n) })
-	maps.DeleteFunc(d.storyPassed, func(n int, _ storyPass) bool { return closed(n) })
+	maps.DeleteFunc(r.storyPassed, func(n int, _ storyPass) bool { return closed(n) })
 	closedBranch := func(branch string) bool {
 		n, ok := branchIssue(branch)
 		return ok && closed(n)
@@ -2296,7 +2288,7 @@ func (r *Runs) newID() string {
 }
 
 // pick is a PerStage's value for agent name. The triage agent has the
-// interviewer's (SPEC §6.2), and the story verifier the verifier's.
+// interviewer's (SPEC §6.2), so config needn't change.
 func pick[T any](p config.PerStage[T], name string) (T, bool) {
 	switch name {
 	case "interviewer", "triage":
@@ -2305,7 +2297,7 @@ func pick[T any](p config.PerStage[T], name string) (T, bool) {
 		return p.Planner, true
 	case "implementer":
 		return p.Implementer, true
-	case "verifier", string(state.StoryVerifier):
+	case "verifier":
 		return p.Verifier, true
 	}
 	var zero T

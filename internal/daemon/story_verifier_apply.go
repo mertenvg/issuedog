@@ -3,7 +3,6 @@ package daemon
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,10 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mertenvg/logr/v2"
-
 	"github.com/mertenvg/issuedog/internal/github"
-	"github.com/mertenvg/issuedog/internal/state"
 	"github.com/mertenvg/issuedog/internal/verify"
 )
 
@@ -136,6 +132,19 @@ const (
 	storyWaitsText  = "The story branch has commits `main` lacks, so the story stays at planned, for its PR to `main`."
 )
 
+// storyVerdictEnding is the text that ends out's comment: for a pass,
+// storyClosedText when it closes the story, with nothing to merge, and
+// storyWaitsText when it doesn't, and "" for findings.
+func storyVerdictEnding(out storyVerifierOutput, closes bool) string {
+	switch {
+	case out.Verdict != verdictPass:
+		return ""
+	case closes:
+		return storyClosedText
+	}
+	return storyWaitsText
+}
+
 // renderStoryVerdict is the verdict's text, escaped: the verdict on tip,
 // branch's, or main's with no branch, the notes, then each finding by
 // number, or a pass's candidates as renderPass lists them.
@@ -153,6 +162,19 @@ func renderStoryVerdict(tip, branch string, out storyVerifierOutput) string {
 			bullets([]string{"Criterion: " + f.Criterion, "Class: " + f.Class, "Scope: " + cmp.Or(f.Scope, "none")}), block(f.Detail)))
 	}
 	return github.Escape(strings.Join(append(parts, candidateSections(out.FollowUps)...), "\n\n"))
+}
+
+// storyVerifyMarker is the story-verify marker a verdict's comment leads
+// its markers with: out's verdict, run runID, the commit p judged and the
+// sub-issue list its commands ran with, then run, the run's model, effort
+// and ran (runFields), which can't replace them.
+func storyVerifyMarker(out storyVerifierOutput, runID string, p storyPass, run map[string]string) github.Marker {
+	fields := maps.Clone(run)
+	if fields == nil {
+		fields = map[string]string{}
+	}
+	maps.Copy(fields, map[string]string{"verdict": out.Verdict, "run": runID, "tip": p.Tip, "children": p.Children})
+	return github.Marker{Kind: storyVerifyKind, Fields: fields}
 }
 
 // storyVerdictMarkers are the verdict's markers after its story-verify
@@ -183,101 +205,6 @@ func markerLines(ms []github.Marker) (string, error) {
 		}
 	}
 	return strings.Join(lines, "\n"), nil
-}
-
-// storyVerdictRun reports whether is has run runID's story-verify marker.
-func storyVerdictRun(is state.Issue, runID string) bool {
-	return slices.ContainsFunc(is.Markers, func(m github.Marker) bool {
-		return m.Kind == storyVerifyKind && runID != "" && m.Fields["run"] == runID
-	})
-}
-
-// kept is the story commands' results kept for r.Start, the commit judged.
-func (v *StoryVerifier) kept(r Result) (storyPass, error) {
-	if p, ok := v.Daemon.storyPassed[r.S.Number]; ok && p.Tip == r.Start {
-		return p, nil
-	}
-	return storyPass{}, fmt.Errorf("no results of its story commands on %s are kept", r.Start)
-}
-
-// Check makes output that doesn't decode, or fails checkStoryVerifier, a
-// failed run, with nothing written (Checker).
-func (v *StoryVerifier) Check(_ context.Context, r Result) error {
-	out, err := decodeStoryVerifier(r.Output)
-	p, perr := v.kept(r)
-	if err = errors.Join(err, perr); err != nil {
-		return err
-	}
-	return checkStoryVerifier(out, p, v.Daemon.Config.Scopes)
-}
-
-// Apply writes the verdict Check passed (SPEC §7.3, §10.3): one comment on
-// the story, the daemon's command findings first (storyVerdict), with its
-// story-verify marker naming the verdict, the run, the commit judged and
-// the sub-issue list its commands ran with, and the run's model=, effort=
-// and ran=. A pass with nothing to merge (nothingToMerge) is r.Move's move
-// planned → closed on story-verified, as completed, with that comment,
-// saying so; anything else is the comment alone. A move written only has
-// its close finished, and a verdict written is left, so a replay writes
-// nothing more.
-func (v *StoryVerifier) Apply(ctx context.Context, a *Applier, r Result) error {
-	wrap := func(err error) error {
-		if err == nil {
-			return nil
-		}
-		return fmt.Errorf("apply story verifier run %s on %s/%s#%d: %w", r.RunID, a.Owner, a.Repo, r.S.Number, err)
-	}
-	is := state.Derive(r.S, a.AppSlug, r.Dirt.Has)
-	if m, moved := runMoved(is, r, map[state.Stage]state.Trigger{state.Closed: state.TriggerStoryVerified}); moved {
-		m.StateReason = "completed"
-		return wrap(a.Transition(ctx, r.S, r.Dirt.Has, m))
-	}
-	if storyVerdictRun(is, r.RunID) {
-		return nil
-	}
-	out, err := decodeStoryVerifier(r.Output)
-	p, perr := v.kept(r)
-	out = storyVerdict(out, p.Results)
-	more, merr := storyVerdictMarkers(out)
-	closes, cerr := v.nothingToMerge(ctx, p, out)
-	if err = errors.Join(err, perr, merr, cerr); err != nil {
-		return wrap(err)
-	}
-	fields := map[string]string{"verdict": out.Verdict, "run": r.RunID, "tip": p.Tip, "children": p.Children}
-	maps.Copy(fields, r.fields)
-	markers := append([]github.Marker{{Kind: storyVerifyKind, Fields: fields}}, more...)
-	text := renderStoryVerdict(p.Tip, p.Branch, out)
-	if closes {
-		m := r.Move(state.Closed, state.TriggerStoryVerified)
-		m.StateReason, m.Text, m.Markers = "completed", text+"\n\n"+storyClosedText, markers
-		if err := a.Transition(ctx, r.S, r.Dirt.Has, m); err != nil {
-			return wrap(err)
-		}
-		logr.Infof("%s/%s#%d: run %s passes the story at %s, with nothing to merge, so it's closed", a.Owner, a.Repo, r.S.Number, r.RunID, p.Tip)
-		return nil
-	}
-	if out.Verdict == verdictPass {
-		text += "\n\n" + storyWaitsText
-		logr.Infof("%s/%s#%d: run %s passes the story at %s, which waits for its PR, not built yet", a.Owner, a.Repo, r.S.Number, r.RunID, p.Tip)
-	}
-	lines, err := markerLines(markers)
-	if err == nil {
-		err = a.comment(ctx, r.S, join(text, lines))
-	}
-	return wrap(err)
-}
-
-// nothingToMerge reports whether out is a pass on p, a story with no
-// branch, or whose tip is in main's history.
-func (v *StoryVerifier) nothingToMerge(ctx context.Context, p storyPass, out storyVerifierOutput) (bool, error) {
-	if out.Verdict != verdictPass || p.Branch == "" {
-		return out.Verdict == verdictPass, nil
-	}
-	main, err := v.Daemon.Clone.Resolve(ctx, "main")
-	if err != nil {
-		return false, err
-	}
-	return v.Daemon.Clone.IsAncestor(ctx, p.Tip, main)
 }
 
 // readStoryVerifyData reads the findings back from c's story-verify-data

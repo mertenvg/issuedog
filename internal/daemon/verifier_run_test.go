@@ -68,9 +68,6 @@ type verdictRig struct {
 	// noPick leaves the rig no Stage at in-progress, so nothing is picked
 	// (pickOff).
 	noPick bool
-	// noStory leaves the rig no Stage at planned, so no story verifier
-	// runs (storyVerifierOff).
-	noStory bool
 }
 
 // verifierRunPrinted is what the rig's second command prints.
@@ -130,9 +127,6 @@ func (v *verdictRig) wire() {
 	if v.noPick {
 		delete(v.r.Stages, state.InProgress)
 	}
-	if v.noStory {
-		delete(v.r.Stages, state.Planned)
-	}
 }
 
 // pickOff has v pick no task, and start no run at in-progress, as it has
@@ -147,17 +141,6 @@ func (v *verdictRig) pickOff() *verdictRig {
 	return v
 }
 
-// storyVerifierOff has v run no story verifier, as it has no Stage at
-// planned, and returns v. A restart keeps it. It's for a test of story
-// verification's trigger and commands alone, as story_verify_test.go
-// tests, whose story verifier run would otherwise follow them.
-func (v *verdictRig) storyVerifierOff() *verdictRig {
-	v.t.Helper()
-	v.noStory = true
-	delete(v.r.Stages, state.Planned)
-	return v
-}
-
 // restart is a new daemon on v's state, workspace and bare repo, as a
 // restart leaves them: nothing held in memory stays. Its run IDs aren't
 // the old daemon's.
@@ -167,7 +150,7 @@ func (v *verdictRig) restart() *verdictRig {
 	g.d.Clone, g.r.Workspace.Bare = v.d.Clone, v.d.Clone.Dir()
 	ids := 0
 	g.r.NewID = func() string { ids++; return "restart" + strconv.Itoa(ids) }
-	next := &verdictRig{rig: g, o: v.o, cfg: v.cfg, ran: v.ran, noPick: v.noPick, noStory: v.noStory}
+	next := &verdictRig{rig: g, o: v.o, cfg: v.cfg, ran: v.ran, noPick: v.noPick}
 	next.wire()
 	return next
 }

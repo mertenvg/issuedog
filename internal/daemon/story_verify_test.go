@@ -25,11 +25,10 @@ import (
 // storyVerifyBranch1 is story #1's branch, from its title, "Quotes expire".
 const storyVerifyBranch1 = "issuedog/1-quotes-expire"
 
-// storyVerifyRig is a verdictRig on a new fake, picking no task and running
-// no story verifier (storyVerifierOff), with more of verify.commands, as
-// newVerdictRigWith takes them, whose story_commands, with commands, record
-// the head they run on, a line a run, in the file it returns, or else has
-// no story_commands.
+// storyVerifyRig is a verdictRig on a new fake, picking no task, with more
+// of verify.commands, as newVerdictRigWith takes them, whose
+// story_commands, with commands, record the head they run on, a line a
+// run, in the file it returns, or else has no story_commands.
 func storyVerifyRig(t *testing.T, commands bool, more string) (*githubtest.Fake, *verdictRig, string) {
 	t.Helper()
 	f := newFake(t)
@@ -38,7 +37,7 @@ func storyVerifyRig(t *testing.T, commands bool, more string) (*githubtest.Fake,
 	if commands {
 		verify = "  story_commands: [\"git rev-parse HEAD >> '" + heads + "'\"]\n"
 	}
-	return f, newVerdictRigVerify(t, f, 3, "", more, verify).pickOff().storyVerifierOff(), heads
+	return f, newVerdictRigVerify(t, f, 3, "", more, verify).pickOff(), heads
 }
 
 // storyVerifyHeads are the heads the story commands ran on, in order.

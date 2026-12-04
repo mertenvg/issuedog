@@ -3,30 +3,23 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mertenvg/issuedog/internal/github"
+	"github.com/mertenvg/issuedog/internal/state"
 	"github.com/mertenvg/issuedog/internal/verify"
 )
 
 // The story verifier's apply (SPEC §10.3): its check, the daemon's own
 // findings on failed story commands, its comment and its data, each from
 // its inputs alone.
-
-// ReadStoryVerifyData is readStoryVerifyData, each finding by its JSON
-// field names, for the tests in daemon_test.
-func ReadStoryVerifyData(c github.Comment, appSlug string) ([]map[string]string, bool, error) {
-	fs, ok, err := readStoryVerifyData(c, appSlug)
-	var out []map[string]string
-	for _, f := range fs {
-		out = append(out, map[string]string{"title": f.Title, "criterion": f.Criterion, "class": f.Class, "scope": f.Scope, "detail": f.Detail})
-	}
-	return out, ok, err
-}
 
 // storyTestFinding is a whole finding of the story verifier's, scoped
 // scope.
@@ -260,5 +253,76 @@ func TestReadStoryVerifyData(t *testing.T) {
 	}
 	if string(raw) != `{"title":"Expired quotes book","criterion":"An expired quote can't be booked","class":"criterion","scope":"booking","detail":"`+"`Book` skips the check."+`"}` {
 		t.Errorf("a finding marshals as %s", raw)
+	}
+}
+
+func TestStoryVerdictEnding(t *testing.T) {
+	t.Parallel()
+	pass, findings := storyVerifierOutput{Verdict: "pass"}, storyVerifierOutput{Verdict: "findings"}
+	if got := storyVerdictEnding(pass, true); got != storyClosedText {
+		t.Errorf("a pass that closes ends %q; want the close's", got)
+	}
+	if got := storyVerdictEnding(pass, false); got != storyWaitsText {
+		t.Errorf("a pass that waits ends %q; want the wait's", got)
+	}
+	if got := storyVerdictEnding(findings, true); got != "" {
+		t.Errorf("findings end %q; want nothing", got)
+	}
+	if len(storyClosedText) < len(storyWaitsText) {
+		t.Errorf("the close's ending is shorter than the wait's, so checkStoryVerifier counts the wrong one")
+	}
+}
+
+func TestStoryVerifyMarker(t *testing.T) {
+	t.Parallel()
+	p := storyPass{Tip: strings.Repeat("d", 40), Children: "2,3"}
+	run := map[string]string{"model": "fable", "effort": "medium", "ran": "2026-12-04T10:00:00Z", "run": "theirs", "tip": "theirs"}
+	m := storyVerifyMarker(storyVerifierOutput{Verdict: "findings"}, "r1", p, run)
+	want := map[string]string{"verdict": "findings", "run": "r1", "tip": p.Tip, "children": "2,3", "model": "fable", "effort": "medium", "ran": "2026-12-04T10:00:00Z"}
+	if m.Kind != storyVerifyKind || !maps.Equal(m.Fields, want) {
+		t.Errorf("storyVerifyMarker = %+v; want story-verify with %v", m, want)
+	}
+	if run["run"] != "theirs" {
+		t.Errorf("storyVerifyMarker changed the run's fields: %v", run)
+	}
+	line, err := github.FormatMarker(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	is := state.Issue{Markers: github.ParseMarkers(line)}
+	if !storyVerified(is, p.Tip, "2,3") || storyVerified(is, p.Tip, "2,3,4") {
+		t.Errorf("the marker %s doesn't name just its tip and list", line)
+	}
+	if got := storyVerifyMarker(storyVerifierOutput{Verdict: "pass"}, "r2", p, nil); len(got.Fields) != 4 || got.Fields["verdict"] != "pass" {
+		t.Errorf("a marker with no run fields = %+v", got)
+	}
+}
+
+// decodeStoryVerifier reads the shipped golden outputs, and refuses a
+// field the schema doesn't have, or output that isn't an object.
+func TestDecodeStoryVerifier(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]string{"pass": "pass", "findings": "findings"} {
+		raw, err := os.ReadFile(filepath.Join("..", "agent", "testdata", "outputs", "story-verifier", name+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := decodeStoryVerifier(raw)
+		if err != nil || out.Verdict != want || out.Notes == "" {
+			t.Errorf("the golden %s decodes as %+v, %v", name, out, err)
+		}
+		if err := checkStoryVerifier(out, storyPass{Tip: strings.Repeat("e", 40)}, []string{"api", "booking", "quotes"}); err != nil {
+			t.Errorf("the golden %s fails its check: %v", name, err)
+		}
+	}
+	for name, raw := range map[string]string{
+		"another field":  `{"verdict":"pass","notes":"n","findings":[],"follow_ups":[],"severity":"high"}`,
+		"a finding's":    `{"verdict":"findings","notes":"n","findings":[{"title":"t","criterion":"c","class":"criterion","scope":"api","detail":"d","fix":"f"}]}`,
+		"not an object":  `["pass"]`,
+		"a number field": `{"verdict":1}`,
+	} {
+		if out, err := decodeStoryVerifier([]byte(raw)); err == nil || publicCause(err) == "" {
+			t.Errorf("%s decodes as %+v, %v; want an error a comment may quote", name, out, err)
+		}
 	}
 }
