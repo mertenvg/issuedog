@@ -26,6 +26,7 @@ func TestWaitFindCapHandoffCause(t *testing.T) {
 			"\n\n<!-- issuedog:transition from=in-progress to=needs-human event=ain-progress-101 seen=101 -->"
 		it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
 		want := []string{tt.line,
+			"Kind: settings",
 			"Goal: Set what only you hold that the implementer's runs on this task need: its model, effort, timeout and turns in `stages` and the attempt cap, `loop.max_attempts`, in `.issuedog/config.yaml` on `main`, and the Claude account's limits.",
 			"Done when: The implementer's settings on `main` and the Claude account's limits are as you want them for a new round.",
 			"When it's done, reply `/done` on the issue or react 👍 to the hand-off."}
@@ -41,7 +42,7 @@ func TestWaitFindCapHandoffCause(t *testing.T) {
 // capHandoffSaysWhy reads only the paragraph after the hand-off's
 // opening, the App's own text: a failure the hand-off quotes, fenced, or
 // a field's text, can't make one that says nothing of why say it, and
-// CRLF line ends, which waitGoalDone allows too, read the same.
+// CRLF line ends, which waitFields allows too, read the same.
 func TestCapHandoffSaysWhy(t *testing.T) {
 	t.Parallel()
 	opening := "This task's 3 attempts in this round failed, so I've stopped running the implementer here."

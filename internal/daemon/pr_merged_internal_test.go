@@ -55,7 +55,7 @@ func TestRenderUntrustedMergeHandoffFields(t *testing.T) {
 	body += "\n\n<!-- issuedog:transition from=pr-open to=needs-human event=" + mergedKey(2).ID + " -->"
 	it := waitFindOne(t, waitIn(handbackSnap(false, "<!-- issuedog:transition from=verifying to=pr-open run=rv head=abc pr=2 -->", body), Dirt{}))
 	want := []string{"A hand-off waits for you: the task's PR was merged into its story branch by someone who isn't trusted.",
-		"Goal: " + goal, "Done when: " + done,
+		"Kind: settings", "Goal: " + goal, "Done when: " + done,
 		"Close the issue to accept the merge, or reply `/done` on the issue or react 👍 to the hand-off for a new round."}
 	if got := waitTexts(it.Lines); it.Kind != waitHandoff || strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("the item is a %s, its lines %q; want a handoff, its lines %q", it.Kind, got, want)

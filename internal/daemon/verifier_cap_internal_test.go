@@ -78,6 +78,7 @@ func TestWaitFindVerifierCapHandoff(t *testing.T) {
 			"\n\n<!-- issuedog:transition from=verifying to=needs-human event=averifying-101 seen=101 -->"
 		it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
 		want := []string{"A hand-off waits for you: the verifier's runs on this head failed, and the hand-off says why.",
+			"Kind: settings",
 			"Goal: Set what only you hold that the verifier's runs on this task need: its model, effort, timeout and turns in `stages` and the attempt cap, `loop.max_attempts`, in `.issuedog/config.yaml` on `main`, and the Claude account's limits.",
 			"Done when: The verifier's settings on `main` and the Claude account's limits are as you want them for a new round.",
 			"When it's done, reply `/done` on the issue or react 👍 to the hand-off."}

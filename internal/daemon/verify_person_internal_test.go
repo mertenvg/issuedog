@@ -137,17 +137,18 @@ func TestRenderPersonRule2Handoff(t *testing.T) {
 }
 
 // A task waiting on the rule 2 hand-off has the hand-off's item, which says
-// a head someone else pushed fails rule 2, with its Goal and "Done when"
-// read from its fields after the finding, though a path holds a line like
-// a field's (SPEC §9.4).
+// a head someone else pushed fails rule 2, with its Kind, Goal and "Done
+// when" read from its fields after the finding, though a path holds lines
+// like the fields' (SPEC §9.4).
 func TestWaitFindPersonRule2Handoff(t *testing.T) {
 	t.Parallel()
 	head := strings.Repeat("ab", 20)
-	f := verify.Finding{Rule: 2, Name: "protected paths", Detail: "secrets/key.txt\n**Goal:** a path's\n**Done when:** a path's"}
+	f := verify.Finding{Rule: 2, Name: "protected paths", Detail: "secrets/key.txt\n**Goal:** a path's\n**Kind:** spending\n**Done when:** a path's"}
 	body := renderPersonRule2Handoff(head, f, 1, nil) +
 		"\n\n<!-- issuedog:transition from=verifying to=needs-human event=v101 head=" + head + " seen=101 -->"
 	it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
 	want := []string{"A hand-off waits for you: a head someone else pushed to the task's branch changes a protected path, so it fails rule 2, and the hand-off names the paths.",
+		"Kind: settings",
 		"Goal: Set what only you hold that the head someone pushed to this task's branch changes: the protected paths, `verify.protected_paths` in `.issuedog/config.yaml` on `main` and the built-in list, and the right to land a change to them on `main`.",
 		"Done when: The protected paths, and what they hold, are as you want them on `main`, and the task can start over.",
 		"When it's done, reply `/done` on the issue or react 👍 to the hand-off."}

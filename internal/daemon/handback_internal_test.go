@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -196,9 +197,10 @@ func TestCheckHandoffFields(t *testing.T) {
 
 // A task waiting on its hand-off has one item: a hand-off, keyed
 // handoff-<n>-<comment id>, linking the comment, ranked as a human task,
-// with its Goal and "Done when" copied from the comment. One whose comment
-// holds neither field says to see the hand-off instead. A human task's
-// item is its own, never a hand-off.
+// with its Goal and "Done when" copied from the comment, and no Kind line
+// when the comment, as one posted before kinds, has none. One whose
+// comment holds neither field says to see the hand-off instead. A human
+// task's item is its own, never a hand-off.
 func TestWaitFindHandoff(t *testing.T) {
 	t.Parallel()
 	body := "**Goal:** Add the key.\n**Done when:** The key is there.\n\n" +
@@ -231,6 +233,42 @@ func TestWaitFindHandoff(t *testing.T) {
 	human := handbackSnap(true, handbackToProgress, handbackHandoff)
 	if items, err := waitFind(waitIn(human, Dirt{})); err != nil || len(items) != 1 || items[0].Kind != waitHuman {
 		t.Errorf("a human task's items = %+v, %v; want its human task alone", items, err)
+	}
+}
+
+// The implementer's hand-off with a kind has a Kind line in its item,
+// copied, right after the line that says it waits and before its Goal
+// (SPEC §9.4).
+func TestWaitFindHandoffKind(t *testing.T) {
+	t.Parallel()
+	h := implementerHandoffFields{Kind: humanKindSettings, Goal: "Turn on the merge queue.", WhyBlocks: "the queue is off", Steps: []string{"Turn it on."},
+		Links: []string{"https://example.com"}, DoneWhen: "The merge queue is on.", EstimatedTime: "5 min"}
+	body := renderHandoff(handoffIntro, h, 1, []string{"owner"}) +
+		"\n\n<!-- issuedog:transition from=in-progress to=needs-human run=run1 -->"
+	it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
+	want := []waitLine{{Text: "A hand-off waits for you: the implementer needs an action only you can do."},
+		{Text: "Kind: settings", Copied: true}, {Text: "Goal: Turn on the merge queue.", Copied: true}, {Text: "Done when: The merge queue is on.", Copied: true},
+		{Text: "When it's done, reply `/done` on the issue or react 👍 to the hand-off."}}
+	if !slices.Equal(it.Lines, want) {
+		t.Errorf("its lines =\n%+v\nwant\n%+v", it.Lines, want)
+	}
+}
+
+// A hand-off's Kind line is rendered in the digest as its Goal line is, a
+// copied line: inline'd, escaped and defused, so a mention, HTML or a
+// heading in it does nothing.
+func TestDigestRenderHandoffKind(t *testing.T) {
+	t.Parallel()
+	body := "**Goal:** Add the key.\n**Kind:** # @eve <b>x</b>\n**Done when:** The key is there.\n\n" +
+		"<!-- issuedog:transition from=in-progress to=needs-human run=run1 -->"
+	it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
+	got := digestRenderBody("", []waitItem{it})
+	digestRenderCheck(t, got)
+	want := "- A hand-off waits for you: the implementer needs an action only you can do.\n" +
+		"- Kind: # @\u200beve &lt;b>x&lt;/b>\n" +
+		"- Goal: Add the key.\n"
+	if !strings.Contains(got, want) || strings.Contains(got, "<b>") {
+		t.Errorf("the digest =\n%s\nwant it to hold\n%s", got, want)
 	}
 }
 
@@ -284,6 +322,7 @@ func TestWaitFindCapHandoff(t *testing.T) {
 		"\n\n<!-- issuedog:transition from=in-progress to=needs-human event=ain-progress-101 -->"
 	it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
 	want := []string{"A hand-off waits for you: the task's `loop.max_attempts` attempts in its round failed, the last a failed implementer run, and the hand-off says why.",
+		"Kind: settings",
 		"Goal: Set what only you hold that the implementer's runs on this task need: its model, effort, timeout and turns in `stages` and the attempt cap, `loop.max_attempts`, in `.issuedog/config.yaml` on `main`, and the Claude account's limits.",
 		"Done when: The implementer's settings on `main` and the Claude account's limits are as you want them for a new round.",
 		"When it's done, reply `/done` on the issue or react 👍 to the hand-off."}
