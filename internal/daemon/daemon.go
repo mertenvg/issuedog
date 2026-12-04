@@ -423,6 +423,7 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 	// steps below, and only if it needs them; Work's applies read their own.
 	d.Step.typeRenamePass(true)
 	defer d.Step.typeRenamePass(false)
+	d.prEv.listed = nil // the PRs this poll lists (prListed)
 	d.polled = time.Now()
 	if err := d.poll(ctx); err != nil {
 		return fmt.Errorf("poll %s/%s: %w", d.Step.Owner, d.Step.Repo, err)
@@ -796,8 +797,7 @@ func (d *Daemon) poll(ctx context.Context) error {
 	a := d.Step.Applier
 	start := !d.startPolled // a start's first poll, which lists every issue
 	d.transferUnlistedPolled = map[int]bool{}
-	d.prEv.listed = nil // for prListed
-	prListed := false   // a pull request listed past the cursor (Daemon.prPolls)
+	prListed := false // a pull request listed past the cursor (Daemon.prPolls)
 	for range 2 {
 		since := d.issuesSince
 		issues, err := a.Client.IssuesSince(ctx, a.Owner, a.Repo, since)

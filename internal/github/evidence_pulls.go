@@ -2,6 +2,7 @@ package github
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,33 +11,34 @@ import (
 )
 
 // checkRunsKey keys the check runs named name on commit sha of owner/repo
-// (clientEvidence.posted).
+// (clientEvidence.runs).
 func checkRunsKey(owner, repo, sha, name string) string {
 	return strings.ToLower(owner+"/"+repo) + " " + sha + " " + name
 }
 
+// runsOf is the App's check runs known by checkRunsKey k, made if need be,
+// which is read and written holding c.ev.mu.
+func (c *Client) runsOf(k string) map[int64]*string {
+	m, _ := c.ev.runs.LoadOrStore(k, map[int64]*string{})
+	return m.(map[int64]*string)
+}
+
 // evidencePosted keeps r, a check run the App just posted in owner/repo,
-// with ext, the external_id it was posted with, till the next listing of
-// its commit's runs of its name observes it (evidenceCheckRuns).
+// with ext, the external_id it was posted with, for the listings of its
+// commit's runs of its name to observe (evidenceCheckRuns).
 func (c *Client) evidencePosted(owner, repo, ext string, r CheckRun) {
 	c.ev.mu.Lock()
 	defer c.ev.mu.Unlock()
-	k := checkRunsKey(owner, repo, r.HeadSHA, r.Name)
-	if c.ev.posted == nil {
-		c.ev.posted = map[string]map[int64]string{}
-	}
-	if c.ev.posted[k] == nil {
-		c.ev.posted[k] = map[int64]string{}
-	}
-	c.ev.posted[k][r.ID] = ext
+	c.runsOf(checkRunsKey(owner, repo, r.HeadSHA, r.Name))[r.ID] = &ext
 }
 
 // evidenceCheckRuns observes what runs, the App's check runs named name
 // on commit sha of owner/repo as CheckRuns listed them, show (SPEC §16):
-// check-runs-app-id-filter, whether each is the App's, and of the ones the
-// App posted since the last listing, check-run-external-id, whether each
-// reads back the external_id it was posted with, and with two or more,
-// check-runs-filter-all, whether all are listed.
+// check-runs-app-id-filter, whether each is the App's; of the ones the App
+// posted, check-run-external-id, whether each reads back the external_id
+// it was posted with; and once two or more of the App's are known there,
+// posted or listed, this listing's too, check-runs-filter-all, whether
+// all are listed. It keeps the App's runs it lists for the listings after.
 func (c *Client) evidenceCheckRuns(owner, repo, sha, name string, runs []CheckRun) {
 	k := checkRunsKey(owner, repo, sha, name)
 	listed, other := map[int64]CheckRun{}, 0
@@ -50,21 +52,27 @@ func (c *Client) evidenceCheckRuns(owner, repo, sha, name string, runs []CheckRu
 		c.Observe("check-runs-app-id-filter", k, other == 0, fmt.Sprintf("a check-run listing with the App's app_id gave %d runs, %d another App's", len(runs), other))
 	}
 	c.ev.mu.Lock()
-	posted := c.ev.posted[k]
-	delete(c.ev.posted, k)
-	c.ev.mu.Unlock()
-	missing := 0
-	for id, ext := range posted {
-		r, ok := listed[id]
-		if !ok {
-			missing++
-		} else {
-			c.Observe("check-run-external-id", strconv.FormatInt(id, 10), r.ExternalID == ext, fmt.Sprintf(
-				"a check run of the App's posted with an external_id %t read back one %t, the same %t", ext != "", r.ExternalID != "", r.ExternalID == ext))
+	known := c.runsOf(k)
+	before := maps.Clone(known)
+	for _, r := range runs {
+		if _, ok := known[r.ID]; !ok && r.AppID == c.appID {
+			known[r.ID] = nil
 		}
 	}
-	if len(posted) > 1 {
-		c.Observe("check-runs-filter-all", k, missing == 0, fmt.Sprintf("a commit with %d of the App's runs of one name listed %d", len(posted), len(posted)-missing))
+	n := len(known)
+	c.ev.mu.Unlock()
+	missing := 0
+	for id, ext := range before {
+		switch r, ok := listed[id]; {
+		case !ok:
+			missing++
+		case ext != nil:
+			c.Observe("check-run-external-id", strconv.FormatInt(id, 10), r.ExternalID == *ext, fmt.Sprintf(
+				"a check run of the App's posted with an external_id %t read back one %t, the same %t", *ext != "", r.ExternalID != "", r.ExternalID == *ext))
+		}
+	}
+	if n > 1 {
+		c.Observe("check-runs-filter-all", k, missing == 0, fmt.Sprintf("a commit with %d of the App's runs of one name known listed %d", n, n-missing))
 	}
 }
 

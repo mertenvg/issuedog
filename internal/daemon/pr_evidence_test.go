@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"maps"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/mertenvg/issuedog/internal/evidence"
@@ -168,6 +169,41 @@ func TestConflictFFEvidence(t *testing.T) {
 	for _, key := range []string{"lease-push-ff", "ff-push-marks-merged", "app-bypass-delete"} {
 		if got[key] != "confirmed" {
 			t.Errorf("the fast-forward and the pass after recorded %v; want %s confirmed", got, key)
+		}
+	}
+}
+
+// Three stories' branches cut at one commit, each tip checked on a pass of
+// its own, which lists the App's issuedog/tip runs on the commit before it
+// posts its own: the third story's listing confirms that the first two's
+// runs are both listed, which no listing before it could show, and an
+// answer that leaves them out refutes it.
+func TestTipCheckRunsEvidence(t *testing.T) {
+	t.Parallel()
+	for _, empty := range []bool{false, true} {
+		f := newFake(t)
+		v := newVerdictRig(t, f, 3)
+		tipStory(t, f)
+		second := "issuedog/" + strconv.Itoa(tipStoryAt(f, "Quote refunds", "planned", "type:story")) + "-quote-refunds"
+		third := "issuedog/" + strconv.Itoa(tipStoryAt(f, "Quote holds", "planned", "type:story")) + "-quote-holds"
+		tip := v.tipCut(tipBranch)
+		v.tipCut(second)
+		v.tipCut(third)
+		rec := prObserved(v)
+		v.tipJudged(tip, 1, []githubtest.CheckRunState{tipCheck(tip, tipBranch, "success")})
+		v.tipJudged(tip, 1, []githubtest.CheckRunState{tipCheck(tip, tipBranch, "success"), tipCheck(tip, second, "success")})
+		if got := prRecorded(rec); got["check-runs-filter-all"] != "" || got["check-run-external-id"] != "confirmed" {
+			t.Fatalf("the first two tips' checks recorded %v; want check-run-external-id confirmed, and no check-runs-filter-all", got)
+		}
+		want := "confirmed"
+		if empty {
+			f.AnswerOnce(func(r githubtest.Request) bool { return r.Path == "/commits/"+tip+"/check-runs" }, http.StatusOK)
+			want = "refuted"
+		}
+		v.pass()
+		if got := prRecorded(rec); got["check-runs-filter-all"] != want || len(tipRuns(f)) != 3 {
+			t.Errorf("the third tip's check, its first listing empty %t, recorded %v, and left the tip checks %+v; want check-runs-filter-all %s, and three",
+				empty, got, tipRuns(f), want)
 		}
 	}
 }

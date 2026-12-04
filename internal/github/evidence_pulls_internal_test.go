@@ -22,7 +22,7 @@ func TestCheckRunEvidenceRefuted(t *testing.T) {
 	want := []string{
 		"check-runs-app-id-filter refuted: a check-run listing with the App's app_id gave 2 runs, 1 another App's",
 		"check-run-external-id refuted: a check run of the App's posted with an external_id true read back one true, the same false",
-		"check-runs-filter-all refuted: a commit with 2 of the App's runs of one name listed 1",
+		"check-runs-filter-all refuted: a commit with 2 of the App's runs of one name known listed 1",
 	}
 	if !reflect.DeepEqual(o.got, want) {
 		t.Errorf("observed\n%q; want\n%q", o.got, want)

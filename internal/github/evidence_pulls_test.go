@@ -42,6 +42,47 @@ func TestCheckRunEvidence(t *testing.T) {
 	}
 }
 
+// The App's runs of one name on a commit, each posted after a listing, as
+// the daemon posts them: the listing after the second post confirms that
+// both are listed, though no listing came between the two posts, as the
+// App's runs a listing gives are kept for the listings after. A listing
+// that leaves them out, an answer with no runs, refutes it.
+func TestCheckRunEvidenceListed(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		empty bool
+		want  []string
+	}{
+		{false, []string{"check-run-external-id confirmed", "check-runs-filter-all confirmed"}},
+		{true, []string{"check-runs-filter-all refuted"}},
+	} {
+		f, git := pullsFake(t, "issuedog/7-task")
+		sha := git("rev-parse", "refs/heads/issuedog/7-task")
+		c, o := observing(t, f)
+		ctx := context.Background()
+		for _, ext := range []string{"branch=issuedog/7-task", "branch=issuedog/8-task"} {
+			if _, err := c.CheckRuns(ctx, "o", "r", sha, github.TipCheck); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.PostCheck(ctx, "o", "r", github.TipCheck, github.NewCheckRun{HeadSHA: sha, Conclusion: "success", Title: "T", Summary: "S", ExternalID: ext}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, want := o.take(), []string{"check-runs-app-id-filter confirmed", "check-run-external-id confirmed"}; !slices.Equal(got, want) {
+			t.Errorf("the listings between the posts observed %q; want %q", got, want)
+		}
+		if tt.empty {
+			f.AnswerOnce(func(r githubtest.Request) bool { return r.Path == "/commits/"+sha+"/check-runs" }, http.StatusOK)
+		}
+		if _, err := c.CheckRuns(ctx, "o", "r", sha, github.TipCheck); err != nil {
+			t.Fatal(err)
+		}
+		if got := o.take(); !slices.Equal(got, tt.want) {
+			t.Errorf("the listing after the posts, empty %t, observed %q; want %q", tt.empty, got, tt.want)
+		}
+	}
+}
+
 // The App's delete of one of its branches confirms that its bypass lets
 // it delete, and a delete of the branch once it's gone that GitHub answers
 // a gone branch with a 422. A 404 for a gone branch refutes that, and a
