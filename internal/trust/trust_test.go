@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	gogithub "github.com/google/go-github/v92/github"
 	"github.com/mertenvg/logr/v2"
 
+	"github.com/mertenvg/issuedog/internal/evidence"
 	"github.com/mertenvg/issuedog/internal/logtest"
 	"github.com/mertenvg/issuedog/internal/repo"
 )
@@ -276,5 +278,51 @@ func TestDiscAccessError(t *testing.T) {
 	}
 	if _, err := s.Trusted(context.Background(), "wanda"); err == nil {
 		t.Error("Trusted on a 500: no error")
+	}
+}
+
+// observeLog is an evidence.Observer that keeps every report, in order.
+type observeLog []string
+
+func (o *observeLog) Observe(key evidence.Key, confirmed bool, summary string) {
+	*o = append(*o, fmt.Sprintf("%s %t: %s", key, confirmed, summary))
+}
+
+// DiscAccess observes the permission endpoint: a 404 confirms that no
+// permission is a 404, a 200 with permission none refutes it, and a
+// role_name outside GitHub's five is a custom role's, named. A built-in
+// role observes nothing, and neither does a Set with no Observer.
+func TestDiscAccessObserves(t *testing.T) {
+	t.Parallel()
+	api := fakeAPI(t, map[string]access{
+		"wanda": writer,
+		"rita":  {perm: "read", role: "read", typ: "User"},
+		"nina":  {perm: "none", role: "none", typ: "User"},
+		"dora":  {perm: "write", role: "deployer", typ: "User"},
+	}, nil)
+	ctx := context.Background()
+	s, err := Load(ctx, fakeFiles{}, api, "acme", "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, login := range []string{"wanda", "rita"} {
+		if _, _, err := s.DiscAccess(ctx, login); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := &observeLog{}
+	s.Observer = log
+	for _, login := range []string{"wanda", "rita", "gone", "nina", "dora"} {
+		if _, _, err := s.DiscAccess(ctx, login); err != nil && !errors.Is(err, ErrNoRecord) {
+			t.Fatal(err)
+		}
+	}
+	want := []string{
+		"permission-none-404 true: the permission endpoint answered 404 for a login",
+		"permission-none-404 false: the permission endpoint answered 200 with permission none for a login",
+		`custom-role-name true: a permission read gave the custom role_name "deployer"`,
+	}
+	if got := []string(*log); !slices.Equal(got, want) {
+		t.Errorf("observed %q; want %q", got, want)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/hmarr/codeowners"
 	"github.com/mertenvg/logr/v2"
 
+	"github.com/mertenvg/issuedog/internal/evidence"
 	"github.com/mertenvg/issuedog/internal/repo"
 )
 
@@ -34,6 +35,9 @@ type Set struct {
 	// owners holds the lowercase logins that own the CODEOWNERS file itself,
 	// teams resolved. It is nil when main has no CODEOWNERS file.
 	owners map[string]bool
+	// Observer, if set, is told what DiscAccess observes of the permission
+	// endpoint (SPEC §16).
+	Observer evidence.Observer
 }
 
 // Load reads CODEOWNERS from main and resolves the owners of the file itself.
@@ -175,7 +179,8 @@ func (s *Set) DiscNoWriters() bool { return s.owners == nil }
 // trusted, so nobody is the second. Bots, the App included, are neither, so
 // a bot's comments hold nothing. Unlike Trusted, it asks the API about a
 // login CODEOWNERS doesn't name, as only the API knows their role. A login
-// GitHub has no record of gives an error wrapping ErrNoRecord.
+// GitHub has no record of gives an error wrapping ErrNoRecord. It observes
+// whether no permission is a 404, and a custom role's role_name (SPEC §16).
 func (s *Set) DiscAccess(ctx context.Context, login string) (trusted, writer bool, err error) {
 	login = strings.ToLower(login)
 	if login == "" || strings.HasSuffix(login, "[bot]") {
@@ -183,10 +188,17 @@ func (s *Set) DiscAccess(ctx context.Context, login string) (trusted, writer boo
 	}
 	perm, resp, err := s.api.Repositories.GetPermissionLevel(ctx, s.owner, s.repo, login)
 	if notFound(resp) {
+		s.observe("permission-none-404", true, "the permission endpoint answered 404 for a login")
 		return false, false, fmt.Errorf("permission of %s on %s/%s: %w", login, s.owner, s.repo, ErrNoRecord)
 	}
 	if err != nil {
 		return false, false, fmt.Errorf("permission of %s on %s/%s: %w", login, s.owner, s.repo, err)
+	}
+	if perm.GetPermission() == "none" {
+		s.observe("permission-none-404", false, "the permission endpoint answered 200 with permission none for a login")
+	}
+	if role := perm.GetRoleName(); role != "" && role != "none" && !slices.Contains(builtinRoles, role) {
+		s.observe("custom-role-name", true, fmt.Sprintf("a permission read gave the custom role_name %q", role))
 	}
 	if perm.GetUser().GetType() == "Bot" {
 		return false, false, nil
@@ -209,4 +221,16 @@ func (s *Set) DiscAccess(ctx context.Context, login string) (trusted, writer boo
 
 func notFound(resp *gogithub.Response) bool {
 	return resp != nil && resp.StatusCode == http.StatusNotFound
+}
+
+// builtinRoles are the role_names of GitHub's own repo roles. Any other,
+// but none, no role at all, is a custom role's (SPEC §16).
+var builtinRoles = []string{"admin", "maintain", "write", "triage", "read"}
+
+// observe tells s's Observer of an observation, if it has one. It makes
+// no request.
+func (s *Set) observe(key evidence.Key, confirmed bool, summary string) {
+	if s.Observer != nil {
+		s.Observer.Observe(key, confirmed, summary)
+	}
 }

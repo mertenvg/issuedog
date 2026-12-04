@@ -18,6 +18,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/logtest"
 	"github.com/mertenvg/issuedog/internal/repo"
+	"github.com/mertenvg/issuedog/internal/trust"
 )
 
 // A client's Observer does nothing until daemon.New wires one recorder
@@ -293,4 +294,18 @@ func TestEvidenceStatusLogged(t *testing.T) {
 	pass("")
 	rec.Observe("squash-tree", true, "again")
 	pass("")
+}
+
+// The trust each pass loads from main tells the client's Observer, so the
+// permission endpoint's observations reach the recorder (Daemon.reload).
+func TestReloadedTrustObserves(t *testing.T) {
+	t.Parallel()
+	f, o := digestPinned(t), digestNotifyOrigin(t)
+	d := digestDaemon(t, f, o, nil)
+	rec := &evidence.Recorder{}
+	d.Step.Client.Observer = rec
+	iterate(t, d)
+	if tr, ok := d.Step.Trust.(*trust.Set); !ok || tr.Observer != evidence.Observer(rec) {
+		t.Errorf("the pass's trust is %T, observing %v; want a *trust.Set observing the client's recorder", d.Step.Trust, d.Step.Trust)
+	}
 }

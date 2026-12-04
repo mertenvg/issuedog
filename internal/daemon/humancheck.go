@@ -95,7 +95,7 @@ func (a *Applier) humanCheck(ctx context.Context, o state.Origin) (pass bool, fo
 
 // humanCheckIssueType is humanCheck's issue-type check, of the type name.
 func (a *Applier) humanCheckIssueType(ctx context.Context, name string) (bool, string, error) {
-	types, isOrg, err := a.Client.OrgIssueTypes(ctx, a.Owner)
+	types, isOrg, err := a.Client.OrgIssueTypes(ctx, a.Owner, false)
 	if err != nil {
 		return false, "", fmt.Errorf("run the issue-type check: %w", err)
 	}
