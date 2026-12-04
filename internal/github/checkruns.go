@@ -69,6 +69,7 @@ func (c *Client) CheckRuns(ctx context.Context, owner, repo, sha, name string) (
 		runs = append(runs, checkRunOf(r))
 	}
 	slices.SortStableFunc(runs, func(a, b CheckRun) int { return cmp.Compare(b.ID, a.ID) })
+	c.evidenceCheckRuns(owner, repo, sha, name, runs)
 	return runs, nil
 }
 
@@ -99,6 +100,7 @@ func (c *Client) PostCheck(ctx context.Context, owner, repo, name string, run Ne
 	if err != nil {
 		return CheckRun{}, fmt.Errorf("post %s %s on %s in %s/%s: %w", name, run.Conclusion, run.HeadSHA, owner, repo, err)
 	}
+	c.evidencePosted(owner, repo, run.ExternalID, checkRunOf(r))
 	return checkRunOf(r), nil
 }
 

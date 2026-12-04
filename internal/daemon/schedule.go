@@ -552,7 +552,7 @@ func (r *Runs) pickCut(ctx context.Context, n int, story *github.Snapshot) error
 	if err != nil {
 		return fmt.Errorf("cut %s: %w", branch, err)
 	}
-	err = d.Clone.Push(ctx, token, main, branch, "")
+	err = d.push(ctx, token, main, branch, "", false)
 	switch {
 	case errors.Is(err, repo.ErrPushStale):
 		logr.Infof("%s/%s#%d: its story #%d's branch %s isn't cut from main's %s, as the remote has one since the sync, so the next pass looks again: %v",

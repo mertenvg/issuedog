@@ -233,6 +233,8 @@ type Daemon struct {
 	// into its story branch, by task, so the merge waits, with no request,
 	// till its head, its PR or its story branch's tip changes (prMerge).
 	prMergeRefused map[int]prRefusal
+	// prEv is what step 2 keeps for its observations (pr_evidence.go).
+	prEv prEvidence
 	// mergeJudged holds the pass of the checks on the merge with its
 	// target of each task at pr-open, main's commit or its story branch's
 	// tip, by task, keyed by its head and the target's commit, so they
@@ -793,7 +795,8 @@ func (d *Daemon) poll(ctx context.Context) error {
 	a := d.Step.Applier
 	start := !d.startPolled // a start's first poll, which lists every issue
 	d.transferUnlistedPolled = map[int]bool{}
-	prListed := false // a pull request listed past the cursor (Daemon.prPolls)
+	d.prEv.listed = nil // for prListed
+	prListed := false   // a pull request listed past the cursor (Daemon.prPolls)
 	for range 2 {
 		since := d.issuesSince
 		issues, err := a.Client.IssuesSince(ctx, a.Owner, a.Repo, since)

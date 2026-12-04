@@ -517,7 +517,7 @@ func mergeReplayPass(t *testing.T, number int, head string, del bool) func(*gith
 		if !del {
 			return nil
 		}
-		if err := c.DeleteBranch(ctx, "o", "r", pr.Head); err != nil {
+		if _, err := c.DeleteBranch(ctx, "o", "r", pr.Head); err != nil {
 			return fmt.Errorf("delete: %w", err)
 		}
 		return nil

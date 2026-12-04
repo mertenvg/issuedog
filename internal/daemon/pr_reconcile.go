@@ -79,6 +79,7 @@ func (d *Daemon) prPass(ctx context.Context) (map[int]bool, error) {
 	a := d.Step.Applier
 	moved := map[int]bool{}
 	var errs []error
+	d.prPolled()
 	for n := range d.prWaiting {
 		if _, ok := d.prDirt[n]; !ok { // it left pr-open (prDirtSet)
 			delete(d.prWaiting, n)
@@ -274,6 +275,9 @@ func (d *Daemon) prJudgeOpen(ctx context.Context, s *github.Snapshot, dirt Dirt,
 			return &Move{To: state.NeedsHuman, Trigger: state.TriggerPRClosed, Key: state.Key{Field: "event", ID: strconv.FormatInt(e.GetID(), 10)},
 				Text: renderPRClosedHandoff(n, p.Number, link, true, by.Login, s.Parent != 0, d.Step.Notify)}, nil
 		}
+	}
+	for _, r := range reviews {
+		d.prFound(p, "review-moves-pr-updated", strconv.FormatInt(r.ID, 10), r.At)
 	}
 	m, err := d.prReviewMove(ctx, s, is, p, reviews)
 	if err != nil {
