@@ -91,12 +91,13 @@ type filedChild struct {
 	Title  string
 }
 
-// filedText is the filed record's text (SPEC §5, filed): that the
-// follow-ups of the pass at link are filed, then each of filed, in the
-// pass's order, as "- F1 #812: title". A title is the verifier's text, so
-// it's escaped (inline), and so is the whole text (SPEC §5.1).
-func filedText(link string, filed []filedChild) string {
-	lines := []string{fmt.Sprintf("I've filed the follow-ups of [this pass](%s), each waiting at `intake` for its approval:", link)}
+// filedText is the filed record's text (SPEC §5, filed): intro, the
+// daemon's own words, such as that the follow-ups of a pass are filed,
+// then each of filed, in the pass's order, as "- F1 #812: title". A title
+// is the verifier's text, so it's escaped (inline), and so is the whole
+// text (SPEC §5.1).
+func filedText(intro string, filed []filedChild) string {
+	lines := []string{intro}
 	for _, f := range filed {
 		lines = append(lines, fmt.Sprintf("- %s #%d: %s", f.Item, f.Number, inline(f.Title)))
 	}

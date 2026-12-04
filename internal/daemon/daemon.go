@@ -368,7 +368,9 @@ func (d *Daemon) Run(ctx context.Context) {
 // ChildrenVisit, which creates the children of a plan approved on the
 // issue (children.go); the children it writes to are touched. Then
 // FollowUpsVisit files the follow-ups of a task's passes
-// (followup_file.go); the task is touched once it writes to it. On each
+// (followup_file.go); the task is touched once it writes to it. Then
+// StoryFindingsVisit files a story's verification findings as tasks under
+// it (story_findings_file.go), touching the story the same way. On each
 // issue step 1 succeeds on, it caches what waits on the owner
 // (digestCacheSet), with the issue's dirty content, which
 // openErrAny takes too; an issue whose read or step 1 fails keeps its last
@@ -566,6 +568,11 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 		// it.
 		if err == nil {
 			err = d.Step.FollowUpsVisit(ctx, s)
+		}
+		// StoryFindingsVisit files a story's verification findings as tasks
+		// under it. The story is Touched once it writes to it.
+		if err == nil {
+			err = d.Step.StoryFindingsVisit(ctx, s)
 		}
 		// The open errors and what waits on the owner are read from the
 		// snapshot as the visits left it, with one look at its dirty content.
