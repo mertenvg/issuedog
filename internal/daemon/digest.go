@@ -1154,13 +1154,15 @@ func (d *Daemon) digestCacheRanked() []waitItem {
 // digestCacheOf returns issue n's cached items that stand on this pass:
 // every one but a finished story's that digestDoneStands doesn't keep, a
 // pull request's whose PR the poll no longer lists open (prItemStands),
-// and a stalled task's on its closed PR once the poll lists that PR open
-// or merged (prStallStands). A pull request's that stands names the PR's
-// title as the poll last listed it. The digest and assignment both take
-// them from here, so they never disagree.
+// a stalled task's on its closed PR once the poll lists that PR open or
+// merged (prStallStands), and a failing main's once main's tip is judged,
+// and not failure (mainItemStands). A pull request's that stands names
+// the PR's title as the poll last listed it. The digest and assignment
+// both take them from here, so they never disagree.
 func (d *Daemon) digestCacheOf(n int) []waitItem {
 	items := slices.DeleteFunc(slices.Clone(d.digestCache[n]), func(it waitItem) bool {
-		return it.Kind == waitDone && !d.digestDoneStands(it) || it.Kind == waitPR && !d.prItemStands(it) || !d.prStallStands(it)
+		return it.Kind == waitDone && !d.digestDoneStands(it) || it.Kind == waitPR && !d.prItemStands(it) || !d.prStallStands(it) ||
+			it.Kind == waitMain && !d.mainItemStands(it)
 	})
 	for i, it := range items {
 		if it.Kind == waitPR {
@@ -1168,6 +1170,19 @@ func (d *Daemon) digestCacheOf(n int) []waitItem {
 		}
 	}
 	return items
+}
+
+// mainItemStands reports whether it, a failing main's item (waitMain,
+// #936), stands on this pass: main's tip is judged failure (mainFails), or
+// isn't judged yet, as on a restart's first pass, whose digest comes
+// before step 4 reads the tip's check (Runs.mainTipCheck), so the item the
+// last daemon listed isn't dropped for one pass and listed again on the
+// next. Its bug's close drops it on the bug's visit, but a tip of main
+// judged success changes nothing on the bug, so the item is found on the
+// bug's last visit and judged again here on each pass, from memory, with
+// no request.
+func (d *Daemon) mainItemStands(waitItem) bool {
+	return d.mainTip.Tip == "" || d.mainFails()
 }
 
 // digestDoneStands reports whether it, a finished story's item (#278),

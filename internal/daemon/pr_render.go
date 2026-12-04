@@ -161,7 +161,10 @@ func oneDataMarker(c github.Comment, appSlug, kind, version string) (github.Mark
 // Story, the story's number, which are empty for a task with no parent;
 // and the checks' results on them, each of verify.commands. Failed is set
 // for a head someone else pushed that fails verify (personBack): Head is
-// that head, and nothing but the summary and Story is read.
+// that head, and nothing but the summary, Story and MainTip is read.
+// MainTip is main's failing tip that the origin of the bug filed for a
+// failure of main names (state.Origin.MainTip, #936), on that bug, and
+// empty on any other task.
 type prSource struct {
 	Task         int
 	Story        int
@@ -174,6 +177,7 @@ type prSource struct {
 	Results      []verify.CommandResult
 	VerifierLink string
 	Failed       bool
+	MainTip      string
 }
 
 // renderPRTitle is the PR's title (SPEC §11.5): the implementer's
@@ -207,7 +211,9 @@ const (
 
 // renderPRBody is the PR's body, in the SPEC §11.5 format: "Closes #N",
 // or for a task in a story, "Task #N, in story #S", with no closing
-// keyword, as the PR merges into the story branch (SPEC §7.5), then What
+// keyword, as the PR merges into the story branch (SPEC §7.5), or for the
+// bug filed for a failure of main (prSource.MainTip, #936), "Closes #N,
+// the bug for `main`, which fails its checks at `<tip>`", then What
 // changed, Why and Tests from the implementer's summary, Results, a table
 // of each of verify.commands and its result, then a row saying rules 2 to
 // 7 passed, then the verifier's notes, and last a line naming the head
@@ -241,8 +247,13 @@ func renderPRBody(src prSource) string {
 // and the notes when cutNotes, each for a line saying so.
 func prBody(src prSource, cutSummary, cutNotes bool) string {
 	parts := []string{fmt.Sprintf("Closes #%d", src.Task)}
-	if src.Story != 0 {
+	switch {
+	case src.Story != 0:
 		parts[0] = fmt.Sprintf("Task #%d, in story #%d", src.Task, src.Story)
+	case src.MainTip != "":
+		// The tip is git's, from the App's origin, but it's a code span with
+		// its markers escaped all the same (checkCode).
+		parts[0] = fmt.Sprintf("Closes #%d, the bug for `main`, which fails its checks at %s", src.Task, checkCode(defuseRefs(src.MainTip)))
 	}
 	switch {
 	case src.Title == nil || src.Summary == nil:

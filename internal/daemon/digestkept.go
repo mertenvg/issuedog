@@ -151,9 +151,9 @@ func digestKeptItem(heading, about, list string) (waitItem, bool) {
 }
 
 // digestKeptKind is the kind digestRenderKindName names name, if any, of
-// every kind there is: waitDropped is the last.
+// every kind there is: waitMain is the last.
 func digestKeptKind(name string) (waitKind, bool) {
-	for k := waitError; k <= waitDropped; k++ {
+	for k := waitError; k <= waitMain; k++ {
 		if digestRenderKindName(k) == name {
 			return k, true
 		}
