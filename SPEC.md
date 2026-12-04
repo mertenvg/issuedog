@@ -1212,7 +1212,7 @@ One pinned issue per repo, `issuedog digest`. It uses one of the repo's three pi
 
 Deterministic rules decide what needs the owner. An LLM may add items to the escalation list. It never removes one.
 
-Escalation triggers come from config (`escalate` in section 13), for example changes to dependency manifests, migrations, deployment files or payment code. A triggered PR gets the `review:high-risk` label and a "Look at these first" section listing the matched files and rules. Only a PR to `main` is reviewed, so a story's PR is triggered by any change on its branch that matches, and a task's PR into a story branch is merged by the App as usual (7.5).
+Escalation triggers come from config (`escalate` in section 13), for example changes to dependency manifests, migrations, deployment files or payment code. A triggered PR gets the `review:high-risk` label and a "Look at these first" section listing the matched files and rules. The daemon computes the matched files from the PR's diff, read from the bare clone without renames, so a rename is a deletion and an addition: each file that matches an `escalate.paths` pattern or a review-first path of 6.3, once, sorted by path, with its change kind, added, modified or deleted, whether it's review-first, and the first `escalate.paths` pattern it matches. Only a PR to `main` is reviewed, so a story's PR is triggered by any change on its branch that matches, and a task's PR into a story branch is merged by the App as usual (7.5).
 
 ### 9.6 Assignment
 
@@ -1682,7 +1682,7 @@ cross_repo:
   allowed: [mertenvg/dmcn, dmcnp/open-dmcn]
 ```
 
-Path patterns, in `verify.test_globs`, `source_globs`, `config_paths`, `binary_allow` and `protected_paths` and in section 6.3's list, match a slash-separated path from the repo root. `*` and `?` match within one segment, `[...]` is a class and `\` escapes the next character, and a `**` segment matches zero or more whole segments. So `**/*_test.go` matches a test at the root, `.github/**` matches `.github` itself, and a pattern with no `**` matches only at its own depth. A file with a pattern that won't parse, has `**` inside a segment, or has an empty segment (a leading, trailing or doubled `/`) is refused, naming its key.
+Path patterns, in `verify.test_globs`, `source_globs`, `config_paths`, `binary_allow` and `protected_paths`, in `escalate.paths` and in section 6.3's list, match a slash-separated path from the repo root. `*` and `?` match within one segment, `[...]` is a class and `\` escapes the next character, and a `**` segment matches zero or more whole segments. So `**/*_test.go` matches a test at the root, `.github/**` matches `.github` itself, and a pattern with no `**` matches only at its own depth. A file with a pattern that won't parse, has `**` inside a segment, or has an empty segment (a leading, trailing or doubled `/`) is refused, naming its key.
 
 Model and effort keys:
 

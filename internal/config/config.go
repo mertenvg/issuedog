@@ -65,6 +65,8 @@ type Verify struct {
 	ProtectedPaths []string      `yaml:"protected_paths"`
 }
 
+// Escalate holds the escalation triggers of SPEC §9.5. Paths are path
+// patterns (SPEC §13), validated as the verify keys' are.
 type Escalate struct {
 	Paths []string `yaml:"paths"`
 }
@@ -326,7 +328,7 @@ func (c *Config) validate() error {
 	if c.Verify.ToolingScope != "" && !slices.Contains(c.Scopes, c.Verify.ToolingScope) {
 		return fmt.Errorf("verify.tooling_scope: %q is not in scopes", c.Verify.ToolingScope)
 	}
-	if err := c.Verify.validateGlobs(); err != nil {
+	if err := c.Verify.validateGlobs(c.Escalate); err != nil {
 		return fmt.Errorf("validate globs: %w", err)
 	}
 	if len(c.PR.TitleTypes) == 0 || slices.Contains(c.PR.TitleTypes, "") {
@@ -370,9 +372,9 @@ func (c *Config) validate() error {
 }
 
 // validateGlobs checks that every path pattern in the verify keys that hold
-// them is one glob.Match can match (SPEC §13), naming the key and the
-// entry of the first that isn't.
-func (v *Verify) validateGlobs() error {
+// them, and in e's escalate.paths, is one glob.Match can match (SPEC §13),
+// naming the key and the entry of the first that isn't.
+func (v *Verify) validateGlobs(e Escalate) error {
 	for _, k := range []struct {
 		key      string
 		patterns []string
@@ -382,6 +384,7 @@ func (v *Verify) validateGlobs() error {
 		{"verify.config_paths", v.ConfigPaths},
 		{"verify.binary_allow", v.BinaryAllow},
 		{"verify.protected_paths", v.ProtectedPaths},
+		{"escalate.paths", e.Paths},
 	} {
 		for i, p := range k.patterns {
 			if err := glob.Valid(p); err != nil {
