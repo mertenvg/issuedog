@@ -746,3 +746,42 @@ func TestStoryMainFailingMerge(t *testing.T) {
 		t.Errorf("the branch is at %s; want the squash commit %s, with no second merge", got, squash)
 	}
 }
+
+// While main's tip is judged failure, step 2 merges main into no story
+// branch (SPEC §7.5, §8.1), on a rig that checks main's tip
+// (newMainTipRig), picking nothing: a branch whose tip passed its checks
+// and lacks main's failing commit gets no merge built and nothing pushed,
+// logged once across the passes, and the passes after make no request
+// for it. Once a pass judges main's new tip success, the next pass merges
+// that tip in, as TestStoryMainMerge's merge. It reads logr, so it isn't
+// parallel.
+func TestStoryMainMainFails(t *testing.T) {
+	f := newFake(t)
+	tipStory(t, f)
+	v := newMainTipRig(t, f).pickOff()
+	old := v.mainSHA()
+	v.mainTipJudged(old, mainTipCheck(old, "success"))
+	v.pass()
+	v.tipCut(tipBranch)
+	tip := v.tipPush(tipBranch, map[string]string{"story.txt": "the story's change\n"})
+	broken := v.pickMainBreak()
+	v.mainTipJudged(broken, mainTipCheck(old, "success"), mainTipCheck(broken, "failure"))
+	v.mainTipJudged(tip, mainTipCheck(old, "success"), mainTipCheck(broken, "failure"), tipCheck(tip, tipBranch, "success"))
+
+	stop := logtest.Capture(t, logr.I)
+	v.passes(2)
+	logs := stop()
+	v.storyMainNone(1, tipBranch, tip, "with main failing")
+	if got := strings.Count(logs, "o/r#1: main isn't merged into its branch "+tipBranch+", as main's tip "+broken+" fails its checks"); got != 1 {
+		t.Errorf("the hold was logged %d times; want once, in\n%s", got, logs)
+	}
+	v.tipQuiet("with main failing")
+	v.storyMainNone(1, tipBranch, tip, "the quiet pass")
+
+	fixed := v.pickMainFix()
+	v.mainTipJudged(fixed, mainTipCheck(old, "success"), mainTipCheck(broken, "failure"), mainTipCheck(fixed, "success"),
+		tipCheck(tip, tipBranch, "success"))
+	v.storyMainNone(1, tipBranch, tip, "the pass that judges main's fix")
+	v.pass()
+	v.storyMainMerged(tipBranch, tip, fixed)
+}

@@ -30,13 +30,16 @@ const pickSearchEvery = 10 * time.Minute
 //
 // Nothing is picked while a task holds the one worker (pickHeld), or with
 // no Stage at in-progress, but for a failure's bug that each task holding
-// it steps aside for, as their own work waits on that failure (pickAside).
-// The candidates are the open ready issues with a stage:ready label and no
-// parent, or in a story (pickCandidate), in pickLess's order. A task with
-// any other parent isn't one, uncounted. Only once there is a candidate
-// does the pick ask the issue search for the blocked ready tasks
-// (pickSearch), and each candidate it finds blocked is passed over with no
-// request. The first of the others that pickOne picks is the one: a
+// it steps aside for, as their own work waits on that failure, or main's
+// (pickAside). The candidates are the open ready issues with a stage:ready
+// label and no parent, or in a story (pickCandidate), in pickLess's order,
+// but while main's tip is judged failure (Daemon.mainFails), a bug filed
+// for it (Daemon.mainBugHeld) comes first, whatever its priority, and no
+// other task with no parent is one, logged once a tip (pickMainHeld), as
+// its work would build on main. A task with any other parent isn't one,
+// uncounted. Only once there is a candidate does the pick ask the issue
+// search for the blocked ready tasks (pickSearch), and each candidate it
+// finds blocked is passed over with no request. The first of the others that pickOne picks is the one: a
 // candidate pickOne passes over leaves the next its turn. A candidate whose
 // story's branch pickOne cuts ends the pick too, with nothing picked that
 // pass (pickStory).
@@ -61,7 +64,7 @@ func (r *Runs) pickTask(ctx context.Context, ready []Ready) (bool, error) {
 	}
 	var candidates []pickCand
 	for _, rd := range ready {
-		if rd.S.Closed || stageOf(rd.S) != state.Ready || !r.pickAside(holders, rd.S) {
+		if rd.S.Closed || stageOf(rd.S) != state.Ready || !r.pickAside(holders, rd.S) || r.pickMainHeld(rd.S) {
 			continue
 		}
 		story, ok, err := r.pickCandidate(ctx, st, rd.S)
@@ -75,8 +78,16 @@ func (r *Runs) pickTask(ctx context.Context, ready []Ready) (bool, error) {
 	if len(candidates) == 0 {
 		return false, nil
 	}
-	less := pickLess(r.Daemon.snaps)
-	slices.SortStableFunc(candidates, func(a, b pickCand) int { return less(a.S, b.S) })
+	less, d := pickLess(r.Daemon.snaps), r.Daemon
+	rank := func(s *github.Snapshot) int {
+		if d.mainFails() && d.mainBugHeld(s) {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(candidates, func(a, b pickCand) int {
+		return cmp.Or(cmp.Compare(rank(a.S), rank(b.S)), less(a.S, b.S))
+	})
 	blocked, err := r.pickSearch(ctx)
 	if err != nil {
 		return false, fmt.Errorf("the search: %w", err)
@@ -187,7 +198,8 @@ func (r *Runs) pickGaps() bool {
 // latest marker (SPEC §5.1), so it costs no request. A task at
 // clarifying, needs-human, pr-open or held waits on the owner, and
 // releases it. Nothing steps aside for a lease; a task may, for a
-// failure's bug of its story (pickAside).
+// failure's bug of its story, or one with no parent, for main's
+// (pickAside).
 func (r *Runs) pickHeld(ctx context.Context, ready []Ready) (bool, []*github.Snapshot, error) {
 	l, ok, err := r.readLease(ctx)
 	if err != nil {
@@ -217,16 +229,36 @@ func (r *Runs) pickHeld(ctx context.Context, ready []Ready) (bool, []*github.Sna
 // holders holds the one worker (pickHeld): with none, any may; else only
 // a failure's bug of a story that every holder steps aside for, as each
 // is another task in that story, whose own work waits on that failure
-// (Daemon.failureAside, SPEC §8.1's One task at a time). A holder that
+// (Daemon.failureAside, SPEC §8.1's One task at a time), or while main's
+// tip is judged failure, a bug filed for it, that every holder, a task
+// with no parent, steps aside for (Daemon.mainAside). A holder that
 // doesn't is logged at debug. It costs no request.
 func (r *Runs) pickAside(holders []*github.Snapshot, s *github.Snapshot) bool {
 	for _, h := range holders {
-		if !r.Daemon.failureAside(h, s) {
+		if !r.Daemon.failureAside(h, s) && !r.Daemon.mainAside(h, s) {
 			i := slices.IndexFunc(h.Labels, pickHolds)
 			logr.Debugf("#%d isn't picked: #%d, at %s, holds the worker", s.Number, h.Number, h.Labels[i])
 			return false
 		}
 	}
+	return true
+}
+
+// pickMainHeld reports whether s, a ready issue, is held from the pick
+// while main's tip is judged failure (Daemon.mainFails, SPEC §7.5, §8.1):
+// it has no parent and isn't a bug filed for main's failure
+// (Daemon.mainBugHeld), so its work would build on main. That's logged
+// once a failing tip, for every task it holds (pickStoryOnce, by no
+// issue's number). A task in a story isn't held, as its work follows its
+// story's branch. It reads only memory, at no request.
+func (r *Runs) pickMainHeld(s *github.Snapshot) bool {
+	d := r.Daemon
+	if s.Parent != 0 || !d.mainFails() || d.mainBugHeld(s) {
+		return false
+	}
+	a := d.Step.Applier
+	r.pickStoryOnce(0, "main:"+d.mainTip.Tip, logr.Infof, "%s/%s: no task with no parent but main's bug is picked, as main's tip %s fails its checks",
+		a.Owner, a.Repo, d.mainTip.Tip)
 	return true
 }
 
@@ -415,8 +447,10 @@ func (r *Runs) pickOpenBlocker(ctx context.Context, n int) (int, bool, error) {
 // request. Two branches with its prefix get no cut and no pick, and that's
 // warned of once (pickStoryOnce). A tip rd doesn't take, or a failure open
 // on the branch that rd isn't the bug of, has rd wait, logged once, still
-// at no request (pickStoryTip). So a task waiting for its tip, or on an
-// open failure, makes no request.
+// at no request (pickStoryTip). A story with no branch gets no cut while
+// main's tip is judged failure (Daemon.mainFails), as the cut would be of
+// that tip, so rd waits, logged once a tip, at no request too. So a task
+// waiting for its tip, on main, or on an open failure, makes no request.
 //
 // Otherwise rd's own blockers are read (pickOwnBlocked), then its story's,
 // one conditional request each, through blocked_by (pickOpenBlocker), so
@@ -444,6 +478,10 @@ func (r *Runs) pickStory(ctx context.Context, rd Ready, story *github.Snapshot) 
 	case tip == "" && d.branchErrs[sn].Key != "":
 		r.pickStoryOnce(sn, "branches:"+d.branchErrs[sn].Key, logr.Warnf, "%s/%s#%d: no task in it is picked, and no branch is cut for it, as its branch is gone once work in it started, so its %s state error stands",
 			a.Owner, a.Repo, sn, branchesErrKind)
+		return false, true, nil
+	case tip == "" && d.mainFails():
+		r.pickStoryOnce(sn, "main:"+d.mainTip.Tip, logr.Infof, "%s/%s#%d: no task in it is picked, and no branch is cut for it, as main's tip %s fails its checks",
+			a.Owner, a.Repo, sn, d.mainTip.Tip)
 		return false, true, nil
 	case tip != "":
 		switch wait, err := r.pickStoryTip(ctx, rd.S, story, branch, tip); {
@@ -534,12 +572,13 @@ func (r *Runs) pickStoryTip(ctx context.Context, s, story *github.Snapshot, bran
 // in the bare clone, to issuedog/<story>-<slug>, its slug from the story's
 // title as a task's is (taskSlug), leased at no branch (repo.Repo.Push),
 // with the App's installation token, as the sync fetches. It moves no
-// issue: n stays at ready until step 4 has checked the new tip. The push
-// lands only while the remote has no such branch, so a replay, or a
-// restart after a crash, that finds none in the bare clone pushes again
-// to that one name, and never cuts a second. A push refused as stale, as
-// one an admin cut since the sync, changes nothing, and is logged: the
-// next pass's sync shows the branch, and the pick looks again.
+// issue: n stays at ready until step 4 has checked the new tip. pickStory
+// cuts nothing while main's tip is judged failure. The push lands only
+// while the remote has no such branch, so a replay, or a restart after a
+// crash, that finds none in the bare clone pushes again to that one name,
+// and never cuts a second. A push refused as stale, as one an admin cut
+// since the sync, changes nothing, and is logged: the next pass's sync
+// shows the branch, and the pick looks again.
 func (r *Runs) pickCut(ctx context.Context, n int, story *github.Snapshot) error {
 	d := r.Daemon
 	a := d.Step.Applier
