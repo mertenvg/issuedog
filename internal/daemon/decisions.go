@@ -243,9 +243,11 @@ func decisionRecords(s *github.Snapshot, is state.Issue, appSlug string, dirty f
 // decisionWhere names the run whose result is comment id by its last
 // transition or verify marker in is: its role, by the stage the move left
 // (decisionRoles), or the verifier's for a verify marker, and its attempt,
-// if it has one, such as "implementer attempt 2". It's "" with neither.
+// if it has one, such as "implementer attempt 2". With neither, it names
+// the comment, such as "comment 123", so the line still says which run's
+// result it came from.
 func decisionWhere(is state.Issue, id int64) string {
-	where := ""
+	where := "comment " + strconv.FormatInt(id, 10)
 	for i, m := range is.Markers {
 		if c, _ := is.MarkerComment(i); c != id || m.Kind != "transition" && m.Kind != verifyKind {
 			continue

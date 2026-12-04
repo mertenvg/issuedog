@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -180,6 +181,21 @@ func TestDecisionsRunMarker(t *testing.T) {
 	decisionsVisit(t, f)
 	if n := decBodyWrites(f); n != 0 {
 		t.Errorf("the owner's marker made %d body writes, want none", n)
+	}
+}
+
+// A decisions marker on a clean App comment with neither a move nor a
+// verify marker names the run by its comment (#954), never by the App
+// alone.
+func TestDecisionsRunMarkerWithoutMove(t *testing.T) {
+	t.Parallel()
+	f := appTask(t)
+	id := f.AddComment(1, app, "Noted.\n\n"+decDataMarker(t, "decisions", []map[string]string{{"choice": "Use a map", "reason": "It's faster"}}))
+	f.ForgetWrites()
+	decisionsVisit(t, f)
+	want := decTaskBody + "\n\n## Decisions\n\n- D1. Use a map: It's faster (issuedog, comment " + strconv.FormatInt(id, 10) + ")\n\n" + decOriginLine
+	if got := decBody(f); got != want {
+		t.Fatalf("body is\n%s\nwant\n%s", got, want)
 	}
 }
 
