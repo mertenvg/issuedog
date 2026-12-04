@@ -252,8 +252,9 @@ type Daemon struct {
 	// (Runs.pruneClosed).
 	tipFailed map[string]tipFailure
 	// storyWarned is the key of the last warning logged for each story, or
-	// task in one, by issue number, so a wait that lasts is warned of once
-	// (storyWarnOnce). A closed issue's is pruned (Runs.pruneClosed).
+	// task in one, or task with no parent waiting at verifying on main
+	// (Daemon.mainWait), by issue number, so a wait that lasts is warned of
+	// once (storyWarnOnce). A closed issue's is pruned (Runs.pruneClosed).
 	storyWarned map[int]string
 	// storyMainLogged is the key of the last log of why main isn't merged
 	// into each story's branch, by story, so a wait that lasts, as on a
