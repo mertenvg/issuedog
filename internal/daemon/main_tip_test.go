@@ -108,12 +108,12 @@ func TestMainTipCheck(t *testing.T) {
 // new tip, and a failure check there naming main, titled for main's
 // failing tip, whose summary names the tip, each command's result, and
 // the failed command with its output. The old tip's success stays, and
-// the passes after are quiet. A fresh daemon reads the failure once, and
-// runs nothing.
+// the passes after it files its bug (main_failure_test.go) are quiet. A
+// fresh daemon reads the failure once, and runs nothing.
 func TestMainTipCheckFails(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
-	v := newMainTipRig(t, f)
+	v := newMainTipRig(t, f).pickOff()
 	old := v.mainSHA()
 	v.mainTipJudged(old, mainTipCheck(old, "success"))
 	tip := v.prMainCommit("breaks.txt", "main is broken\n")
@@ -133,6 +133,7 @@ func TestMainTipCheckFails(t *testing.T) {
 			t.Errorf("the check's summary =\n%s\nwant it to hold\n%s", last.Output.Summary, want)
 		}
 	}
+	v.tipSettle()
 	v.tipQuiet("after the failure")
 
 	v = v.restart()

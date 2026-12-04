@@ -55,8 +55,10 @@ func (d *Daemon) mainFails() bool {
 // Otherwise verify.commands run on the tip in a fresh checkout, named by a
 // new ID, every one even after one fails, and the tip's check is posted
 // (mainPost): success when every command passes, and failure otherwise.
-// A failure to read the bare repo, or to run the commands, is an error,
-// and posts nothing, so the next pass checks the tip again.
+// A failing tip files its failure first (mainFailure), so the check
+// stands as the record of the filing. A failure to read the bare repo, to
+// run the commands, or to file the failure, is an error, and posts
+// nothing, so the next pass checks the tip again.
 func (r *Runs) mainTipCheck(ctx context.Context) (bool, error) {
 	d := r.Daemon
 	if r.Commands == nil || r.mainTipOff || d.Config == nil || len(d.Config.Verify.Commands) == 0 {
@@ -90,6 +92,9 @@ func (r *Runs) mainTipCheck(ctx context.Context) (bool, error) {
 	if failed := commandsFailed(results); failed > 0 {
 		conclusion = checkFailure
 		logr.Infof("%s/%s: main's tip %s fails its checks, in %d commands", a.Owner, a.Repo, tip, failed)
+		if err := d.mainFailure(ctx, tip, results); err != nil {
+			return true, fmt.Errorf("main's tip %s: %w", tip, err)
+		}
 	} else {
 		logr.Infof("%s/%s: main's tip %s passes its checks", a.Owner, a.Repo, tip)
 	}
