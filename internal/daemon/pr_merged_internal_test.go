@@ -11,23 +11,43 @@ import (
 // The merger's login isn't the App's text (SPEC §5.1, §9): the hand-off
 // for an untrusted merge and the close on a trusted one name it in code,
 // with its mentions defused and its marker openers escaped, and a merge by
-// nobody GitHub names says so.
+// nobody GitHub names says so. A merge into main, once the PR was
+// retargeted there, names the retarget in each, and a merge commit not
+// read is left out.
 func TestRenderMergedMerger(t *testing.T) {
 	t.Parallel()
-	handoff := renderUntrustedMergeHandoff(1, 5, "https://github.com/o/r/pull/5", "eve@x<!--", []string{"owner"})
+	handoff := renderUntrustedMergeHandoff(1, 5, "https://github.com/o/r/pull/5", "eve@x<!--", false, []string{"owner"})
 	intro := "PR #5 for this task was merged into the story branch by `eve@\u200bx&lt;!--`, who isn't trusted, and only the App's or a trusted user's merge closes the task, so it waits on you.\n\n"
 	if !strings.HasPrefix(handoff, intro) || strings.Contains(handoff, "<!--") || !strings.HasSuffix(handoff, "cc @owner") {
 		t.Errorf("the hand-off =\n%s\nwant it to start\n%s\nhold no marker opener, and end in the cc line", handoff, intro)
 	}
-	nobody := renderUntrustedMergeHandoff(1, 5, "https://github.com/o/r/pull/5", "", nil)
+	nobody := renderUntrustedMergeHandoff(1, 5, "https://github.com/o/r/pull/5", "", false, nil)
 	if !strings.HasPrefix(nobody, "PR #5 for this task was merged into the story branch by someone GitHub doesn't name, ") {
 		t.Errorf("the hand-off for nobody named =\n%s\nwant it to say GitHub names nobody", nobody)
 	}
-	if got, want := renderMergedClose(5, "abc", "eve@x"), "`eve@\u200bx` merged PR #5 into the story branch as `abc`, so this task is complete."; got != want {
-		t.Errorf("renderMergedClose = %q; want %q", got, want)
+	retargeted := renderUntrustedMergeHandoff(1, 5, "https://github.com/o/r/pull/5", "eve@x", true, []string{"owner"})
+	for _, text := range []string{
+		"PR #5 for this task was retargeted from the story branch to `main` and merged there by `eve@\u200bx`, who isn't trusted, and only the App's or a trusted user's merge closes the task, so it waits on you.\n\n",
+		"**Goal:** Decide what becomes of this task, whose PR was retargeted from the story branch to `main` and merged there by someone who isn't trusted.\n",
+		"Check the merged work on `main`.",
+	} {
+		if !strings.Contains(retargeted, text) {
+			t.Errorf("the hand-off for a merge into main =\n%s\nwant it to hold\n%s", retargeted, text)
+		}
 	}
-	if got, want := renderMergedClose(5, "abc", ""), "The App merged PR #5 into the story branch as `abc`, so this task is complete."; got != want {
-		t.Errorf("renderMergedClose by the App = %q; want %q", got, want)
+	for _, tt := range []struct {
+		commit, by string
+		main       bool
+		want       string
+	}{
+		{"abc", "eve@x", false, "`eve@\u200bx` merged PR #5 into the story branch as `abc`, so this task is complete."},
+		{"abc", "", false, "The App merged PR #5 into the story branch as `abc`, so this task is complete."},
+		{"abc", "eve@x", true, "PR #5 was retargeted from the story branch to `main`, and `eve@\u200bx` merged it there as `abc`, so this task is complete, though its work isn't on the story branch."},
+		{"", "", true, "PR #5 was retargeted from the story branch to `main`, and the App merged it there, so this task is complete, though its work isn't on the story branch."},
+	} {
+		if got := renderMergedClose(5, tt.commit, tt.by, tt.main); got != tt.want {
+			t.Errorf("renderMergedClose(5, %q, %q, %t) = %q; want %q", tt.commit, tt.by, tt.main, got, tt.want)
+		}
 	}
 }
 

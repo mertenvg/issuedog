@@ -16,8 +16,8 @@ import (
 // changed child's links to its siblings follow the revision
 // (revisedLink), and each dropped item's child is closed as not planned,
 // with every open issue below it, deepest first, and loses its links
-// (droppedClose), but for a task whose PR is open, which is held for its
-// PR instead, with each open issue above it in the dropped subtree
+// (droppedClose), but for a task whose PR is open or merged, which is held
+// for its PR instead, with each open issue above it in the dropped subtree
 // (droppedOne): step 2 closes those once their PR merges or closes, or
 // nothing below them is open (dropped_pass.go). ChildrenVisit posts the
 // revision's record only after these, so once it stands no pass reads the
@@ -109,11 +109,11 @@ func (st *Step) revisedLink(ctx context.Context, items []planItem, children map[
 // rev's of parent's approved plan, with children each item's child, and
 // every open issue below it (SPEC §6.4): deepest first, each through the
 // App's move to closed, as not planned (Transition), keyed by key, the
-// parent's move into planned, but for a task whose PR is open, and each
-// open issue above it, which are held instead (droppedOne). plan is the
-// revision's plan comment, which each close's and hold's comment links. A
-// dropped item whose child isn't found is left alone: childrenRecord
-// names it.
+// parent's move into planned, but for a task whose PR is open or merged,
+// and each open issue above it, which are held instead (droppedOne). plan
+// is the revision's plan comment, which each close's and hold's comment
+// links. A dropped item whose child isn't found is left alone:
+// childrenRecord names it.
 func (st *Step) droppedClose(ctx context.Context, parent *github.Snapshot, rev int, plan github.Comment, key state.Key,
 	items []planItem, children map[string]childFound) error {
 	for _, it := range items {
@@ -187,8 +187,11 @@ func (st *Step) droppedWalk(ctx context.Context, d droppedItem, n int, id int64,
 // holds it for a PR, and reports whether it's left open, held so or not:
 //   - held for a PR already (droppedHeld), as by a pass that stopped part
 //     way after its hold, it gets no write;
-//   - open, a task whose PR the poll lists open (Step.PROpenOf), or an
-//     issue with one held so below it, below, is held for it (SPEC §6.4):
+//   - open, a task whose PR the poll lists open, or merged, as by the
+//     App's merge on the last pass (Step.PROpenOf), or an issue with one
+//     held so below it, below, is held for it (SPEC §6.4), so step 2
+//     closes it on the merge, as completed for the App's or a trusted
+//     user's, not here as not planned:
 //     it's reported to Touched, the label rules run on it first, then it
 //     moves to held with reason=dropped and at, keyed as its close would
 //     be (droppedKey), its comment naming the revision and the PR, or

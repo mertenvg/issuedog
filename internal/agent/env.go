@@ -13,6 +13,11 @@ const (
 	APIKeyVar     = "ANTHROPIC_API_KEY"
 )
 
+// NonessentialTrafficVar, set to 1 in the agent's environment, turns off
+// Claude Code's nonessential traffic: telemetry, error reports and update
+// checks, which the egress proxy would deny (SPEC §3.3).
+const NonessentialTrafficVar = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+
 // agentPath is the agent's PATH. It's fixed rather than inherited, so
 // nothing in the daemon's environment reaches the agent.
 const agentPath = "/usr/local/bin:/usr/bin:/bin"
@@ -42,10 +47,11 @@ func Credential(environ []string) (Cred, error) {
 	}
 }
 
-// Env builds the agent's whole environment: the credential, the egress proxy,
-// HOME and a fixed PATH. Nothing else is inherited from the daemon.
+// Env builds the agent's whole environment: the credential, the switch that
+// turns off Claude Code's nonessential traffic, the egress proxy, HOME and a
+// fixed PATH. Nothing else is inherited from the daemon.
 func Env(cred Cred, proxyURL, home string) []string {
-	return append([]string{cred.Name + "=" + cred.Value}, CommandEnv(proxyURL, home)...)
+	return append([]string{cred.Name + "=" + cred.Value, NonessentialTrafficVar + "=1"}, CommandEnv(proxyURL, home)...)
 }
 
 // CommandEnv builds the whole environment of a repo command, such as one of
