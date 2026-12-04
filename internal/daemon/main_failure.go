@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/mertenvg/logr/v2"
 
@@ -20,7 +21,9 @@ import (
 // tip files its own (failure.go), and a later failing tip comments on that
 // bug while it's open instead. The bug carries the App's origin main=<SHA>
 // alone (state.MainFailureOf), found again before any filing, so a replay
-// files none twice.
+// files none twice. While main's tip is judged failure, the pick takes
+// that bug first, and the tasks with no parent holding the worker step
+// aside for it (mainAside, Runs.pickTask).
 
 // mainBugPriority is the priority of the bug filed for a failure of main:
 // every story branch and task builds on main.
@@ -201,4 +204,31 @@ func mainChild(tip string, results []verify.CommandResult, issueTypes bool) (git
 // story branch failure's bug.
 func (d *Daemon) mainComment(ctx context.Context, bug *github.Snapshot, tip, text string) error {
 	return d.failureComment(ctx, bug, tip, text)
+}
+
+// mainBugHeld reports whether s, a snapshot the daemon holds, is a bug
+// filed for a failure of main (SPEC §7.5): an open bug with no parent,
+// whose App origin names main's failing tip, read as mainOpenBug reads it
+// (failureHeldOrigin), at no request.
+func (d *Daemon) mainBugHeld(s *github.Snapshot) bool {
+	if s == nil || s.Closed || s.Parent != 0 || !strings.EqualFold(s.Type, "bug") {
+		return false
+	}
+	return failureHeldOrigin(s, d.Step.AppSlug).MainTip != ""
+}
+
+// mainAside reports whether holder, an open issue the daemon holds at
+// in-progress or verifying, by its stage label, which holds the one worker
+// (SPEC §8.1's One task at a time), steps aside for taker, which would
+// take it, while main's tip is judged failure (mainFails): taker is a bug
+// filed for a failure of main (mainBugHeld), and holder a task with no
+// parent that isn't one. Its work builds on main, which fails, so the bug,
+// main's fix, takes the worker instead. A task in a story doesn't step
+// aside, as its work follows its story's branch (failureAside). Once
+// main's tip is judged success, no holder steps aside for the bug. A lease
+// is never stepped aside for: pickHeld and workerFree judge it apart. It
+// reads only memory, at no request.
+func (d *Daemon) mainAside(holder, taker *github.Snapshot) bool {
+	return holder != nil && taker != nil && holder.Number != taker.Number && holder.Parent == 0 &&
+		d.mainFails() && d.mainBugHeld(taker) && !d.mainBugHeld(holder)
 }
