@@ -83,11 +83,8 @@ type AfterChecks interface {
 	RunsAfterChecks()
 }
 
-// Starter is a Stage that names its run's start itself, in place of
-// start's rules, such as the story verifier's, which starts from the commit
-// its story commands ran on (StoryVerifier.Start). start asks it first. It
-// reads only the bare repo and memory, so it costs no request, and an
-// error starts no run, uncounted, as start's own does.
+// Starter is a Stage that names its run's start itself, which start asks
+// first, such as the story verifier (StoryVerifier.Start).
 type Starter interface {
 	Start(ctx context.Context, in Input) (runStart, error)
 }
@@ -235,11 +232,10 @@ type Lease struct {
 	Target string `json:"target,omitempty"`
 	// StoryTip is the story branch's tip an implementer run on a task in a
 	// story named when it started, as its start, its target, or the tip its
-	// head was judged against, for a story verifier run the commit it
-	// judges, its story branch's tip or main's (StoryVerifier.Start), and
-	// "" for any other run (SPEC §3.4, §7.5, §10.3). The apply drops the
-	// result when the branch's tip has moved from it to one that fails rule
-	// 2, or for a story verifier run, to any other (storyTipMoved).
+	// head was judged against, for a story verifier run its commit judged,
+	// and "" for any other run (SPEC §3.4, §7.5, §10.3).
+	// The apply drops the result when the branch's tip has moved from it to
+	// one that fails rule 2 (storyTipMoved).
 	StoryTip string `json:"story_tip,omitempty"`
 	// ApplyFailures counts the failed applies of the run's result.
 	ApplyFailures int `json:"apply_failures,omitempty"`
@@ -796,15 +792,12 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 	}
 	in.RunID, in.Attempt, in.Target, in.Dropped, in.Branch, in.Conflict = r.newID(), attempt, commits.Target, commits.Dropped, commits.Branch, commits.Conflict
 	in.ContextDir = r.Workspace.Context(in.RunID)
-	_, starter := st.(Starter)
-	switch _, after := st.(AfterChecks); {
-	case starter && after:
-		// Start refused a commit with no story commands' results kept for
-		// it, so storyPassed holds this one's.
-		in.Head, in.Against, in.Checks = commits.Start, commits.Against, r.Daemon.storyPassed[n].Results
-	case after:
+	if _, after := st.(AfterChecks); after {
 		// start refused a head with no pass, so passed holds this one's.
 		in.Head, in.Against, in.Checks = commits.Start, commits.Against, r.passed[n].Results
+		if _, ok := st.(Starter); ok { // a story verifier's, which Start refused without them
+			in.Checks = r.Daemon.storyPassed[n].Results
+		}
 	}
 	l := Lease{Issue: n, Stage: is.Stage, RunID: in.RunID, Clone: r.Workspace.Dir(in.RunID),
 		Started: r.now(), Polled: r.Daemon.polled, Edits: map[int64]time.Time{}, BodyEdit: rd.S.BodyEdit.At, AttemptKey: errKey, Attempt: in.Attempt,
@@ -1103,10 +1096,8 @@ func (e *step1Wait) Unwrap() error { return e.err }
 //     an answer step 1 👍'd that the apply's own read doesn't list yet.
 //   - when the run named its story branch's tip, l.StoryTip, and the
 //     branch's tip has moved to one that fails rule 2 (storyTipMoved): the
-//     task waits where it is until a tip passes (SPEC §3.4, §8.2). For a
-//     story verifier run, any other commit as the story's now drops it,
-//     and so do its story commands' results no longer kept
-//     (storyOwnTipMoved), so they run again first (SPEC §10.3).
+//     task waits where it is until a tip passes (SPEC §3.4, §8.2), or for
+//     a story verifier run, any other commit as the story's (storyMoved).
 //
 // Then, for a Committer, the run's commits are handed to the bare repo
 // (handoff): a failed fetch is a failure to apply like any other. Then a
@@ -1251,12 +1242,12 @@ func (r *Runs) apply(ctx context.Context, l Lease, st Stage, raw []byte, out jso
 // tip the daemon would name (storyStart). So does a tip with no merge base
 // with main, or more than one, as it has no baseline, a branch gone, and
 // two branches with the story's prefix, as no tip is the story's. A task
-// with no parent left keeps the result. A story verifier run, at planned,
-// judges s's own branch instead (storyOwnTipMoved). It reads only the bare
-// repo, so it costs no request.
+// with no parent left keeps the result. A story verifier run judges its
+// own story (storyMoved). It reads only the bare repo, so it costs no
+// request.
 func (r *Runs) storyTipMoved(ctx context.Context, l Lease, s *github.Snapshot) (string, error) {
 	if l.StoryTip != "" && l.Stage == state.Planned {
-		return r.storyOwnTipMoved(ctx, l, s)
+		return r.Daemon.storyMoved(ctx, s, l.StoryTip)
 	}
 	if l.StoryTip == "" || s.Parent == 0 {
 		return "", nil
@@ -1302,47 +1293,10 @@ func (r *Runs) storyTipMoved(ctx context.Context, l Lease, s *github.Snapshot) (
 	return "", nil
 }
 
-// storyOwnTipMoved is storyTipMoved for l's story verifier run on story s
-// (SPEC §10.3): it returns why the result is dropped, or "" when it isn't.
-// Any commit but l.StoryTip as the story's now, its branch's tip, or main's
-// commit for a story with no branch, as the bare clone holds them, drops
-// it, as does a branch cut or gone since, or two with its prefix. So does
-// a story whose story commands' results aren't kept for l.StoryTip, as
-// after a restart (Daemon.storyPassed). So the next pass runs the story
-// commands on what's there first. It reads only the bare repo and memory,
-// so it costs no request.
-func (r *Runs) storyOwnTipMoved(ctx context.Context, l Lease, s *github.Snapshot) (string, error) {
-	d := r.Daemon
-	p, ok := d.storyPassed[l.Issue]
-	if !ok || p.Tip != l.StoryTip {
-		return fmt.Sprintf("no results of its story commands on %s are kept, as after a restart, so they run again first", l.StoryTip), nil
-	}
-	branch, tip, err := d.storyBranch(ctx, s)
-	switch {
-	case errors.Is(err, errTwoBranches):
-		return fmt.Sprintf("it can't tell which is the story's branch, so its tip may have moved from %s: %v", l.StoryTip, err), nil
-	case err != nil:
-		return "", fmt.Errorf("read the story's branch: %w", err)
-	case p.Branch != "" && tip == "":
-		return fmt.Sprintf("the story branch %s the run judged %s on is gone", p.Branch, l.StoryTip), nil
-	case p.Branch == "" && tip != "":
-		return fmt.Sprintf("the story's branch %s was cut at %s since the run judged main's %s", branch, tip, l.StoryTip), nil
-	case p.Branch == "":
-		if tip, err = d.Clone.Resolve(ctx, "main"); err != nil {
-			return "", fmt.Errorf("read main: %w", err)
-		}
-	}
-	if tip != l.StoryTip {
-		return fmt.Sprintf("the story's tip moved from %s to %s during the run, so its story commands run on the new tip first", l.StoryTip, tip), nil
-	}
-	return "", nil
-}
-
 // runApplied reports whether is shows the result of run runID written: its
-// move, or for a verifier's pass, which moves nothing, its verdict's marker,
-// or for a story verifier's verdict that closes nothing, its story-verify
-// marker (SPEC §8.2). A crash after that write leaves a run that's only to
-// finish, neither dropped nor counted as failed.
+// move, or for a verifier's pass, which moves nothing, its verdict's marker
+// (SPEC §8.2). A crash after that write leaves a run that's only to finish,
+// neither dropped nor counted as failed.
 func runApplied(is state.Issue, runID string) bool {
 	return is.Moved(state.Key{Field: "run", ID: runID}) || verdictRun(is, runID) || storyVerdictRun(is, runID)
 }
@@ -2299,8 +2253,7 @@ func (r *Runs) limit() int { return int(r.Daemon.Config.Loop.MaxAttempts) }
 // pruneClosed forgets what the daemon remembers of each closed issue, so
 // its memory doesn't grow with every story and task that ever closed: by
 // issue number, the keys of the last logs in Daemon.storyWarned,
-// Daemon.prMergeLogged, startWaited and pickLogged, what story verification
-// keeps of it (Daemon.storyStands, Daemon.storyPassed), and by its branch,
+// Daemon.prMergeLogged, startWaited and pickLogged, and by its branch,
 // issuedog/<n>-, its tip as judged (Daemon.tips), as merged onto
 // (Daemon.tipsMerged) and as backed off (Daemon.tipFailed). An issue is
 // closed when the poll last listed it closed (Daemon.closedListed), or its
@@ -2343,8 +2296,7 @@ func (r *Runs) newID() string {
 }
 
 // pick is a PerStage's value for agent name. The triage agent has the
-// interviewer's (SPEC §6.2), and the story verifier the verifier's (SPEC
-// §10.3), so config needn't change.
+// interviewer's (SPEC §6.2), and the story verifier the verifier's.
 func pick[T any](p config.PerStage[T], name string) (T, bool) {
 	switch name {
 	case "interviewer", "triage":

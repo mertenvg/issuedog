@@ -464,10 +464,8 @@ func renderPass(head, notes string, fs []verifierFollowUp) string {
 	return strings.Join(append(parts, candidateSections(fs)...), "\n\n")
 }
 
-// candidateSections are fs as a pass's comment lists them, the task
-// verifier's and the story verifier's (renderStoryVerdict): a heading, then
-// each numbered from F1, its fields the agent's text. With none, there are
-// none.
+// candidateSections are fs as both verifiers' passes list them, each
+// numbered from F1, its fields the agent's text.
 func candidateSections(fs []verifierFollowUp) []string {
 	var parts []string
 	if len(fs) > 0 {

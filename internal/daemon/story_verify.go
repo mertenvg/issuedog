@@ -4,9 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"hash/fnv"
 	"maps"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -89,14 +89,14 @@ type storyStand struct {
 }
 
 // storyPass is the results of verify.story_commands on a due story's
-// commit, Tip, on its branch Branch, or "" for main's commit with no
-// branch, with Children its sub-issue list then, and the key it was judged
-// due with, so a pass where that's unchanged reads no list
-// (Daemon.storyPassed).
+// commit, Tip, with Children its sub-issue list then, and the key it was
+// judged due with, so a pass where that's unchanged reads no list
+// (Daemon.storyPassed), and Branch its branch, or "" for main.
 type storyPass struct {
-	Tip, Branch, Children string
-	Results               []verify.CommandResult
-	key                   storyKey
+	Tip, Children string
+	Branch        string
+	Results       []verify.CommandResult
+	key           storyKey
 }
 
 // holds reports whether p is of tip with the sub-issue list children.
@@ -214,12 +214,11 @@ func (d *Daemon) storyVerifyDue(ctx context.Context, s *github.Snapshot) (storyV
 // pass. A story whose clean story-verify marker names its commit and its
 // sub-issue list (storyVerified) is verified, and is kept as such
 // (Daemon.storyStands), as is one whose commands' results are kept for
-// them (Daemon.storyPassed): while its key is unchanged, it makes no request.
+// them (storyPassed): while its key is unchanged, it makes no request.
 // Otherwise its sub-issue list is read, one request. A story whose results
 // are kept for its commit and that list goes to the Stage registered at
-// planned, the story verifier (StoryVerifier), if any, through RunStage,
-// which runs it on that commit. Otherwise verify.story_commands run on its
-// commit, as agent, in a fresh checkout named by a new ID, every one
+// planned, if any, through RunStage. Otherwise verify.story_commands run on
+// its commit, as agent, in a fresh checkout named by a new ID, every one
 // even after one fails (verify.Commands.Run), and their results are kept
 // for the commit and the list. With no story commands, nothing runs, and
 // the story is kept with no results. With no Commands, no story is

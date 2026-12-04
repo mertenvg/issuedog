@@ -1843,11 +1843,11 @@ func TestStageWork(t *testing.T) {
 		d.Config = cfg
 	}
 	// The interviewer at clarifying, the planner at planning, the
-	// implementer at in-progress, the verifier at verifying and triage as
-	// Unlabeled, all on d, and nothing else: a Stage at intake beside
-	// triage fails CheckRegistered.
-	if iv, ok := runs.Stages[state.Clarifying].(*daemon.Interviewer); len(runs.Stages) != 4 || !ok || iv.Daemon != d {
-		t.Errorf("stages = %v, want the interviewer on d at clarifying, the planner at planning, the implementer at in-progress and the verifier at verifying", runs.Stages)
+	// implementer at in-progress, the verifier at verifying, the story
+	// verifier at planned and triage as Unlabeled, all on d, and nothing
+	// else: a Stage at intake beside triage fails CheckRegistered.
+	if iv, ok := runs.Stages[state.Clarifying].(*daemon.Interviewer); len(runs.Stages) != 5 || !ok || iv.Daemon != d {
+		t.Errorf("stages = %v, want the interviewer on d at clarifying, the planner at planning, the implementer at in-progress, the verifier at verifying and the story verifier at planned", runs.Stages)
 	}
 	if pl, ok := runs.Stages[state.Planning].(*daemon.Planner); !ok || pl.Daemon != d {
 		t.Errorf("the stage at planning = %#v, want the planner on d", runs.Stages[state.Planning])
@@ -1857,6 +1857,9 @@ func TestStageWork(t *testing.T) {
 	}
 	if v, ok := runs.Stages[state.Verifying].(*daemon.Verifier); !ok || v.Daemon != d {
 		t.Errorf("the stage at verifying = %#v, want the verifier on d", runs.Stages[state.Verifying])
+	}
+	if sv, ok := runs.Stages[state.Planned].(*daemon.StoryVerifier); !ok || sv.Daemon != d {
+		t.Errorf("the stage at planned = %#v, want the story verifier on d", runs.Stages[state.Planned])
 	}
 	if tr, ok := runs.Unlabeled.(*daemon.Triage); !ok || tr.Daemon != d {
 		t.Errorf("Unlabeled = %#v, want triage on d", runs.Unlabeled)
