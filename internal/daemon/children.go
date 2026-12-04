@@ -928,7 +928,8 @@ func (st *Step) childFirstMove(ctx context.Context, parent, rev int, key state.K
 // issue's fresh read and label rules, a closed one, and a held one, whose
 // at and origin are stage. A plan's children take it (childFirstMove), and
 // so does an issue filed for a failure on a story branch
-// (Daemon.failureFile, SPEC §7.5).
+// (Daemon.failureFile, SPEC §7.5), and the bug filed for a failure of
+// main, with no parent, whose parent is 0 (Daemon.mainFile).
 func (st *Step) firstMove(ctx context.Context, parent, n int, what string, stage state.Stage, key state.Key, created string, child *github.Snapshot) error {
 	dirty := func(int64) bool { return false }
 	if child == nil {
@@ -937,7 +938,11 @@ func (st *Step) firstMove(ctx context.Context, parent, n int, what string, stage
 			return fmt.Errorf("read #%d: %w", n, err)
 		}
 		if s.Closed {
-			logr.Infof("%s/%s#%d: #%d, %s, is closed, so it gets no first move", st.Owner, st.Repo, parent, n, what)
+			who := fmt.Sprintf("%s/%s#%d: #%d", st.Owner, st.Repo, parent, n)
+			if parent == 0 {
+				who = fmt.Sprintf("%s/%s#%d: it", st.Owner, st.Repo, n)
+			}
+			logr.Infof("%s, %s, is closed, so it gets no first move", who, what)
 			return nil
 		}
 		d, err := st.Dirty(ctx, s, st.trustOnceTrust())

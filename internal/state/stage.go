@@ -128,7 +128,7 @@ const (
 	// §7.5).
 	ClassHumanTask
 	// ClassBug is a bug, from the owner or a story verifier, or one the
-	// daemon filed for a failure on a story branch (SPEC §7.5).
+	// daemon filed for a failure on a story branch or main (SPEC §7.5).
 	ClassBug
 	// ClassUntyped is an issue with no type yet. It follows only the rows
 	// for all, so it can't leave clarifying (SPEC §4).
@@ -175,8 +175,8 @@ type Item struct {
 	FollowUp bool
 	// FromFailure is true when the issue has the App's origin marker naming
 	// a story and its branch's failing tip (SPEC §5, Story branch
-	// failures): Derive sets it exactly when Issue.Origin has a Story, read
-	// where a plan's is.
+	// failures), or main's failing tip (SPEC §7.5): Derive sets it exactly
+	// when Issue.Origin has a Story or a MainTip, read where a plan's is.
 	FromFailure bool
 	// Human is true for a plan item the planner marked human (SPEC §11.3),
 	// or a story branch failure's human task (SPEC §7.5). Derive sets it
@@ -226,9 +226,9 @@ func ClassOf(it Item) (Class, error) {
 		}
 		return ClassOwnerTask, nil
 	case "bug":
-		// A bug the daemon filed for a failure on a story branch enters at
-		// ready, so it's a bug from intake and never gets the interviewer
-		// (SPEC §7.2, §7.5).
+		// A bug the daemon filed for a failure on a story branch or main
+		// enters at ready, so it's a bug from intake and never gets the
+		// interviewer (SPEC §7.2, §7.5).
 		if !it.ReachedReady && !it.FromFailure {
 			return ClassNewBug, nil
 		}
