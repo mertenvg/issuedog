@@ -767,6 +767,7 @@ func (d *Daemon) reload(ctx context.Context) {
 	if tr, err := trust.Load(ctx, d.Clone, a.Client.Client, a.Owner, a.Repo); err != nil {
 		logr.Errorf("loading the trust of %s/%s from main failed, so the last good one stays: %v", a.Owner, a.Repo, err)
 	} else {
+		tr.Observer = a.Client.Observer
 		d.Step.Trust = tr
 	}
 }

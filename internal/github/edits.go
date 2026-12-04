@@ -33,9 +33,12 @@ type Edit struct {
 // subIssue, where its REST docs list no sub_issue_removed event (SPEC
 // §16). An event's databaseId isn't read: GitHub's schema makes it a 32-bit Int,
 // and timeline event IDs are past 2^31 (33402593746 on #186, read live
-// 2026-10-16), so the node ID is the event's stable ID.
+// 2026-10-16), so the node ID is the event's stable ID. The owner's
+// __typename says whether it's a personal account, at no request of its
+// own, for the org issue-types read's observation (PersonalOwner).
 const commentsQuery = `query($owner: String!, $name: String!, $number: Int!, $cursor: String, $deletedCursor: String) {
   repository(owner: $owner, name: $name) {
+    owner { __typename }
     issue(number: $number) {
       id
       body
@@ -103,6 +106,9 @@ type SubIssueRemoval struct {
 type commentsResponse struct {
 	Data struct {
 		Repository *struct {
+			Owner struct {
+				Typename string `json:"__typename"` // User or Organization
+			}
 			Issue *struct {
 				editNode
 				Comments struct {
@@ -229,6 +235,7 @@ func (c *Client) readComments(ctx context.Context, owner, repo string, s *Snapsh
 		is := out.Data.Repository.Issue
 		if page == 0 {
 			s.Body, s.BodyEdit, s.BodyNode = is.Body, is.edit(), is.ID
+			c.setOwnerType(owner, out.Data.Repository.Owner.Typename)
 		}
 		for _, n := range is.Comments.Nodes {
 			id, err := strconv.ParseInt(n.FullDatabaseID, 10, 64)

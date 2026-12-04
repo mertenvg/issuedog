@@ -55,7 +55,7 @@ func (n *IssueTypeNames) typeRenameName(ctx context.Context, c *Client, org stri
 	defer n.mu.Unlock()
 	if !n.read {
 		n.read, n.names = true, map[int64]string{}
-		types, isOrg, err := c.OrgIssueTypes(ctx, org)
+		types, isOrg, err := c.OrgIssueTypes(ctx, org, c.PersonalOwner(org))
 		switch {
 		case typeGoneRefusal(err), err == nil && !isOrg:
 			why := "HTTP 404"

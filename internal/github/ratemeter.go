@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/mertenvg/issuedog/internal/evidence"
 )
 
 // Rate is one resource's primary rate limit as GitHub's newest answer under
@@ -33,6 +35,10 @@ type Usage struct {
 type Meter struct {
 	mu        sync.Mutex
 	resources map[string]Usage
+	// taken is each resource's Rate as the last Take returned it.
+	taken map[string]Rate
+	// observe, if set, is told of what Take sees of 304s' cost (freeReads).
+	observe func(key evidence.Key, confirmed bool, summary string)
 }
 
 // PassCost is what a pass cost against the rate limit: its answers by
@@ -43,15 +49,46 @@ type PassCost struct {
 }
 
 // Take returns the cost since the last Take and starts counting again. The
-// Rates stay, as the newest GitHub gave.
+// Rates stay, as the newest GitHub gave. It tells the meter's observer
+// whether 304s were free on core and on search (freeReads).
 func (m *Meter) Take() PassCost {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	cost := PassCost{Resources: maps.Clone(m.resources)}
+	prev := m.taken
+	m.taken = map[string]Rate{}
 	for name, u := range m.resources {
 		m.resources[name] = Usage{Rate: u.Rate}
+		m.taken[name] = u.Rate
+	}
+	observe := m.observe
+	m.mu.Unlock()
+	if observe != nil {
+		for name, key := range freeReadKeys {
+			if ok, summary, seen := freeReads(name, prev[name], cost.Resources[name]); seen {
+				observe(key, ok, summary)
+			}
+		}
 	}
 	return cost
+}
+
+// freeReadKeys are the observations of whether a 304 is free (SPEC §16),
+// by the rate resource each is of.
+var freeReadKeys = map[string]evidence.Key{"core": "conditional-304-free", "search": "search-304-free"}
+
+// freeReads judges whether a pass's 304s on resource name were free, from
+// its usage u and its Rate as the pass before ended, prev: seen when the
+// pass counted no request but a 304 under it, and both Rates are known,
+// with the same reset. Its remaining the same confirms it, and lower
+// refutes it. A higher one judges nothing.
+func freeReads(name string, prev Rate, u Usage) (confirmed bool, summary string, seen bool) {
+	if u.Requests != 0 || u.NotModified == 0 || prev.Limit == 0 || u.Rate.Limit == 0 || !u.Rate.Reset.Equal(prev.Reset) ||
+		u.Rate.Remaining > prev.Remaining {
+		return false, "", false
+	}
+	summary = fmt.Sprintf("%s remaining %d after a pass of %s and no request, %d the pass before, with the same reset",
+		name, u.Rate.Remaining, plural(u.NotModified, "304"), prev.Remaining)
+	return u.Rate.Remaining == prev.Remaining, summary, true
 }
 
 // count adds one answer, read from its headers.

@@ -91,6 +91,7 @@ func (f *Fake) handleChecks() {
 // SetPersonalAccount makes the repo's owner a personal account, which has
 // no issue types: GET /orgs/{owner}/issue-types answers 404, as GitHub does,
 // and a create or an edit that sets any type gets a 422 (fakeTypeRefusal).
+// The comments query answers the owner's __typename as User.
 func (f *Fake) SetPersonalAccount() {
 	f.mu.Lock()
 	defer f.mu.Unlock()

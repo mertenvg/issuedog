@@ -43,6 +43,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/logtest"
 	"github.com/mertenvg/issuedog/internal/repo"
 	"github.com/mertenvg/issuedog/internal/state"
+	"github.com/mertenvg/issuedog/internal/trust"
 )
 
 // runLogged runs the program and returns its exit code and what it logged.
@@ -777,6 +778,10 @@ func TestStartDaemonUsesCurrentModels(t *testing.T) {
 	// (daemon.New).
 	if d.Step.Evidence == nil || d.Step.Client.Observer != evidence.Observer(d.Step.Evidence) {
 		t.Errorf("the client's Observer is %v, step 1's Evidence %v; want one recorder", d.Step.Client.Observer, d.Step.Evidence)
+	}
+	// The trust tells that recorder too.
+	if tr, ok := d.Step.Trust.(*trust.Set); !ok || tr.Observer != d.Step.Client.Observer {
+		t.Errorf("startDaemon's trust is %T; want a *trust.Set observing the client's recorder", d.Step.Trust)
 	}
 
 	dir := t.TempDir()
