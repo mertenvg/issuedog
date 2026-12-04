@@ -34,28 +34,41 @@ func followUpTitle(c verifierFollowUp) string {
 
 // addendumText is the addendum's text, without its marker (SPEC §10.2): it
 // names child, the follow-up of candidate item, titled title, of the pass on
-// task, whose comment is at link, says it belongs to the story, so it's
-// worked on the story's branch and the story waits for it, and how to
-// approve it or drop it. It has no cc line, as the follow-up's own body
-// mentions notify. The title is the verifier's text, so it's escaped
-// (inline), and so is the whole text (SPEC §5.1).
-func addendumText(child, task int, link, item, title string) string {
-	return github.Escape(fmt.Sprintf("**Addendum:** #%d, %s, is a follow-up the verifier found on #%d, a task in this story ([its pass](%s), %s). "+
+// task, whose comment is at link, or with story of the story verifier's pass
+// on the story itself, task, says it belongs to the story, so it's worked on
+// the story's branch and the story waits for it, and how to approve it or
+// drop it. It has no cc line, as the follow-up's own body mentions notify.
+// The title is the verifier's text, so it's escaped (inline), and so is the
+// whole text (SPEC §5.1).
+func addendumText(child, task int, story bool, link, item, title string) string {
+	found := fmt.Sprintf("the verifier found on #%d, a task in this story ([its pass](%s), %s)", task, link, item)
+	if story {
+		found = fmt.Sprintf("the story verifier found on this story's branch at its verification ([its pass](%s), %s)", link, item)
+	}
+	return github.Escape(fmt.Sprintf("**Addendum:** #%d, %s, is a follow-up %s. "+
 		"It belongs here, so it's worked on this story's branch, and the story waits for it. "+
-		"React 👍 to this comment or to #%d to approve it, or close #%d to drop it.", child, inline(title), task, link, item, child, child))
+		"React 👍 to this comment or to #%d to approve it, or close #%d to drop it.", child, inline(title), found, child, child))
 }
 
 // followUpBody is the body of the follow-up for candidate item of task's
-// pass, c, whose comment is at link (SPEC §10.2): which verify found it and
-// where, its scope, scenario, likelihood and impact, that it waits at intake
+// pass, c, whose comment is at link, or with story of the story verifier's
+// pass on task, a story (SPEC §10.2): which verify found it and where, for
+// a story's that it's worked on the story's branch and the story waits for
+// it, its scope, scenario, likelihood and impact, that it waits at intake
 // for approval and how to give it, then the cc line for notify, and origin,
 // its origin marker as written, last. c's fields are the verifier's text, so
 // each is cleaned and defused (bullets), and the whole text is escaped (SPEC
 // §5.1), so origin is the body's only marker.
-func followUpBody(task int, link string, item string, c verifierFollowUp, notify []string, origin string) string {
+func followUpBody(task int, story bool, link string, item string, c verifierFollowUp, notify []string, origin string) string {
+	found := fmt.Sprintf("The verifier found this as it passed #%d: it's %s of [that pass](%s), rarer than the blocking bar, so it didn't hold #%d back.",
+		task, item, link, task)
+	if story {
+		found = fmt.Sprintf("The story verifier found this on story #%d's branch as it passed the story at its verification: "+
+			"it's %s of [that pass](%s), rarer than the blocking bar, so it didn't hold #%d back. "+
+			"It's worked on the story's branch, and the story waits for it.", task, item, link, task)
+	}
 	parts := []string{
-		fmt.Sprintf("The verifier found this as it passed #%d: it's %s of [that pass](%s), rarer than the blocking bar, so it didn't hold #%d back.",
-			task, item, link, task),
+		found,
 		bullets([]string{"Scope: " + c.Scope, "Scenario: " + c.Scenario, "Likelihood: " + c.Likelihood, "Impact: " + c.Impact}),
 		"It waits at `intake` for your approval. React 👍 to this issue to approve it, and it goes to `ready`, or close it to drop it.",
 	}
