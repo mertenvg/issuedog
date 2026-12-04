@@ -117,6 +117,7 @@ func (c *Client) issueTypeRevertTimeline(ctx context.Context, owner, repo string
 	}
 	for _, e := range all {
 		c.evidenceTypeRemoved(e)
+		c.evidenceReviewed(&e.Timeline)
 	}
 	return slices.DeleteFunc(all, func(e *issueTypeRevertEvent) bool {
 		at := cmp.Or(e.CreatedAt, e.SubmittedAt)

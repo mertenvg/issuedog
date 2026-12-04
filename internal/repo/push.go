@@ -16,6 +16,10 @@ const BranchPrefix = "issuedog/"
 // the one the lease names, so it moved since the sync that saw it.
 var ErrPushStale = errors.New("the branch moved since the lease")
 
+// ErrPushRefused is returned by Push when the remote refuses the ref for a
+// cause of its own, as a ruleset or a hook does, not a stale lease.
+var ErrPushRefused = errors.New("the remote refused the push")
+
 // Push sends sha, a commit the bare repo has, to branch, a branch under
 // issuedog/, on the remote: the only push the daemon makes (SPEC §3.2). It
 // pushes from the bare repo as the daemon, with the token as an HTTP header,
@@ -31,6 +35,8 @@ var ErrPushStale = errors.New("the branch moved since the lease")
 // ErrPushStale, naming the branch, and nothing changes, on the remote or in
 // the bare repo. A branch already at sha is left as it is, whatever old
 // names.
+// A ref the remote refuses for a cause of its own fails it with an error
+// matching ErrPushRefused.
 //
 // Once the push lands, the bare repo's own refs/heads/<branch> is moved to
 // sha too, so it matches the remote's until the next sync.
@@ -65,6 +71,9 @@ func (r *Repo) Push(ctx context.Context, token, sha, branch, old string) error {
 	if err != nil {
 		if pushStale(out) {
 			return fmt.Errorf("push %s to %s, leased at %s: %w: %w", sha, branch, leased(old), ErrPushStale, err)
+		}
+		if strings.Contains(string(out), "\t[remote rejected]") {
+			return fmt.Errorf("push %s to %s: %w: %w", sha, branch, ErrPushRefused, err)
 		}
 		return fmt.Errorf("push %s to %s: %w", sha, branch, err)
 	}

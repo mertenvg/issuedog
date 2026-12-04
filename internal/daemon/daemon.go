@@ -233,6 +233,8 @@ type Daemon struct {
 	// into its story branch, by task, so the merge waits, with no request,
 	// till its head, its PR or its story branch's tip changes (prMerge).
 	prMergeRefused map[int]prRefusal
+	// prEv is what step 2 keeps for its observations (pr_evidence.go).
+	prEv prEvidence
 	// mergeJudged holds the pass of the checks on the merge with its
 	// target of each task at pr-open, main's commit or its story branch's
 	// tip, by task, keyed by its head and the target's commit, so they
@@ -421,10 +423,12 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 	// steps below, and only if it needs them; Work's applies read their own.
 	d.Step.typeRenamePass(true)
 	defer d.Step.typeRenamePass(false)
+	d.prEv.listed = nil // the PRs this poll lists (prListed)
 	d.polled = time.Now()
 	if err := d.poll(ctx); err != nil {
 		return fmt.Errorf("poll %s/%s: %w", d.Step.Owner, d.Step.Repo, err)
 	}
+	d.prPolled() // before closingPass, which may reopen a task listed closed
 	// Closes still to judge, before the reads: an issue it reopens is read
 	// and visited this pass (closing.go).
 	var errs []error

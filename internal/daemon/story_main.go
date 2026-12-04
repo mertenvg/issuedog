@@ -205,7 +205,7 @@ func (d *Daemon) storyMainMerge(ctx context.Context, story *github.Snapshot, bra
 	if err != nil {
 		return fmt.Errorf("push the merge %s: %w", merge, err)
 	}
-	err = d.Clone.Push(ctx, token, merge, branch, tip)
+	err = d.push(ctx, token, merge, branch, tip, true)
 	switch {
 	case errors.Is(err, repo.ErrPushStale):
 		d.storyMainOnce(n, "stale:"+tip+"@"+main, logr.Infof,

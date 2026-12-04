@@ -21,6 +21,7 @@ type clientEvidence struct {
 	told     sync.Map                 // by key and subject
 	children map[string]*createdChild // by subject, owner/name#number in lower case
 	patched  sync.Map                 // the App's login, by body node (NotePatch)
+	runs     sync.Map                 // the App's check runs known, by checkRunsKey: by ID, its external_id posted, nil if listed
 }
 
 // createdChild is a child the App created (CreateChild): where and when,

@@ -275,6 +275,9 @@ func (d *Daemon) prJudgeOpen(ctx context.Context, s *github.Snapshot, dirt Dirt,
 				Text: renderPRClosedHandoff(n, p.Number, link, true, by.Login, s.Parent != 0, d.Step.Notify)}, nil
 		}
 	}
+	for _, r := range reviews {
+		d.prFound(p, "review-moves-pr-updated", strconv.FormatInt(r.ID, 10), r.At)
+	}
 	m, err := d.prReviewMove(ctx, s, is, p, reviews)
 	if err != nil {
 		d.prReadAgain(p.Number)

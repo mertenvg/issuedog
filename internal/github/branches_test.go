@@ -15,14 +15,14 @@ import (
 
 // DeleteBranch deletes a branch under issuedog/ with one DELETE of its
 // ref, and the remote no longer has it, nor State. A branch gone already,
-// GitHub's 422 "Reference does not exist", or a 404, is no error. Any
-// other failure is, a 422 with another message included.
+// GitHub's 422 "Reference does not exist", or a 404, is no error, and
+// gone. Any other failure is, a 422 with another message included.
 func TestDeleteBranch(t *testing.T) {
 	t.Parallel()
 	f, git := pullsFake(t, "issuedog/7-task", "issuedog/5-story")
 	c, ctx := f.Client(t), context.Background()
-	if err := c.DeleteBranch(ctx, "o", "r", "issuedog/7-task"); err != nil {
-		t.Fatal(err)
+	if gone, err := c.DeleteBranch(ctx, "o", "r", "issuedog/7-task"); err != nil || gone {
+		t.Fatalf("delete = %t, %v; want it deleted, not gone", gone, err)
 	}
 	if got := git("for-each-ref", "--format=%(refname)", "refs/heads/"); got != "refs/heads/issuedog/5-story\nrefs/heads/main" {
 		t.Errorf("the remote's branches %q; want the story branch and main left", got)
@@ -34,18 +34,18 @@ func TestDeleteBranch(t *testing.T) {
 	if w := f.Writes(); len(w) != 1 || w[0].Method != http.MethodDelete || w[0].Path != "/git/refs/heads/issuedog/7-task" {
 		t.Errorf("writes %+v; want one DELETE /git/refs/heads/issuedog/7-task", w)
 	}
-	if err := c.DeleteBranch(ctx, "o", "r", "issuedog/7-task"); err != nil {
-		t.Errorf("delete a branch gone already: %v; want nil", err)
+	if gone, err := c.DeleteBranch(ctx, "o", "r", "issuedog/7-task"); err != nil || !gone {
+		t.Errorf("delete a branch gone already = %t, %v; want it gone", gone, err)
 	}
 	isDelete := func(r githubtest.Request) bool { return r.Method == http.MethodDelete }
 	f.AnswerOnce(isDelete, http.StatusNotFound)
-	if err := c.DeleteBranch(ctx, "o", "r", "issuedog/5-story"); err != nil {
-		t.Errorf("delete answered 404: %v; want nil", err)
+	if gone, err := c.DeleteBranch(ctx, "o", "r", "issuedog/5-story"); err != nil || !gone {
+		t.Errorf("delete answered 404 = %t, %v; want it gone", gone, err)
 	}
 	var er *gogithub.ErrorResponse
 	for _, status := range []int{http.StatusUnprocessableEntity, http.StatusInternalServerError} {
 		f.AnswerOnce(isDelete, status)
-		if err := c.DeleteBranch(ctx, "o", "r", "issuedog/5-story"); !errors.As(err, &er) || er.Response.StatusCode != status {
+		if _, err := c.DeleteBranch(ctx, "o", "r", "issuedog/5-story"); !errors.As(err, &er) || er.Response.StatusCode != status {
 			t.Errorf("delete answered %d alone: %v; want GitHub's %d", status, err, status)
 		}
 	}
@@ -62,7 +62,7 @@ func TestDeleteBranchRefused(t *testing.T) {
 	c, ctx := f.Client(t), context.Background()
 	from := len(f.Requests())
 	for _, branch := range []string{"main", "other", "issuedog/", "issuedogs/1", ""} {
-		if err := c.DeleteBranch(ctx, "o", "r", branch); err == nil || err.Error() != fmt.Sprintf("delete branch %q of o/r: it isn't one of the App's, under issuedog/", branch) {
+		if _, err := c.DeleteBranch(ctx, "o", "r", branch); err == nil || err.Error() != fmt.Sprintf("delete branch %q of o/r: it isn't one of the App's, under issuedog/", branch) {
 			t.Errorf("delete %q: %v; want it refused as no branch of the App's", branch, err)
 		}
 	}
@@ -83,7 +83,7 @@ func TestDeleteBranchReplay(t *testing.T) {
 		f, _ := pullsFake(tb, "issuedog/7-task", "issuedog/5-story")
 		return f
 	}, func(f *githubtest.Fake) error {
-		if err := f.Client(t).DeleteBranch(context.Background(), "o", "r", "issuedog/7-task"); err != nil {
+		if _, err := f.Client(t).DeleteBranch(context.Background(), "o", "r", "issuedog/7-task"); err != nil {
 			return fmt.Errorf("delete: %w", err)
 		}
 		return nil
