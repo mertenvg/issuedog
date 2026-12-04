@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -140,18 +141,23 @@ func conflictRunNoFindings(t *testing.T, f *githubtest.Fake, step string) {
 // tip named as its target again, as its head lacks it. Main moves past
 // that commit before the run, changing another protected path, and the
 // bug's start and both baselines stay the commit it names, not main's
-// newest.
+// newest. Its head changes CLAUDE.md, which main's newer commit changes
+// too, and its commands run pinned to the commit the bug names: a command
+// that prints CLAUDE.md in the head's checkout prints that commit's.
 func TestConflictRunSkippedMerge(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
-	v := newVerdictRig(t, f, 3).conflictRunWire()
-	tip, main := v.conflictRunReady(map[string]string{"secrets/key.txt": "main's key\n"})
+	printed := filepath.Join(t.TempDir(), "claude-md")
+	v := newVerdictRigWith(t, f, 3, "", `, "echo $(git rev-parse HEAD) $(cat CLAUDE.md) >> '`+printed+`'"`).conflictRunWire()
+	tip, main := v.conflictRunReady(map[string]string{"secrets/key.txt": "main's key\n", "CLAUDE.md": "the bug's main's\n"})
 	v.o.commit("secrets/newer.txt", "a newer main's key\n")
+	v.o.commit("CLAUDE.md", "a newer main's\n")
 	if newer := v.mainSHA(); newer == main {
 		t.Fatalf("main is still at %s; want it moved past the bug's main commit", main)
 	}
 	v.out(1, ivResult(t, implementerOutput(t, "commits")))
-	v.conflictRunScript(1, "printf 'the story\\n' > f.txt && git add f.txt && git commit --quiet -m 'copy the story by hand'\n")
+	v.conflictRunScript(1, "printf 'the story\\n' > f.txt && printf \"the head's\\n\" > CLAUDE.md && git add f.txt CLAUDE.md && "+
+		"git commit --quiet -m 'copy the story by hand'\n")
 	v.pass()
 	if v.runs() != 1 || pickStage(f, conflictRunBug) != "stage:verifying" {
 		t.Fatalf("the pick's pass ran claude %d times, and left the bug at %s; want once, and verifying", v.runs(), pickStage(f, conflictRunBug))
@@ -177,6 +183,9 @@ func TestConflictRunSkippedMerge(t *testing.T) {
 	}
 	if strings.Contains(findings, "Rule 2") || strings.Contains(findings, main+"\n") {
 		t.Errorf("the findings =\n%s\nwant rule 7's alone, naming only the tip the head lacks", findings)
+	}
+	if got, err := os.ReadFile(printed); err != nil || !strings.Contains(string(got), head+" the bug's main's\n") {
+		t.Errorf("the commands printed, by checkout:\n%s\n%v\nwant the head's %s to print the CLAUDE.md of main's %s, the bug's", got, err, head, main)
 	}
 
 	v.out(2, ivResult(t, implementerOutput(t, "commits")))

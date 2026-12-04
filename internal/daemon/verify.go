@@ -296,7 +296,7 @@ func (r *Runs) verifyChecks(ctx context.Context, s *github.Snapshot, head string
 	if protected != nil {
 		return []verify.Finding{*protected}, nil, nil
 	}
-	results, err := r.Commands.Run(ctx, r.newID(), head, cfg.Commands)
+	results, err := r.Commands.Run(ctx, r.newID(), head, baseline, cfg.Commands)
 	if err != nil {
 		return nil, nil, fmt.Errorf("rule 1: %w", err)
 	}

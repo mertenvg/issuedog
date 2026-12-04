@@ -16,6 +16,7 @@ import (
 
 	"github.com/mertenvg/issuedog/internal/agent"
 	"github.com/mertenvg/issuedog/internal/config"
+	"github.com/mertenvg/issuedog/internal/verify"
 	"github.com/mertenvg/issuedog/internal/workspace"
 )
 
@@ -294,6 +295,29 @@ func TestPick(t *testing.T) {
 	}
 	if got, ok := pick(p, "librarian"); got != 0 || ok {
 		t.Errorf("pick(librarian) = %d, %t; want none", got, ok)
+	}
+}
+
+// A lease that names a baseline names commits pinned to it, the agent
+// config's paths and the daemon's config directory (verify.Pinned), and it
+// keeps the baseline through JSON. One that names none, as the
+// implementer's, names commits that pin nothing, and writes no baseline key.
+func TestLeaseCommitsPin(t *testing.T) {
+	t.Parallel()
+	start, target, baseline := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	var l Lease
+	if err := json.Unmarshal([]byte(mustJSON(t, Lease{Start: start, Baseline: baseline})), &l); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.commits(); got.Start != start || got.Baseline != baseline || !slices.Equal(got.Pin, verify.Pinned) {
+		t.Errorf("commits of a lease with a baseline = %+v; want the start %s pinned to %s by %q", got, start, baseline, verify.Pinned)
+	}
+	plain := Lease{Start: start, Target: target}
+	if got := plain.commits(); got.Start != start || got.Target != target || got.Baseline != "" || got.Pin != nil {
+		t.Errorf("commits of a lease with no baseline = %+v; want the start %s and target %s, pinned to nothing", got, start, target)
+	}
+	if data := mustJSON(t, plain); strings.Contains(data, "baseline") {
+		t.Errorf("a lease with no baseline is %s; want no baseline key", data)
 	}
 }
 

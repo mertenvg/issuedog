@@ -208,7 +208,7 @@ func (r *Runs) tipRules(ctx context.Context, f verify.Facts) ([]verify.Finding, 
 	if protected != nil {
 		return []verify.Finding{*protected}, nil, nil
 	}
-	results, err := r.Commands.Run(ctx, r.newID(), f.Head, f.Config.Commands)
+	results, err := r.Commands.Run(ctx, r.newID(), f.Head, f.Baseline, f.Config.Commands)
 	if err != nil {
 		return nil, nil, fmt.Errorf("rule 1: %w", err)
 	}
