@@ -77,8 +77,8 @@ func renderHandoff(intro string, h implementerHandoffFields, n int, notify []str
 
 // renderHandoffEnding is renderHandoff with finish, the line that says how
 // to end the hand-off, in handoffFinish's place, for a hand-off whose end
-// isn't only /done, as when closing the issue is one way to end it
-// (renderNothingHandoff).
+// isn't only /done, as when reopening the PR or closing the issue is one
+// way to end it (renderPRClosedHandoff, renderUntrustedMergeHandoff).
 func renderHandoffEnding(intro string, h implementerHandoffFields, finish string, n int, notify []string) string {
 	t := handoffTask(h)
 	parts := []string{

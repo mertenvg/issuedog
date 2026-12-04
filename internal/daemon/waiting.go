@@ -767,7 +767,9 @@ func waitGoalDone(body string) (goal, done string) {
 // hand-off always says why. Or it's the verifier passing a head that
 // changes nothing on main, or for a task in a story, on its story branch,
 // so it gets no PR (nothingHandoffMove), which verifyCapMove leaves out,
-// though both are keyed run=. Or it's a head
+// though both are keyed run=: such a head closes its task now
+// (prNothingMove), so only a task handed off for one before that change
+// waits on this hand-off. Or it's a head
 // someone else pushed failing rule 2 (personRule2Move), which verifyCapMove
 // leaves out, though both are keyed event=v: its hand-off names the paths
 // before its fields, so they're read from its last Goal line on, as for
@@ -778,7 +780,8 @@ func waitGoalDone(body string) (goal, done string) {
 // trusted (mergedHandoffMove), whose last line says closing the issue
 // accepts the merge. The last line says how to end it, as the hand-off
 // does: for a head that changes nothing, that /done or a 👍 is for a
-// change, and closing the issue for none (nothingHandoffFinish), so a 👍
+// change, and closing the issue for none, as that hand-off's own last
+// line says, so a 👍
 // out of habit isn't taken for a yes; for the PR's, that reopening it, or
 // closing and reopening it for an untrusted reopen, sends the task back to
 // pr-open, /done or a 👍 starts a new round, or the issue can be closed.
@@ -952,9 +955,11 @@ func stalledHead(is state.Issue) string {
 //     st.To, once already, so it moves it no more, after a stage set by
 //     hand, or with st.Reset, after its branch was put back at the pass's
 //     head. At pr-open: set stage:pr-open back to wait on its PR, or
-//     stage:ready for a new round. At needs-human, a stage set back by
-//     hand has no hand-off to answer, so: close the issue if nothing needs
-//     to change, or set stage:ready for a new round. A pushed head isn't
+//     stage:ready for a new round. At closed, as a head that changes
+//     nothing closes its task (prNothingMove), or at needs-human, as its
+//     hand-off did before that, a stage set back by hand has no hand-off
+//     to answer, so: close the issue if nothing needs to change, or set
+//     stage:ready for a new round. A pushed head isn't
 //     one of them: it moves nothing at verifying, as step 2 judges a
 //     task's branch only at pr-open (SPEC §7.2).
 //   - stalledPR: someone else's open PR from its branch to st.Base, main

@@ -22,7 +22,7 @@ import (
 // the PR, found by that branch and its base, then its priority label, then
 // the issuedog/verify check on the verified head (SPEC §10.4), and last the
 // task's move to pr-open, each checked first. A head that changes nothing
-// on its base gets none of those, and is handed off at needs-human
+// on its base gets none of those, and its task is closed as completed
 // instead.
 
 // prBase is the branch a task with no parent's PR targets (SPEC §7.5).
@@ -35,7 +35,7 @@ const prBase = "main"
 // StoryTip, the branch's tip its head was verified against
 // (checksPassed.Target), which its move to pr-open names, both empty for a
 // task with no parent; whether the head changes nothing on the base, so it
-// wants only the hand-off (prNothingMove), and none of the rest; its
+// wants only the close (prNothingMove), and none of the rest; its
 // branch, and the branch's tip as the last sync left it, or "" for no
 // branch; whether the head is to be pushed there; and the PR's title and
 // body (SPEC §11.5), and the task's priority label, which the PR carries.
@@ -66,7 +66,7 @@ type prWant struct {
 // alone (prWant), at no request: a pass that waits for its follow-ups'
 // filed record, two branches with the task's prefix and someone else's
 // tip each want nothing, and a head whose own diff is empty wants only its
-// hand-off. Otherwise the PR is found by its branch (prFind), with one
+// task's close. Otherwise the PR is found by its branch (prFind), with one
 // request, which names someone else's open PR from it too, if any. Every
 // pass that gets past those waits ends in the task's move out of
 // verifying, so the PR list is read only on the pass that writes, and the
@@ -93,8 +93,8 @@ type prWant struct {
 // write, till a poll lists a PR changed (prExistsWait). The digest lists
 // that wait, and someone else's tip's, as a stalled task till it ends
 // (Daemon.prStallSet, SPEC §9.4). A head that changes nothing on its base
-// gets none of those writes, but the move to needs-human with its
-// hand-off (prNothingMove).
+// gets none of those writes, but the task's close as completed
+// (prNothingMove).
 func (r *Runs) openPR(ctx context.Context, rd Ready, is state.Issue, head string, t VerifyTarget) (bool, error) {
 	a, n := r.Daemon.Step.Applier, rd.S.Number
 	wrap := func(err error) error { return fmt.Errorf("open or update the PR: %w", err) }
@@ -228,7 +228,7 @@ func (r *Runs) openPR(ctx context.Context, rd Ready, is state.Issue, head string
 //     the digest lists as a stalled task till it ends (prStallSet).
 //
 // A head whose own diff, from its merge base with t, is empty wants only
-// its hand-off (prWant.Nothing), with no push and no PR, so no branch is
+// its task's close (prWant.Nothing), with no push and no PR, so no branch is
 // named for it.
 //
 // The second and the last two waits are warnings, logged once
@@ -254,7 +254,7 @@ func (r *Runs) prWant(ctx context.Context, s *github.Snapshot, is state.Issue, h
 		return prWant{}, false, fmt.Errorf("read the head's own diff: %w", err)
 	}
 	if len(changes) == 0 {
-		logr.Debugf("%s/%s#%d: its head %s changes nothing on %s since %s, so it gets no push and no PR, but a hand-off", a.Owner, a.Repo, n, head, want.Base, base)
+		logr.Debugf("%s/%s#%d: its head %s changes nothing on %s since %s, so it gets no push and no PR, but its task's close", a.Owner, a.Repo, n, head, want.Base, base)
 		want.Nothing = true
 		return want, true, nil
 	}
@@ -809,70 +809,49 @@ func renderPROpen(pr int, head, base, tip string) string {
 		pr, checkCode(base), head, tip)
 }
 
-// prNothingMove hands task s off when the head its pass verified changes
-// nothing on want's base, main or its story branch (SPEC §7.2, §9.3,
-// §10.2): verifying → needs-human on nothing-to-merge, keyed by want's
+// prNothingMove closes task s as completed when the head its pass
+// verified changes nothing on want's base, main or its story branch (SPEC
+// §7.2, §10.2): verifying → closed on nothing-to-merge, keyed by want's
 // run, its pass's run, with head=, that head, and seen=, step 1's newest
-// comment, if any. Its comment is renderNothingHandoff's, ending in the cc
-// line. A move written already only has its labels finished (Transition).
-// It releases the worker (SPEC §8.1), and /done or a trusted 👍 on the
-// hand-off sends the task back to ready, a new round (handback.go).
+// comment, if any. Its comment is renderNothingClose's. A move written
+// already only has its close finished (Transition). It releases the
+// worker (SPEC §8.1), and the close judge sets stage:completed on a later
+// pass (closingJudge), so a task in a story counts as a closed child of
+// it, as one whose PR merged into its story branch does.
 func (r *Runs) prNothingMove(ctx context.Context, s *github.Snapshot, d Dirt, want prWant, head string, seen int64) error {
 	a := r.Daemon.Step.Applier
-	m := Move{To: state.NeedsHuman, Trigger: state.TriggerNothingToMerge, Key: state.Key{Field: "run", ID: want.Run},
-		Fields: map[string]string{"head": head}, Text: renderNothingHandoff(head, want.Base, s.Number, r.Daemon.Config.Notify)}
+	m := Move{To: state.Closed, StateReason: "completed", Trigger: state.TriggerNothingToMerge, Key: state.Key{Field: "run", ID: want.Run},
+		Fields: map[string]string{"head": head}, Text: renderNothingClose(head, want.Base)}
 	if seen > 0 {
 		m.Fields[state.FieldSeen] = strconv.FormatInt(seen, 10)
 	}
 	if err := a.Transition(ctx, s, d.Has, m); err != nil {
-		return fmt.Errorf("hand off a head that changes nothing: %w", err)
+		return fmt.Errorf("close a task whose head changes nothing: %w", err)
 	}
-	logr.Infof("%s/%s#%d: its head %s changes nothing on %s, so it gets no PR, and it's handed off to the owner at %s",
-		a.Owner, a.Repo, s.Number, head, want.Base, state.NeedsHuman)
+	logr.Infof("%s/%s#%d: its head %s changes nothing on %s, so it gets no PR, and it's closed as completed",
+		a.Owner, a.Repo, s.Number, head, want.Base)
 	return nil
 }
 
-// nothingHandoffFields are the fields of the hand-off for a head that
-// changes nothing on base, main or a story branch (SPEC §9.3), in the
-// daemon's own words, as no run gave any, with base a code span
-// (checkCode). It has no links: the pass it follows is above it.
-func nothingHandoffFields(base string) implementerHandoffFields {
-	return implementerHandoffFields{
-		Goal:      fmt.Sprintf("Decide whether this task needs a change on %s, as its verified head makes none.", checkCode(base)),
-		WhyBlocks: fmt.Sprintf("it's decided whether it needs a change on %s", checkCode(base)),
-		Steps: []string{
-			"Read the task's acceptance criteria, and the verifier's pass above.",
-			"If nothing needs to change, close this issue.",
-			"If something does, say what in a comment, then reply `/done` for a new round.",
-		},
-		DoneWhen:      "The issue is closed, or a new round is asked for.",
-		EstimatedTime: "A few minutes.",
-	}
-}
-
-// nothingHandoffFinish ends the hand-off for a head that changes nothing
-// on main (SPEC §9.3): /done or a 👍 is for a change, and closing the
-// issue for none, so a 👍 out of habit doesn't read as the answer to a
-// hand-off whose other way out is a close.
-const nothingHandoffFinish = "If something needs to change, reply `/done` on this issue or react 👍 to this comment, and the task goes back to `ready`. If not, close this issue."
-
-// renderNothingHandoff is the hand-off comment on task n when the head the
-// verifier passed, head, changes nothing on base, main or its story branch
-// (SPEC §9.3, §10.2), escaped: renderHandoffEnding with
-// nothingHandoffFields, opening with the head, and that its own diff from
-// its merge base with base is empty, so it gets no PR, and ending with
-// nothingHandoffFinish. Only a commit SHA and the base's name, a code span
-// (checkCode), are in it, so it quotes nothing of a run's.
-func renderNothingHandoff(head, base string, n int, notify []string) string {
-	intro := fmt.Sprintf("The verifier passed `%s`, but it changes nothing on %s: its own diff from its merge base with %s is empty, so it gets no PR.",
-		head, checkCode(base), checkCode(base))
-	return renderHandoffEnding(intro, nothingHandoffFields(base), nothingHandoffFinish, n, notify)
+// renderNothingClose is the comment of a task's close when the head the
+// verifier passed, head, changes nothing on base, main or its story
+// branch (SPEC §10.2): its own diff from its merge base with base is
+// empty, so nothing is needed from the owner, and the task is closed as
+// completed with no PR. Only a commit SHA and the base's name, a code
+// span (checkCode), are in it, so it quotes nothing of a run's.
+func renderNothingClose(head, base string) string {
+	return fmt.Sprintf("The verifier passed `%s`, and it changes nothing on %s: its own diff from its merge base with %s is empty. "+
+		"Nothing is needed from you, so this task is closed as completed, with no PR.", head, checkCode(base), checkCode(base))
 }
 
 // nothingHandoffMove reports whether m is the hand-off for a head that
-// changes nothing on main (prNothingMove): verifying → needs-human, keyed
-// run= by its pass's run, and carrying head=, which neither cap's hand-off
-// from verifying carries (verifyCapMove, verifierCapMove).
+// changes nothing on main or its story branch, as prNothingMove wrote it
+// before such a head closed its task: verifying → needs-human, keyed run=
+// by its pass's run, and carrying head=, which neither cap's hand-off
+// from verifying carries (verifyCapMove, verifierCapMove). A task handed
+// off so before that change still waits on it, and ends it as any
+// hand-off (handback.go), and the digest still lists it
+// (waitHandoffLines).
 func nothingHandoffMove(m github.Marker) bool {
 	return m.Kind == "transition" && state.Stage(m.Fields["from"]) == state.Verifying &&
 		state.Stage(m.Fields["to"]) == state.NeedsHuman && m.Fields["run"] != "" && m.Fields["head"] != ""
