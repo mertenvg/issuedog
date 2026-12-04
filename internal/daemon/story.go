@@ -135,12 +135,14 @@ func (d *Daemon) tipMerged(branch, tip string) {
 	d.tipsMerged[branch] = tip
 }
 
-// tipJudge keeps tip as branch's tip judged with conclusion (Daemon.tips).
+// tipJudge keeps tip as branch's tip judged with conclusion (Daemon.tips),
+// and ends the branch's back-off (tipBackedOff).
 func (d *Daemon) tipJudge(branch, tip, conclusion string) {
 	if d.tips == nil {
 		d.tips = map[string]tipJudged{}
 	}
 	d.tips[branch] = tipJudged{Tip: tip, Conclusion: conclusion}
+	delete(d.tipFailed, branch)
 }
 
 // storyWarnOnce logs a warning for story n, or for task n in a story,

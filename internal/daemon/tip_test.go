@@ -10,12 +10,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mertenvg/logr/v2"
 
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/logtest"
+	"github.com/mertenvg/issuedog/internal/state"
 )
 
 // A story branch's tip gets its issuedog/tip check (SPEC §7.5, §8.1 step
@@ -551,4 +553,73 @@ func TestTipCheckPostedMeanwhile(t *testing.T) {
 		t.Errorf("the pass and its hook wrote %q; want the hook's check alone", got)
 	}
 	v.tipQuiet("after the check")
+}
+
+// tipRuns are the issuedog/tip check runs on f.
+func tipRuns(f *githubtest.Fake) []githubtest.CheckRunState {
+	return slices.DeleteFunc(f.State().CheckRuns, func(c githubtest.CheckRunState) bool { return c.Name != github.TipCheck })
+}
+
+// A story branch's tip whose check fails to post is backed off for 5
+// minutes, by GitHub's clock: the pass that fails returns the error, and
+// still runs the checks at verifying; the passes within the 5 minutes run
+// no command on the tip, post nothing and return no error; the first pass
+// after checks the tip again and posts its check. A new tip is checked at
+// once, though the one before it is backed off.
+func TestTipCheckBackoff(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	v := newVerdictRig(t, f, 3)
+	// Its head passed, the task waits at verifying, with no verifier run.
+	delete(v.r.Stages, state.Verifying)
+	task, _ := verifierTask(f, v.head())
+	story := tipStoryAt(f, tipStoryTitle, "planned", "type:story")
+	branch := "issuedog/" + strconv.Itoa(story) + "-quote-expiry"
+	failing := func(step string) {
+		t.Helper()
+		f.BeforeRequest(func(r githubtest.Request) bool { return r.Method == http.MethodPost && r.Path == "/check-runs" },
+			func() { f.FailWrite(len(f.Writes()) + 1) })
+		runs := tipRuns(f)
+		if err := v.d.Iterate(context.Background()); err == nil || !strings.Contains(err.Error(), "the checks on a story branch's tip") {
+			t.Fatalf("%s: the pass whose post failed gave %v; want the tip's error", step, err)
+		}
+		if got := tipRuns(f); !slices.Equal(got, runs) {
+			t.Fatalf("%s: the failed post left the tip checks %+v; want %+v", step, got, runs)
+		}
+	}
+	backedOff := func(step string) {
+		t.Helper()
+		ran, runs := v.checksRan(), tipRuns(f)
+		v.pass()
+		if v.checksRan() != ran || !slices.Equal(tipRuns(f), runs) {
+			t.Fatalf("%s: the pass ran the commands %d times and left the tip checks %+v; want none, and %+v", step, v.checksRan()-ran, tipRuns(f), runs)
+		}
+	}
+
+	tip := v.tipCut(branch)
+	ran := v.checksRan()
+	failing("the first pass")
+	if v.checksRan() != ran+2 || pickStage(f, task) != "stage:verifying" {
+		t.Fatalf("the failing pass ran the commands %d times, and left the task at %s; want twice, the tip's and the task's checks, and verifying",
+			v.checksRan()-ran, pickStage(f, task))
+	}
+	backedOff("at once")
+	f.Advance(4 * time.Minute)
+	backedOff("4 minutes on")
+	f.Advance(2 * time.Minute)
+	v.tipJudged(tip, 1, []githubtest.CheckRunState{tipCheck(tip, branch, "success")})
+	v.tipQuiet("after the check")
+
+	v.tipPush(branch, map[string]string{"g.txt": "a person's\n"})
+	failing("the next tip")
+	if v.checksRan() != ran+4 {
+		t.Fatalf("the next tip's failing pass ran the commands %d times in all; want 4", v.checksRan()-ran)
+	}
+	backedOff("the next tip, at once")
+	last := v.tipPush(branch, map[string]string{"h.txt": "a person's\n"})
+	// The fake lists check runs by commit SHA.
+	both := []githubtest.CheckRunState{tipCheck(tip, branch, "success"), tipCheck(last, branch, "success")}
+	slices.SortFunc(both, func(a, b githubtest.CheckRunState) int { return strings.Compare(a.SHA, b.SHA) })
+	v.tipJudged(last, 1, both)
+	v.tipQuiet("after the last tip's check")
 }
