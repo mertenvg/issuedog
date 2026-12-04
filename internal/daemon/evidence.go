@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/evidence"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/repo"
+	"github.com/mertenvg/issuedog/internal/state"
 )
 
 // Self-evidence's records (SPEC §16, §9.4's "Evidence comments") are the
@@ -27,22 +29,33 @@ import (
 
 // digestEvidence is an evidence comment of the App's: the issue it's on,
 // when it was created, the keys it records as confirmed and as refuted,
-// the bug each refutation filed, and whether it was edited, which makes it
-// count for nothing (SPEC §9.4).
+// the bug each refutation filed, each key's summary as its line shows it,
+// and whether it was edited, which makes it count for nothing (SPEC §9.4).
 type digestEvidence struct {
 	issue              int
 	at                 time.Time
 	confirmed, refuted []evidence.Key
 	bugs               map[evidence.Key]int
+	summaries          map[evidence.Key]string
 	edited             bool
 }
 
+// evidenceLineRE is a record's line in an evidence comment
+// (evidenceRenderLine): its key, and its summary, as escaped there.
+var evidenceLineRE = regexp.MustCompile("^- \\*\\*.*\\*\\*, `([a-z0-9-]+)`: (?:Confirmed|Refuted)(?:\\. (.*))? \\(\\d{4}-\\d{2}-\\d{2}\\)(?:, filed as #\\d+)?$")
+
 // evidenceRead reads m, the evidence marker of a comment on issue n,
-// created at, edited or not. A key that doesn't decode, and a bug that
+// created at, edited or not, and body, its text, for each record's
+// summary (evidenceLineRE). A key that doesn't decode, and a bug that
 // names no number, are left out.
-func evidenceRead(n int, m github.Marker, edited bool, at time.Time) digestEvidence {
-	e := digestEvidence{issue: n, at: at, edited: edited, bugs: map[evidence.Key]int{},
+func evidenceRead(n int, m github.Marker, body string, edited bool, at time.Time) digestEvidence {
+	e := digestEvidence{issue: n, at: at, edited: edited, bugs: map[evidence.Key]int{}, summaries: map[evidence.Key]string{},
 		confirmed: evidenceKeys(m.Fields["confirmed"]), refuted: evidenceKeys(m.Fields["refuted"])}
+	for _, line := range strings.Split(body, "\n") {
+		if l := evidenceLineRE.FindStringSubmatch(line); l != nil {
+			e.summaries[evidence.Key(l[1])] = l[2]
+		}
+	}
 	for _, pair := range strings.Split(m.Fields["bugs"], ",") {
 		i := strings.LastIndexByte(pair, ':')
 		if i < 0 {
@@ -71,8 +84,8 @@ func evidenceKeys(list string) []evidence.Key {
 // evidenceKnown returns the records the App's never-edited evidence
 // comments on issue n hold, the oldest comment's first, so a key two of
 // them name is the older's. A record's time is its comment's, and its
-// summary is empty: the comment's text is for people, and only its marker
-// is read.
+// summary is its line's, as escaped there, which the spec task quotes
+// (evidenceSpecTask): a comment nobody edited is all the App's text.
 func (g *digestState) evidenceKnown(n int) []evidence.Record {
 	ids := slices.SortedFunc(maps.Keys(g.evidence), func(a, b int64) int {
 		return cmp.Or(g.evidence[a].at.Compare(g.evidence[b].at), cmp.Compare(a, b))
@@ -88,7 +101,7 @@ func (g *digestState) evidenceKnown(n int) []evidence.Record {
 			for _, k := range keys {
 				if !seen[k] {
 					seen[k] = true
-					out = append(out, evidence.Record{Key: k, Result: result, At: c.at, Bug: c.bugs[k]})
+					out = append(out, evidence.Record{Key: k, Result: result, Summary: c.summaries[k], At: c.at, Bug: c.bugs[k]})
 				}
 			}
 		}
@@ -102,7 +115,7 @@ func (g *digestState) evidenceKnown(n int) []evidence.Record {
 // whether main's SPEC.md has a section 16, a line that starts "## 16.",
 // which self-evidence runs only with. A read that fails for any reason but
 // a missing file is logged, and the last answer stays. With no recorder,
-// it reads nothing.
+// it reads nothing. It keeps the text, for the issues self-evidence files.
 func (d *Daemon) evidenceSpecRead(ctx context.Context) {
 	if d.Step.Evidence == nil {
 		return
@@ -113,7 +126,7 @@ func (d *Daemon) evidenceSpecRead(ctx context.Context) {
 		return
 	}
 	has := slices.ContainsFunc(strings.Split(string(text), "\n"), func(line string) bool { return strings.HasPrefix(line, "## 16.") })
-	d.evidenceSpec.read, d.evidenceSpec.has = true, has
+	d.evidenceSpec.read, d.evidenceSpec.has, d.evidenceSpec.text = true, has, string(text)
 }
 
 // evidenceLoad loads into the recorder, after a poll, the records the
@@ -145,6 +158,7 @@ func (d *Daemon) evidenceLoad() {
 // and its records stay pending for the next pass. On a repo whose main has
 // no SPEC.md with a section 16, each is logged and marked written, and
 // nothing is posted; before main's SPEC.md is first read, nothing is done.
+// A refutation of a relied-on item gets its bug first (evidenceBugs).
 func (d *Daemon) evidencePost(ctx context.Context, n int) {
 	a, g, rec := d.Step.Applier, &d.digest, d.Step.Evidence
 	if rec == nil || !d.evidenceSpec.read {
@@ -159,6 +173,9 @@ func (d *Daemon) evidencePost(ctx context.Context, n int) {
 			logr.Infof("%s/%s: evidence: %s %s, not posted, as main's SPEC.md has no section 16: %s", a.Owner, a.Repo, r.Key, r.Result, r.Summary)
 		}
 		rec.Written(evidenceKeysOf(pending))
+		return
+	}
+	if pending = d.evidenceBugs(ctx, pending); len(pending) == 0 {
 		return
 	}
 	var notify []string
@@ -178,7 +195,7 @@ func (d *Daemon) evidencePost(ctx context.Context, n int) {
 		logr.Errorf("posting %s on %s/%s#%d, the digest, failed, so they're posted on a later pass: %v", waitCount(k, "evidence record"), a.Owner, a.Repo, n, err)
 		return
 	}
-	g.record(c.GetID(), n, github.ParseMarkers(text), false, c.GetCreatedAt().Time)
+	g.record(c.GetID(), n, github.ParseMarkers(text), text, false, c.GetCreatedAt().Time)
 	g.wrote = latest(g.wrote, c.GetCreatedAt().Time)
 	rec.Written(evidenceKeysOf(pending[:k]))
 	logr.Infof("wrote %s on %s/%s#%d, the digest, in comment %d", waitCount(k, "evidence record"), a.Owner, a.Repo, n, c.GetID())
@@ -278,4 +295,122 @@ func evidenceMarker(records []evidence.Record) github.Marker {
 		}
 	}
 	return github.Marker{Kind: "evidence", Fields: fields}
+}
+
+// evidenceFind finds the open issue with the App's origin
+// evidence=<origin>, a key's bug or "spec", the lowest numbered, among the
+// snapshots held, at no request, as failureFind does: the poll holds each
+// open issue, and one filed is read in the next pass (Daemon.reread).
+func (d *Daemon) evidenceFind(origin string) (*github.Snapshot, bool) {
+	for _, m := range slices.Sorted(maps.Keys(d.snaps)) {
+		if s := d.snaps[m]; s != nil && !s.Closed && failureHeldOrigin(s, d.Step.AppSlug).Evidence == origin {
+			return s, true
+		}
+	}
+	return nil, false
+}
+
+// evidenceFile files f, with no parent, unless found, as evidenceFind
+// found it, then writes its first move to ready keyed by key, as
+// failureFile does (firstMove), and returns its number.
+func (d *Daemon) evidenceFile(ctx context.Context, f daemonIssue, found *github.Snapshot, key state.Key, what string) (int, error) {
+	a := d.Step.Applier
+	var child *github.Snapshot // the issue filed in this pass, as the create answered
+	var n int
+	if found != nil {
+		n = found.Number
+	} else {
+		c, err := daemonChild(f, a.IssueTypes)
+		if err != nil {
+			return 0, fmt.Errorf("file %s: %w", what, err)
+		}
+		is, err := a.Client.CreateChild(ctx, a.Owner, a.Repo, c)
+		if err != nil {
+			return 0, fmt.Errorf("file %s: %w", what, err)
+		}
+		n, child = is.GetNumber(), childCreated(is, 0)
+		logr.Infof("%s/%s: filed #%d, %s", a.Owner, a.Repo, n, what)
+	}
+	d.reread(n, false)
+	if err := d.Step.firstMove(ctx, n, n, what, state.Ready, key, "Filed by self-evidence (SPEC.md, section 16).", child); err != nil {
+		return 0, fmt.Errorf("file %s: %w", what, err)
+	}
+	return n, nil
+}
+
+// evidenceBugs files the bug of each of records that refutes a relied-on
+// item (SPEC §16): type:bug, priority:p1, at ready, with the origin
+// evidence=<key>, found by it first, its first move keyed event=e<key>.
+// It returns records with their Bug set, but for one whose filing failed,
+// which is logged and left out, so it stays pending for the next pass.
+func (d *Daemon) evidenceBugs(ctx context.Context, records []evidence.Record) []evidence.Record {
+	a := d.Step.Applier
+	var out []evidence.Record
+	for _, r := range records {
+		if item, _ := evidence.Lookup(r.Key); r.Result == evidence.Refuted && item.Relied {
+			found, _ := d.evidenceFind(string(r.Key))
+			f := daemonIssue{Title: "Reconcile the daemon with the refuted observation " + string(r.Key), Body: renderEvidenceBug(item, r, evidenceSentence(d.evidenceSpec.text, r.Key)),
+				Origin: map[string]string{"evidence": string(r.Key)}, Type: "bug", Priority: 1, Stage: state.Ready}
+			bug, err := d.evidenceFile(ctx, f, found, state.Key{Field: "event", ID: "e" + string(r.Key)}, "the bug for the refuted observation "+string(r.Key))
+			if err != nil {
+				logr.Errorf("%s/%s: the evidence record of %s stays to write: %v", a.Owner, a.Repo, r.Key, err)
+				continue
+			}
+			r.Bug = bug
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// evidenceSpecTask files the spec task (SPEC §16), once a pass on digest
+// n, which is on, when its records have keys main's SPEC.md doesn't show
+// by "Observation `<key>`: checked live" and no open issue has the origin
+// evidence=spec: type:task, scope:docs, at ready, with the origin
+// evidence=spec keys=<key>,<key>, its first move keyed event=espec<key>.
+// A key section 16 has no sentence for is logged once, and left out. An
+// open one found with no first move yet, as after a crash, gets it.
+func (d *Daemon) evidenceSpecTask(ctx context.Context, n int) {
+	a, text := d.Step.Applier, d.evidenceSpec.text
+	if d.Step.Evidence == nil || !d.evidenceSpec.has {
+		return
+	}
+	if found, ok := d.evidenceFind("spec"); ok {
+		if o := failureHeldOrigin(found, a.AppSlug); !childMoved(found, a.AppSlug, failureEdited(found, a.AppSlug)) {
+			first, _, _ := strings.Cut(o.Keys, ",")
+			if _, err := d.evidenceFile(ctx, daemonIssue{}, found, state.Key{Field: "event", ID: "espec" + first}, "the spec task"); err != nil {
+				logr.Errorf("%s/%s: %v", a.Owner, a.Repo, err)
+			}
+		}
+		return
+	}
+	var due []evidence.Record
+	for _, r := range d.digest.evidenceKnown(n) {
+		obs := "Observation `" + string(r.Key) + "`"
+		switch {
+		case strings.Contains(text, obs+": checked live"):
+		case !strings.Contains(text, obs):
+			if !d.evidenceAbsent[r.Key] {
+				logr.Warnf("%s/%s: main's SPEC.md has no sentence for the recorded observation %s, so the spec task leaves it out", a.Owner, a.Repo, r.Key)
+				if d.evidenceAbsent == nil {
+					d.evidenceAbsent = map[evidence.Key]bool{}
+				}
+				d.evidenceAbsent[r.Key] = true
+			}
+		default:
+			due = append(due, r)
+		}
+	}
+	if len(due) == 0 {
+		return
+	}
+	keys := make([]string, len(due))
+	for i, r := range due {
+		keys[i] = string(r.Key)
+	}
+	f := daemonIssue{Title: evidenceSpecTitle, Body: renderEvidenceSpec(due), Type: "task", Priority: 2, Stage: state.Ready, Labels: []string{"scope:docs"},
+		Origin: map[string]string{"evidence": "spec", "keys": strings.Join(keys, ",")}}
+	if _, err := d.evidenceFile(ctx, f, nil, state.Key{Field: "event", ID: "espec" + keys[0]}, "the spec task"); err != nil {
+		logr.Errorf("%s/%s: %v", a.Owner, a.Repo, err)
+	}
 }

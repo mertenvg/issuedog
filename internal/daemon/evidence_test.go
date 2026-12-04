@@ -51,11 +51,12 @@ func TestNewWiresEvidence(t *testing.T) {
 var evidenceDay = time.Date(2026, 12, 4, 23, 30, 0, 0, time.UTC)
 
 // evidenceOrigin is digestNotifyOrigin with a SPEC.md on main that has a
-// section 16.
+// section 16, which shows squash-tree as checked live, so it files no spec
+// task for it.
 func evidenceOrigin(t testing.TB) *origin {
 	t.Helper()
 	o := digestNotifyOrigin(t)
-	o.commit("SPEC.md", "# Spec\n\n## 15. Before\n\n## 16. Open items to confirm\n\nObservation `squash-tree`.\n")
+	o.commit("SPEC.md", "# Spec\n\n## 15. Before\n\n## 16. Open items to confirm\n\nObservation `squash-tree`: checked live (2026-12-01, confirmed): same tree.\n")
 	return o
 }
 
@@ -134,8 +135,8 @@ func TestEvidencePostOneComment(t *testing.T) {
 	if got := evidenceKeys(rec2.Records()); !reflect.DeepEqual(got, []evidence.Key{"squash-tree", "closer-forbidden"}) {
 		t.Errorf("a restart's records = %q; want squash-tree and closer-forbidden", got)
 	}
-	if got := rec2.Records(); got[1].Result != evidence.Refuted || got[0].Summary != "" || got[0].At.IsZero() {
-		t.Errorf("a restart's records = %+v; want closer-forbidden refuted, with the comment's time and no summary", got)
+	if got := rec2.Records(); got[1].Result != evidence.Refuted || got[0].Summary != "the squash's tree matched the head's" || got[0].At.IsZero() {
+		t.Errorf("a restart's records = %+v; want closer-forbidden refuted, with the comment's time and its line's summary", got)
 	}
 	rec2.Observe("squash-tree", true, "again")
 	if got := digestPass(t, f, d2); len(got) != 0 || len(rec2.Pending()) != 0 {

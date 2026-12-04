@@ -219,9 +219,8 @@ func (d *Daemon) failureFile(ctx context.Context, f failureSpec) (int, error) {
 	return found.Number, nil
 }
 
-// failureChild is what CreateChild files for f (failureFile): its title
-// and body, the body ending in its origin marker, its labels and its issue
-// type, on a repo that uses them, where the type label is left off.
+// failureChild is what CreateChild files for f (failureFile), as
+// daemonChild makes it.
 func failureChild(f failureSpec, issueTypes bool) (github.NewChild, error) {
 	fields := map[string]string{"story": fmt.Sprintf("#%d", f.Story.Number), "tip": f.Tip}
 	typ := "bug"
@@ -231,7 +230,29 @@ func failureChild(f failureSpec, issueTypes bool) (github.NewChild, error) {
 	if f.Main != "" {
 		fields["main"] = f.Main
 	}
-	origin, err := github.FormatMarker(github.Marker{Kind: "origin", Fields: fields})
+	return daemonChild(daemonIssue{Title: f.Title, Body: f.Body, Type: typ, Origin: fields, Priority: priority(f.Story), Stage: f.stage()}, issueTypes)
+}
+
+// daemonIssue is an issue the daemon files with no plan, for a failure on
+// a story branch (failureChild) or for self-evidence (evidence.go): its
+// title, its body, escaped, without its origin marker, whose fields are
+// Origin, its type, "bug" or "task", its priority, its first stage, and
+// any other labels, such as a scope's.
+type daemonIssue struct {
+	Title, Body, Type string
+	Origin            map[string]string
+	Priority          int
+	Stage             state.Stage
+	Labels            []string
+}
+
+// daemonChild is what CreateChild files for f: its title and body, the
+// body ending in its origin marker, its labels, the type's, f's own, its
+// priority's and its first stage's, and its issue type, on a repo that
+// uses them, where the type label is left off. A body over childMaxBody,
+// which GitHub would refuse, is errFailureRefused.
+func daemonChild(f daemonIssue, issueTypes bool) (github.NewChild, error) {
+	origin, err := github.FormatMarker(github.Marker{Kind: "origin", Fields: f.Origin})
 	if err != nil {
 		return github.NewChild{}, fmt.Errorf("its origin marker: %w", err)
 	}
@@ -241,12 +262,12 @@ func failureChild(f failureSpec, issueTypes bool) (github.NewChild, error) {
 	}
 	c := github.NewChild{Title: f.Title, Body: body}
 	if issueTypes {
-		c.Type = strings.ToUpper(typ[:1]) + typ[1:]
+		c.Type = strings.ToUpper(f.Type[:1]) + f.Type[1:]
 	} else {
-		c.Labels = append(c.Labels, "type:"+typ)
+		c.Labels = append(c.Labels, "type:"+f.Type)
 	}
-	stage, _ := f.stage().Label()
-	c.Labels = append(c.Labels, fmt.Sprintf("priority:p%d", priority(f.Story)), stage)
+	stage, _ := f.Stage.Label()
+	c.Labels = append(append(c.Labels, f.Labels...), fmt.Sprintf("priority:p%d", f.Priority), stage)
 	return c, nil
 }
 
