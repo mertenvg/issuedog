@@ -37,6 +37,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/daemon"
 	"github.com/mertenvg/issuedog/internal/egress"
+	"github.com/mertenvg/issuedog/internal/evidence"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/logtest"
@@ -771,6 +772,11 @@ func TestStartDaemonUsesCurrentModels(t *testing.T) {
 	}
 	if got, err := d.Step.StoryBranches(ctx, ""); err != nil || !maps.Equal(got, want) || got["main"] == "" {
 		t.Errorf("StoryBranches(\"\") = %v, %v; want the clone's branches, main among them, %v", got, err, want)
+	}
+	// One evidence recorder is the client's Observer and step 1's Evidence
+	// (daemon.New).
+	if d.Step.Evidence == nil || d.Step.Client.Observer != evidence.Observer(d.Step.Evidence) {
+		t.Errorf("the client's Observer is %v, step 1's Evidence %v; want one recorder", d.Step.Client.Observer, d.Step.Evidence)
 	}
 
 	dir := t.TempDir()
