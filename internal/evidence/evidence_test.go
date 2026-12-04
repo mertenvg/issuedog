@@ -202,6 +202,18 @@ func TestPendingWritten(t *testing.T) {
 	if got := r.Records(); len(got) != 3 || got[0] != loaded {
 		t.Errorf("Records() = %+v; want the loaded record first, then the two new", got)
 	}
+	// A load drops the written records it doesn't hold, keeps a pending
+	// one it doesn't hold, and drops one it holds, its own record first.
+	r.Observe("comment-deleted-author", true, "seen")
+	again := Record{Key: "comment-deleted-author", Result: Confirmed}
+	r.Load([]Record{again})
+	if got := r.Records(); len(got) != 2 || got[0] != again || got[1].Key != "lease-push-ff" {
+		t.Errorf("Records() after a load = %+v; want the loaded record, then lease-push-ff", got)
+	}
+	if got := r.Pending(); len(got) != 1 || got[0].Key != "lease-push-ff" {
+		t.Errorf("Pending() after a load = %+v; want only lease-push-ff", got)
+	}
+	r.Written([]Key{"lease-push-ff"})
 	r.Load(nil)
 	if got := r.Records(); len(got) != 0 {
 		t.Errorf("Records() after Load(nil) = %+v; want none", got)
