@@ -1,0 +1,164 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mertenvg/issuedog/internal/evidence"
+)
+
+// observations is an Observer that keeps each observation as "<key>
+// confirmed" or "<key> refuted: <summary>".
+type observations struct {
+	mu  sync.Mutex
+	got []string
+}
+
+func (o *observations) Observe(key evidence.Key, confirmed bool, summary string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if confirmed {
+		o.got = append(o.got, string(key)+" confirmed")
+		return
+	}
+	o.got = append(o.got, string(key)+" refuted: "+summary)
+}
+
+// closerRepo is the repository part of a closer query's answer.
+const closerRepo = `"repository":{"nameWithOwner":"o/r","defaultBranchRef":{"name":"main"}}`
+
+// A closer query's answer refutes what it shows wrong: a node_id that
+// resolves to nothing or to another type, a null state reason, a pull
+// request closer with a null field, another type of closer, and an error
+// other than FORBIDDEN beside a null closer. An error under node that
+// isn't NOT_FOUND observes nothing.
+func TestClosingEvidenceRefuted(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		answer string
+		want   []string
+	}{
+		{`{"data":{` + closerRepo + `,"node":null},"errors":[{"type":"NOT_FOUND","path":["node"],"message":"gone"}]}`,
+			[]string{"closed-event-node-id refuted: a closed event's node_id resolved to nothing"}},
+		{`{"data":{` + closerRepo + `,"node":{"__typename":"ReopenedEvent"}}}`,
+			[]string{`closed-event-node-id refuted: a closed event's node_id resolved to a "ReopenedEvent"`}},
+		{`{"data":{` + closerRepo + `,"node":{"__typename":"ClosedEvent","stateReason":null,"closer":{"__typename":"PullRequest",
+			"merged":null,"baseRefName":"main","baseRepository":{"nameWithOwner":"o/r"}}}}}`,
+			[]string{"closed-event-node-id confirmed", `closed-state-reason refuted: a ClosedEvent's stateReason was ""`,
+				"closer-shape refuted: the closer was a PullRequest, with merged filled false, baseRefName true and baseRepository true"}},
+		{`{"data":{` + closerRepo + `,"node":{"__typename":"ClosedEvent","stateReason":"COMPLETED","closer":{"__typename":"ProjectV2"}}}}`,
+			[]string{"closed-event-node-id confirmed", "closed-state-reason confirmed", `closer-shape refuted: the closer was a "ProjectV2"`}},
+		{`{"data":{` + closerRepo + `,"node":{"__typename":"ClosedEvent","stateReason":"COMPLETED","closer":{"__typename":"Commit","repository":null}}}}`,
+			[]string{"closed-event-node-id confirmed", "closed-state-reason confirmed", "closer-shape refuted: the closer was a Commit, with repository filled false"}},
+		{`{"data":{` + closerRepo + `,"node":{"__typename":"ClosedEvent","stateReason":"COMPLETED","closer":null}},
+			"errors":[{"type":"INSUFFICIENT_SCOPES","path":["node","closer"],"message":"scopes"}]}`,
+			[]string{"closed-event-node-id confirmed", "closed-state-reason confirmed",
+				"closer-forbidden refuted: the closer read answered INSUFFICIENT_SCOPES with a null closer"}},
+		{`{"data":{` + closerRepo + `,"node":null},"errors":[{"path":["node"],"message":"Something went wrong"}]}`, nil},
+	} {
+		c, o := graphQLAnswers(t, tc.answer), &observations{}
+		c.Observer = o
+		_, _ = c.ClosingCloser(context.Background(), "o", "r", "CE_1")
+		if !reflect.DeepEqual(o.got, tc.want) {
+			t.Errorf("%s observed\n%q; want\n%q", tc.answer, o.got, tc.want)
+		}
+	}
+}
+
+// evidenceServer answers a created child, #7, an empty listing of issues,
+// a timeline with the App's labeled event for label a alone, a removal
+// event that carries issue_type, a sub-issue list with a closed child that
+// has no state_reason, and an add of assignees with a 422.
+func evidenceServer(t *testing.T) *Client {
+	t.Helper()
+	return newClientWith(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var out any
+		switch path := strings.TrimPrefix(r.URL.Path, "/repos/o/r"); {
+		case r.Method == http.MethodPost && path == "/issues":
+			w.WriteHeader(http.StatusCreated)
+			out = map[string]any{"id": 70, "number": 7, "created_at": "2026-12-01T10:00:00Z"}
+		case path == "/issues":
+			out = []any{}
+		case path == "/issues/7/timeline":
+			app := map[string]any{"login": "issuedog[bot]", "type": "Bot"}
+			out = []any{
+				map[string]any{"id": 1, "event": "labeled", "actor": app, "label": map[string]any{"name": "a"}, "created_at": "2026-12-01T10:00:00Z"},
+				map[string]any{"id": 2, "event": "issue_type_removed", "actor": app, "created_at": "2026-12-01T10:00:00Z",
+					"issue_type": map[string]any{"id": 5, "name": "Bug"}, "prev_issue_type": map[string]any{"id": 5, "name": "Bug"}},
+			}
+		case path == "/issues/1/sub_issues":
+			out = []any{map[string]any{"number": 3, "state": "closed", "repository_url": "https://api.github.com/repos/o/r"}}
+		case path == "/issues/1/assignees":
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			out = map[string]any{"message": "Validation Failed"}
+		default:
+			_, _ = io.ReadAll(r.Body)
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+}
+
+// A poll covering a child's creation that leaves it out refutes
+// new-issue-listed, and a child whose label events miss one of its labels
+// refutes create-writes-label-events. A removal event that carries
+// issue_type refutes its shape, naming it; a sub-issue list's closed child
+// with no state_reason refutes sub-issues-state-reason; and an add of
+// assignees answered with a 422 refutes assign-unassignable.
+func TestEvidenceRefuted(t *testing.T) {
+	t.Parallel()
+	c, o := evidenceServer(t), &observations{}
+	c.Observer = o
+	ctx := context.Background()
+	if _, err := c.CreateChild(ctx, "o", "r", NewChild{Title: "T", Labels: []string{"a", "b"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.IssuesSince(ctx, "o", "r", time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CheckLabels(ctx, "o", "r", 7, []string{"a", "b"}, "issuedog", nil, func(int64) bool { return false }, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SubIssues(ctx, "o", "r", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.AddAssignees(ctx, "o", "r", 1, []string{"bob"}); err == nil {
+		t.Error("an add answered 422 gave no error")
+	}
+	want := []string{
+		"new-issue-listed refuted: a poll since 2026-12-01T09:00:00Z, before a child's creation at 2026-12-01T10:00:00Z, didn't list it",
+		`issue-type-removed-shape refuted: an issue_type_removed event carried issue_type "Bug" beside prev_issue_type`,
+		"create-writes-label-events refuted: a created child showed no event of the App's for a label",
+		`sub-issues-state-reason refuted: a sub-issue list gave a closed child the state_reason ""`,
+		"assign-unassignable refuted: assigning a login answered 422",
+	}
+	if !reflect.DeepEqual(o.got, want) {
+		t.Errorf("observed\n%q; want\n%q", o.got, want)
+	}
+}
+
+// An issue filed with no labels and no type, such as the digest, is no
+// child: a poll that leaves it out observes nothing.
+func TestEvidenceNoChild(t *testing.T) {
+	t.Parallel()
+	c, o := evidenceServer(t), &observations{}
+	c.Observer = o
+	ctx := context.Background()
+	if _, err := c.CreateIssue(ctx, "o", "r", "Digest", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.IssuesSince(ctx, "o", "r", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if o.got != nil {
+		t.Errorf("observed %q; want nothing", o.got)
+	}
+}

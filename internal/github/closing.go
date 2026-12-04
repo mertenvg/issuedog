@@ -1,6 +1,7 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -84,6 +85,7 @@ type ClosingCloser struct {
 const closingCloserQuery = `query($id: ID!, $owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) { nameWithOwner defaultBranchRef { name } }
   node(id: $id) {
+    __typename
     ... on ClosedEvent {
       stateReason
       closer {
@@ -103,11 +105,12 @@ type closingCloserResponse struct {
 			DefaultBranchRef *struct{ Name string }
 		}
 		Node *struct {
+			Typename    string `json:"__typename"`
 			StateReason string
 			Closer      *struct {
 				Typename       string `json:"__typename"`
-				Merged         bool
-				BaseRefName    string
+				Merged         *bool
+				BaseRefName    *string
 				BaseRepository *struct{ NameWithOwner string }
 				Repository     *struct{ NameWithOwner string }
 			}
@@ -161,6 +164,7 @@ func (c *Client) ClosingCloser(ctx context.Context, owner, repo, nodeID string) 
 	if _, err := c.Do(req, &out); err != nil {
 		return ClosingCloser{}, wrap(err)
 	}
+	c.closingEvidence(nodeID, out)
 	var msgs []string
 	node := false // an error listed is under node (CloserErrUnderNode)
 	for _, e := range out.Errors {
@@ -192,11 +196,54 @@ func (c *Client) ClosingCloser(ctx context.Context, owner, repo, nodeID string) 
 	if cl := n.Closer; cl != nil {
 		switch cl.Typename {
 		case "PullRequest":
-			by.Merge = cl.Merged && cl.BaseRepository != nil && strings.EqualFold(cl.BaseRepository.NameWithOwner, r.NameWithOwner) &&
-				cl.BaseRefName == r.DefaultBranchRef.Name
+			by.Merge = cl.Merged != nil && *cl.Merged && cl.BaseRepository != nil && strings.EqualFold(cl.BaseRepository.NameWithOwner, r.NameWithOwner) &&
+				cl.BaseRefName != nil && *cl.BaseRefName == r.DefaultBranchRef.Name
 		case "Commit":
 			by.Merge = cl.Repository != nil && strings.EqualFold(cl.Repository.NameWithOwner, r.NameWithOwner)
 		}
 	}
 	return by, nil
+}
+
+// closingEvidence observes what out, closingCloserQuery's answer for the
+// closed event with node ID nodeID, shows (SPEC §16, Closes and merges):
+// whether the node is a ClosedEvent, its state reason, its closer's shape,
+// and the error that comes with a null closer. An error under node other
+// than NOT_FOUND says nothing of the node, so nothing is observed then.
+func (c *Client) closingEvidence(nodeID string, out closingCloserResponse) {
+	closerErr := "" // the type of an error at the closer, if any
+	for _, e := range out.Errors {
+		switch {
+		case len(e.Path) == 0 || e.Path[0] != "node":
+		case len(e.Path) > 1 && e.Path[1] == "closer":
+			closerErr = cmp.Or(e.Type, "an error of no type")
+		case e.Type != "NOT_FOUND" && out.Data.Node == nil:
+			return
+		}
+	}
+	n := out.Data.Node
+	switch {
+	case n == nil:
+		c.Observe("closed-event-node-id", nodeID, false, "a closed event's node_id resolved to nothing")
+		return
+	case n.Typename != "ClosedEvent":
+		c.Observe("closed-event-node-id", nodeID, false, fmt.Sprintf("a closed event's node_id resolved to a %q", n.Typename))
+		return
+	}
+	c.Observe("closed-event-node-id", nodeID, true, "a closed event's node_id resolved to a ClosedEvent")
+	c.Observe("closed-state-reason", nodeID, n.StateReason != "", fmt.Sprintf("a ClosedEvent's stateReason was %q", n.StateReason))
+	cl := n.Closer
+	switch {
+	case cl == nil && closerErr != "":
+		c.Observe("closer-forbidden", nodeID, closerErr == "FORBIDDEN", fmt.Sprintf("the closer read answered %s with a null closer", closerErr))
+	case cl == nil:
+	case cl.Typename == "PullRequest":
+		c.Observe("closer-shape", nodeID, cl.Merged != nil && cl.BaseRefName != nil && cl.BaseRepository != nil,
+			fmt.Sprintf("the closer was a PullRequest, with merged filled %t, baseRefName %t and baseRepository %t",
+				cl.Merged != nil, cl.BaseRefName != nil, cl.BaseRepository != nil))
+	case cl.Typename == "Commit":
+		c.Observe("closer-shape", nodeID, cl.Repository != nil, fmt.Sprintf("the closer was a Commit, with repository filled %t", cl.Repository != nil))
+	default:
+		c.Observe("closer-shape", nodeID, false, fmt.Sprintf("the closer was a %q", cl.Typename))
+	}
 }

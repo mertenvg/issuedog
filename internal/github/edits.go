@@ -249,9 +249,16 @@ func (c *Client) readComments(ctx context.Context, owner, repo string, s *Snapsh
 			case n.Typename == "CommentDeletedEvent":
 				s.Deleted = append(s.Deleted, DeletedComment{ID: n.ID, By: n.Actor.author(),
 					Author: n.DeletedCommentAuthor.author(), At: n.CreatedAt})
+				c.Observe("comment-deleted-event", n.ID, true, "the snapshot's query, with the App's installation token, returned a CommentDeletedEvent")
+				if n.DeletedCommentAuthor != nil {
+					c.Observe("comment-deleted-author", n.ID, true, "a CommentDeletedEvent had a non-null deletedCommentAuthor")
+				}
 			case n.Typename != "SubIssueRemovedEvent":
 				return wrap(fmt.Errorf("%w: %q", errEventType, n.Typename))
 			case n.SubIssue != nil:
+				if n.Actor != nil {
+					c.Observe("sub-issue-removed-graphql", n.ID, true, "the snapshot's query read a SubIssueRemovedEvent with its actor and subIssue")
+				}
 				s.SubIssueRemovals = append(s.SubIssueRemovals, SubIssueRemoval{ID: n.ID, Repo: n.SubIssue.Repository.NameWithOwner,
 					Number: n.SubIssue.Number, By: n.Actor.author(), At: n.CreatedAt})
 			}
@@ -386,6 +393,7 @@ func (c *Client) History(ctx context.Context, nodes []string) (map[string][]Edit
 	for _, h := range all {
 		slices.Reverse(h)
 	}
+	c.evidenceHistory(all)
 	if len(gone) > 0 {
 		return nil, &HistoryGoneError{Nodes: gone, Read: all, err: fmt.Errorf("edit history: history query: %w", goneErrs.err())}
 	}

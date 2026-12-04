@@ -495,6 +495,9 @@ func closingTrusted(ctx context.Context, trust github.Trust, by github.Author) (
 // failed on are counted, and an answer ends the count (closererr.go).
 func (a *Applier) closingCloser(ctx context.Context, cl github.Closing) (github.ClosingCloser, error) {
 	if cl.NodeID == "" {
+		if !cl.Reopen {
+			a.Client.Observe("closed-event-node-id", strconv.FormatInt(cl.ID, 10), false, "a REST closed event had no node_id")
+		}
 		return github.ClosingCloser{}, nil
 	}
 	if by, ok := a.closingBy[cl.NodeID]; ok {

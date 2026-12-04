@@ -68,7 +68,7 @@ const (
 	... on Issue { userContentEdits { nodes { diff } } } } }`
 	answeredPinned = `query { repository { issue { isPinned } } }`
 	answeredPin    = `mutation { pinIssue { issue { isPinned } } }`
-	answeredCloser = `query { repository { nameWithOwner defaultBranchRef { name } } node { ... on ClosedEvent { stateReason
+	answeredCloser = `query { repository { nameWithOwner defaultBranchRef { name } } node { __typename ... on ClosedEvent { stateReason
 	closer { __typename ... on PullRequest { merged baseRefName baseRepository { nameWithOwner } }
 	... on Commit { repository { nameWithOwner } } } } } }`
 )
