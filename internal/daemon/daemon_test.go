@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -12,7 +14,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/mertenvg/issuedog/internal/config"
@@ -31,35 +35,116 @@ type origin struct {
 	url, work string
 }
 
+// newOrigin is a fresh origin in its own dir, a copy of originStart, so it
+// costs no git process.
 func newOrigin(t testing.TB) *origin {
 	t.Helper()
+	start, err := originStart()
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
-	o := &origin{t: t, url: filepath.Join(dir, "origin.git"), work: filepath.Join(dir, "work")}
-	gitIn(t, dir, "init", "--bare", "--quiet", "--initial-branch=main", o.url)
-	gitIn(t, dir, "init", "--quiet", "--initial-branch=main", o.work)
-	o.commit(".github/CODEOWNERS", "* @owner\n")
-	o.commit(config.Path, "types: labels\nloop:\n  idle_sleep: 7s\n")
-	return o
+	if err := os.CopyFS(dir, start); err != nil {
+		t.Fatal(err)
+	}
+	return &origin{t: t, url: filepath.Join(dir, "origin.git"), work: filepath.Join(dir, "work")}
 }
+
+// originStart is every origin's start, made with git once and kept in
+// memory: origin.git, and the work tree, work, whose main is a commit of
+// CODEOWNERS, then one of the config, pushed. Neither repo runs git's
+// automatic maintenance, which a commit and a push would each start, and
+// which no test needs. Each has its objects in one pack, so a copy makes
+// no dir for each loose object.
+var originStart = sync.OnceValues(func() (fstest.MapFS, error) {
+	dir, err := os.MkdirTemp("", "origin-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	o := &origin{url: filepath.Join(dir, "origin.git"), work: filepath.Join(dir, "work")}
+	err = gitSteps(dir,
+		[]string{"init", "--bare", "--quiet", "--initial-branch=main", o.url},
+		[]string{"--git-dir=" + o.url, "config", "receive.autoGC", "false"},
+		[]string{"init", "--quiet", "--initial-branch=main", o.work},
+		[]string{"-C", o.work, "config", "maintenance.auto", "false"})
+	if err == nil {
+		err = o.write(".github/CODEOWNERS", "* @owner\n")
+	}
+	if err == nil {
+		err = o.write(config.Path, "types: labels\nloop:\n  idle_sleep: 7s\n")
+	}
+	if err == nil {
+		err = gitSteps(dir, []string{"--git-dir=" + o.url, "repack", "-a", "-d", "-q"}, []string{"-C", o.work, "repack", "-a", "-d", "-q"})
+	}
+	if err != nil {
+		return nil, err
+	}
+	start := fstest.MapFS{}
+	fsys := os.DirFS(dir)
+	err = fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == "." {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		file := &fstest.MapFile{Mode: info.Mode()}
+		if !d.IsDir() {
+			if file.Data, err = fs.ReadFile(fsys, path); err != nil {
+				return err
+			}
+		}
+		start[path] = file
+		return nil
+	})
+	return start, err
+})
 
 // commit writes path on main and pushes it.
 func (o *origin) commit(path, content string) {
 	o.t.Helper()
+	if err := o.write(path, content); err != nil {
+		o.t.Fatal(err)
+	}
+}
+
+// write is commit, returning its failure.
+func (o *origin) write(path, content string) error {
 	full := filepath.Join(o.work, path)
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		o.t.Fatal(err)
+		return err
 	}
 	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
-		o.t.Fatal(err)
+		return err
 	}
-	gitIn(o.t, o.work, "add", path)
-	gitIn(o.t, o.work, "commit", "--quiet", "-m", "write "+path)
-	gitIn(o.t, o.work, "push", "--quiet", o.url, "main")
+	return gitSteps(o.work, []string{"add", path}, []string{"commit", "--quiet", "-m", "write " + path}, []string{"push", "--quiet", o.url, "main"})
+}
+
+// gitSteps runs git in dir with each of steps' args in turn, and stops at
+// the first that fails.
+func gitSteps(dir string, steps ...[]string) error {
+	for _, args := range steps {
+		if _, err := gitRun(dir, args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // gitIn runs git in dir and returns its trimmed output.
 func gitIn(t testing.TB, dir string, args ...string) string {
 	t.Helper()
+	out, err := gitRun(dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// gitRun is gitIn, returning its failure.
+func gitRun(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") }),
@@ -67,9 +152,45 @@ func gitIn(t testing.TB, dir string, args ...string) string {
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("git %v: %v: %s", args, err, out)
+		return "", fmt.Errorf("git %v: %w: %s", args, err, out)
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(string(out)), nil
+}
+
+// Each origin is its own whole copy of originStart: its bare repo and its
+// work tree pass fsck, with main at the same commit, a commit of the
+// config after one of CODEOWNERS, and nothing to commit. A commit on one
+// is pushed to its own bare repo, and not to another's.
+func TestNewOrigin(t *testing.T) {
+	t.Parallel()
+	a, b := newOrigin(t), newOrigin(t)
+	if a.url == b.url || a.work == b.work {
+		t.Fatalf("two origins share %s or %s; want each in its own dir", a.url, a.work)
+	}
+	start := gitIn(t, a.url, "rev-parse", "main")
+	for _, o := range []*origin{a, b} {
+		gitIn(t, o.url, "fsck", "--no-progress", "--strict")
+		gitIn(t, o.work, "fsck", "--no-progress", "--strict")
+		if got := gitIn(t, o.url, "log", "--format=%s", "main"); got != "write "+config.Path+"\nwrite .github/CODEOWNERS" {
+			t.Errorf("main's log in %s is\n%s\nwant the config's commit, then CODEOWNERS'", o.url, got)
+		}
+		if url, work := gitIn(t, o.url, "rev-parse", "main"), gitIn(t, o.work, "rev-parse", "main"); url != start || work != start {
+			t.Errorf("main is at %s in %s, at %s in its work tree; want %s in both", url, o.url, work, start)
+		}
+		if got := gitIn(t, o.url, "show", "main:.github/CODEOWNERS"); got != "* @owner" {
+			t.Errorf("main's CODEOWNERS in %s is %q, want %q", o.url, got, "* @owner")
+		}
+		if got := gitIn(t, o.work, "status", "--porcelain"); got != "" {
+			t.Errorf("the work tree of %s has\n%s\nwant nothing to commit", o.url, got)
+		}
+	}
+	a.commit("f.txt", "f\n")
+	if got := gitIn(t, a.url, "show", "main:f.txt"); got != "f" {
+		t.Errorf("main's f.txt in %s is %q after a commit, want %q", a.url, got, "f")
+	}
+	if got := gitIn(t, b.url, "rev-parse", "main"); got != start {
+		t.Errorf("main in %s moved to %s on another origin's commit; want it at %s", b.url, got, start)
+	}
 }
 
 // newDaemon is a fresh daemon of o/r on f, cloning o, with the /hold,
