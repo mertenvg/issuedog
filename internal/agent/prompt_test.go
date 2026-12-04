@@ -65,7 +65,7 @@ func TestPromptOverride(t *testing.T) {
 }
 
 func TestPromptMissingUsesDefault(t *testing.T) {
-	for _, name := range []string{"interviewer", "planner", "triage", "implementer", "verifier"} {
+	for _, name := range []string{"interviewer", "planner", "triage", "implementer", "verifier", "story-verifier"} {
 		r := &fakeMain{}
 		got, override, err := Prompt(context.Background(), r, name)
 		if err != nil {
@@ -116,7 +116,7 @@ func TestPromptReadError(t *testing.T) {
 }
 
 func TestPromptUnknownName(t *testing.T) {
-	for _, name := range []string{"story-verifier", "", "../schemas/triage", "prompts/triage", "Triage", "../schemas/planner"} {
+	for _, name := range []string{"epic-verifier", "", "../schemas/triage", "prompts/triage", "Triage", "../schemas/planner"} {
 		r := &fakeMain{files: map[string][]byte{".issuedog/prompts/" + name + ".md": []byte("x")}}
 		got, _, err := Prompt(context.Background(), r, name)
 		if err == nil || !strings.Contains(err.Error(), "no shipped prompt") {
@@ -146,7 +146,7 @@ func TestPromptSizeLimit(t *testing.T) {
 }
 
 func TestStageSchema(t *testing.T) {
-	for _, name := range []string{"interviewer", "planner", "triage", "implementer", "verifier"} {
+	for _, name := range []string{"interviewer", "planner", "triage", "implementer", "verifier", "story-verifier"} {
 		raw, err := StageSchema(name)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -155,8 +155,8 @@ func TestStageSchema(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if raw, err := StageSchema("story-verifier"); err == nil || !strings.Contains(err.Error(), `no schema for stage "story-verifier"`) {
-		t.Errorf("StageSchema(story-verifier) = %q, err %v; want an error", raw, err)
+	if raw, err := StageSchema("epic-verifier"); err == nil || !strings.Contains(err.Error(), `no schema for stage "epic-verifier"`) {
+		t.Errorf("StageSchema(epic-verifier) = %q, err %v; want an error", raw, err)
 	}
 }
 
@@ -225,7 +225,7 @@ func TestShippedPromptsAndSchemasPair(t *testing.T) {
 		return n
 	}
 	prompts, schemas := names("prompts/*.md"), names("schemas/*.json")
-	if want := []string{"implementer", "interviewer", "planner", "triage", "verifier"}; !slices.Equal(prompts, want) || !slices.Equal(schemas, want) {
+	if want := []string{"implementer", "interviewer", "planner", "story-verifier", "triage", "verifier"}; !slices.Equal(prompts, want) || !slices.Equal(schemas, want) {
 		t.Errorf("prompts %q, schemas %q; want %q for both", prompts, schemas, want)
 	}
 	for _, name := range prompts {
