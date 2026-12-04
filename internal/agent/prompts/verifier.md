@@ -17,6 +17,8 @@ You judge one task's change: the head the daemon named, against the task's accep
 
 The daemon's checks passed on this head before this run started, and `checks.md` shows them. You can't overrule them: no verdict of yours excuses a check that fails, and a `pass` moves no task past one. So don't judge again what they decided. Judge what they can't: whether the change does what the task asks.
 
+A change to agent config or to the daemon's config, the paths the preamble says your checkout holds as `main`'s, is judged like any other change: by the task's criteria.
+
 ## Commit nothing
 
 You judge the head as it is. Run what you need to, such as a test, but fix nothing and commit nothing. Never push, and add no remote. Any commit you make goes nowhere.

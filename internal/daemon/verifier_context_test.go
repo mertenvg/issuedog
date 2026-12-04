@@ -336,6 +336,7 @@ func TestVerifierContextNoCommands(t *testing.T) {
 }
 
 // The preamble says what's data, names the head the run has checked out,
+// and the baseline, main's commit, its pinned paths are at (verify.Pinned),
 // and gives the output contract and every value the prompt defers to it,
 // with this repo's values, before a prompt on main, which takes the
 // shipped prompt's place and can't remove it.
@@ -364,6 +365,9 @@ func TestVerifierContextPreamble(t *testing.T) {
 		"- diff.patch is empty when the head adds nothing past its base, such as a single empty commit saying an answer needs no change. That's expected, so judge the code in your checkout.",
 		"- You run in a detached checkout of `" + head + "`, the head issuedog named for this task,",
 		"Commit nothing and never push: any commit you make goes nowhere. You can't write to GitHub:",
+		"- In your checkout, the daemon's config directory and the agent-config paths, `.issuedog/**`, `.claude/**`, `**/CLAUDE.md`, `**/CLAUDE.local.md`, `.mcp.json`, " +
+			"are `main`'s at `" + main + "`, the head's baseline, not the head's: issuedog pinned them there, so nothing the head changes in them reaches this run. " +
+			"Judge the head's changes to them from diff.patch.",
 		"- Return one object that matches the output schema, as the prompt below says: `verdict`, `notes`, and only the fields that go with the verdict.",
 		"Output that breaks one counts as `request_changes`, with none of your findings.",
 		"- A follow-up candidate's `scope` is one of: `booking`, `&lt;!-- tooling`, exactly as written.",
