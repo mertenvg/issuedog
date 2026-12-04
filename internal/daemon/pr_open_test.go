@@ -580,8 +580,9 @@ func TestPROpenCutsTheSummary(t *testing.T) {
 
 // A head whose own diff from main is empty, as when an answer's only
 // commit is an empty one, gets no push and no PR, on any pass, and no
-// check: it's handed off at needs-human (pr_move_test.go), and once the
-// digest has its item, each pass after is quiet, with no PR read.
+// check: the task is closed as completed (pr_move_test.go), and once the
+// close judge has set stage:completed, each pass after is quiet, with no
+// PR read.
 func TestPROpenEmptyHead(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -591,9 +592,10 @@ func TestPROpenEmptyHead(t *testing.T) {
 	n, _ := verifierTask(f, head)
 	f.AddComment(n, app, prPassComment(t, "rv", head, "Nothing needed to change."))
 	v.passes(4)
-	if v.originTip(prBranch) != "" || len(f.State().PRs) != 0 || len(f.State().CheckRuns) != 0 || pickStage(f, n) != "stage:needs-human" {
-		t.Errorf("the branch at %q, PRs %+v, checks %+v, at %s; want no push, no PR, no check, and at needs-human",
-			v.originTip(prBranch), f.State().PRs, f.State().CheckRuns, pickStage(f, n))
+	if v.originTip(prBranch) != "" || len(f.State().PRs) != 0 || len(f.State().CheckRuns) != 0 || pickStage(f, n) != "stage:completed" ||
+		!f.State().Issues[n-1].Closed {
+		t.Errorf("the branch at %q, PRs %+v, checks %+v, at %s, closed %t; want no push, no PR, no check, and closed at completed",
+			v.originTip(prBranch), f.State().PRs, f.State().CheckRuns, pickStage(f, n), f.State().Issues[n-1].Closed)
 	}
 	from := len(f.Requests())
 	v.quietPass("an empty head")

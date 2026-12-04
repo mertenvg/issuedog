@@ -205,7 +205,8 @@ func (m Move) checkPlanRev() error {
 //
 // A move to closed is the only way the App closes an issue through the
 // table: a human task on /done (DoneCommand), an epic planned into
-// stories once its children have closed (epicCloseOne, #251), and, on
+// stories once its children have closed (epicCloseOne, #251), a task
+// whose verified head changes nothing (prNothingMove), and, on
 // re-planning (SPEC §6.4), a dropped child, as not planned. Its marker
 // records m.StateReason as reason=; then, in place of the label writes,
 // comes the 👍, and last the close with that state_reason, unless the issue
