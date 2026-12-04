@@ -950,3 +950,27 @@ func TestRoundReplyLines(t *testing.T) {
 		t.Errorf("SPEC.md still gives the fixed reply syntax `1a 2c`")
 	}
 }
+
+// A recommended option whose text holds the separator before its why has
+// it escaped, so the line's first separator is the real one, and its text
+// reads back whole, reading as typed (#956). Its why, and another option,
+// keep theirs.
+func TestRenderQuestionsSeparatorInOption(t *testing.T) {
+	t.Parallel()
+	out := interviewOutput{Outcome: outcomeQuestions, Questions: []interviewQuestion{{
+		Text: "Which label?", Blocks: []int{7},
+		Recommended: interviewOption{Text: "Say (recommended): yes", Why: "it's (recommended): clear"},
+		Others:      []string{"Say (recommended): no"},
+	}}}
+	got := renderQuestions(out, 7, 1, roundReplyThumb, nil)
+	if want := "\n   a. Say \\(recommended): yes (recommended): it's (recommended): clear\n   b. Say (recommended): no\n"; !strings.Contains(got, want) {
+		t.Errorf("got\n%s\nwant it to hold %q", got, want)
+	}
+	lines := waitQuestions(got, "### Questions for #7 (round 1)", 1, "")
+	if len(lines) != 3 || !lines[1].Recommended {
+		t.Fatalf("the round reads back as %+v", lines)
+	}
+	if option, _, _ := strings.Cut(lines[1].Text, recommendedSep); option != `Say \(recommended): yes` {
+		t.Errorf("the recommended option reads back as %q", option)
+	}
+}

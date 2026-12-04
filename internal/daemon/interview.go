@@ -650,7 +650,9 @@ const (
 // questions with the recommended option first and the reply line, then the
 // cc line for notify (SPEC §9). A typed output renders as the type
 // line and the cc line. A question's text goes inside the App's bold, so
-// it's escaped for it first (ivWordingStrong).
+// it's escaped for it first (ivWordingStrong). The recommended option's
+// text holds no recommendedSep (recommendedText), so the first one on its
+// line is always the one before its why.
 func renderQuestions(out interviewOutput, issue, round int, reply string, notify []string) string {
 	var parts []string
 	if t := out.Type; t != nil {
@@ -664,7 +666,7 @@ func renderQuestions(out interviewOutput, issue, round int, reply string, notify
 				blocks[j] = "#" + strconv.Itoa(b)
 			}
 			lines = append(lines, "", fmt.Sprintf("**%d. %s** Blocks: %s", i+1, inline(ivWordingStrong(q.Text)), strings.Join(blocks, ", ")),
-				"   a. "+inline(q.Recommended.Text)+" (recommended): "+inline(q.Recommended.Why))
+				"   a. "+recommendedText(q.Recommended.Text)+recommendedSep+inline(q.Recommended.Why))
 			for j, o := range q.Others {
 				lines = append(lines, "   "+string(rune('b'+j))+". "+inline(o))
 			}
@@ -672,6 +674,18 @@ func renderQuestions(out interviewOutput, issue, round int, reply string, notify
 		parts = append(parts, strings.Join(append(lines, "", reply), "\n"))
 	}
 	return github.Escape(strings.Join(append(parts, ccLines(notify)...), "\n\n"))
+}
+
+// recommendedSep is what a round's recommended option line has between
+// the option's text and its why (SPEC §9.1).
+const recommendedSep = " (recommended): "
+
+// recommendedText is the recommended option's text t, inline, with the "("
+// of each recommendedSep in it backslash-escaped, so it reads as typed but
+// holds no recommendedSep: AnswerByReaction cuts the line at the first one
+// (#956).
+func recommendedText(t string) string {
+	return strings.ReplaceAll(inline(t), recommendedSep, ` \`+recommendedSep[1:])
 }
 
 // renderSpec renders s as the issue body, in the SPEC §11.1 template.

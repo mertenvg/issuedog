@@ -319,3 +319,26 @@ func TestAnswerByReactionHoldOrigin(t *testing.T) {
 		t.Errorf("system.md has no %q", want)
 	}
 }
+
+// TestAnswerByReactionSeparatorInOption: a recommended option whose text
+// holds the separator before its why, escaped as renderQuestions posts it,
+// is recorded and named whole, not cut at it (#956).
+func TestAnswerByReactionSeparatorInOption(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	round := answerEpic(f, "the idea")
+	f.EditComment(round, app, strings.Replace(answerNewest(f, 1), "   a. Yes (recommended)", `   a. Say \(recommended): yes (recommended)`, 1))
+	d := answerDaemon(t, f)
+
+	f.AddReaction(round, "owner", "+1")
+	iterate(t, d)
+	body := f.State().Issues[0].Body
+	for _, want := range []string{`- Q1.1 → a: Say \(recommended): yes (owner's 👍, round 1)`, "- Q1.2 → a: Yes (owner's 👍, round 1)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the body has no %q:\n%s", want, body)
+		}
+	}
+	if c, want := answerNewest(f, 1), `Q1.1 → a. Say \(recommended): yes; Q1.2 → a. Yes.`; !strings.Contains(c, want) {
+		t.Errorf("the newest comment = %q; want %q", c, want)
+	}
+}
