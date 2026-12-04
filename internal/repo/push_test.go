@@ -473,3 +473,27 @@ func TestIsAncestor(t *testing.T) {
 		}
 	}
 }
+
+// TestPushRefused pushes the task's head to a remote whose pre-receive
+// hook refuses it, as a ruleset refuses a push: the error matches
+// ErrPushRefused, not ErrPushStale, and nothing changes on the remote or
+// in the bare repo.
+func TestPushRefused(t *testing.T) {
+	t.Parallel()
+	p := newPushRig(t)
+	hook := filepath.Join(p.rem.url, "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho refused by a rule >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	remote, bare := p.remoteRefs(), refs(t, p.r)
+	err := p.r.Push(context.Background(), fakeToken, p.head, pushBranch, "")
+	if !errors.Is(err, ErrPushRefused) || errors.Is(err, ErrPushStale) {
+		t.Fatalf("Push = %v, want an error matching ErrPushRefused alone", err)
+	}
+	if got := p.remoteRefs(); got != remote {
+		t.Errorf("the remote's refs after the refused push =\n%s\nwant\n%s", got, remote)
+	}
+	if got := refs(t, p.r); got != bare {
+		t.Errorf("the bare repo's refs after the refused push =\n%s\nwant\n%s", got, bare)
+	}
+}

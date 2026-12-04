@@ -106,9 +106,9 @@ func (d *Daemon) prListed(p, old listedPR) {
 	}
 	if d.prEv.ff[p.Number] && p.Open {
 		c.Observe("ff-push-marks-merged", subject, false, "after the fast-forward push of a conflict bug's head, its PR was listed open")
+		delete(d.prEv.ff, p.Number)
 	}
 	delete(d.prEv.refused, p.Number)
-	delete(d.prEv.ff, p.Number)
 }
 
 // prMergeRefusal keeps err, GitHub's 409 or 405 to the merge of PR pr at

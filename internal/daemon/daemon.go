@@ -427,6 +427,7 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 	if err := d.poll(ctx); err != nil {
 		return fmt.Errorf("poll %s/%s: %w", d.Step.Owner, d.Step.Repo, err)
 	}
+	d.prPolled() // before closingPass, which may reopen a task listed closed
 	// Closes still to judge, before the reads: an issue it reopens is read
 	// and visited this pass (closing.go).
 	var errs []error

@@ -79,7 +79,6 @@ func (d *Daemon) prPass(ctx context.Context) (map[int]bool, error) {
 	a := d.Step.Applier
 	moved := map[int]bool{}
 	var errs []error
-	d.prPolled()
 	for n := range d.prWaiting {
 		if _, ok := d.prDirt[n]; !ok { // it left pr-open (prDirtSet)
 			delete(d.prWaiting, n)
