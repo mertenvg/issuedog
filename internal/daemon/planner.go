@@ -251,8 +251,12 @@ func (p *Planner) Context(ctx context.Context, in Input) (map[string][]byte, err
 		"children.md":     []byte(childrenFile),
 		"conversation.md": []byte(ivFile("Conversation on #"+strconv.Itoa(s.Number), plannerConversationIntro, text.Conversation, "None yet.")),
 	}
+	var ps *github.Snapshot
+	var pd Dirt
 	if s.Type == "story" && s.Parent != 0 {
-		parent, untrusted, err := p.parent(ctx, s, tc)
+		var parent string
+		var untrusted []string
+		parent, untrusted, ps, pd, err = p.parent(ctx, s, tc)
 		if err != nil {
 			return nil, wrap(fmt.Errorf("its parent #%d: %w", s.Parent, err))
 		}
@@ -261,7 +265,9 @@ func (p *Planner) Context(ctx context.Context, in Input) (map[string][]byte, err
 		text.Untrusted = append(text.Untrusted, untrusted...)
 	}
 	input := append(plannerInputs(in, all, ivHoldSpanOf(s, a.AppSlug, in.Dirt.Has)), hold.sections()...)
-	overruled, err := overrulesFor(ctx, d, s, in.Issue, in.Dirt, tc)
+	// The parent read for parent.md is the one its overrules come from,
+	// not a second read of it (#960).
+	overruled, err := overrulesFor(ctx, d, s, in.Issue, in.Dirt, tc, ps, pd)
 	if err != nil {
 		return nil, wrap(err)
 	}
@@ -384,58 +390,59 @@ func plannerList(subs []plannerSub, skip int) string {
 // (contextAdmission), and else for its renames (plannerTrustedTitle),
 // which also gives its type by label (plannerTrustedType), and the stages
 // and types of its other sub-issues (plannerTrustedSubs), asking trust
-// through tc.
-func (p *Planner) parent(ctx context.Context, s *github.Snapshot, tc trustCache) (string, []string, error) {
+// through tc. It returns the parent it read, with its edits, too, for its
+// overrules (overrulesFor), or nil for one it doesn't read.
+func (p *Planner) parent(ctx context.Context, s *github.Snapshot, tc trustCache) (string, []string, *github.Snapshot, Dirt, error) {
 	a := p.Daemon.Step.Applier
 	up, _, err := a.Client.SubIssue.GetParentIssue(ctx, a.Owner, a.Repo, int64(s.Number))
 	if err != nil {
-		return "", nil, fmt.Errorf("read it: %w", err)
+		return "", nil, nil, nil, fmt.Errorf("read it: %w", err)
 	}
 	if !a.inRepo(up.GetRepositoryURL()) {
 		logr.Infof("%s/%s#%d: its parent #%d of %s isn't in this repo, so the planner doesn't read it",
 			a.Owner, a.Repo, s.Number, up.GetNumber(), up.GetRepositoryURL())
-		return "# Parent\n\nThis story's parent isn't in this repo, so issuedog doesn't read it.\n", nil, nil
+		return "# Parent\n\nThis story's parent isn't in this repo, so issuedog doesn't read it.\n", nil, nil, nil, nil
 	}
 	if p.Daemon.digest.has(up.GetNumber()) {
 		logr.Infof("%s/%s#%d: its parent #%d is the digest, so the planner doesn't read it", a.Owner, a.Repo, s.Number, up.GetNumber())
-		return "# Parent\n\nThis story's parent is issuedog's digest, which isn't in the pipeline, so issuedog doesn't read it.\n", nil, nil
+		return "# Parent\n\nThis story's parent is issuedog's digest, which isn't in the pipeline, so issuedog doesn't read it.\n", nil, nil, nil, nil
 	}
 	ps, err := a.Client.Snapshot(ctx, a.Owner, a.Repo, up.GetNumber())
 	if err != nil {
-		return "", nil, fmt.Errorf("read it: %w", err)
+		return "", nil, nil, nil, fmt.Errorf("read it: %w", err)
 	}
 	pd, err := a.Dirty(ctx, ps, p.Daemon.Step.Trust)
 	if err != nil {
-		return "", nil, fmt.Errorf("read its edits: %w", err)
+		return "", nil, nil, nil, fmt.Errorf("read its edits: %w", err)
 	}
 	var t plannerTrustedParent
 	tl := &ivTimeline{a: a, number: ps.Number}
 	if t.TitleBy, t.BodyBy, t.Never, err = contextAdmission(ctx, a, ps, pd, tc, tl); err != nil {
-		return "", nil, fmt.Errorf("its admission: %w", err)
+		return "", nil, nil, nil, fmt.Errorf("its admission: %w", err)
 	}
 	timeline, err := tl.get(ctx)
 	if err != nil {
-		return "", nil, fmt.Errorf("its renames: %w", err)
+		return "", nil, nil, nil, fmt.Errorf("its renames: %w", err)
 	}
 	if t.Title, t.RenamedBy, err = plannerTrustedTitle(ctx, a.AppSlug, tc, ps, plannerTrustedRenames(timeline)); err != nil {
-		return "", nil, fmt.Errorf("its renames: %w", err)
+		return "", nil, nil, nil, fmt.Errorf("its renames: %w", err)
 	}
 	// ps is this read's own, which no step 1 checked: its type by label is
 	// the one that stands, judged from the timeline read already (#445).
 	if ps.TypeFromLabels {
 		if ps.Type, err = plannerTrustedType(ctx, a, p.Daemon.Step.Trust, ps.Labels, tl); err != nil {
-			return "", nil, fmt.Errorf("its type: %w", err)
+			return "", nil, nil, nil, fmt.Errorf("its type: %w", err)
 		}
 	}
 	siblings, err := plannerSubIssues(ctx, a, ps.Number)
 	if err != nil {
-		return "", nil, fmt.Errorf("its sub-issues: %w", err)
+		return "", nil, nil, nil, fmt.Errorf("its sub-issues: %w", err)
 	}
 	if err := plannerTrustedSubs(ctx, p.Daemon, siblings, s.Number); err != nil {
-		return "", nil, fmt.Errorf("its sub-issues: %w", err)
+		return "", nil, nil, nil, fmt.Errorf("its sub-issues: %w", err)
 	}
 	text, untrusted := plannerParent(ps, a.AppSlug, pd, t, siblings, s.Number)
-	return text, untrusted, nil
+	return text, untrusted, ps, pd, nil
 }
 
 // plannerParent is parent.md for the parent ps of issue n, with dirty

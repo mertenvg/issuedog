@@ -137,7 +137,7 @@ func (im *Implementer) Context(ctx context.Context, in Input) (map[string][]byte
 	input = append(input, contextInputs(in.Inputs, func(github.Comment) string {
 		return "new since the task came to in-progress"
 	})...)
-	overruled, err := overrulesFor(ctx, d, s, in.Issue, in.Dirt, tc)
+	overruled, err := overrulesFor(ctx, d, s, in.Issue, in.Dirt, tc, nil, nil)
 	if err != nil {
 		return nil, wrap(err)
 	}

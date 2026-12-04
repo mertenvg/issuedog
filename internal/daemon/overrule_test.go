@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -252,5 +253,40 @@ func TestOverruleContextNone(t *testing.T) {
 		if r.Path == "/issues/1" || strings.HasPrefix(r.Path, "/issues/1/") {
 			t.Errorf("the parentless task's context read %s %s", r.Method, r.Path)
 		}
+	}
+}
+
+// A story's planner run reads its parent once, when the daemon holds no
+// snapshot of it: the read for parent.md is the one its overrules come
+// from (#960).
+func TestOverruleContextPlannerParentReadOnce(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	p := f.AddIssue(app, "The epic", "The epic's spec.\n\n## Decisions\n\n- D1. Use X")
+	f.AddLabel(p, app, "type:epic")
+	f.AddComment(p, "owner", "Overrule D1: use Y.")
+	n := f.AddIssue(app, "The story", "The story's spec.")
+	f.AddLabel(n, app, "type:story")
+	f.AddLabel(n, app, "stage:planning")
+	f.SetParent(n, p)
+	f.AddComment(n, app, "Approved.\n\n<!-- issuedog:transition from=spec-review to=planning cmd=r7 rev=1 body=abcd1234 -->")
+	d := ivDaemon(t, f, newOrigin(t))
+	in := ivInput(t, d, n)
+	from := len(f.Requests())
+	got, err := (&daemon.Planner{Daemon: d}).Context(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := "- D1 on #1, Use X, overruled by owner on 2026-01-01: Overrule D1: use Y."; !strings.Contains(string(got["input.md"]), w) {
+		t.Errorf("input.md lacks %q:\n%s", w, got["input.md"])
+	}
+	reads := 0
+	for _, r := range f.Requests()[from:] {
+		if r.Path == fmt.Sprintf("/issues/%d", p) {
+			reads++
+		}
+	}
+	if reads != 1 {
+		t.Errorf("the planner read its parent #%d %d times, want once", p, reads)
 	}
 }

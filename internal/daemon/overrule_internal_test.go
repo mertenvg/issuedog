@@ -78,7 +78,7 @@ func TestOverrulesForHeldParent(t *testing.T) {
 	for _, stale := range []bool{false, true} {
 		d.stale[p] = stale
 		from := len(f.Requests())
-		lines, err := overrulesFor(ctx, d, s, is, Dirt{}, trustCache{st: st, verdicts: map[string]bool{}})
+		lines, err := overrulesFor(ctx, d, s, is, Dirt{}, trustCache{st: st, verdicts: map[string]bool{}}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

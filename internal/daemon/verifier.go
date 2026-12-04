@@ -149,7 +149,7 @@ func (v *Verifier) Context(ctx context.Context, in Input) (map[string][]byte, er
 	if err != nil {
 		return nil, wrap(err)
 	}
-	overruled, err := overrulesFor(ctx, d, s, in.Issue, in.Dirt, tc)
+	overruled, err := overrulesFor(ctx, d, s, in.Issue, in.Dirt, tc, nil, nil)
 	if err != nil {
 		return nil, wrap(err)
 	}

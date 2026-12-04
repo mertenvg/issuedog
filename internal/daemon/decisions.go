@@ -624,27 +624,33 @@ func decisionCount(s *github.Snapshot, is state.Issue, appSlug string, dirty fun
 // holds of it, which this pass's poll read again if anything on it
 // changed, or else one read now, with its edits read as Dirty does, which
 // costs no request when nothing on it was edited, or none for a parent
-// gone since s was read. Trust is asked through tc.
-func overrulesFor(ctx context.Context, dm *Daemon, s *github.Snapshot, is state.Issue, d Dirt, tc trustCache) ([]string, error) {
+// gone since s was read. A caller that read the parent already, as the
+// planner does for a story's parent.md, passes that read as read, with its
+// edits readDirt, which is then the parent, at no request (#960); others
+// pass nil. Trust is asked through tc.
+func overrulesFor(ctx context.Context, dm *Daemon, s *github.Snapshot, is state.Issue, d Dirt, tc trustCache,
+	read *github.Snapshot, readDirt Dirt) ([]string, error) {
 	a := dm.Step.Applier
 	trusted := func(login string) (bool, error) { return tc.trusted(ctx, github.Author{Login: login}) }
 	lines, err := overruleLines(a, s, is, d.Has, trusted, is.Round)
 	if err != nil || s.Parent == 0 || s.ParentRepo != "" || dm.digest.has(s.Parent) {
 		return lines, err
 	}
-	ps := dm.snaps[s.Parent]
-	if ps == nil || dm.stale[s.Parent] {
-		switch ps, err = a.Client.Snapshot(ctx, a.Owner, a.Repo, s.Parent); {
-		case gone(err):
-			logr.Infof("%s/%s#%d: its parent #%d is gone, so its overrules aren't read: %v", a.Owner, a.Repo, s.Number, s.Parent, err)
-			return lines, nil
-		case err != nil:
-			return nil, fmt.Errorf("overrules on its parent: %w", err)
+	ps, pd := read, readDirt
+	if ps == nil || ps.Number != s.Parent {
+		ps = dm.snaps[s.Parent]
+		if ps == nil || dm.stale[s.Parent] {
+			switch ps, err = a.Client.Snapshot(ctx, a.Owner, a.Repo, s.Parent); {
+			case gone(err):
+				logr.Infof("%s/%s#%d: its parent #%d is gone, so its overrules aren't read: %v", a.Owner, a.Repo, s.Number, s.Parent, err)
+				return lines, nil
+			case err != nil:
+				return nil, fmt.Errorf("overrules on its parent: %w", err)
+			}
 		}
-	}
-	pd, err := a.Dirty(ctx, ps, dm.Step.Trust)
-	if err != nil {
-		return nil, fmt.Errorf("overrules on its parent: read its edits: %w", err)
+		if pd, err = a.Dirty(ctx, ps, dm.Step.Trust); err != nil {
+			return nil, fmt.Errorf("overrules on its parent: read its edits: %w", err)
+		}
 	}
 	more, err := overruleLines(a, ps, state.Derive(ps, a.AppSlug, pd.Has), pd.Has, trusted, is.Round)
 	return append(lines, more...), err
