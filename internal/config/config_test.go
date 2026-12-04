@@ -70,17 +70,19 @@ func TestParseOverrides(t *testing.T) {
 	}
 }
 
-// Every verify key that holds path patterns takes SPEC §13's globs.
+// Every verify key that holds path patterns, and escalate.paths, takes
+// SPEC §13's globs.
 func TestParseVerifyGlobs(t *testing.T) {
 	t.Parallel()
 	c, err := Parse([]byte("verify:\n  test_globs: ['**/*_test.go', 'e2e/**']\n  source_globs: ['**/*.go']\n" +
-		"  config_paths: ['.golangci.yml']\n  binary_allow: ['assets/*.png']\n  protected_paths: ['deploy/**/prod-?.yaml', '[ab]/x']\n"))
+		"  config_paths: ['.golangci.yml']\n  binary_allow: ['assets/*.png']\n  protected_paths: ['deploy/**/prod-?.yaml', '[ab]/x']\n" +
+		"escalate:\n  paths: [go.mod, '**/firewall/**', 'db/migrations/*.sql']\n"))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
 	if len(c.Verify.TestGlobs) != 2 || len(c.Verify.SourceGlobs) != 1 || len(c.Verify.ConfigPaths) != 1 ||
-		len(c.Verify.BinaryAllow) != 1 || len(c.Verify.ProtectedPaths) != 2 {
-		t.Errorf("unexpected verify config: %+v", c.Verify)
+		len(c.Verify.BinaryAllow) != 1 || len(c.Verify.ProtectedPaths) != 2 || len(c.Escalate.Paths) != 3 {
+		t.Errorf("unexpected config: %+v, %+v", c.Verify, c.Escalate)
 	}
 }
 
@@ -256,6 +258,8 @@ func TestParseErrors(t *testing.T) {
 		{"verify: {config_paths: ['/.golangci.yml']}", "verify.config_paths[0]: \"/.golangci.yml\" has an empty segment"},
 		{"verify: {binary_allow: ['']}", "verify.binary_allow[0]: empty pattern"},
 		{"verify: {protected_paths: ['secrets/']}", "verify.protected_paths[0]: \"secrets/\" has an empty segment"},
+		{"escalate: {paths: ['db/**.sql']}", "escalate.paths[0]: \"db/**.sql\" has ** inside a segment"},
+		{"escalate: {paths: [go.mod, '[']}", `escalate.paths[1]: "["`},
 	} {
 		_, err := Parse([]byte(tc.in))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
