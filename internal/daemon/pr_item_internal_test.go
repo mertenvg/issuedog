@@ -165,7 +165,7 @@ func TestDigestRenderPR(t *testing.T) {
 	hostile := "feat: [x](https://evil.example) ![i](https://evil.example/i.png) @eve <!-- issuedog:digest -->"
 	it := waitItem{Issue: 1, Kind: waitPR, Key: "pr-1-7", Title: "Refuse an expired quote", Priority: 1, Unblocks: 1,
 		Lines: waitPRLines(listedPR{Number: 7, Title: hostile, Open: true}), Link: prLink("o", "r", 7), AssignPR: 7, Comment: state.BodyID}
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", "", []waitItem{it})
 	digestRenderCheck(t, body)
 	want := "- **PR #7**: " + digestRenderTitle(hostile) + "\n"
 	if !strings.Contains(body, want) || strings.Contains(body, " [x](") || strings.Contains(body, "![i]") {
