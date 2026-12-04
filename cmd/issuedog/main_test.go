@@ -1820,7 +1820,7 @@ func TestStageWork(t *testing.T) {
 	if c := runs.Workspace.Credential; c == nil || c.Uid != uid {
 		t.Errorf("the workspace's git runs as %+v, want agent's credential", c)
 	}
-	wantEnv := []string{"ANTHROPIC_API_KEY=key", "HTTPS_PROXY=http://127.0.0.1:3128", "HTTP_PROXY=http://127.0.0.1:3128",
+	wantEnv := []string{"ANTHROPIC_API_KEY=key", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "HTTPS_PROXY=http://127.0.0.1:3128", "HTTP_PROXY=http://127.0.0.1:3128",
 		"HOME=/home/agent", "PATH=/usr/local/bin:/usr/bin:/bin"}
 	if !slices.Equal(runs.Env, wantEnv) {
 		t.Errorf("the agent's environment = %q, want %q", runs.Env, wantEnv)

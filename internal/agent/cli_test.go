@@ -174,7 +174,7 @@ func TestClaudeCLIEnforcesSchemas(t *testing.T) {
 					"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + home,
 					"CLAUDE_CONFIG_DIR=" + filepath.Join(home, ".claude"),
 					"ANTHROPIC_API_KEY=sk-ant-fake-not-real", "ANTHROPIC_BASE_URL=" + srv.URL,
-					"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_TELEMETRY=1", "DISABLE_AUTOUPDATER=1",
+					NonessentialTrafficVar + "=1", "DISABLE_TELEMETRY=1", "DISABLE_AUTOUPDATER=1",
 				},
 			})
 			if err != nil {
