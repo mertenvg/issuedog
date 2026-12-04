@@ -232,3 +232,18 @@ func (d *Daemon) mainAside(holder, taker *github.Snapshot) bool {
 	return holder != nil && taker != nil && holder.Number != taker.Number && holder.Parent == 0 &&
 		d.mainFails() && d.mainBugHeld(taker) && !d.mainBugHeld(holder)
 }
+
+// mainWait is why s, a task the daemon holds, waits on main, or "" when it
+// doesn't: while main's tip is judged failure (mainFails), a task with no
+// parent, whose work builds on main, starts no run and gets no checks, at
+// verifying or on its PR's merge with main, uncounted (Runs.runStage,
+// Runs.verifyTask, Daemon.mergeTarget), but for a bug filed for a failure
+// of main (mainBugHeld), main's fix. A task in a story follows its story
+// branch instead, and once main's tip is judged success, nothing waits
+// here. It reads only memory, at no request.
+func (d *Daemon) mainWait(s *github.Snapshot) string {
+	if s == nil || s.Parent != 0 || !d.mainFails() || d.mainBugHeld(s) {
+		return ""
+	}
+	return "main's tip " + d.mainTip.Tip + " fails its checks"
+}

@@ -172,3 +172,31 @@ func TestPickMainHeld(t *testing.T) {
 		}
 	}
 }
+
+// While main's tip is judged failure, a task with no parent waits on main,
+// naming the tip, but main's bug doesn't, nor does a task in a story. Once
+// main's tip is judged success, or before it's judged, nothing waits.
+func TestMainWait(t *testing.T) {
+	t.Parallel()
+	task := &github.Snapshot{Number: 2, Type: "task"}
+	story := &github.Snapshot{Number: 3, Type: "task", Parent: 1}
+	why := "main's tip " + failureTestMain + " fails its checks"
+	for _, tt := range []struct {
+		name       string
+		conclusion string
+		s          *github.Snapshot
+		want       string
+	}{
+		{"a task with no parent", checkFailure, task, why},
+		{"main's bug", checkFailure, mainTestBug(5, nil), ""},
+		{"a closed bug of main's", checkFailure, mainTestBug(5, func(s *github.Snapshot) { s.Closed = true }), why},
+		{"a task in a story", checkFailure, story, ""},
+		{"none", checkFailure, nil, ""},
+		{"main passing", checkSuccess, task, ""},
+		{"main not judged", "", task, ""},
+	} {
+		if got := mainTestDaemon(tt.conclusion).mainWait(tt.s); got != tt.want {
+			t.Errorf("%s: mainWait = %q; want %q", tt.name, got, tt.want)
+		}
+	}
+}

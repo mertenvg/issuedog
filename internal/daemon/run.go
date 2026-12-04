@@ -381,7 +381,10 @@ func (p checksPassed) holds(head, target string) bool {
 // label and no transition marker that it has work for. If none ran either,
 // it runs a Committer, such as the implementer, on the first issue, by
 // priority then number, whose stage has one with work pending: task work
-// comes after the other stages and triage (SPEC §8.1, step 4). If none ran
+// comes after the other stages and triage (SPEC §8.1, step 4). While
+// main's tip is judged failure, a task with no parent but main's bug waits
+// there, and at verifying and pr-open below, uncounted (Daemon.mainWait),
+// till a pass judges main's tip success. If none ran
 // either, it runs SPEC §10.1's checks on the tip of the first open story's
 // branch, by priority then number, that has no App issuedog/tip naming the
 // branch, one tip a pass (tipCheck); a failure to check or post it is
@@ -629,7 +632,11 @@ func (r *Runs) CheckRegistered() error {
 // tip isn't the one named; the lease records the tip it named. An issue
 // with two or more branches with its prefix, or a branches state error
 // standing on it or on its story, starts no run either, uncounted, and
-// that's logged once (branchesWait).
+// that's logged once (branchesWait). Nor does a Committer's run on a task
+// with no parent while main's tip is judged failure, but on a bug filed
+// for that failure, uncounted, logged once a tip, from memory alone
+// (Daemon.mainWait): its run starts on the pass after main's tip is
+// judged success.
 func (r *Runs) RunStage(ctx context.Context, rd Ready, st Stage) (bool, error) {
 	return r.runStage(ctx, rd, st, false)
 }
@@ -712,6 +719,14 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 	// it or its story, start none of its runs, uncounted (SPEC §5.3, §7.5).
 	if wait, err := r.branchesWait(ctx, st, rd.S); err != nil || wait {
 		return false, wrap(err)
+	}
+	// While main's tip is judged failure, a task with no parent starts no
+	// run but main's bug, uncounted (SPEC §7.5).
+	if _, commits := st.(Committer); commits {
+		if why := r.Daemon.mainWait(rd.S); why != "" {
+			r.startWaitOnce(n, "main:"+r.Daemon.mainTip.Tip, "#%d: no %s run: %s", n, st.Agent(), why)
+			return false, nil
+		}
 	}
 	story, ready, err := r.storyStart(ctx, st, rd.S)
 	if err != nil || !ready {
