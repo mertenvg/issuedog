@@ -100,6 +100,13 @@ type Daemon struct {
 	// digestRestartList).
 	startPolled bool
 
+	// evidenceSpec is what the last reload found of main's SPEC.md: whether
+	// it was read, and whether it has a section 16, which self-evidence
+	// needs (evidence.go). evidenceStarted is set once the start's records
+	// are loaded and logged.
+	evidenceSpec    struct{ read, has bool }
+	evidenceStarted bool
+
 	// stepRead are the snapshots step 1 ran on in this pass, by issue,
 	// whether it succeeded or not, or the issue was touched after: for
 	// the apply of a lease Work resumes (Runs.resume), as step 1 may have
@@ -330,10 +337,8 @@ type Ready struct {
 // logs, on one line, what the pass cost against the rate limit: its
 // requests, its 304s, and each resource's remaining of its limit (SPEC
 // §8.1, Polling cost). The first pass's line counts the requests made
-// before it, at startup, too. Before the first pass it logs how many of
-// SPEC §16's observations have a record, and which have none.
+// before it, at startup, too.
 func (d *Daemon) Run(ctx context.Context) {
-	d.Step.Evidence.LogStatus(fmt.Sprintf("%s/%s: ", d.Step.Owner, d.Step.Repo))
 	for {
 		if err := d.Iterate(ctx); err != nil && ctx.Err() == nil {
 			logr.Errorf("loop iteration on %s/%s: %v", d.Step.Owner, d.Step.Repo, err)
@@ -732,6 +737,7 @@ func (d *Daemon) reload(ctx context.Context) {
 	// it, so no tip the App merged onto is held back any more
 	// (tipMergedOnto).
 	d.tipsMerged = nil
+	d.evidenceSpecRead(ctx)
 	if cfg, err := config.Load(ctx, d.Clone); err != nil {
 		logr.Errorf("loading the config of %s/%s from main failed, so the last good one stays: %v", a.Owner, a.Repo, err)
 	} else {
@@ -761,7 +767,8 @@ func (d *Daemon) reload(ctx context.Context) {
 // more from there, so the next poll of an unchanged repo repeats that
 // request and gets a 304. Closed issues and pull requests are dropped from
 // the pipeline, and so are digests, which it records, with the App's
-// digest-new comments (digest.go). A pull request the App opened is kept,
+// digest-new and evidence comments (digest.go), whose records it loads
+// last (evidenceLoad). A pull request the App opened is kept,
 // as listed (prKeep), for the digest, assignment, its priority label and
 // step 2, which reads one listed as changed (prPass), and a poll that
 // lists any pull request changed is counted (Daemon.prPolls). One only the
@@ -861,6 +868,7 @@ func (d *Daemon) poll(ctx context.Context) error {
 	// Only now that the comments are in, as every one is on a start, can an
 	// issue only the digest's title rule would take be judged (digestTake).
 	d.digestTake(ctx)
+	d.evidenceLoad() // the records the digest's evidence comments hold (evidence.go)
 	return nil
 }
 

@@ -61,15 +61,24 @@ type Recorder struct {
 var _ Observer = (*Recorder)(nil)
 
 // Load sets the records known already, as read back from where they're
-// written, in place of any the recorder held. They count as written.
+// written, in place of the written ones the recorder held, so a written
+// record no longer read back is gone. They count as written. A record
+// still to write stays, after them, unless they hold its key: the one read
+// back came first.
 func (r *Recorder) Load(records []Record) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.records = append([]Record(nil), records...)
-	r.written = make(map[Key]bool, len(records))
+	known := make(map[Key]bool, len(records))
 	for _, rec := range records {
-		r.written[rec.Key] = true
+		known[rec.Key] = true
 	}
+	kept := append([]Record(nil), records...)
+	for _, rec := range r.records {
+		if !r.written[rec.Key] && !known[rec.Key] {
+			kept = append(kept, rec)
+		}
+	}
+	r.records, r.written = kept, known
 }
 
 // Observe records the observation of key, if it's the key's first. A key
