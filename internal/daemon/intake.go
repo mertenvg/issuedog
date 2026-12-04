@@ -61,7 +61,7 @@ func (st *Step) IntakeVisit(ctx context.Context, s *github.Snapshot) error {
 		return wrap(err)
 	}
 	is := state.Derive(s, st.AppSlug, d.Has)
-	if is.Stage != state.Intake || is.Item.FollowUp || is.Item.FromFailure {
+	if is.Stage != state.Intake || is.Item.FollowUp || is.Item.FromFailure || is.Item.FromEvidence {
 		return nil
 	}
 	stages := stageLabels(s.Labels)

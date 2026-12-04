@@ -237,7 +237,7 @@ func digestOrigin(m github.Marker) bool { return m.Kind == "origin" }
 func (g *digestState) comment(slug string, n int, c *gogithub.IssueComment) {
 	author := github.Author{Login: c.GetUser().GetLogin(), Type: c.GetUser().GetType()}
 	markers := github.TrustedMarkers(author, c.GetBody(), slug)
-	g.record(c.GetID(), n, markers, c.GetUpdatedAt().After(c.GetCreatedAt().Time), c.GetCreatedAt().Time)
+	g.record(c.GetID(), n, markers, c.GetBody(), c.GetUpdatedAt().After(c.GetCreatedAt().Time), c.GetCreatedAt().Time)
 	g.historyComment(c.GetID(), n, markers)
 	if !slices.ContainsFunc(markers, digestOrigin) {
 		delete(g.origins, c.GetID())
@@ -254,7 +254,7 @@ func (g *digestState) comment(slug string, n int, c *gogithub.IssueComment) {
 // marker, and as an evidence comment if they have an evidence marker
 // (evidenceRead), each from the first such marker. It forgets it as
 // either it has no marker for.
-func (g *digestState) record(id int64, n int, markers []github.Marker, edited bool, at time.Time) {
+func (g *digestState) record(id int64, n int, markers []github.Marker, body string, edited bool, at time.Time) {
 	delete(g.news, id)
 	delete(g.evidence, id)
 	for _, m := range markers {
@@ -268,7 +268,7 @@ func (g *digestState) record(id int64, n int, markers []github.Marker, edited bo
 			if g.evidence == nil {
 				g.evidence = map[int64]digestEvidence{}
 			}
-			g.evidence[id] = evidenceRead(n, m, edited, at)
+			g.evidence[id] = evidenceRead(n, m, body, edited, at)
 		}
 	}
 }
@@ -519,7 +519,8 @@ func (d *Daemon) digestPass(ctx context.Context) error {
 		return err
 	}
 	if on {
-		d.evidencePost(ctx, n) // the pass's new records (evidence.go)
+		d.evidencePost(ctx, n)     // the pass's new records (evidence.go)
+		d.evidenceSpecTask(ctx, n) // the spec task, if one is due
 	}
 	return err
 }
@@ -650,7 +651,7 @@ func (d *Daemon) digestAnnounce(ctx context.Context, n int, text string) error {
 	if err != nil {
 		return digestGone(fmt.Errorf("announce new items on the digest, %s/%s#%d: %w", a.Owner, a.Repo, n, err))
 	}
-	g.record(c.GetID(), n, github.ParseMarkers(text), false, c.GetCreatedAt().Time)
+	g.record(c.GetID(), n, github.ParseMarkers(text), text, false, c.GetCreatedAt().Time)
 	g.wrote = latest(g.wrote, c.GetCreatedAt().Time)
 	logr.Infof("announced new items on %s/%s#%d, the digest, in comment %d", a.Owner, a.Repo, n, c.GetID())
 	return nil

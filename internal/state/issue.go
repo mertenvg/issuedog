@@ -2,6 +2,7 @@ package state
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -160,13 +161,22 @@ type Origin struct {
 	// main=, on a conflict bug (SPEC §7.5, A conflict). It's empty on any
 	// other failure's issue, and unless Story is above 0.
 	Main string
+	// Evidence is the section 16 observation key a bug the App filed for
+	// its refutation names, from evidence=<key>, or "spec" on the spec
+	// task that writes recorded keys into SPEC.md as checked live (SPEC
+	// §5, Evidence; §16). It's empty on any other origin.
+	Evidence string
+	// Keys are the keys the spec task names, from keys=<key>,<key>, as
+	// written, so Origin stays comparable. It's empty but on an evidence
+	// origin that has them.
+	Keys string
 }
 
 // originOf returns the Origin that marker m, read in comment id (or
 // BodyID), records, or false if it isn't a whole one: an origin marker
 // with plan=#N and rev=R, each above 0, and a non-empty item, or else a
 // follow-up's whole one (FollowUpOf), or else a story branch failure's
-// (FailureOf). A plan's human and check fields are read too, and its other
+// (FailureOf), or else self-evidence's (EvidenceOf). A plan's human and check fields are read too, and its other
 // fields ignored. A follow-up is never a human task, so its human and
 // check fields are ignored, as are its others. A failure's human field is
 // read, and its check is the one checkOf gives a failure's: the tip check
@@ -185,6 +195,9 @@ func originOf(m github.Marker, id int64) (Origin, bool) {
 			o.Check = checkOf(o, m.Fields)
 			return o, true
 		}
+		if key, keys, ok := EvidenceOf(m); ok {
+			return Origin{Evidence: key, Keys: strings.Join(keys, ","), Comment: id}, true
+		}
 		return Origin{}, false
 	}
 	o := Origin{Plan: plan, Rev: rev, Item: item, Comment: id, Human: m.Fields["human"] == "1"}
@@ -193,9 +206,9 @@ func originOf(m github.Marker, id int64) (Origin, bool) {
 }
 
 // Any reports whether o is an origin at all: a plan's item's, with Plan
-// above 0, a follow-up's, with Verify above 0, or a story branch
-// failure's, with Story above 0.
-func (o Origin) Any() bool { return o.Plan != 0 || o.Verify != 0 || o.Story != 0 }
+// above 0, a follow-up's, with Verify above 0, a story branch failure's,
+// with Story above 0, or self-evidence's, with an Evidence key.
+func (o Origin) Any() bool { return o.Plan != 0 || o.Verify != 0 || o.Story != 0 || o.Evidence != "" }
 
 // followUpItemRE is a follow-up candidate's place in its passing verdict.
 var followUpItemRE = regexp.MustCompile(`^F[1-9][0-9]*$`)
@@ -243,6 +256,32 @@ func FailureOf(m github.Marker) (story int, tip, main string, ok bool) {
 		return 0, "", "", false
 	}
 	return n, tip, main, true
+}
+
+// evidenceKeyRE is a section 16 observation key: lower-case words, joined
+// by hyphens (SPEC §16).
+var evidenceKeyRE = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// EvidenceOf returns what m, the origin marker of an issue the App filed
+// for self-evidence, names (SPEC §5, Evidence; §16): from evidence=, the
+// key of the refuted observation a bug is for, or "spec" for the spec
+// task, and from keys=, if it has one, the keys the spec task names, in
+// order. It's false for anything else, and for a key, in either, that
+// isn't one. Like FailureOf, it doesn't check who wrote m. Derive reads it
+// where it reads a plan's (originOf), into Origin's Evidence and Keys, and
+// the issue is then self-evidence's (Item.FromEvidence).
+func EvidenceOf(m github.Marker) (key string, keys []string, ok bool) {
+	key = m.Fields["evidence"]
+	if m.Kind != "origin" || !evidenceKeyRE.MatchString(key) {
+		return "", nil, false
+	}
+	if list, has := m.Fields["keys"]; has {
+		keys = strings.Split(list, ",")
+		if slices.ContainsFunc(keys, func(k string) bool { return !evidenceKeyRE.MatchString(k) }) {
+			return "", nil, false
+		}
+	}
+	return key, keys, true
 }
 
 // OriginMarker returns the origin marker Derive would read from text as a
@@ -425,8 +464,8 @@ func createdChildren(field string) ([]int, bool) {
 // body or escape the text they keep (SPEC §5.1), so after one, every
 // marker in the body is the App's. Origin comes from the body's markers
 // while they're read, and else from the newest clean App comment's, and
-// Item.FromPlan, Item.FollowUp and Item.FromFailure follow it (see
-// Origin).
+// Item.FromPlan, Item.FollowUp, Item.FromFailure and Item.FromEvidence
+// follow it (see Origin).
 func Derive(s *github.Snapshot, appSlug string, dirty func(id int64) bool) Issue {
 	is := Issue{Stage: Intake, Keys: map[Key]bool{}, Errors: map[ErrorKey]int64{}, Acks: map[ErrorKey]bool{},
 		Item: Item{Type: s.Type, HasParent: s.Parent != 0}}
@@ -461,11 +500,13 @@ func Derive(s *github.Snapshot, appSlug string, dirty func(id int64) bool) Issue
 	for _, c := range s.Comments {
 		read(c.ID, c.Author, c.Body)
 	}
-	// FromPlan, FollowUp and FromFailure follow Origin, so they always
-	// agree (#290): a marker that isn't a whole one gives none of them.
+	// FromPlan, FollowUp, FromFailure and FromEvidence follow Origin, so
+	// they always agree (#290): a marker that isn't a whole one gives none
+	// of them.
 	is.Item.FromPlan = is.Origin.Plan != 0
 	is.Item.FollowUp = is.Origin.Verify > 0
 	is.Item.FromFailure = is.Origin.Story > 0
+	is.Item.FromEvidence = is.Origin.Evidence != ""
 	// A human task is known by its origin marker alone, read wherever
 	// Origin is read (#275, #290).
 	is.Item.Human = is.Origin.Human

@@ -178,6 +178,11 @@ type Item struct {
 	// failures): Derive sets it exactly when Issue.Origin has a Story, read
 	// where a plan's is.
 	FromFailure bool
+	// FromEvidence is true when the issue has the App's origin marker
+	// naming a section 16 observation, or the spec task (SPEC §5,
+	// Evidence; §16): Derive sets it exactly when Issue.Origin has an
+	// Evidence key, read where a plan's is.
+	FromEvidence bool
 	// Human is true for a plan item the planner marked human (SPEC §11.3),
 	// or a story branch failure's human task (SPEC §7.5). Derive sets it
 	// from the origin marker's human=1 (Origin.Human).
@@ -217,6 +222,10 @@ func ClassOf(it Item) (Class, error) {
 			// Only human=1 makes a failure's task a human task: without
 			// it, it's a task the daemon filed, as a plan's is.
 			return ClassTask, nil
+		case it.FromEvidence:
+			// The spec task self-evidence files (SPEC §16), a task the
+			// daemon filed, as a plan's is, and never a human task.
+			return ClassTask, nil
 		case it.FromPlan && it.Human:
 			return ClassHumanTask, nil
 		case it.FromPlan:
@@ -226,10 +235,10 @@ func ClassOf(it Item) (Class, error) {
 		}
 		return ClassOwnerTask, nil
 	case "bug":
-		// A bug the daemon filed for a failure on a story branch enters at
-		// ready, so it's a bug from intake and never gets the interviewer
-		// (SPEC §7.2, §7.5).
-		if !it.ReachedReady && !it.FromFailure {
+		// A bug the daemon filed for a failure on a story branch, or for a
+		// refuted observation (SPEC §16), enters at ready, so it's a bug
+		// from intake and never gets the interviewer (SPEC §7.2, §7.5).
+		if !it.ReachedReady && !it.FromFailure && !it.FromEvidence {
 			return ClassNewBug, nil
 		}
 		return ClassBug, nil

@@ -16,6 +16,7 @@ import (
 	"github.com/mertenvg/logr/v2"
 
 	"github.com/mertenvg/issuedog/internal/config"
+	"github.com/mertenvg/issuedog/internal/evidence"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/repo"
 	"github.com/mertenvg/issuedog/internal/state"
@@ -101,11 +102,16 @@ type Daemon struct {
 	startPolled bool
 
 	// evidenceSpec is what the last reload found of main's SPEC.md: whether
-	// it was read, and whether it has a section 16, which self-evidence
-	// needs (evidence.go). evidenceStarted is set once the start's records
-	// are loaded and logged.
-	evidenceSpec    struct{ read, has bool }
+	// it was read, whether it has a section 16, which self-evidence needs
+	// (evidence.go), and its text. evidenceStarted is set once the start's
+	// records are loaded and logged. evidenceAbsent are the recorded keys
+	// main's section 16 has no sentence for, logged once each.
+	evidenceSpec struct {
+		read, has bool
+		text      string
+	}
 	evidenceStarted bool
+	evidenceAbsent  map[evidence.Key]bool
 
 	// stepRead are the snapshots step 1 ran on in this pass, by issue,
 	// whether it succeeded or not, or the issue was touched after: for

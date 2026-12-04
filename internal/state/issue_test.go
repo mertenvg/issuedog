@@ -2,6 +2,7 @@ package state
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -931,5 +932,68 @@ func TestDeriveFailureOrigin(t *testing.T) {
 	}
 	if failure := (Origin{Story: 625, Tip: failureTip}); !failure.Any() {
 		t.Errorf("Any of %+v = false, want true", failure)
+	}
+}
+
+// EvidenceOf reads a refuted observation's bug's origin, evidence=<key>,
+// and the spec task's, evidence=spec keys=<key>,<key> (SPEC §5, §16), and
+// nothing else. Derive reads it into Origin's Evidence and Keys, as it
+// reads a failure's, and FromEvidence and Any follow it.
+func TestEvidenceOf(t *testing.T) {
+	t.Parallel()
+	marker := func(kind string, kv ...string) github.Marker {
+		m := github.Marker{Kind: kind, Fields: map[string]string{}}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m.Fields[kv[i]] = kv[i+1]
+		}
+		return m
+	}
+	for _, tt := range []struct {
+		name string
+		m    github.Marker
+		key  string
+		keys []string
+	}{
+		{"a bug's", marker("origin", "evidence", "squash-tree"), "squash-tree", nil},
+		{"the spec task's", marker("origin", "evidence", "spec", "keys", "squash-tree,lease-push-ff"), "spec", []string{"squash-tree", "lease-push-ff"}},
+		{"one key", marker("origin", "evidence", "spec", "keys", "squash-tree"), "spec", []string{"squash-tree"}},
+	} {
+		key, keys, ok := EvidenceOf(tt.m)
+		if !ok || key != tt.key || !slices.Equal(keys, tt.keys) {
+			t.Errorf("%s: EvidenceOf = %q, %q, %t; want %q, %q", tt.name, key, keys, ok, tt.key, tt.keys)
+		}
+	}
+	for name, m := range map[string]github.Marker{
+		"a plan's":          marker("origin", "plan", "#625", "rev", "1", "item", "T1"),
+		"a failure's":       marker("origin", "story", "#625", "tip", failureTip),
+		"another kind":      marker("evidence", "evidence", "squash-tree"),
+		"an empty key":      marker("origin", "evidence", ""),
+		"a key in capitals": marker("origin", "evidence", "Squash-tree"),
+		"a key with a #":    marker("origin", "evidence", "#1"),
+		"an empty key list": marker("origin", "evidence", "spec", "keys", ""),
+		"a bad key listed":  marker("origin", "evidence", "spec", "keys", "squash-tree,,x"),
+	} {
+		if key, keys, ok := EvidenceOf(m); ok || key != "" || keys != nil {
+			t.Errorf("%s: EvidenceOf = %q, %q, %t; want nothing", name, key, keys, ok)
+		}
+	}
+	for _, tt := range []struct {
+		name string
+		s    *github.Snapshot
+		want Origin
+	}{
+		{"a bug's", snap("Reconcile it.\n\n<!-- issuedog:origin evidence=squash-tree -->", nil), Origin{Evidence: "squash-tree"}},
+		{"the spec task's", snap("Write them.\n\n<!-- issuedog:origin evidence=spec keys=squash-tree,lease-push-ff -->", nil),
+			Origin{Evidence: "spec", Keys: "squash-tree,lease-push-ff"}},
+		{"a person's", func() *github.Snapshot {
+			s := snap("<!-- issuedog:origin evidence=squash-tree -->", nil)
+			s.Author = owner
+			return s
+		}(), Origin{}},
+	} {
+		is := Derive(tt.s, slug, clean)
+		if is.Origin != tt.want || is.Item.FromEvidence != (tt.want.Evidence != "") || is.Origin.Any() != (tt.want != Origin{}) || is.Item.FromFailure {
+			t.Errorf("%s: origin %+v, FromEvidence %t, Any %t; want %+v", tt.name, is.Origin, is.Item.FromEvidence, is.Origin.Any(), tt.want)
+		}
 	}
 }
