@@ -187,7 +187,7 @@ func TestCheckHandoffFields(t *testing.T) {
 			t.Errorf("checkImplementer = %v; want it to name %q", err, want)
 		}
 	}
-	ok := &implementerHandoffFields{Goal: "Add it", WhyBlocks: "it's there", Steps: []string{"Add it."}, Links: []string{"https://example.com"},
+	ok := &implementerHandoffFields{Kind: humanKindSettings, Goal: "Add it", WhyBlocks: "it's there", Steps: []string{"Add it."}, Links: []string{"https://example.com"},
 		DoneWhen: "It's there", EstimatedTime: "5 min"}
 	if err := checkImplementer(implementerOutput{Outcome: implementerHandoff, Handoff: ok}, implementerFacts{Issue: 1}); err != nil {
 		t.Errorf("checkImplementer on a whole hand-off = %v, want nil", err)

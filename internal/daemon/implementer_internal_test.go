@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -15,7 +16,9 @@ import (
 // lists (SPEC §10.1, rule 6), the protected paths
 // of SPEC §6.3 and verify.protected_paths, and the questions per round with
 // the rounds so far and the next round's number, which follows every
-// stage's rounds (nextRound).
+// stage's rounds (nextRound), and that a hand-off's kind is
+// required and one of humanKinds, and a goal that tests, confirms or
+// checks something fails the run.
 func TestImplementerPreamble(t *testing.T) {
 	t.Parallel()
 	c := config.Defaults()
@@ -35,6 +38,8 @@ func TestImplementerPreamble(t *testing.T) {
 			"`.claude/**`, `**/CLAUDE.md`, `**/CLAUDE.local.md`, `.mcp.json`, `secrets/**`, `deploy/<prod>`, `ops/&lt;!--`x`. A change that needs one is an owner action.",
 		"- Questions so far on this issue: round 1 (Q1.1–1.2), round 2 (Q2.1). A question round now is round 3. " +
 			"At most 4 questions in a round, each with 2 to 4 options.",
+		"- A hand-off's `kind` is required, and is one of: `credentials`, `settings`, `spending`. " +
+			"Testing, confirming or checking something is never a hand-off: a goal that tests, confirms or checks something fails the run.",
 		"- `commits` needs at least one commit past the commit your checkout started at.",
 		"- The comment issuedog posts from your output, its PR title and summary, is at most 64512 characters. " +
 			"They count twice: once as shown, and once as kept, compressed, in a marker.",
@@ -202,5 +207,42 @@ func TestImplementerRenderEscapes(t *testing.T) {
 	}
 	if markers := github.ParseMarkers(got); len(markers) != 0 {
 		t.Errorf("the comment carries markers %v; want none", markers)
+	}
+}
+
+// checkHandoff fails a hand-off with no kind, or one not in humanKinds,
+// under rule human-kind, and one whose goal tests, confirms or checks
+// something under rule human-goal, each naming the hand-off, as the
+// schema's enum may not catch it (SPEC §9.3, §12). Each of humanKinds
+// passes, and so does a goal that adds a secret.
+func TestCheckHandoffKinds(t *testing.T) {
+	t.Parallel()
+	handoff := func(kind, goal string) implementerOutput {
+		return implementerOutput{Outcome: "handoff", Handoff: &implementerHandoffFields{
+			Kind: kind, Goal: goal, WhyBlocks: "the repo has the secret", Steps: []string{"Add it."},
+			Links: []string{"https://github.com/acme/booking/settings/secrets/actions"}, DoneWhen: "The secret is listed.", EstimatedTime: "5 min",
+		}}
+	}
+	check := func(out implementerOutput) []string {
+		var got []string
+		checkHandoff(out, implementerFacts{Issue: 1}, func(rule, format string, args ...any) {
+			got = append(got, "rule "+rule+": "+fmt.Sprintf(format, args...))
+		})
+		return got
+	}
+	for _, kind := range humanKinds {
+		if got := check(handoff(kind, "Add the secret PAYMENTS_SANDBOX_KEY")); len(got) != 0 {
+			t.Errorf("kind %s: %q, want no failure", kind, got)
+		}
+	}
+	for _, tt := range []struct{ kind, goal, want string }{
+		{"", "Add the secret PAYMENTS_SANDBOX_KEY", `rule human-kind: the hand-off's kind "" isn't one of credentials, settings, spending`},
+		{"review", "Add the secret PAYMENTS_SANDBOX_KEY", `rule human-kind: the hand-off's kind "review" isn't one of credentials, settings, spending`},
+		{"settings", "Confirm the deploy works", `rule human-goal: the hand-off's goal starts with "Confirm"`},
+		{"credentials", "Please test the refund flow", `rule human-goal: the hand-off's goal starts with "test"`},
+	} {
+		if got := check(handoff(tt.kind, tt.goal)); len(got) != 1 || !strings.HasPrefix(got[0], tt.want) {
+			t.Errorf("kind %q, goal %q: %q, want one failure starting %q", tt.kind, tt.goal, got, tt.want)
+		}
 	}
 }

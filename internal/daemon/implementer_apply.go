@@ -58,8 +58,10 @@ type implementerSummary struct {
 }
 
 // implementerHandoffFields is a hand-off's fields (SPEC §9.3), as the schema
-// gives them. Kind is a human task's kind (humanKinds), "" while the schema
-// has none, so the hand-off has no Kind line (humanFields).
+// gives them. Kind is a human task's kind (humanKinds), which the
+// implementer's schema requires and checkHandoff checks. It's "" for the
+// daemon's own hand-offs and the interviewer's human task, which so have
+// no Kind line (humanFields).
 type implementerHandoffFields struct {
 	Kind          string   `json:"kind,omitempty"`
 	Goal          string   `json:"goal"`
