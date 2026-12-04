@@ -54,6 +54,7 @@ func verifyRig(t *testing.T, f *githubtest.Fake, o *origin) *rig {
 	t.Helper()
 	g := newRig(t, f, o, t.TempDir())
 	g.r.Commands = &verify.Commands{Workspace: g.r.Workspace, Proxy: "http://127.0.0.1:3128", Timeout: func() time.Duration { return time.Minute }}
+	g.r.SetMainTip(false)
 	return g
 }
 

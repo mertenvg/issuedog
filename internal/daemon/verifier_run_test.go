@@ -68,6 +68,9 @@ type verdictRig struct {
 	// noPick leaves the rig no Stage at in-progress, so nothing is picked
 	// (pickOff).
 	noPick bool
+	// mainTip has the rig check main's tip (mainTipOn); otherwise, as for
+	// the tests of other steps, it checks none (Runs.SetMainTip).
+	mainTip bool
 }
 
 // verifierRunPrinted is what the rig's second command prints.
@@ -117,6 +120,7 @@ func (v *verdictRig) wire() {
 	}
 	v.wireAsMain(v.cfg)
 	v.r.Commands = &verify.Commands{Workspace: v.r.Workspace, Proxy: "http://127.0.0.1:3128", Timeout: func() time.Duration { return time.Minute }}
+	v.r.SetMainTip(v.mainTip)
 	if v.noPick {
 		delete(v.r.Stages, state.InProgress)
 	}
@@ -143,7 +147,7 @@ func (v *verdictRig) restart() *verdictRig {
 	g.d.Clone, g.r.Workspace.Bare = v.d.Clone, v.d.Clone.Dir()
 	ids := 0
 	g.r.NewID = func() string { ids++; return "restart" + strconv.Itoa(ids) }
-	next := &verdictRig{rig: g, o: v.o, cfg: v.cfg, ran: v.ran, noPick: v.noPick}
+	next := &verdictRig{rig: g, o: v.o, cfg: v.cfg, ran: v.ran, noPick: v.noPick, mainTip: v.mainTip}
 	next.wire()
 	return next
 }
