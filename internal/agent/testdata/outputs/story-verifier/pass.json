@@ -1,0 +1,20 @@
+{
+  "verdict": "pass",
+  "notes": "Every criterion holds on the tip: a customer can book a quote, an expired quote is refused with the new-quote link, and the e2e booking suite passes. #41 closed as not planned, so the story doesn't count its refund flow, and no criterion needs it.",
+  "follow_ups": [
+    {
+      "title": "A quote that expires between the check and the write is still booked",
+      "scope": "booking",
+      "scenario": "A customer books in the same millisecond the quote expires, and the check runs just before it does.",
+      "likelihood": "Rare: the window is the few milliseconds between the check and the write.",
+      "impact": "One booking at a price that has just expired, which support can refund."
+    },
+    {
+      "title": "The new-quote link drops the customer's chosen currency",
+      "scope": "api",
+      "scenario": "A customer who booked in a currency other than the default follows the link from a 410 Gone.",
+      "likelihood": "Uncommon: few customers change the currency, and fewer book an expired quote.",
+      "impact": "The new quote shows in the default currency until the customer changes it again."
+    }
+  ]
+}
