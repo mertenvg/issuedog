@@ -26,13 +26,13 @@ import (
 // verifierFailedFields is the hand-off for the verifier's failed runs on
 // task n from its fields on, with the cc line for login.
 func verifierFailedFields(n int, login string) string {
-	return "**Goal:** Find out why the verifier's runs on this task fail, and fix that, so it can judge the task's head.\n" +
+	return "**Goal:** Set what only you hold that the verifier's runs on this task need: its model, effort, timeout and turns in `stages` and the attempt cap, `loop.max_attempts`, in `.issuedog/config.yaml` on `main`, and the Claude account's limits.\n**Kind:** settings\n" +
 		"**Why it blocks:** #" + strconv.Itoa(n) + " can't proceed until what made its verifier runs fail is fixed\n" +
 		"**Steps:**\n" +
 		"1. Read why the last run failed, above, or in the daemon's log.\n" +
-		"2. Fix what made it fail, such as a limit in `stages` in `.issuedog/config.yaml`, or the prompt in `.issuedog/prompts/verifier.md`.\n\n" +
+		"2. If a setting made it fail, change it in `.issuedog/config.yaml` on `main`, or the prompt in `.issuedog/prompts/verifier.md`. If the Claude account's limits did, raise them, or wait until they reset.\n3. Reply `/done` or react 👍 for a new round.\n\n" +
 		"**Links:**\nNone.\n\n" +
-		"**Done when:** What made the verifier's runs fail is fixed.\n" +
+		"**Done when:** The verifier's settings on `main` and the Claude account's limits are as you want them for a new round.\n" +
 		"**Estimated time:** It depends on why the runs failed.\n\n" +
 		"When it's done, reply `/done` on this issue or react 👍 to this comment, and the task goes back to `ready`.\n\n" +
 		"cc @" + login
@@ -690,8 +690,8 @@ func TestVerifierHandoffItem(t *testing.T) {
 	body := f.State().Issues[digestN-1].Body
 	for _, line := range []string{
 		"- A hand-off waits for you: the verifier's runs on this head failed, and the hand-off says why.\n",
-		"- Goal: Find out why the verifier's runs on this task fail, and fix that, so it can judge the task's head.\n",
-		"- Done when: What made the verifier's runs fail is fixed.\n",
+		"- Goal: Set what only you hold that the verifier's runs on this task need: its model, effort, timeout and turns in `stages` and the attempt cap, `loop.max_attempts`, in `.issuedog/config.yaml` on `main`, and the Claude account's limits.\n",
+		"- Done when: The verifier's settings on `main` and the Claude account's limits are as you want them for a new round.\n",
 		"- When it's done, reply `/done` on the issue or react 👍 to the hand-off.\n",
 		"- Answer here: https://github.com/o/r/issues/1#issuecomment-1006\n",
 	} {

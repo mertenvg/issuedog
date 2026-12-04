@@ -107,8 +107,10 @@ func TestPersonRule2Move(t *testing.T) {
 
 // The rule 2 hand-off opens with the head, says why it's handed off and
 // not back at pr-open, gives the finding, which names each path, fenced,
-// then the fields, and ends in the cc line, escaped: a marker in a path
-// is no marker (SPEC §5.1, §9.3).
+// then the fields, of the kind settings and naming what only the owner
+// holds, the protected paths in the config on main and the right to land a
+// change to them on main, and ends in the cc line, escaped: a marker in a
+// path is no marker (SPEC §5.1, §9.3).
 func TestRenderPersonRule2Handoff(t *testing.T) {
 	t.Parallel()
 	head := strings.Repeat("ab", 20)
@@ -120,8 +122,10 @@ func TestRenderPersonRule2Handoff(t *testing.T) {
 		t.Errorf("the hand-off =\n%s\nwant it to start\n%s", got, want)
 	}
 	for _, part := range []string{"secrets/key.txt", "&lt;!-- issuedog:transition from=x to=y -->",
-		"**Goal:** Decide what to do about the head someone pushed to this task's branch, which changes a protected path.",
+		"**Goal:** Set what only you hold that the head someone pushed to this task's branch changes: the protected paths, `verify.protected_paths` in `.issuedog/config.yaml` on `main` and the built-in list, and the right to land a change to them on `main`.\n**Kind:** settings\n",
 		"**Why it blocks:** #4 can't proceed until its branch's head changes no protected path, or it's started over",
+		"2. If the change to them is wanted, land it on `main` yourself, in a PR of its own. If a path in `verify.protected_paths` shouldn't be protected, take it out of `.issuedog/config.yaml` on `main`.\n",
+		"**Done when:** The protected paths, and what they hold, are as you want them on `main`, and the task can start over.\n",
 		"When it's done, reply `/done` on this issue or react 👍 to this comment, and the task goes back to `ready`."} {
 		if !strings.Contains(got, part) {
 			t.Errorf("the hand-off =\n%s\nwant it to hold\n%s", got, part)
@@ -144,8 +148,8 @@ func TestWaitFindPersonRule2Handoff(t *testing.T) {
 		"\n\n<!-- issuedog:transition from=verifying to=needs-human event=v101 head=" + head + " seen=101 -->"
 	it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
 	want := []string{"A hand-off waits for you: a head someone else pushed to the task's branch changes a protected path, so it fails rule 2, and the hand-off names the paths.",
-		"Goal: Decide what to do about the head someone pushed to this task's branch, which changes a protected path.",
-		"Done when: The protected paths are as you want them on `main`, and the task can start over.",
+		"Goal: Set what only you hold that the head someone pushed to this task's branch changes: the protected paths, `verify.protected_paths` in `.issuedog/config.yaml` on `main` and the built-in list, and the right to land a change to them on `main`.",
+		"Done when: The protected paths, and what they hold, are as you want them on `main`, and the task can start over.",
 		"When it's done, reply `/done` on the issue or react 👍 to the hand-off."}
 	if got := waitTexts(it.Lines); it.Kind != waitHandoff || it.Key != "handoff-1-102" || strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("the item is a %s keyed %s, its lines %q; want a handoff keyed handoff-1-102, its lines %q", it.Kind, it.Key, got, want)

@@ -10,15 +10,15 @@ import (
 )
 
 // verifyCapFieldsText is the verify cap's hand-off from its fields on, as
-// renderHandoff gives verifyCapFields on task 7, with the cc line for
-// owner.
-const verifyCapFieldsText = "**Goal:** Find out why this task fails verify, and change what makes it fail.\n" +
+// renderHandoff gives verifyCapFields on task 7, of the kind settings and
+// naming what only the owner holds, with the cc line for owner.
+const verifyCapFieldsText = "**Goal:** Set what only you hold that this task's head is verified by: the attempt cap, `loop.max_attempts`, the verify commands, `verify.commands`, and the effort limit, `stages.max_effort`, in `.issuedog/config.yaml` on `main`, this task's criteria, and the Claude account's limits.\n**Kind:** settings\n" +
 	"**Why it blocks:** #7 can't proceed until what makes its head fail verify is fixed\n" +
 	"**Steps:**\n" +
 	"1. Read the findings above.\n" +
-	"2. Fix their cause, such as an unclear criterion in this task's body, a failure on `main`, or a setting in `.issuedog/config.yaml`.\n\n" +
+	"2. If a setting made the head fail, change it in `.issuedog/config.yaml` on `main`. If an unclear criterion did, change it in this task's body.\n3. Reply `/done` or react 👍 for a new round.\n\n" +
 	"**Links:**\nNone.\n\n" +
-	"**Done when:** What made the task's head fail verify is fixed.\n" +
+	"**Done when:** The settings on `main`, this task's criteria and the Claude account's limits are as you want them for a new round.\n" +
 	"**Estimated time:** It depends on the findings.\n\n" +
 	handoffFinish + "\n\n" +
 	"cc @owner"
@@ -123,8 +123,8 @@ func TestWaitFindVerifyCapHandoff(t *testing.T) {
 	} {
 		it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
 		want := []string{"A hand-off waits for you: the task's `loop.max_attempts` attempts in its round failed, the last at verify, and the hand-off has the findings.",
-			"Goal: Find out why this task fails verify, and change what makes it fail.",
-			"Done when: What made the task's head fail verify is fixed.",
+			"Goal: Set what only you hold that this task's head is verified by: the attempt cap, `loop.max_attempts`, the verify commands, `verify.commands`, and the effort limit, `stages.max_effort`, in `.issuedog/config.yaml` on `main`, this task's criteria, and the Claude account's limits.",
+			"Done when: The settings on `main`, this task's criteria and the Claude account's limits are as you want them for a new round.",
 			"When it's done, reply `/done` on the issue or react 👍 to the hand-off."}
 		if got := waitTexts(it.Lines); it.Kind != waitHandoff || it.Key != "handoff-1-102" || strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Errorf("%s: the item is a %s keyed %s, its lines %q; want a handoff keyed handoff-1-102, its lines %q", name, it.Kind, it.Key, got, want)

@@ -13,27 +13,30 @@ const prReconcileLink = "https://github.com/o/r/pull/2"
 
 // The hand-off for a task's PR closed without merging is in the SPEC §9.3
 // form: it names the PR and what happened to it, then the daemon's own
-// fields, with the PR as the link, then the three ways on, and the cc
+// fields, of the kind settings and naming what only the owner holds, the
+// PR's state on GitHub, with the PR as the link, then the three ways on, and the cc
 // line. For an untrusted reopen, it names the reopener in code, defused,
 // or says GitHub names nobody, and asks the owner to close and reopen the
 // PR to keep it (SPEC §7.2).
 func TestRenderPRClosedHandoff(t *testing.T) {
 	t.Parallel()
-	rest := func(why, step1, done, keep string) string {
-		return "**Goal:** Decide what becomes of this task, whose PR " + why + ".\n" +
+	rest := func(why, step1, done, doneWhen, keep string) string {
+		return "**Goal:** Set what only you hold for this task: the state of its PR on GitHub, which only a trusted user may set, and which " + why + ".\n" +
+			"**Kind:** settings\n" +
 			"**Why it blocks:** #1 can't proceed until its PR is " + done + ", or the task is started over or closed\n" +
 			"**Steps:**\n" +
 			"1. To keep the PR, " + step1 + ": the task goes back to `pr-open`, waiting for your review and merge.\n" +
 			"2. To start over, say what to change in a comment, then reply `/done`: a new round from the task's head, whose pass reopens this PR.\n" +
 			"3. If the task isn't needed, close this issue.\n\n" +
 			"**Links:**\n- " + prReconcileLink + "\n\n" +
-			"**Done when:** The PR is " + done + ", a new round is asked for, or the issue is closed.\n" +
+			"**Done when:** The PR's state on GitHub is as you want it: " + doneWhen + ".\n" +
 			"**Estimated time:** A few minutes.\n\n" +
 			keep + " Replying `/done` on this issue or reacting 👍 to this comment sends it back to `ready` for a new round. Closing this issue ends the task."
 	}
-	closed := rest("was closed without merging", "reopen it", "reopened", "Reopening the PR sends the task back to `pr-open`.")
+	closed := rest("was closed without merging", "reopen it", "reopened", "reopened, or closed with a new round asked for or the issue closed",
+		"Reopening the PR sends the task back to `pr-open`.")
 	reopened := rest("someone who isn't trusted reopened", "close it and reopen it yourself", "closed and reopened by you",
-		"Closing and reopening the PR yourself sends the task back to `pr-open`.")
+		"closed and reopened by you, or a new round asked for or the issue closed", "Closing and reopening the PR yourself sends the task back to `pr-open`.")
 	for _, tt := range []struct {
 		name     string
 		reopened bool
@@ -150,12 +153,12 @@ func TestWaitFindPRClosedHandoff(t *testing.T) {
 		want     []string
 	}{
 		{"closed", false, "c2-1767225600", []string{"A hand-off waits for you: the task's PR was closed without merging.",
-			"Goal: Decide what becomes of this task, whose PR was closed without merging.",
-			"Done when: The PR is reopened, a new round is asked for, or the issue is closed.",
+			"Goal: Set what only you hold for this task: the state of its PR on GitHub, which only a trusted user may set, and which was closed without merging.",
+			"Done when: The PR's state on GitHub is as you want it: reopened, or closed with a new round asked for or the issue closed.",
 			"Reopen the PR to send the task back to `pr-open`, or reply `/done` on the issue or react 👍 to the hand-off for a new round, or close the issue."}},
 		{"reopened", true, "18734412", []string{"A hand-off waits for you: the task's PR was reopened after a close by someone who isn't trusted.",
-			"Goal: Decide what becomes of this task, whose PR someone who isn't trusted reopened.",
-			"Done when: The PR is closed and reopened by you, a new round is asked for, or the issue is closed.",
+			"Goal: Set what only you hold for this task: the state of its PR on GitHub, which only a trusted user may set, and which someone who isn't trusted reopened.",
+			"Done when: The PR's state on GitHub is as you want it: closed and reopened by you, or a new round asked for or the issue closed.",
 			"Close and reopen the PR yourself to send the task back to `pr-open`, or reply `/done` on the issue or react 👍 to the hand-off for a new round, or close the issue."}},
 	} {
 		body := renderPRClosedHandoff(1, 2, prReconcileLink, tt.reopened, "mallory", false, nil) +
