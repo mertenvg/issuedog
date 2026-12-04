@@ -56,6 +56,12 @@ func (f *Fake) handleCheckRuns() {
 // other than AppID, or the App's own. It's no write, and sha isn't checked
 // against the git remote.
 func (f *Fake) SetCheckRun(sha, name, conclusion string, appID int64) {
+	f.SetCheckRunNamed(sha, name, conclusion, appID, "")
+}
+
+// SetCheckRunNamed is SetCheckRun, with externalID as the run's
+// external_id, such as branch=main on an issuedog/tip.
+func (f *Fake) SetCheckRunNamed(sha, name, conclusion string, appID int64, externalID string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	slug := fmt.Sprintf("app-%d", appID)
@@ -64,7 +70,7 @@ func (f *Fake) SetCheckRun(sha, name, conclusion string, appID int64) {
 	}
 	now := f.tick()
 	f.addCheckRun(&checkRun{headSHA: sha, name: name, status: "completed", conclusion: conclusion, appID: appID, appSlug: slug,
-		startedAt: now, completedAt: now})
+		startedAt: now, completedAt: now, externalID: externalID})
 }
 
 // addCheckRun gives run the next ID and keeps it on its commit, newest

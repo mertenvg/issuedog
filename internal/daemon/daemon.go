@@ -235,6 +235,11 @@ type Daemon struct {
 	// unchanged tip is checked once and costs no request (Runs.tipCheck,
 	// tipSuccess).
 	tips map[string]tipJudged
+	// mainTip is main's tip as step 4 last judged it, or read its App
+	// issuedog/tip naming main after a restart, so an unchanged tip is
+	// checked once and costs no request, or none while a new tip isn't
+	// judged yet (Runs.mainTipCheck, mainJudged, mainFails).
+	mainTip tipJudged
 	// tipsMerged is, by story branch, the tip the App last merged a task's
 	// PR onto, which is the branch's tip no more, though the bare clone
 	// names it till the next sync, which forgets it (reload,

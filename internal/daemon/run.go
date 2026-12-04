@@ -307,6 +307,8 @@ type Runs struct {
 	// (verifyTask). With none, no task gets checks or a verifier run.
 	Commands *verify.Commands
 
+	mainTipOff bool // main's tip isn't checked, set by tests alone (SetMainTip)
+
 	attempts   map[string]int  // failed runs, by countKey
 	swept      bool            // what a crash left is removed (sweep)
 	ended      string          // the ended run (a Failed lease) whose files are removed
@@ -369,8 +371,11 @@ func (p checksPassed) holds(head, target string) bool {
 // Work is Daemon.Work. On its first pass it first removes what a crash
 // left (sweep). Then it finishes a lease a run left, after a
 // restart or a failed apply (resume). Then, unless a usage limit closed
-// the gate, it runs the first issue, by priority then number, whose stage
-// has a Stage with work pending, other than a Committer. If none ran, it
+// the gate, it checks main's tip, when the pass's sync brought a new one
+// (mainTipCheck): when that ran the commands, it does nothing else, as one
+// tip is a pass's. Otherwise it runs the first issue, by priority then
+// number, whose stage has a Stage with work pending, other than a
+// Committer. If none ran, it
 // runs Unlabeled, if set, on the newest issue, by number, with no stage
 // label and no transition marker that it has work for. If none ran either,
 // it runs a Committer, such as the implementer, on the first issue, by
@@ -434,9 +439,18 @@ func (r *Runs) Work(ctx context.Context, ready []Ready) (err error) {
 		logr.Debugf("stage work waits for a usage limit until %s", r.Gate.OpenAt().Format(time.RFC3339))
 		return nil
 	}
+	// No run is in progress here, and none starts until main's tip is
+	// checked, so its commands never overlap a claude run (mainTipCheck).
+	ran, err := r.mainTipCheck(ctx)
+	switch {
+	case err != nil:
+		return fmt.Errorf("the checks on main's tip: %w", err)
+	case ran:
+		return nil
+	}
 	ready = slices.Clone(ready)
 	slices.SortStableFunc(ready, func(a, b Ready) int { return cmp.Compare(priority(a.S), priority(b.S)) })
-	ran, err := r.work(ctx, ready, skip, false)
+	ran, err = r.work(ctx, ready, skip, false)
 	switch {
 	case err != nil:
 		return fmt.Errorf("stage work: %w", err)

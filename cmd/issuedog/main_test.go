@@ -817,6 +817,15 @@ func cancelOnCall(t *testing.T) (cancel func(), signals *[]os.Signal) {
 func TestRunDaemon(t *testing.T) {
 	// Not parallel: it reads the process-wide logr output.
 	f := fakeGitHub(t, thisRepo(t))
+	// Main's tip has the App's success naming main, so the daemon reads
+	// it, and runs none of this repo's commands on it (Runs.mainTipCheck).
+	remote := gitRemote("mertenvg", "issuedog")
+	main, err := exec.Command("git", "-C", remote, "rev-parse", "main").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.SetGitRemote(remote)
+	f.SetCheckRunNamed(strings.TrimSpace(string(main)), github.TipCheck, "success", 5275196, "branch=main")
 	f.AddRepoLabel("stage:intake")
 	n := f.AddIssue("mertenvg", "Task", "do it")
 	f.AddLabel(n, "issuedog-dev[bot]", "stage:ready")
