@@ -21,7 +21,7 @@ import (
 // "Done when" is the agent's text, with no check: a hand-off has no check
 // the daemon runs (SPEC §9.3).
 func handoffTask(h implementerHandoffFields) planHumanTask {
-	return planHumanTask{Goal: h.Goal, WhyBlocks: h.WhyBlocks, Steps: h.Steps, Links: h.Links,
+	return planHumanTask{Kind: h.Kind, Goal: h.Goal, WhyBlocks: h.WhyBlocks, Steps: h.Steps, Links: h.Links,
 		EstimatedTime: h.EstimatedTime, DoneWhen: planDoneWhen{Text: h.DoneWhen}}
 }
 
@@ -47,7 +47,7 @@ func checkHandoff(out implementerOutput, f implementerFacts, fail func(string, s
 	if out.Handoff == nil {
 		return
 	}
-	checkHumanTask("the hand-off", handoffTask(*out.Handoff), fail)
+	checkHumanTask("the hand-off", handoffTask(*out.Handoff), false, fail)
 	if n := textLen(renderHandoff(handoffIntro, *out.Handoff, f.Issue, f.Notify)); n > maxText-textRoom {
 		fail(ruleLength, "the comment is %d characters, over %d", n, maxText-textRoom)
 	}

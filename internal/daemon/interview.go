@@ -364,7 +364,7 @@ func checkHuman(out interviewOutput, f interviewFacts, fail func(string, string,
 		fail(ruleHuman, "the check on the human task's origin marker can't be read, so its Done when can't be written")
 	}
 	if out.Human != nil {
-		checkHumanTask("the human task", handoffTask(*out.Human), fail)
+		checkHumanTask("the human task", handoffTask(*out.Human), false, fail)
 	}
 }
 
