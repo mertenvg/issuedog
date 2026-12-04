@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/mertenvg/logr/v2"
 
+	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/repo"
 	"github.com/mertenvg/issuedog/internal/state"
@@ -38,7 +40,9 @@ const prBase = "main"
 // wants only the hand-off (prNothingMove), and none of the rest; its
 // branch, and the branch's tip as the last sync left it, or "" for no
 // branch; whether the head is to be pushed there; and the PR's title and
-// body (SPEC §11.5), and the task's priority label, which the PR carries.
+// body (SPEC §11.5), with Review, its head's review-first and escalation
+// paths, which the body opens with and review:high-risk follows, and the
+// task's priority label, which the PR carries.
 type prWant struct {
 	Run         string
 	Pass        int64
@@ -49,8 +53,21 @@ type prWant struct {
 	Branch, Tip string
 	Push        bool
 	Title, Body string
+	Review      reviewFirst
 	Label       string
 }
+
+// reviewFirst is a head's review-first and escalation paths, Paths
+// (verify.ReviewFirst), and Read, whether they were read: a PR whose
+// head's paths weren't read keeps its review:high-risk label as it is.
+type reviewFirst struct {
+	Paths []verify.ReviewPath
+	Read  bool
+}
+
+// prHighRisk is the label of a PR whose head changes a review-first or an
+// escalation path (SPEC §9.5).
+const prHighRisk = "review:high-risk"
 
 // openPR is the PR step for rd's task, whose state is is, once its head
 // passed the checks against t (Runs.passed), main's commit, or for a task
@@ -195,6 +212,9 @@ func (r *Runs) openPR(ctx context.Context, rd Ready, is state.Issue, head string
 			return true, wrap(fmt.Errorf("add %s to PR #%d: %w", want.Label, pr.Number, err))
 		}
 	}
+	if err := r.Daemon.prRiskLabel(ctx, n, pr, want.Review); err != nil {
+		return true, wrap(err)
+	}
 	logr.Infof("%s/%s#%d: its PR #%d from %s to %s is open at its head %s", a.Owner, a.Repo, n, pr.Number, want.Branch, want.Base, head)
 	link := waitLink(a.Owner, a.Repo, n, want.Pass)
 	// The check names the newest main commit the commands ran with
@@ -288,7 +308,7 @@ func (r *Runs) prWant(ctx context.Context, s *github.Snapshot, is state.Issue, h
 	delete(r.prWarned, n)
 	r.Daemon.prStallEnd(s, is, stalledTip)
 	want.Branch, want.Tip, want.Push = branch, tip, push
-	want.Title, want.Body = r.prText(s, is, pass, head, t, warnf)
+	want.Title, want.Body, want.Review = r.prText(ctx, s, is, pass, head, t, warnf)
 	want.Label = fmt.Sprintf("priority:p%d", priority(s))
 	return want, true, nil
 }
@@ -525,10 +545,13 @@ func (r *Runs) prPush(ctx context.Context, n int, head string, want prWant) erro
 // the task and its story, s's parent, and t's branch and tip. Text that
 // doesn't read back is left out, and logged with warnf: the move's gives
 // the fallback title and body, and the pass's no notes, so the PR still
-// opens.
-func (r *Runs) prText(s *github.Snapshot, is state.Issue, pass github.Comment, head string, t VerifyTarget, warnf func(string, ...any) string) (string, string) {
+// opens. It returns head's review-first and escalation paths too
+// (prReviewOf), which the body opens with.
+func (r *Runs) prText(ctx context.Context, s *github.Snapshot, is state.Issue, pass github.Comment, head string, t VerifyTarget, warnf func(string, ...any) string) (string, string, reviewFirst) {
 	a, n := r.Daemon.Step.Applier, s.Number
 	src := r.Daemon.prSummary(s, is, warnf)
+	rv := r.Daemon.prReviewOf(ctx, n, head, t, warnf)
+	src.Review = rv.Paths
 	src.Head, src.Main, src.Results, src.VerifierLink = head, t.SHA, r.passed[n].Results, waitLink(a.Owner, a.Repo, n, pass.ID)
 	if t.Branch != "" {
 		src.Story, src.Base = s.Parent, t.Branch
@@ -542,7 +565,62 @@ func (r *Runs) prText(s *github.Snapshot, is state.Issue, pass github.Comment, h
 	if r.Daemon.Config != nil {
 		types = r.Daemon.Config.PR.TitleTypes
 	}
-	return renderPRTitle(src, types, s.Title), renderPRBody(src)
+	return renderPRTitle(src, types, s.Title), renderPRBody(src), rv
+}
+
+// prReviewOf is the review-first and escalation paths of task n's head,
+// checked against t (SPEC §9.5): those its own diff changes, from its
+// merge base with t's SHA (verify.BaseOf), or for a conflict bug from
+// t.Base, its conflicted merge, as rules 3 to 6 read it, by main's
+// verify and escalate config. One that doesn't read is left out, and
+// logged with warnf, with Read false, so the PR's label stays as it is.
+func (d *Daemon) prReviewOf(ctx context.Context, n int, head string, t VerifyTarget, warnf func(string, ...any) string) reviewFirst {
+	a := d.Step.Applier
+	var cfg config.Config
+	if d.Config != nil {
+		cfg = *d.Config
+	}
+	base := t.Base
+	var err error
+	if base == "" {
+		base, err = verify.BaseOf(ctx, verify.Facts{Repo: d.Clone, Head: head, Target: t.SHA})
+	}
+	var paths []verify.ReviewPath
+	if err == nil {
+		paths, err = verify.ReviewFirst(ctx, d.Clone, base, head, cfg.Verify, cfg.Escalate)
+	}
+	if err != nil {
+		warnf("%s/%s#%d: its head %s's review-first and escalation paths don't read, so its PR lists none, and its %s label stays as it is: %v",
+			a.Owner, a.Repo, n, head, prHighRisk, err)
+		return reviewFirst{}
+	}
+	return reviewFirst{Paths: paths, Read: true}
+}
+
+// prRiskLabel makes PR pr, task n's, carry review:high-risk while its
+// head's review-first and escalation paths, rv, are any (SPEC §9.5), as
+// prLabel keeps the priority: it's added when they are and pr lacks it,
+// and removed when they're none and pr has it, a removal of one gone
+// meanwhile included. Paths that weren't read (reviewFirst.Read) leave the
+// label as it is.
+func (d *Daemon) prRiskLabel(ctx context.Context, n int, pr *github.PullRequest, rv reviewFirst) error {
+	a := d.Step.Applier
+	has := slices.ContainsFunc(pr.Labels, func(l string) bool { return strings.EqualFold(l, prHighRisk) })
+	switch high := len(rv.Paths) > 0; {
+	case !rv.Read || has == high:
+	case high:
+		if _, _, err := a.Client.Issues.AddLabelsToIssue(ctx, a.Owner, a.Repo, pr.Number, []string{prHighRisk}); err != nil {
+			return fmt.Errorf("add %s to PR #%d: %w", prHighRisk, pr.Number, err)
+		}
+		logr.Infof("%s/%s#%d: added %s to its PR #%d, as its head changes %d review-first or escalation paths", a.Owner, a.Repo, n, prHighRisk, pr.Number, len(rv.Paths))
+	default:
+		resp, err := a.Client.Issues.RemoveLabelForIssue(ctx, a.Owner, a.Repo, pr.Number, prHighRisk)
+		if err != nil && (resp == nil || resp.StatusCode != http.StatusNotFound) {
+			return fmt.Errorf("remove %s from PR #%d: %w", prHighRisk, pr.Number, err)
+		}
+		logr.Infof("%s/%s#%d: removed %s from its PR #%d, as its head changes no review-first or escalation path", a.Owner, a.Repo, n, prHighRisk, pr.Number)
+	}
+	return nil
 }
 
 // prSummary is what task s's PR is rendered from that its implementer's

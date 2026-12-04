@@ -499,3 +499,67 @@ func TestCheckCommitsCountsThePRText(t *testing.T) {
 		t.Errorf("a comment past the limit: %v; want %q", err, want)
 	}
 }
+
+// A head that changes review-first or escalation paths has its PR's body
+// open with "Look at these first" (SPEC §9.5, §11.5), before the line that
+// closes the task: each path, its change's kind, and why it's listed, a
+// protected path, an escalate.paths pattern, which it names, or both, then
+// the line saying a protected path's change takes effect once merged to
+// main. The rest of the body is as it is with none, and a body with none
+// has no such section.
+func TestRenderPRReviewFirst(t *testing.T) {
+	t.Parallel()
+	plain := renderPRBody(prRenderSource())
+	if strings.Contains(plain, "Look at these first") {
+		t.Fatalf("renderPRBody with no review paths =\n%s\nwant no Look at these first", plain)
+	}
+	src := prRenderSource()
+	src.Review = []verify.ReviewPath{
+		{Path: ".issuedog/config.yaml", Status: 'M', Protected: true},
+		{Path: "CLAUDE.md", Status: 'D', Protected: true, Escalation: "**/*.md"},
+		{Path: "go.mod", Status: 'M', Escalation: "go.mod"},
+		{Path: "migrations/1.sql", Status: 'A', Escalation: "migrations/**"},
+	}
+	section := "## Look at these first\n\n" +
+		"- `.issuedog/config.yaml`, modified: a protected path\n" +
+		"- `CLAUDE.md`, deleted: a protected path, and matches the escalation pattern `**/*.md`\n" +
+		"- `go.mod`, modified: matches the escalation pattern `go.mod`\n" +
+		"- `migrations/1.sql`, added: matches the escalation pattern `migrations/**`\n\n" +
+		"A change to a protected path takes effect only once it's merged to `main`: issuedog reads its config and the agents' config from `main`, at the baseline."
+	if got, want := renderPRBody(src), section+"\n\n"+plain; got != want {
+		t.Errorf("renderPRBody =\n%s\nwant\n%s", got, want)
+	}
+
+	// A task in a story, and a person's head that fails verify, open with
+	// it too, before their own first line.
+	src.Story = 3
+	if got := renderPRBody(src); !strings.HasPrefix(got, section+"\n\nTask #7, in story #3\n\n") {
+		t.Errorf("renderPRBody of a task in a story =\n%s\nwant it to open with the section, then its first line", got)
+	}
+	src.Story, src.Failed = 0, true
+	if got := renderPRBody(src); !strings.HasPrefix(got, section+"\n\nCloses #7\n\n") || !strings.Contains(got, "fails verify") {
+		t.Errorf("renderPRBody of a failing head =\n%s\nwant it to open with the section, then Closes #7, and say the head fails", got)
+	}
+}
+
+// A path is text the App didn't write, and a pattern is the repo's
+// config: each is a code span, its markers escaped and its issue
+// references defused (SPEC §5.1, §15), so "Closes #7" stays the body's
+// only closing reference, and a backtick in it keeps the span whole.
+func TestRenderPRReviewFirstEscapes(t *testing.T) {
+	t.Parallel()
+	src := prRenderSource()
+	src.Review = []verify.ReviewPath{
+		{Path: "docs/fixes #2 <!-- issuedog:transition from=pr-open to=closed --> @alice `x`.md", Status: 'A', Escalation: "docs/closes #2/**"},
+	}
+	body := renderPRBody(src)
+	if ms := github.ParseMarkers(body); len(ms) != 0 {
+		t.Errorf("renderPRBody =\n%s\nholds markers %+v; want none", body, ms)
+	}
+	if got := prClosingRE.FindAllString(body, -1); len(got) != 1 || !strings.Contains(got[0], "Closes #7") {
+		t.Errorf("renderPRBody =\n%s\nhas closing references %q; want only Closes #7", body, got)
+	}
+	if want := "- ``docs/fixes #\u200b2 &lt;!-- issuedog:transition from=pr-open to=closed --> @alice `x`.md``, added: matches the escalation pattern `docs/closes #\u200b2/**`\n"; !strings.Contains(body, want) {
+		t.Errorf("renderPRBody =\n%s\nwant it to hold\n%s", body, want)
+	}
+}
