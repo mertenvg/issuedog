@@ -372,7 +372,7 @@ func TestPersonHeadFailsRule2(t *testing.T) {
 				t.Errorf("the hand-off's marker has %v; want %v", got, want)
 			}
 			intro := "`" + tip + "`, a head the daemon didn't push to this task's branch, fails rule 2: it changes a protected path, which only a change on `main` may. " +
-				"So no command or verifier ran on it, and the task doesn't go back to `pr-open`.\n\n### Rule 2: protected paths"
+				"So no command or verifier ran on it, and the task doesn't go back to `pr-open`.\n\n### Rule 2: blocked paths"
 			if c := handoffs[0].Body; !strings.HasPrefix(c, intro) || !strings.Contains(c, "secrets/key.txt") || !strings.Contains(c, "cc @"+wholeRunOwner) {
 				t.Errorf("the hand-off =\n%s\nwant it to start\n%s\nand name the path, and end in the cc line", c, intro)
 			}

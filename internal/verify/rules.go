@@ -29,7 +29,7 @@ type Finding struct {
 // Repo, the daemon's bare clone.
 type Facts struct {
 	Repo *repo.Repo
-	// Baseline is the main commit every protected path must match (SPEC
+	// Baseline is the main commit every blocked path must match (SPEC
 	// §10.1, rule 2).
 	Baseline string
 	// Base is the merge base the task's own diff starts at (BaseOf).
@@ -60,12 +60,13 @@ const listMax = 20
 // lineMax is how many characters of an added line a detail quotes.
 const lineMax = 120
 
-// Rule2 fails a head that touches a protected path (SPEC §6.3, then
-// verify.protected_paths): one the task's own diff, from Base, changes, or
-// one that differs between Baseline and the head. Each diff finds no
-// renames, so a rename counts as both of its paths.
+// Rule2 fails a head that touches a blocked path (Blocked: SPEC §6.3's
+// GitHub Actions workflow files, then verify.protected_paths): one the
+// task's own diff, from Base, changes, or one that differs between
+// Baseline and the head. Each diff finds no renames, so a rename counts as
+// both of its paths. Review-first paths (Protected) don't fail it.
 func Rule2(ctx context.Context, f Facts) (*Finding, error) {
-	protected := Protected(f.Config)
+	blocked := Blocked(f.Config)
 	own, err := f.Repo.Changes(ctx, f.Base, f.Head, false)
 	if err != nil {
 		return nil, fmt.Errorf("rule 2: the task's own diff: %w", err)
@@ -74,9 +75,9 @@ func Rule2(ctx context.Context, f Facts) (*Finding, error) {
 	if err != nil {
 		return nil, fmt.Errorf("rule 2: the diff from the baseline: %w", err)
 	}
-	touched := matching(own, protected)
+	touched := matching(own, blocked)
 	var behind []string
-	for _, p := range matching(all, protected) {
+	for _, p := range matching(all, blocked) {
 		if !slices.Contains(touched, p) {
 			behind = append(behind, p)
 		}
@@ -86,12 +87,12 @@ func Rule2(ctx context.Context, f Facts) (*Finding, error) {
 	}
 	var parts []string
 	if len(touched) > 0 {
-		parts = append(parts, "The task's diff touches protected paths (SPEC 6.3 and verify.protected_paths):\n"+list(touched))
+		parts = append(parts, "The task's diff touches blocked paths (GitHub Actions workflow files and verify.protected_paths):\n"+list(touched))
 	}
 	if len(behind) > 0 {
-		parts = append(parts, fmt.Sprintf("Protected paths differ from the baseline %s, which every protected path must match:\n%s", f.Baseline, list(behind)))
+		parts = append(parts, fmt.Sprintf("Blocked paths differ from the baseline %s, which every blocked path must match:\n%s", f.Baseline, list(behind)))
 	}
-	return &Finding{Rule: 2, Name: "protected paths", Detail: strings.Join(parts, "\n\n")}, nil
+	return &Finding{Rule: 2, Name: "blocked paths", Detail: strings.Join(parts, "\n\n")}, nil
 }
 
 // Rule3 fails a head whose diff from Base deletes a file matching

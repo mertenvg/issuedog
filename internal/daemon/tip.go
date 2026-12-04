@@ -170,7 +170,7 @@ func (r *Runs) tipJudge(ctx context.Context, story *github.Snapshot, branch, tip
 	base, err := verify.BaseOf(ctx, f)
 	switch {
 	case errors.Is(err, verify.ErrMergeBases):
-		findings = []verify.Finding{{Rule: 2, Name: "protected paths", Detail: tipMergeBasesDetail(main, err)}}
+		findings = []verify.Finding{{Rule: 2, Name: "blocked paths", Detail: tipMergeBasesDetail(main, err)}}
 	case err != nil:
 		return fmt.Errorf("read the story's baseline: %w", err)
 	default:

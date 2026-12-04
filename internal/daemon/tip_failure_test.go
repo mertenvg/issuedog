@@ -125,7 +125,7 @@ func TestTipFailureRule2(t *testing.T) {
 	body := v.tipFailureFiled(tipFailureFirst, tip, "needs-human", true, []string{"priority:p1", "stage:needs-human", "type:task"},
 		"**Parent:** #1   **Scope:** none   **Priority:** p1",
 		"Story #1's branch `"+tipBranch+"` fails rule 2 at `"+tip+"`",
-		"### Rule 2: protected paths", "secrets/key.txt",
+		"### Rule 2: blocked paths", "secrets/key.txt",
 		"**Goal:** Take the change to protected paths at `"+tip+"` off the story branch `"+tipBranch+"`",
 		"**Why it blocks:** #1 can't proceed until its branch's tip passes its checks",
 		"2. Revert those changes on `"+tipBranch+"` with a new commit, and push it to the branch.",

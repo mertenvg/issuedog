@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -304,8 +305,8 @@ func implementerTask(number int, dir string) string {
 //     checkCommits enforces them (implementerMaxTitle);
 //   - the diff limit, verify.max_diff_lines, counting only files outside
 //     verify.test_globs, which it lists, as SPEC §10.1's rule 6 counts it;
-//   - the protected paths of SPEC §6.3, then verify.protected_paths
-//     (verify.Protected);
+//   - the review-first paths of SPEC §6.3 (verify.Protected), then
+//     verify.protected_paths, which rule 2 blocks (verify.Blocked);
 //   - the rounds so far, every stage's (all), the next round's number
 //     (nextRound), and loop.max_questions_per_round;
 //   - that commits needs commits past the run's start, and the comment's
@@ -316,7 +317,7 @@ func implementerPreamble(c *config.Config, all []interviewerRound, branch, targe
 		types[i] = "`" + github.Escape(t) + "`"
 	}
 	var paths []string
-	for _, p := range verify.Protected(c.Verify) {
+	for _, p := range slices.Concat(verify.Protected(c.Verify), c.Verify.ProtectedPaths) {
 		paths = append(paths, "`"+github.Escape(p)+"`")
 	}
 	testFiles := ", which is empty, so every file counts. It's a hard limit."

@@ -486,14 +486,20 @@ A command counts once. If its comment is edited after the daemon applied it (its
 
 - CODEOWNERS lists itself (`/.github/CODEOWNERS @owner`).
 - A ruleset requires code-owner review on `main` (section 15).
-- Protected paths are:
-  - CODEOWNERS in any of its three locations
-  - `.github/**`
-  - `.issuedog/**`
-  - the agent-config paths: `.claude/**`, `**/CLAUDE.md`, `**/CLAUDE.local.md` and `.mcp.json`
+- Blocked paths are:
+  - the GitHub Actions workflow files, `.github/workflows/**`
   - anything in `verify.protected_paths`
 
-  Each is a path pattern, matched as section 13 says. Any diff that touches one fails deterministic verification (section 10.1) and needs a human-authored change instead. The owner merges those through the admin bypass in section 15.
+  A head whose own diff touches one, or whose blocked paths differ from its baseline, fails deterministic verification (rule 2 of section 10.1), so a change to one needs a human-authored change instead. The owner merges those through the admin bypass in section 15. Built: the list, `verify.Blocked`, which rule 2 judges.
+- Review-first paths are:
+  - CODEOWNERS in any of its three locations
+  - `.github/**`, workflow files included
+  - `.issuedog/**`, the daemon's config directory
+  - the agent-config paths: `.claude/**`, `**/CLAUDE.md`, `**/CLAUDE.local.md` and `.mcp.json`
+
+  A change to one doesn't fail rule 2, unless the path is blocked too, but needs a person's review: code-owner review on `main` covers CODEOWNERS and whatever it lists. Built: the list, `verify.Protected`, which the implementer's preamble names with `verify.protected_paths` (12), and `.issuedog/**` and the agent-config paths named apart, `verify.Pinned`. Not built yet: a task's PR lists each review-first path its diff changes, and an agent's checkout pins `verify.Pinned` to the versions at its baseline, so a run never reads agent config or daemon config a task's own diff changed.
+
+- Each blocked or review-first path is a path pattern, matched as section 13 says.
 
 ### 6.4 Discussion holds
 
@@ -1253,8 +1259,9 @@ The daemon decides these itself, outside Claude, from exit codes and its own git
    - Their whole environment is a fixed `PATH`, a fresh, empty `HOME` with `TMPDIR` in it (3.2), and the egress proxy, which limits them to the `network.allow` egress list. They get no Claude or GitHub credential.
    - A command past `verify.command_timeout` is killed with its process group and fails, naming the timeout. After each command, every `agent` process is killed, as after a claude run.
    - A failing command's result is its exit status, or the timeout, and the last 1,000 characters of its stdout and stderr, together.
-2. The diff touches no protected path (section 6.3). Every protected path must also be as it is at the baseline, one `main` commit. On a story branch, for a task in a story, and for a story's corrections (7.5, the corrections not built yet), that's the story's baseline: the merge base of `main` and the story branch's tip, the tip the task is named against (3.4). `main` is linear, as section 15 allows only squash merges, so that's the newest `main` commit in the tip's history; if git finds more than one merge base, the rule fails. For a task with no parent, it's `main` as it is now. For a conflict bug, it's the `main` commit the bug names, which is also the merge base of its head and `main` (7.5). A task's own history never chooses its baseline. A story's history does, and nothing pushed to the branch can make that an older commit: only an admin or the App can create a story branch or force-push one, and the App creates it from `main` as it is then, so its baseline is never older than the `main` commit it was cut from (7.5, section 15). So no older version on `main` counts, and nothing pushed to a branch can bring in agent config (3.4). A story's head that's only behind `main` still passes, since its baseline moves only when `main` is merged into the branch.
-   - The daemon reads two diffs: the head against the baseline, and the task's own diff from the merge base it starts at. Neither finds renames, so a rename is a deletion and an addition, and both of its paths count. The finding names each path: those the task's own diff touches, then those that only differ from the baseline.
+2. The diff touches no blocked path (section 6.3). Every blocked path must also be as it is at the baseline, one `main` commit. On a story branch, for a task in a story, and for a story's corrections (7.5, the corrections not built yet), that's the story's baseline: the merge base of `main` and the story branch's tip, the tip the task is named against (3.4). `main` is linear, as section 15 allows only squash merges, so that's the newest `main` commit in the tip's history; if git finds more than one merge base, the rule fails. For a task with no parent, it's `main` as it is now. For a conflict bug, it's the `main` commit the bug names, which is also the merge base of its head and `main` (7.5). A task's own history never chooses its baseline. A story's history does, and nothing pushed to the branch can make that an older commit: only an admin or the App can create a story branch or force-push one, and the App creates it from `main` as it is then, so its baseline is never older than the `main` commit it was cut from (7.5, section 15). So no older version on `main` counts, and nothing pushed to a branch can bring in a blocked path's change (3.4). A story's head that's only behind `main` still passes, since its baseline moves only when `main` is merged into the branch.
+   - The rule judges blocked paths only. A review-first path (6.3) that isn't blocked passes it, in the task's own diff and against the baseline alike. Not built yet: the task's PR lists each review-first path its diff changes, for the owner's review, and the checkout pins `.issuedog/**` and the agent-config paths to the baseline's versions (6.3).
+   - The daemon reads two diffs: the head against the baseline, and the task's own diff from the merge base it starts at. Neither finds renames, so a rename is a deletion and an addition, and both of its paths count. The finding, `blocked paths`, names each path: those the task's own diff touches, then those that only differ from the baseline.
 3. No file matching `verify.test_globs` is deleted, and no new `verify.skip_markers` are added.
    - The daemon reads the task's own diff, finding renames, so a rename out of `verify.test_globs` counts as a deletion, and a moved file's lines aren't added lines.
    - Markers are checked only on added lines, and only in files matching `verify.test_globs`.
@@ -1617,7 +1624,7 @@ The daemon writes each child of an approved plan from its plan item (5.2):
   - `untrusted.md`: dirty content is there without the App's note, as in the interviewer's. So when an untrusted author's body is dirty, the heading of their title and body says it was edited without approval, and by whom, named only as 7.4's rejections name an editor, and else as "someone unnamed" (#602).
 - **Domain subagents.** These live in `.claude/agents/*.md` and are available to the implementer and verifier during a run. Add one only when a domain has rules the model keeps getting wrong.
 - **Skills.** These live in `.claude/skills/*`, for repeatable procedures such as adding a migration.
-- **Changing them.** Agents cannot change any of these. They are protected paths, and the verifier only ever loads the versions on `main`.
+- **Changing them.** These are review-first paths (section 6.3): a change to them needs a person's review, and the verifier only ever loads the versions on `main`.
 
 ## 13. Repo configuration
 
@@ -1645,7 +1652,7 @@ verify:
   config_paths: [".golangci.yml", ".golangci.yaml"]
   tooling_scope: tooling
   binary_allow: []
-  protected_paths: []     # added to the built-in list (section 6.3)
+  protected_paths: []     # blocked, with the workflow files (section 6.3)
 escalate:
   paths: ["go.mod", "**/migrations/**", "deploy/**", "**/payments/**"]
 pr:

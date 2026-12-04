@@ -148,9 +148,9 @@ func TestVerifyEachRule(t *testing.T) {
 	}{
 		{name: "rule 1", head: good, fail: true, heading: "### Rule 1: verify.commands", ran: true,
 			want: []string{"This command failed, exit status 1:\n\n```text\nsh -c 'echo boom >&2; exit 1'\n```\n\nIts output ends:\n\n```text\nboom\n```"}},
-		{name: "rule 2", head: with(map[string]string{"secrets/key": "k\n"}), heading: "### Rule 2: protected paths",
-			want: []string{"The task's diff touches protected paths (SPEC 6.3 and verify.protected_paths):\n- secrets/key\n```"}},
-		{name: "rule 2, with no merge base", head: good, orphan: true, heading: "### Rule 2: protected paths",
+		{name: "rule 2", head: with(map[string]string{"secrets/key": "k\n"}), heading: "### Rule 2: blocked paths",
+			want: []string{"The task's diff touches blocked paths (GitHub Actions workflow files and verify.protected_paths):\n- secrets/key\n```"}},
+		{name: "rule 2, with no merge base", head: good, orphan: true, heading: "### Rule 2: blocked paths",
 			want: []string{"doesn't have exactly one merge base with main's"}},
 		{name: "rule 3", head: with(map[string]string{"a_test.go": "package a\n\nfunc TestA(t *testing.T) { " + skipMarker + "\"later\") }\n"}),
 			heading: "### Rule 3: test deletions and skip markers", ran: true,

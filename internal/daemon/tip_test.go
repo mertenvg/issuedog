@@ -248,7 +248,7 @@ func TestTipCheckRule2(t *testing.T) {
 	cut := v.tipCut(tipBranch)
 	v.tipJudged(cut, 1, []githubtest.CheckRunState{tipCheck(cut, tipBranch, "success")})
 	tip := v.tipPush(tipBranch, map[string]string{"secrets/key.txt": "a key\n"})
-	v.tipFailed(cut, tip, 0, "### Rule 2: protected paths", "secrets/key.txt")
+	v.tipFailed(cut, tip, 0, "### Rule 2: blocked paths", "secrets/key.txt")
 }
 
 // A tip that deletes a test file fails rule 3, on the diff from the
@@ -300,7 +300,7 @@ func TestTipCheckNoBaseline(t *testing.T) {
 	v.tipJudged(tip, 0, []githubtest.CheckRunState{tipCheck(tip, tipBranch, "failure")})
 	last := tipLast(t, f)
 	intro := "issuedog checked `" + tip + "`, the tip of `" + tipBranch + "` for story #1, which has no one merge base with `main`, so no baseline. It fails its checks."
-	if !strings.HasPrefix(last.Output.Summary, intro) || !strings.Contains(last.Output.Summary, "### Rule 2: protected paths") ||
+	if !strings.HasPrefix(last.Output.Summary, intro) || !strings.Contains(last.Output.Summary, "### Rule 2: blocked paths") ||
 		!strings.Contains(last.Output.Summary, "so the story has no baseline") {
 		t.Errorf("the check's summary =\n%s\nwant it to start\n%s\nand give rule 2's finding", last.Output.Summary, intro)
 	}
