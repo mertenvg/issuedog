@@ -522,7 +522,9 @@ func (r *Runs) prPush(ctx context.Context, n int, head string, want prWant) erro
 // (prSummary), the verify-notes marker on pass, its pass comment on head,
 // and what the checks of head against t, main's commit or its story
 // branch's tip, gave (Runs.passed). For a task in a story, the body names
-// the task and its story, s's parent, and t's branch and tip. Text that
+// the task and its story, s's parent, and t's branch and tip. For the
+// bug filed for a failure of main, it names the failing tip its origin
+// names (prSource.MainTip, #936). Text that
 // doesn't read back is left out, and logged with warnf: the move's gives
 // the fallback title and body, and the pass's no notes, so the PR still
 // opens.
@@ -533,6 +535,7 @@ func (r *Runs) prText(s *github.Snapshot, is state.Issue, pass github.Comment, h
 	if t.Branch != "" {
 		src.Story, src.Base = s.Parent, t.Branch
 	}
+	src.MainTip = is.Origin.MainTip
 	notes, _, err := readVerifyNotes(pass, a.AppSlug)
 	if err != nil {
 		warnf("%s/%s#%d: its PR's verifier notes don't read back, so it has none: %v", a.Owner, a.Repo, n, err)

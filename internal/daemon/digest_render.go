@@ -255,6 +255,8 @@ func digestRenderKindName(k waitKind) string {
 		return "Stalled task"
 	case waitDropped:
 		return "Dropped with an open PR"
+	case waitMain:
+		return "Failing main"
 	}
 	return "Item (" + k.String() + ")"
 }
@@ -276,7 +278,8 @@ func digestRenderKindName(k waitKind) string {
 // have all closed. So does a pull request, as the move to pr-open has no cc
 // line (prMove), a stalled task, as nothing the App posts says it's
 // stalled, and a task a revision dropped while its PR is open, as its
-// hold's comment has no cc line (droppedHoldText). A kind added later gets
+// hold's comment has no cc line (droppedHoldText), and a failing main
+// (#936), as its bug's first move has none (mainFile). A kind added later gets
 // the mention unless it's listed here.
 func digestRenderMentions(it waitItem) bool {
 	switch it.Kind {
