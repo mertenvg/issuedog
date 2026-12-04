@@ -371,7 +371,7 @@ func TestPersonHeadFailsRule2(t *testing.T) {
 			if got := prMoveFields(t, handoffs[0].Body); !maps.Equal(got, want) {
 				t.Errorf("the hand-off's marker has %v; want %v", got, want)
 			}
-			intro := "`" + tip + "`, a head the daemon didn't push to this task's branch, fails rule 2: it changes a protected path, which only a change on `main` may. " +
+			intro := "`" + tip + "`, a head the daemon didn't push to this task's branch, fails rule 2: it changes a blocked path, a GitHub Actions workflow file or a path in `verify.protected_paths`, which only a person may change, on `main`. " +
 				"So no command or verifier ran on it, and the task doesn't go back to `pr-open`.\n\n### Rule 2: blocked paths"
 			if c := handoffs[0].Body; !strings.HasPrefix(c, intro) || !strings.Contains(c, "secrets/key.txt") || !strings.Contains(c, "cc @"+wholeRunOwner) {
 				t.Errorf("the hand-off =\n%s\nwant it to start\n%s\nand name the path, and end in the cc line", c, intro)
@@ -383,7 +383,7 @@ func TestPersonHeadFailsRule2(t *testing.T) {
 			personNever(t, f)
 
 			v.pass()
-			why := "A hand-off waits for you: a head someone else pushed to the task's branch changes a protected path, so it fails rule 2, and the hand-off names the paths."
+			why := "A hand-off waits for you: a head someone else pushed to the task's branch changes a blocked path, a GitHub Actions workflow file or a path in `verify.protected_paths`, so it fails rule 2, and the hand-off names the paths."
 			if d := prMoveDigest(f); !strings.Contains(d, why) || !strings.Contains(d, "Goal: Decide what to do about the head someone pushed") {
 				t.Errorf("the digest =\n%s\nwant the hand-off's item saying\n%s", d, why)
 			}

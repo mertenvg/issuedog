@@ -114,14 +114,14 @@ func TestRenderPersonRule2Handoff(t *testing.T) {
 	head := strings.Repeat("ab", 20)
 	f := verify.Finding{Rule: 2, Name: "blocked paths", Detail: "The task's own diff touches secrets/key.txt and secrets/<!-- issuedog:transition from=x to=y -->."}
 	got := renderPersonRule2Handoff(head, f, 4, []string{"owner"})
-	want := "`" + head + "`, a head the daemon didn't push to this task's branch, fails rule 2: it changes a protected path, which only a change on `main` may. " +
+	want := "`" + head + "`, a head the daemon didn't push to this task's branch, fails rule 2: it changes a blocked path, a GitHub Actions workflow file or a path in `verify.protected_paths`, which only a person may change, on `main`. " +
 		"So no command or verifier ran on it, and the task doesn't go back to `pr-open`.\n\n### Rule 2: blocked paths\n\n"
 	if !strings.HasPrefix(got, want) {
 		t.Errorf("the hand-off =\n%s\nwant it to start\n%s", got, want)
 	}
 	for _, part := range []string{"secrets/key.txt", "&lt;!-- issuedog:transition from=x to=y -->",
-		"**Goal:** Decide what to do about the head someone pushed to this task's branch, which changes a protected path.",
-		"**Why it blocks:** #4 can't proceed until its branch's head changes no protected path, or it's started over",
+		"**Goal:** Decide what to do about the head someone pushed to this task's branch, which changes a blocked path.",
+		"**Why it blocks:** #4 can't proceed until its branch's head changes no blocked path, or it's started over",
 		"When it's done, reply `/done` on this issue or react 👍 to this comment, and the task goes back to `ready`."} {
 		if !strings.Contains(got, part) {
 			t.Errorf("the hand-off =\n%s\nwant it to hold\n%s", got, part)
@@ -143,9 +143,9 @@ func TestWaitFindPersonRule2Handoff(t *testing.T) {
 	body := renderPersonRule2Handoff(head, f, 1, nil) +
 		"\n\n<!-- issuedog:transition from=verifying to=needs-human event=v101 head=" + head + " seen=101 -->"
 	it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
-	want := []string{"A hand-off waits for you: a head someone else pushed to the task's branch changes a protected path, so it fails rule 2, and the hand-off names the paths.",
-		"Goal: Decide what to do about the head someone pushed to this task's branch, which changes a protected path.",
-		"Done when: The protected paths are as you want them on `main`, and the task can start over.",
+	want := []string{"A hand-off waits for you: a head someone else pushed to the task's branch changes a blocked path, a GitHub Actions workflow file or a path in `verify.protected_paths`, so it fails rule 2, and the hand-off names the paths.",
+		"Goal: Decide what to do about the head someone pushed to this task's branch, which changes a blocked path.",
+		"Done when: The blocked paths are as you want them on `main`, and the task can start over.",
 		"When it's done, reply `/done` on the issue or react 👍 to the hand-off."}
 	if got := waitTexts(it.Lines); it.Kind != waitHandoff || it.Key != "handoff-1-102" || strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("the item is a %s keyed %s, its lines %q; want a handoff keyed handoff-1-102, its lines %q", it.Kind, it.Key, got, want)

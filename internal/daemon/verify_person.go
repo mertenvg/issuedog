@@ -21,7 +21,7 @@ import (
 // the verifier, on that head, as any head does. But nothing on it counts
 // an attempt, pushes anything, or sends the task to in-progress (SPEC
 // §8.3). A rule 2 failure hands the task off at needs-human, naming the
-// head and the protected paths (personFindings). Any other result, a
+// head and the blocked paths (personFindings). Any other result, a
 // pass, findings of the checks or the verifier, or no readable verdict,
 // takes it back to pr-open on person-pushed (personBack): first the PR's
 // body names the head and the new notes, then issuedog/verify on that
@@ -441,25 +441,25 @@ func renderPersonFailed(head string, pr int, findings string) string {
 // that fails rule 2 (SPEC §3.4, §9.3), in the daemon's own words. It has
 // no links: the paths are above them.
 var personRule2Fields = implementerHandoffFields{
-	Goal:      "Decide what to do about the head someone pushed to this task's branch, which changes a protected path.",
-	WhyBlocks: "its branch's head changes no protected path, or it's started over",
+	Goal:      "Decide what to do about the head someone pushed to this task's branch, which changes a blocked path.",
+	WhyBlocks: "its branch's head changes no blocked path, or it's started over",
 	Steps: []string{
-		"Read the protected paths above. Only a change on `main` may change them.",
+		"Read the blocked paths above: GitHub Actions workflow files and paths in `verify.protected_paths`. Only a person may change them, on `main`.",
 		"If the change to them is wanted, make it on `main`, in a PR of its own.",
 		"Reply `/done` or react 👍 for a new round. Its run never starts from a head that fails rule 2, so it starts from the task's base, and its result replaces the task's branch.",
 	},
-	DoneWhen:      "The protected paths are as you want them on `main`, and the task can start over.",
+	DoneWhen:      "The blocked paths are as you want them on `main`, and the task can start over.",
 	EstimatedTime: "A few minutes, unless a change on `main` is wanted.",
 }
 
 // renderPersonRule2Handoff is the hand-off comment on task n when a head
 // someone else pushed, head, fails rule 2 (SPEC §3.4, §9.3), escaped:
 // renderHandoff with personRule2Fields, opening with the head, that it
-// changes a protected path, so no command or verifier ran on it and the
+// changes a blocked path, so no command or verifier ran on it and the
 // task doesn't go back to pr-open, then the finding, which names each
 // path, fenced (findingSection).
 func renderPersonRule2Handoff(head string, f verify.Finding, n int, notify []string) string {
-	intro := fmt.Sprintf("`%s`, a head the daemon didn't push to this task's branch, fails rule 2: it changes a protected path, which only a change on `main` may. So no command or verifier ran on it, and the task doesn't go back to `pr-open`.\n\n%s",
+	intro := fmt.Sprintf("`%s`, a head the daemon didn't push to this task's branch, fails rule 2: it changes a blocked path, a GitHub Actions workflow file or a path in `verify.protected_paths`, which only a person may change, on `main`. So no command or verifier ran on it, and the task doesn't go back to `pr-open`.\n\n%s",
 		head, findingSection(f))
 	return renderHandoff(intro, personRule2Fields, n, notify)
 }

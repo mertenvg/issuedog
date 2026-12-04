@@ -237,7 +237,7 @@ func TestTipCheckFailingCommand(t *testing.T) {
 	v.tipFailed(cut, tip, 1, "This command failed, exit status 1:\n\n```text\ntest ! -f breaks.txt\n```")
 }
 
-// A tip that changes a protected path fails rule 2 against the story's
+// A tip that changes a blocked path fails rule 2 against the story's
 // baseline, and that stops the checks: no command runs, and issuedog/tip
 // is failure, naming the path under rule 2.
 func TestTipCheckRule2(t *testing.T) {
@@ -551,4 +551,56 @@ func TestTipCheckPostedMeanwhile(t *testing.T) {
 		t.Errorf("the pass and its hook wrote %q; want the hook's check alone", got)
 	}
 	v.tipQuiet("after the check")
+}
+
+// A tip that changes an agent-config file and a path escalate.paths names,
+// since the story's baseline, passes its checks: issuedog/tip is success,
+// its summary listing each path with its kind and why after its intro,
+// then the results, and nothing is filed, as only a blocked path fails
+// rule 2. The log names the paths. A later tip that reverts both and
+// changes only main.go, so its diff from the baseline holds neither, lists
+// none, and the log names no path for it. It reads logr, so it isn't
+// parallel.
+func TestTipCheckReviewFirst(t *testing.T) {
+	f := newFake(t)
+	v := newVerdictRigWith(t, f, 3, "escalate: {paths: [go.mod]}\n", "")
+	tipStory(t, f)
+	cut := v.tipCut(tipBranch)
+	want := []githubtest.CheckRunState{tipCheck(cut, tipBranch, "success")}
+	v.tipJudged(cut, 1, want)
+	issues := len(f.State().Issues)
+	results := "| Check | Result |\n|---|---|\n| `echo ran >> '" + v.ran + "'` | pass |\n| `echo every test passed` | pass |\n| Rules 2, 3 and 7 | pass |"
+	judged := func(files map[string]string, section string) string {
+		t.Helper()
+		tip := v.tipPush(tipBranch, files)
+		want = append(want, tipCheck(tip, tipBranch, "success"))
+		slices.SortStableFunc(want, func(a, b githubtest.CheckRunState) int { return strings.Compare(a.SHA, b.SHA) })
+		v.tipJudged(tip, 1, want)
+		summary := "issuedog checked `" + tip + "`, the tip of `" + tipBranch + "` for story #1, against the story's baseline, `main` at `" + cut + "`. " +
+			"The checks passed.\n\n" + section + results
+		if got := tipLast(t, f).Output.Summary; got != summary {
+			t.Errorf("the check's summary =\n%s\nwant\n%s", got, summary)
+		}
+		if got := len(f.State().Issues); got != issues {
+			t.Errorf("the fake has %d issues; want %d, nothing filed", got, issues)
+		}
+		v.tipQuiet("after the tip " + tip)
+		return tip
+	}
+
+	stop := logtest.Capture(t, logr.I)
+	tip := judged(map[string]string{"CLAUDE.md": "New rules.\n", "go.mod": "module quote\n"}, "## Look at these first\n\n"+
+		"- `CLAUDE.md`, added: a protected path\n"+
+		"- `go.mod`, added: matches the escalation pattern `go.mod`\n\n"+prReviewFirstMain+"\n\n")
+	logs := stop()
+	line := "o/r#1: its branch " + tipBranch + "'s tip " + tip + " changes review-first or escalation paths since the story's baseline " + cut + ": CLAUDE.md, go.mod"
+	if !strings.Contains(logs, line) {
+		t.Errorf("the logs =\n%s\nwant\n%s", logs, line)
+	}
+
+	stop = logtest.Capture(t, logr.I)
+	tip = judged(map[string]string{"CLAUDE.md": "", "go.mod": "", "main.go": "package main\n"}, "")
+	if logs := stop(); strings.Contains(logs, "changes review-first or escalation paths") {
+		t.Errorf("the logs for the tip %s, which changes only main.go since the baseline, =\n%s\nwant no review-first paths", tip, logs)
+	}
 }

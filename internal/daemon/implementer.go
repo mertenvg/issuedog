@@ -354,7 +354,8 @@ func implementerPreamble(c *config.Config, all []interviewerRound, branch, targe
 		if conflict != "" {
 			from = "`main` at `" + conflict + "`, with `target` to merge,"
 		}
-		clone = append(clone, "- The head your earlier runs left on this task fails verify's rule 2, as the finding below says, so issuedog dropped it: "+
+		clone = append(clone, "- The head your earlier runs left on this task fails verify's rule 2: it changes a blocked path, a GitHub Actions workflow file or a path in `verify.protected_paths`, "+
+			"or has no baseline, as the finding below says, so issuedog dropped it: "+
 			"your checkout starts from "+from+" as a first run's does, and holds none of their work. Do the task again from here. "+
 			"Rule 2's finding on the dropped head:\n\n"+ivFenced(dropped))
 	}
