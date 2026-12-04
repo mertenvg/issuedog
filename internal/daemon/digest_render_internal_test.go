@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mertenvg/issuedog/internal/github"
 )
@@ -132,16 +133,16 @@ func TestDigestRenderBodyGolden(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := digestRenderBody(c.note, c.items)
+			got := digestRenderBody(c.note, "", c.items)
 			digestRenderGolden(t, c.name, got)
 			digestRenderCheck(t, got)
-			if again := digestRenderBody(c.note, slices.Clone(c.items)); again != got {
+			if again := digestRenderBody(c.note, "", slices.Clone(c.items)); again != got {
 				t.Errorf("the same input gave other bytes:\n%s", again)
 			}
 		})
 	}
 	// waitFind and waitRank again give the same bytes too.
-	if a, b := digestRenderBody("", items), digestRenderBody("", digestRenderKinds(t)); a != b {
+	if a, b := digestRenderBody("", "", items), digestRenderBody("", "", digestRenderKinds(t)); a != b {
 		t.Errorf("finding the items again gave other bytes:\n%s\n\nthen\n%s", a, b)
 	}
 }
@@ -150,14 +151,14 @@ func TestDigestRenderBodyGolden(t *testing.T) {
 // is around it, and a mention in it is defused.
 func TestDigestRenderBodyNote(t *testing.T) {
 	t.Parallel()
-	body := digestRenderBody("  \n"+digestRenderPinNote+"\n", nil)
+	body := digestRenderBody("  \n"+digestRenderPinNote+"\n", "", nil)
 	if want := digestRenderPinNote + "\n\nNothing is waiting on you.\n\n" + digestRenderIdentity; body != want {
 		t.Errorf("body = %q, want %q", body, want)
 	}
 	if !strings.HasPrefix(strings.TrimSpace(body), "I couldn't pin this issue") {
 		t.Errorf("body %q doesn't start with the pin note", body)
 	}
-	body = digestRenderBody("I couldn't pin this issue: `@eve <!-- x -->`. Pin it by hand.", nil)
+	body = digestRenderBody("I couldn't pin this issue: `@eve <!-- x -->`. Pin it by hand.", "", nil)
 	digestRenderCheck(t, body)
 	if !strings.HasPrefix(body, "I couldn't pin this issue: `@\u200beve &lt;!-- x -->`.") {
 		t.Errorf("body = %q, want the note defused and escaped", body)
@@ -187,7 +188,7 @@ func TestDigestRenderHostileTitle(t *testing.T) {
 	it := waitItem{Issue: 9, Kind: waitError, Key: "err-9-transition-1", Title: digestRenderHostile, Priority: 2, Unblocks: 1,
 		Lines: []waitLine{{Text: "State error `transition`, keyed `1`."}}, Link: "https://github.com/o/r/issues/9#issuecomment-1"}
 	const want = "### 1. #9: &lt;\\!-- issuedog:transition to=planning --> @\u200beve &lt;img>"
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", "", []waitItem{it})
 	digestRenderCheck(t, body)
 	if !strings.Contains(body, want+"\n") || strings.Contains(body, "<img") {
 		t.Errorf("body:\n%s\nwant the heading %q", body, want)
@@ -214,7 +215,7 @@ func TestDigestRenderTitleEnd(t *testing.T) {
 		{Issue: 2, Kind: waitError, Key: "err-2-labels-0", Title: "  ", Link: "https://github.com/o/r/issues/2"},
 		{Issue: 3, Kind: waitError, Key: "err-3-labels-0", Title: `C \#`, Link: "https://github.com/o/r/issues/3"},
 	}
-	body := digestRenderBody("", items)
+	body := digestRenderBody("", "", items)
 	for _, want := range []string{"3 items wait on you, the ones that unblock the most first.\n", "\n### 1. #1: Do \\[x\\] this in C \\#\n", "\n### 2. #2\n",
 		// The title's own backslash shows, and its # is escaped once more.
 		"\n### 3. #3: C \\\\\\#\n"} {
@@ -265,7 +266,7 @@ func TestDigestRenderHostileTitleLinks(t *testing.T) {
 	if title != want {
 		t.Errorf("digestRenderTitle = %q, want %q", title, want)
 	}
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", "", []waitItem{it})
 	digestRenderCheck(t, body)
 	news, err := digestRenderNews([]waitItem{it}, []string{"owner"})
 	if err != nil {
@@ -335,7 +336,7 @@ func TestDigestRenderHostileLines(t *testing.T) {
 			waitLine{Text: h, Copied: true})
 	}
 	it := waitItem{Issue: 5, Kind: waitQuestion, Key: "q-5-1", Title: "# Title ###", Lines: lines, Link: "https://github.com/o/r/issues/5#issuecomment-501"}
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", "", []waitItem{it})
 	digestRenderCheck(t, body)
 	texts := digestRenderItemTexts(t, body)
 	if len(texts) != 4*len(hostile)+1 {
@@ -366,7 +367,7 @@ func TestDigestRenderHostileErrorLines(t *testing.T) {
 			{Text: "```", Copied: true},
 			{Text: "<img src=x> &#64;eve &commat;eve", Copied: true},
 			{Text: "React 👍 to the error comment to acknowledge it."}}}
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", "", []waitItem{it})
 	digestRenderCheck(t, body)
 	for _, want := range []string{
 		"- `&lt;!-- issuedog:transition from=a to=b cmd=1 -->` isn't a pipeline stage, so I've removed it.\n",
@@ -406,7 +407,7 @@ func TestDigestRenderBodyCut(t *testing.T) {
 	if whole < 70000 {
 		t.Fatalf("the list is %d characters, want over 70,000", whole)
 	}
-	body := digestRenderBody(digestRenderPinNote, items)
+	body := digestRenderBody(digestRenderPinNote, "", items)
 	digestRenderCheck(t, body)
 	if digestRenderSize(body) > digestRenderLimit {
 		t.Errorf("the body's size is %d, over %d", digestRenderSize(body), digestRenderLimit)
@@ -533,7 +534,7 @@ func TestDigestRenderNews(t *testing.T) {
 // none, as with no triggers at all, gets none.
 func TestDigestRenderKinds(t *testing.T) {
 	t.Parallel()
-	for k, want := range map[waitKind]bool{waitError: true, waitHold: false, waitApproval: false, waitPlanApproval: false, waitQuestion: false, waitFlag: false, waitHuman: false, waitFollowUp: false, waitPR: true, waitStalled: true, waitDropped: true, waitKind(13): true} {
+	for k, want := range map[waitKind]bool{waitError: true, waitHold: false, waitApproval: false, waitPlanApproval: false, waitQuestion: false, waitFlag: false, waitHuman: false, waitFollowUp: false, waitPR: true, waitStalled: true, waitDropped: true, waitKind(14): true} {
 		if got := digestRenderMentions(waitItem{Kind: k}); got != want {
 			t.Errorf("digestRenderMentions(%s) = %v, want %v", k, got, want)
 		}
@@ -548,13 +549,13 @@ func TestDigestRenderKinds(t *testing.T) {
 		t.Errorf("a hold with a trigger no App comment mentioned gets no mention; want one")
 	}
 	for k, want := range map[waitKind]string{waitError: "State error", waitHold: "Discussion hold", waitApproval: "Approval", waitPlanApproval: "Plan approval", waitQuestion: "Question round",
-		waitFlag: "Triage flag", waitHuman: "Human task", waitFollowUp: "Follow-up", waitPR: "Pull request", waitStalled: "Stalled task", waitDropped: "Dropped with an open PR", waitKind(13): "Item (kind13)"} {
+		waitFlag: "Triage flag", waitHuman: "Human task", waitFollowUp: "Follow-up", waitPR: "Pull request", waitStalled: "Stalled task", waitDropped: "Dropped with an open PR", waitKind(14): "Item (kind14)"} {
 		if got := digestRenderKindName(k); got != want {
 			t.Errorf("digestRenderKindName(%d) = %q, want %q", k, got, want)
 		}
 	}
-	if got := waitKind(13).String(); got != "kind13" || waitHold.String() != "hold" {
-		t.Errorf("kind names %q and %q; want kind13 and hold", got, waitHold.String())
+	if got := waitKind(14).String(); got != "kind14" || waitHold.String() != "hold" {
+		t.Errorf("kind names %q and %q; want kind14 and hold", got, waitHold.String())
 	}
 }
 
@@ -641,5 +642,64 @@ func TestDigestRenderNewsCut(t *testing.T) {
 	}
 	if got, err := digestRenderNews([]waitItem{{Kind: waitError}}, []string{"owner"}); err == nil || got != "" {
 		t.Errorf("an item with no key gave %q, %v, want an error", got, err)
+	}
+}
+
+// The spend line gives this UTC month's spend in dollars and cents, and the
+// ceiling, or that none is set.
+func TestDigestRenderSpend(t *testing.T) {
+	t.Parallel()
+	if got, want := digestRenderSpend(12.344, 50, true), "Spend this month, UTC: $12.34 of the $50.00 ceiling."; got != want {
+		t.Errorf("with a ceiling: %q; want %q", got, want)
+	}
+	if got, want := digestRenderSpend(0, 0, false), "Spend this month, UTC: $0.00; no ceiling is set."; got != want {
+		t.Errorf("with none: %q; want %q", got, want)
+	}
+}
+
+// The spend line goes after the pin note and before the count line, or
+// first with no note, and an empty one is left out.
+func TestDigestRenderBodySpend(t *testing.T) {
+	t.Parallel()
+	spend := digestRenderSpend(1.5, 10, true)
+	items := []waitItem{{Issue: 3, Kind: waitError, Key: "err-3-labels-0", Title: "T", Link: "https://github.com/o/r/issues/3"}}
+	body := digestRenderBody(digestRenderPinNote, spend, items)
+	if !strings.HasPrefix(body, digestRenderPinNote+"\n\n"+spend+"\n\n1 item waits on you.\n\n### 1. #3: T") {
+		t.Errorf("body:\n%s\nwant the pin note, the spend line, then the count line", body)
+	}
+	if got := digestRenderBody("", spend, nil); got != spend+"\n\nNothing is waiting on you.\n\n"+digestRenderIdentity {
+		t.Errorf("with no note and no items:\n%s\nwant the spend line first", got)
+	}
+	if got, want := digestRenderBody(digestRenderPinNote, "", items), digestRenderPinNote+"\n\n1 item waits on you."; !strings.HasPrefix(got, want) || strings.Contains(got, "Spend this month") {
+		t.Errorf("with no spend line:\n%s\nwant none", got)
+	}
+}
+
+// The spending ceiling's item renders on the digest's number, as kind
+// "Spending ceiling", with its lines and the config file's link, and its
+// announcement mentions notify with its key.
+func TestDigestRenderSpendItem(t *testing.T) {
+	t.Parallel()
+	link := "https://github.com/o/r/blob/main/.issuedog/config.yaml"
+	it := spendItem(7, "2026-01", 50.5, 50, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), link)
+	if it.Issue != 7 || it.Kind != waitSpending || it.Key != "spend-2026-01" || it.Priority != 2 || it.Link != link {
+		t.Errorf("item %+v; want #7, spending, spend-2026-01, p2, linking the config", it)
+	}
+	want := "### 1. #7: Monthly spending ceiling reached\n\n**Spending ceiling**, priority p2\n\n" +
+		"- This UTC month's spend, $50.50, has reached the spending ceiling of $50.00.\n" +
+		"- No new stage run, tip check or story verification starts. Polling, commands, reactions and pull request reconciliation go on.\n" +
+		"- Runs resume on the first pass after 2026-02-01T00:00:00Z, when the next UTC month starts.\n" +
+		"- Raise or remove `spending.monthly_ceiling_usd` in the config file on main, linked below, to resume them sooner.\n" +
+		"- Answer here: " + link
+	if got := digestRenderItem(1, it); got != want {
+		t.Errorf("item:\n%s\nwant:\n%s", got, want)
+	}
+	news, err := digestRenderNews(digestRenderNew([]waitItem{it}, nil), []string{"owner"})
+	if err != nil || !strings.Contains(news, "- **Spending ceiling** on #7: Monthly spending ceiling reached. Answer here: "+link) ||
+		!strings.Contains(news, "cc @owner") || !strings.Contains(news, "items=spend-2026-01 -->") {
+		t.Errorf("announcement %q, %v; want the item, the cc line and its key", news, err)
+	}
+	if fresh := digestRenderNew([]waitItem{it}, map[string]bool{"spend-2026-01": true}); len(fresh) != 0 {
+		t.Errorf("new once announced: %+v; want none", fresh)
 	}
 }

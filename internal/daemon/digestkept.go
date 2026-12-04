@@ -151,9 +151,12 @@ func digestKeptItem(heading, about, list string) (waitItem, bool) {
 }
 
 // digestKeptKind is the kind digestRenderKindName names name, if any, of
-// every kind there is: waitDropped is the last.
+// every kind there is: waitSpending is the last. The spending ceiling's
+// item is on the digest's own number, which digestRestartUnknown never
+// lists, so it's never kept: it's built again from the spend record
+// (Daemon.spendItem).
 func digestKeptKind(name string) (waitKind, bool) {
-	for k := waitError; k <= waitDropped; k++ {
+	for k := waitError; k <= waitSpending; k++ {
 		if digestRenderKindName(k) == name {
 			return k, true
 		}
