@@ -330,8 +330,10 @@ type Ready struct {
 // logs, on one line, what the pass cost against the rate limit: its
 // requests, its 304s, and each resource's remaining of its limit (SPEC
 // §8.1, Polling cost). The first pass's line counts the requests made
-// before it, at startup, too.
+// before it, at startup, too. Before the first pass it logs how many of
+// SPEC §16's observations have a record, and which have none.
 func (d *Daemon) Run(ctx context.Context) {
+	d.Step.Evidence.LogStatus(fmt.Sprintf("%s/%s: ", d.Step.Owner, d.Step.Repo))
 	for {
 		if err := d.Iterate(ctx); err != nil && ctx.Err() == nil {
 			logr.Errorf("loop iteration on %s/%s: %v", d.Step.Owner, d.Step.Repo, err)

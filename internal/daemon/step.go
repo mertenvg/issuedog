@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mertenvg/issuedog/internal/config"
+	"github.com/mertenvg/issuedog/internal/evidence"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/state"
 	"github.com/mertenvg/logr/v2"
@@ -34,6 +35,11 @@ type Step struct {
 	// the task for its merge (droppedPass). The Daemon sets it, from what
 	// the poll listed (Daemon.prs), at no request. Unset, no PR is open.
 	PROpenOf func(is state.Issue) (int, bool)
+	// Evidence, if set, records what the daemon observes of GitHub's and
+	// Claude Code's behaviour (SPEC §16, Self-evidence), as the client's
+	// Observer does too. New sets it, and the client's Observer, to one
+	// recorder. Unset, nothing is recorded.
+	Evidence *evidence.Recorder
 
 	trustOnce *trustOnceVisit // the trust of Iterate's visit under way, if any (#174)
 	// holdOrderReread, if set, is told of each ancestor whose /hold or
