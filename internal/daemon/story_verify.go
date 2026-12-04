@@ -91,9 +91,10 @@ type storyStand struct {
 // storyPass is the results of verify.story_commands on a due story's
 // commit, Tip, with Children its sub-issue list then, and the key it was
 // judged due with, so a pass where that's unchanged reads no list
-// (Runs.storyPassed).
+// (Runs.storyPassed), and Branch its branch, or "" for main.
 type storyPass struct {
 	Tip, Children string
+	Branch        string
 	Results       []verify.CommandResult
 	key           storyKey
 }
@@ -288,7 +289,7 @@ func (r *Runs) storyVerify(ctx context.Context, ready []Ready, skip int) (bool, 
 		if r.storyPassed == nil {
 			r.storyPassed = map[int]storyPass{}
 		}
-		r.storyPassed[n] = storyPass{Tip: t.Tip, Children: list, Results: results, key: t.Key}
+		r.storyPassed[n] = storyPass{Tip: t.Tip, Branch: t.Branch, Children: list, Results: results, key: t.Key}
 		on := "its branch " + t.Branch + "'s tip " + t.Tip
 		if t.Branch == "" {
 			on = "main's " + t.Tip + ", as it has no branch"
