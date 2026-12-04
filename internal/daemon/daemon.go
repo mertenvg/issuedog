@@ -250,6 +250,12 @@ type Daemon struct {
 	// task in one, by issue number, so a wait that lasts is warned of once
 	// (storyWarnOnce). A closed issue's is pruned (Runs.pruneClosed).
 	storyWarned map[int]string
+	// storyStands is, by story, the tip and sub-issue list a clean
+	// story-verify marker on it names, as of what storyVerifyDue judged it
+	// due with, so a pass where none of that changed reads no sub-issue
+	// list for it (Runs.storyVerify). A closed story's is pruned
+	// (Runs.pruneClosed).
+	storyStands map[int]storyStand
 	// storyMainLogged is the key of the last log of why main isn't merged
 	// into each story's branch, by story, so a wait that lasts, as on a
 	// stale lease, is logged once (storyMainOnce).
