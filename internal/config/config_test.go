@@ -68,6 +68,32 @@ func TestParseOverrides(t *testing.T) {
 	if c.Plan.Review || c.Plan.MaxTasks != 10 || c.Stages.MaxBudgetUSD.Planner != 2.5 || len(c.Verify.SkipMarkers) != 0 {
 		t.Errorf("unexpected config: %+v", c)
 	}
+	if _, set := c.Spending.Ceiling(); set {
+		t.Errorf("Ceiling() is set with no spending key")
+	}
+	c, err = Parse([]byte("spending: {monthly_ceiling_usd: 50}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usd, set := c.Spending.Ceiling(); !set || usd != 50 {
+		t.Errorf("Ceiling() = %v, %v; want 50, true", usd, set)
+	}
+	c, err = Parse([]byte("spending: {monthly_ceiling_usd: 12.5}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usd, set := c.Spending.Ceiling(); !set || usd != 12.5 {
+		t.Errorf("Ceiling() = %v, %v; want 12.5, true", usd, set)
+	}
+	for _, in := range []string{"spending: {}\n", "spending:\n", "spending: {monthly_ceiling_usd: null}\n"} {
+		c, err = Parse([]byte(in))
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", in, err)
+		}
+		if _, set := c.Spending.Ceiling(); set {
+			t.Errorf("Parse(%q): Ceiling() is set, want unset", in)
+		}
+	}
 }
 
 // Every verify key that holds path patterns takes SPEC §13's globs.
@@ -217,6 +243,16 @@ func TestParseErrors(t *testing.T) {
 		{"plan: {max_tasks: 0}", "plan.max_tasks"},
 		{"loop: {idle_sleep: -1s}", "loop.idle_sleep"},
 		{"stages: {max_budget_usd: {verifier: -1}}", "max_budget_usd"},
+		{"spending: {monthly_ceiling_usd: 0}", "spending.monthly_ceiling_usd: must be a positive number"},
+		{"spending: {monthly_ceiling_usd: -5}", "spending.monthly_ceiling_usd: must be a positive number"},
+		{"spending: {monthly_ceiling_usd: lots}", "spending.monthly_ceiling_usd"},
+		{"spending: {monthly_ceiling_usd: '50'}", "spending.monthly_ceiling_usd"},
+		{"spending: {monthly_ceiling_usd: [50]}", "spending.monthly_ceiling_usd"},
+		{"spending: 50", "!!int"},
+		{"spending: {monthly_ceiling_usd: .nan}", "spending.monthly_ceiling_usd: must be a positive number"},
+		{"spending: {monthly_ceiling_usd: .inf}", "spending.monthly_ceiling_usd: must be a positive number"},
+		{"spending: {monthly_ceiling_usd: -.inf}", "spending.monthly_ceiling_usd: must be a positive number"},
+		{"spending: {monthly_ceilng_usd: 5}", "monthly_ceilng_usd"},
 		{"usage_limit: {pattern: '('}", "usage_limit.pattern"},
 		{"scopes: [a]\nverify: {tooling_scope: tooling}", "tooling_scope"},
 		{"pr: {title_types: []}", "title_types"},

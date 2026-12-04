@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -44,6 +45,7 @@ type Config struct {
 	Network    Network    `yaml:"network"`
 	UsageLimit UsageLimit `yaml:"usage_limit"`
 	CrossRepo  CrossRepo  `yaml:"cross_repo"`
+	Spending   Spending   `yaml:"spending"`
 }
 
 type Plan struct {
@@ -242,6 +244,41 @@ type CrossRepo struct {
 	Allowed []string `yaml:"allowed"`
 }
 
+type Spending struct {
+	// MonthlyCeilingUSD is optional; nil means no ceiling.
+	MonthlyCeilingUSD *float64 `yaml:"monthly_ceiling_usd"`
+}
+
+// UnmarshalYAML decodes a mapping key by key, so a ceiling that isn't a
+// number is an error naming it. yaml.v3 doesn't pass KnownFields on to a
+// node's Decode, so other keys are refused here.
+func (s *Spending) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.MappingNode {
+		type plain Spending
+		return n.Decode((*plain)(s))
+	}
+	for i := 0; i < len(n.Content); i += 2 {
+		k, v := n.Content[i], n.Content[i+1]
+		if k.Value != "monthly_ceiling_usd" {
+			return fmt.Errorf("line %d: field %s not found in spending", k.Line, k.Value)
+		}
+		var usd *float64
+		if err := v.Decode(&usd); err != nil {
+			return fmt.Errorf("line %d: spending.monthly_ceiling_usd: %w", v.Line, err)
+		}
+		s.MonthlyCeilingUSD = usd
+	}
+	return nil
+}
+
+// Ceiling returns the monthly ceiling in dollars, and whether one is set.
+func (s Spending) Ceiling() (usd float64, set bool) {
+	if s.MonthlyCeilingUSD == nil {
+		return 0, false
+	}
+	return *s.MonthlyCeilingUSD, true
+}
+
 // Int is an int that must be written as one, since yaml.v3 truncates 1.5 to 1.
 type Int int
 
@@ -365,6 +402,9 @@ func (c *Config) validate() error {
 	b := c.Stages.MaxBudgetUSD
 	if b.Interviewer < 0 || b.Planner < 0 || b.Implementer < 0 || b.Verifier < 0 {
 		return errors.New("stages.max_budget_usd: must not be negative")
+	}
+	if usd, set := c.Spending.Ceiling(); set && (math.IsNaN(usd) || math.IsInf(usd, 0) || usd <= 0) {
+		return errors.New("spending.monthly_ceiling_usd: must be a positive number")
 	}
 	return c.validateModels()
 }
