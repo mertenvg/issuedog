@@ -203,6 +203,32 @@ func TestCheckPlanRules(t *testing.T) {
 			humanTask(o).EstimatedTime = ""
 		}},
 
+		// human-kind
+		{"unknown human kind", "story-plan", ruleHumanKind, `T3's kind "approval" isn't one of credentials, settings, spending`, func(o *planOutput, _ *planFacts) {
+			humanTask(o).Kind = "approval"
+		}},
+		{"no human kind", "story-plan", ruleHumanKind, `T3's kind "" isn't one of credentials, settings, spending`, func(o *planOutput, _ *planFacts) {
+			humanTask(o).Kind = ""
+		}},
+
+		// human-goal: only the leading verb counts, after an optional
+		// "Please", whatever its case.
+		{"test goal", "story-plan", ruleHumanGoal, `T3's goal starts with "Test"`, func(o *planOutput, _ *planFacts) {
+			humanTask(o).Goal = "Test the login flow"
+		}},
+		{"please confirm goal", "story-plan", ruleHumanGoal, `T3's goal starts with "confirm"`, func(o *planOutput, _ *planFacts) {
+			humanTask(o).Goal = "Please confirm the webhook fires"
+		}},
+		{"check goal", "story-plan", ruleHumanGoal, `T3's goal starts with "Check"`, func(o *planOutput, _ *planFacts) {
+			humanTask(o).Goal = "Check that the deploy succeeded"
+		}},
+		{"make sure goal", "story-plan", ruleHumanGoal, `T3's goal starts with "Make sure"`, func(o *planOutput, _ *planFacts) {
+			humanTask(o).Goal = "Make sure the token works"
+		}},
+		{"verify goal in capitals", "story-plan", ruleHumanGoal, `T3's goal starts with "VERIFY:"`, func(o *planOutput, _ *planFacts) {
+			humanTask(o).Goal = "VERIFY: the App can read secrets"
+		}},
+
 		// done-when: each bound is in TestValidCheck, which this calls.
 		{"check path with ..", "story-plan", ruleDoneWhen, `T3's file check: path "deploy/../production.env" has the segment ".."`, func(o *planOutput, _ *planFacts) {
 			humanTask(o).DoneWhen.Check.Path = "deploy/../production.env"
@@ -279,6 +305,33 @@ func TestCheckPlanRules(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "check planner output: rule "+tc.rule+": ") || !strings.Contains(err.Error(), tc.detail) {
 			t.Errorf("%s: error %q, want rule %s naming %q", tc.name, err, tc.rule, tc.detail)
+		}
+	}
+}
+
+// Each of the three kinds passes, and the human-goal rule reads only a
+// goal's leading verb, so a settings goal naming a required check passes,
+// as does one whose first word only starts like a verb on the list.
+func TestCheckPlanHumanKindsAndGoals(t *testing.T) {
+	t.Parallel()
+	for _, kind := range humanKinds {
+		out := plannerOutput(t, "story-plan")
+		humanTask(&out).Kind = kind
+		if err := checkPlan(out, storyFacts()); err != nil {
+			t.Errorf("kind %s: %v", kind, err)
+		}
+	}
+	for _, goal := range []string{
+		"Add a ruleset requiring the check issuedog/verify",
+		"Please add the secret PAYMENTS_KEY, so the tests can check refunds.",
+		"Testflight access for the release account.",
+		"Seed the sandbox account with a spending ceiling of $20.",
+	} {
+		out := plannerOutput(t, "story-plan")
+		h := humanTask(&out)
+		h.Kind, h.Goal = humanKindSettings, goal
+		if err := checkPlan(out, storyFacts()); err != nil {
+			t.Errorf("goal %q: %v", goal, err)
 		}
 	}
 }

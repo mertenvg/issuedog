@@ -56,12 +56,14 @@ func humanBody(it planItem, check state.Check, blocks []int, parent int, pri str
 // says, and an empty one reads "None.". The steps are numbered "1.", "2."
 // and so on, and the links are a "-" list, each set apart by a blank line
 // after it, so the field after it isn't read as part of its last item.
+// A Kind line follows the Goal line when h has a kind, and none when it
+// has none, as the daemon's own hand-offs don't yet.
 func humanFields(h planHumanTask, why, done string) string {
 	steps := make([]string, len(h.Steps))
 	for i, s := range h.Steps {
 		steps[i] = clean(strconv.Itoa(i+1) + ". " + text(s))
 	}
-	return strings.Join([]string{
+	fields := []string{
 		"**Goal:** " + orNone(inline(h.Goal)),
 		"**Why it blocks:** " + why,
 		"**Steps:**",
@@ -70,7 +72,11 @@ func humanFields(h planHumanTask, why, done string) string {
 		bullets(h.Links) + "\n",
 		"**Done when:** " + done,
 		"**Estimated time:** " + orNone(inline(h.EstimatedTime)),
-	}, "\n")
+	}
+	if h.Kind != "" {
+		fields = slices.Insert(fields, 1, "**Kind:** "+inline(h.Kind))
+	}
+	return strings.Join(fields, "\n")
 }
 
 // humanWhyBlocks is "Why it blocks" (SPEC §9.3): "#12 and #13 can't proceed

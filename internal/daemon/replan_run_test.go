@@ -350,7 +350,7 @@ func TestReplanRun(t *testing.T) {
 	l.labels("S2's revision", 10, true, "effort:medium", "model:sonnet", "priority:p2", "scope:booking", "stage:discarded", "type:task")
 	srev := replanRunRevision(l, "S2's revision", 4, 7, []string{"priority:p2", "stage:plan-review", "type:story"}, []string{
 		"**T1. Record when each quote expires** · kept", "**T2. Refuse an expired quote at booking, saying when it expired** · changed · scope:booking · p1",
-		"**T3. Set the quote lifetime in production** · dropped", "**T4. Approve the default quote lifetime** · new · scope:infra · p2 · human"})
+		"**T3. Set the quote lifetime in production** · dropped", "**T4. Approve the default quote lifetime** · new · scope:infra · p2 · human: settings"})
 	l.step("S4's plan", 8, "PATCH /issues/2", "POST /issues/4/assignees", "POST /issues/11/comments", "POST /issues/11/labels", "DELETE /issues/11/labels/stage:planning")
 	l.step("S4's task", 8, slices.Concat(childWrites(11, 12), []string{recordWrite(11)})...)
 	replanRunUntouched(t, f, "the passes after the approval", from, epic, 3)

@@ -101,7 +101,7 @@ func TestHumanBodyGolden(t *testing.T) {
 			}
 		}
 		at := -1
-		for _, f := range []string{"**Goal:**", "**Why it blocks:**", "**Steps:**", "**Links:**", "**Done when:**", "**Estimated time:**", "cc @mertenvg", "<!-- issuedog:origin"} {
+		for _, f := range []string{"**Goal:**", "**Kind:**", "**Why it blocks:**", "**Steps:**", "**Links:**", "**Done when:**", "**Estimated time:**", "cc @mertenvg", "<!-- issuedog:origin"} {
 			i := strings.Index(body, "\n"+f)
 			if i <= at {
 				t.Errorf("%s: %q at %d, not after %d", tc.name, f, i, at)
@@ -111,6 +111,37 @@ func TestHumanBodyGolden(t *testing.T) {
 		is := state.Derive(childAppBody(body), childSlug, func(int64) bool { return false })
 		if !is.Origin.Human || is.Origin.Check != tc.want {
 			t.Errorf("%s: origin %+v, want human with check %+v", tc.name, is.Origin, tc.want)
+		}
+	}
+}
+
+// The Kind line follows the Goal line for each kind, in a human task's
+// body and in a hand-off's comment alike, and there's none when the kind
+// is empty, as for the daemon's own hand-offs.
+func TestHumanFieldsKind(t *testing.T) {
+	t.Parallel()
+	for _, kind := range append([]string{""}, humanKinds...) {
+		it := humanItem(t, nil)
+		it.HumanTask.Kind = kind
+		body, err := humanBody(it, state.Check{}, nil, 124, "p2", nil)
+		if err != nil {
+			t.Fatalf("kind %q: %v", kind, err)
+		}
+		handoff := renderHandoff(handoffIntro, implementerHandoffFields{Kind: kind, Goal: "Add the key.", WhyBlocks: "the key is there",
+			Steps: []string{"Add it."}, Links: []string{"https://example.com"}, DoneWhen: "It's there.", EstimatedTime: "1 min"}, 7, nil)
+		for what, text := range map[string]string{"the body": body, "the hand-off": handoff} {
+			lines := strings.Split(text, "\n")
+			goal := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "**Goal:** ") })
+			if goal < 0 || goal+1 >= len(lines) {
+				t.Fatalf("kind %q: %s has no Goal line:\n%s", kind, what, text)
+			}
+			next, want := lines[goal+1], "**Kind:** "+kind
+			if kind == "" {
+				want = "**Why it blocks:** "
+			}
+			if !strings.HasPrefix(next, want) || (kind == "") != !strings.Contains(text, "**Kind:**") {
+				t.Errorf("kind %q: %s's line after its Goal is %q; want %q, and a Kind line only with a kind:\n%s", kind, what, next, want, text)
+			}
 		}
 	}
 }

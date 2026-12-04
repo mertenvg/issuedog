@@ -198,6 +198,8 @@ func TestPlannerPreamble(t *testing.T) {
 		"- At most 8 tasks in a plan (`plan.max_tasks`). Each task other than a human task is one PR within 300 changed lines (`verify.max_diff_lines`), not counting files in `verify.test_globs`.",
 		"- An item's `model`, if set, is one of these exact names: `opus` (label `model:opus`), `claude-sonnet-4-5` (label `model:sonnet`).",
 		"- An item's `effort`, if set, is one of: `low`, `medium`, `high`, `xhigh`, `max`.",
+		"- A human task's `kind` is required, and is one of: `credentials`, `settings`, `spending`. " +
+			"Testing, confirming or checking something is never a human task: a goal that tests, confirms or checks something fails the run.",
 		"- A human task's `done_when.check`, if set, is one of five kinds, with exactly that kind's fields: " +
 			"`label`, with `label`, a label's name of at most 50 characters; " +
 			"`issue-type`, with `issue_type`, an issue type's name; " +
