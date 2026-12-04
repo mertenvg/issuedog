@@ -114,6 +114,7 @@ func TestEnvHoldsOnlyTheExplicitList(t *testing.T) {
 	got := Env(cred, "http://127.0.0.1:3128", "/home/agent")
 	want := []string{
 		"CLAUDE_CODE_OAUTH_TOKEN=oauth",
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 		"HTTPS_PROXY=http://127.0.0.1:3128",
 		"HTTP_PROXY=http://127.0.0.1:3128",
 		"HOME=/home/agent",
@@ -132,7 +133,8 @@ func TestEnvHoldsOnlyTheExplicitList(t *testing.T) {
 }
 
 // TestCommandEnvHoldsNoCredential: a repo command's environment is the
-// proxy, HOME and the fixed PATH, with no Claude or GitHub credential.
+// proxy, HOME and the fixed PATH, with no Claude or GitHub credential and
+// none of the agent's Claude Code settings.
 func TestCommandEnvHoldsNoCredential(t *testing.T) {
 	t.Parallel()
 	got := CommandEnv("http://127.0.0.1:3128", "/work/runs/v1-home")
@@ -150,5 +152,22 @@ func TestCommandEnvHoldsNoCredential(t *testing.T) {
 		if name == OAuthTokenVar || name == APIKeyVar || strings.HasPrefix(name, "GH_") || strings.HasPrefix(name, "GITHUB_") {
 			t.Errorf("CommandEnv holds the credential %s", name)
 		}
+		if name == NonessentialTrafficVar {
+			t.Errorf("CommandEnv holds %s, which only the agent's environment has", kv)
+		}
+	}
+}
+
+// A verifier run's fresh HOME keeps the agent's switch for nonessential
+// traffic, and leaves one HOME, the new one.
+func TestWithHomeKeepsNonessentialTrafficSwitch(t *testing.T) {
+	t.Parallel()
+	got := WithHome(Env(Cred{Name: APIKeyVar, Value: "key"}, "http://127.0.0.1:3128", "/home/agent"), "/work/runs/v1-home")
+	if !slices.Contains(got, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1") {
+		t.Errorf("WithHome(Env(...)) = %q, want it to keep CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", got)
+	}
+	homes := slices.DeleteFunc(slices.Clone(got), func(kv string) bool { return !strings.HasPrefix(kv, "HOME=") })
+	if !slices.Equal(homes, []string{"HOME=/work/runs/v1-home"}) {
+		t.Errorf("WithHome(Env(...)) has HOME entries %q, want only HOME=/work/runs/v1-home", homes)
 	}
 }

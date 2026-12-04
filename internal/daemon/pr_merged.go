@@ -16,7 +16,9 @@ import (
 // into its story branch (SPEC §6.4's Merges into a story branch, §7.2,
 // §7.5): GitHub's closing keywords act only on a merge into the default
 // branch, and the PR names its task without one (SPEC §11.5), so the App
-// closes the task itself, or hands it to the owner. It's judged at
+// closes the task itself, or hands it to the owner. So does a merge into
+// main, after an admin retargeted the PR there, as its body has no
+// "Closes #N" to close the task either. It's judged at
 // pr-open, needs-human, in-progress or verifying (prDirtSet), and a task
 // held for discussion or by the owner once it's back at one of them; a
 // task held for its PR, as a revision dropped it, is dropped_pass.go's.
@@ -24,53 +26,57 @@ import (
 // The PR is read once, for its base, its merger and its merge commit
 // (prMergeRead). Then, each checked first, so a replay, a restart or a
 // crash between any two repeats none and loses none (SPEC §5.2):
-//   - for the App's merge, issuedog/tip as success on the merge commit,
-//     when its parent is the tip the task's head was verified against and
-//     that tip is success (tipCarry);
+//   - for the App's merge into the story branch, issuedog/tip as success
+//     on the merge commit, when its parent is the tip the task's head was
+//     verified against and that tip is success (tipCarry);
 //   - for the App's or a trusted user's merge, the task's branch deleted,
 //     while its tip is the merged head (prBranchDelete);
 //   - last, the move, keyed event=g<PR> (mergedKey): to closed as
 //     completed, or for anyone else's merge, with neither write before
-//     it, to needs-human with a hand-off naming the merger. Once it's
+//     it, to needs-human with a hand-off naming the merger, and for a
+//     merge into main, the retarget. Once it's
 //     written, the task is closed, or waits on the hand-off with the PR
 //     read no more, so a pass after costs nothing here (SPEC §8.1).
 
-// mergedKey keys task's move on pr, its PR merged into its story branch
-// (SPEC §5): event=g<PR>. A PR merges once, so the PR alone keys it, where
-// the merged event's ID would need a timeline read beside the PR's.
+// mergedKey keys task's move on pr, its PR merged into its story branch,
+// or retargeted to main and merged there (SPEC §5): event=g<PR>. A PR
+// merges once, so the PR alone keys it, where the merged event's ID would
+// need a timeline read beside the PR's.
 func mergedKey(pr int) state.Key {
 	return state.Key{Field: "event", ID: fmt.Sprintf("g%d", pr)}
 }
 
 // mergedHandoffMove reports whether m is the hand-off for a task's PR
-// merged into its story branch by someone untrusted (prMerged): a move to
+// merged by someone untrusted (prMerged): a move to
 // needs-human keyed event=g<PR> (mergedKey).
 func mergedHandoffMove(m github.Marker) bool {
 	return m.Kind == "transition" && state.Stage(m.Fields["to"]) == state.NeedsHuman && strings.HasPrefix(m.Fields["event"], "g")
 }
 
-// prMerge is a task's PR merged into its story branch, as one read of it
-// gave it, and who merged it: the App, a trusted user, or, with neither,
-// anyone else, someone GitHub doesn't name included.
+// prMerge is a task's PR merged into its story branch, or into main once
+// retargeted there, Main, as one read of it gave it, and who merged it:
+// the App, a trusted user, or, with neither, anyone else, someone GitHub
+// doesn't name included.
 type prMerge struct {
-	PR           github.PullRequest
-	App, Trusted bool
+	PR                 github.PullRequest
+	App, Trusted, Main bool
 }
 
 // prMerged judges task s, at pr-open, needs-human, in-progress or
 // verifying, whose state is is, and whose PR, p, the poll lists merged,
 // and returns the move it makes, or nil (SPEC §7.2, §7.5). A move
 // keyed event=g<PR> written already, as after the hand-off of an untrusted
-// merge, makes none, with no request. A task with no story, or a PR merged
-// into main, which closes its task by its "Closes #N", makes none either
-// (prMergeRead). Otherwise, for the App's merge or a trusted user's, the
-// check is carried over (tipCarry), for the App's, and the task's branch
-// deleted (prBranchDelete), and the move closes the task as completed: on
-// merged from pr-open or needs-human, and from in-progress or verifying
-// on closed, the any open → closed row, as after a review or a new head
-// sent it back from pr-open. Anyone else's merge closes nothing: the move
-// hands the task to the owner at needs-human, on untrusted-merge, naming
-// the merger.
+// merge, makes none, with no request. A task with no story makes none
+// either (prMergeRead). Otherwise, for the App's merge or a trusted
+// user's, the check is carried over (tipCarry), for the App's into the
+// story branch, and the task's branch deleted (prBranchDelete), and the
+// move closes the task as completed, its comment naming the retarget for
+// a merge into main: on merged from pr-open or needs-human, and from
+// in-progress or verifying on closed, the any open → closed row, as after
+// a review or a new head sent it back from pr-open. Anyone else's merge
+// closes nothing: the move hands the task to the owner at needs-human, on
+// untrusted-merge, naming the merger, and the retarget for a merge into
+// main.
 //
 // The App's merge is its squash (prMerge), or for a conflict bug, its
 // fast-forward of the story branch to the bug's verified head
@@ -97,7 +103,7 @@ func (d *Daemon) prMerged(ctx context.Context, s *github.Snapshot, is state.Issu
 		logr.Infof("%s/%s#%d: its PR #%d was merged into %s by %q, who isn't trusted, so it closes nothing, and the task is handed off",
 			a.Owner, a.Repo, n, p.Number, mg.PR.Base, mg.PR.MergedBy)
 		return &Move{To: state.NeedsHuman, Trigger: state.TriggerUntrustedMerge, Key: key,
-			Text: renderUntrustedMergeHandoff(n, p.Number, prLink(a.Owner, a.Repo, p.Number), mg.PR.MergedBy, d.Step.Notify)}, nil
+			Text: renderUntrustedMergeHandoff(n, p.Number, prLink(a.Owner, a.Repo, p.Number), mg.PR.MergedBy, mg.Main, d.Step.Notify)}, nil
 	}
 	if err := d.prMergedWrites(ctx, s, is, mg); err != nil {
 		return nil, fmt.Errorf("its merge at %s: %w", is.Stage, err)
@@ -111,16 +117,18 @@ func (d *Daemon) prMerged(ctx context.Context, s *github.Snapshot, is state.Issu
 		by = ""
 	}
 	return &Move{To: state.Closed, StateReason: "completed", Trigger: trigger, Key: key,
-		Text: renderMergedClose(p.Number, mg.PR.MergeCommitSHA, by)}, nil
+		Text: renderMergedClose(p.Number, mg.PR.MergeCommitSHA, by, mg.Main)}, nil
 }
 
 // prMergeRead reads p, the PR of task s, which the poll lists merged, and
 // returns it with its merger judged, and true, when it merged into s's
-// story branch. It returns false, with no read, for s with no parent in
-// this repo, whose PR is to main, and for s whose parent isn't its story
-// (mergedInStory), which is logged, and after the read for a PR merged
-// into main (prBase), whose "Closes #N" closes the task, or one that
-// reads as not merged yet. The read is one conditional request, for the PR's base, its
+// story branch, or into main (prBase), Main, as after an admin retargeted
+// it there: its body names its task with no "Closes #N" (SPEC §11.5), so
+// nothing else closes the task. It returns false, with no read, for s
+// with no parent in this repo, whose PR is to main and closes it by its
+// "Closes #N", and for s whose parent isn't its story (mergedInStory),
+// which is logged, and after the read for a PR that reads as not merged
+// yet. The read is one conditional request, for the PR's base, its
 // merger, merged_by, and its merge commit, merge_commit_sha (SPEC §7.5).
 // The App's login judges its own merge; anyone else's is a question of
 // trust alone (closingTrusted), a bot's or nobody's no trusted user's,
@@ -143,15 +151,14 @@ func (d *Daemon) prMergeRead(ctx context.Context, s *github.Snapshot, p listedPR
 	if err != nil {
 		return prMerge{}, false, fmt.Errorf("read the merged PR #%d: %w", p.Number, err)
 	}
-	switch {
-	case !pr.Merged:
+	if !pr.Merged {
 		logr.Debugf("%s/%s#%d: its PR #%d reads as not merged, though the poll lists it merged, so it's judged again next pass", a.Owner, a.Repo, n, p.Number)
 		return prMerge{}, false, nil
-	case pr.Base == prBase:
-		logr.Debugf("%s/%s#%d: its PR #%d merged into %s, whose \"Closes #%d\" closes it", a.Owner, a.Repo, n, p.Number, prBase, n)
-		return prMerge{}, false, nil
 	}
-	m := prMerge{PR: pr, App: strings.EqualFold(pr.MergedBy, a.AppSlug+"[bot]")}
+	m := prMerge{PR: pr, App: strings.EqualFold(pr.MergedBy, a.AppSlug+"[bot]"), Main: pr.Base == prBase}
+	if m.Main {
+		logr.Infof("%s/%s#%d: its PR #%d was retargeted from its story branch to %s, and merged there", a.Owner, a.Repo, n, p.Number, prBase)
+	}
 	if m.App {
 		return m, true, nil
 	}
@@ -202,12 +209,14 @@ func (d *Daemon) mergedInStory(ctx context.Context, s *github.Snapshot) (bool, e
 }
 
 // prMergedWrites are the writes before the close of task s, whose state is
-// is, once mg, its PR, merged into its story branch by the App or a
-// trusted user (SPEC §7.5), each checked first: for the App's merge, the
-// check carried over to the merge commit (tipCarry), then the task's
-// branch deleted (prBranchDelete).
+// is, once mg, its PR, merged into its story branch, or into main, by the
+// App or a trusted user (SPEC §7.5), each checked first: for the App's
+// merge into the story branch, the check carried over to the merge commit
+// (tipCarry), then the task's branch deleted (prBranchDelete). A merge
+// into main carries no check over, as its merge commit isn't on the story
+// branch.
 func (d *Daemon) prMergedWrites(ctx context.Context, s *github.Snapshot, is state.Issue, mg prMerge) error {
-	if mg.App {
+	if mg.App && !mg.Main {
 		if err := d.tipCarry(ctx, s, is, mg.PR); err != nil {
 			return fmt.Errorf("carry the tip's check over: %w", err)
 		}
@@ -343,25 +352,53 @@ func (d *Daemon) prBranchDelete(ctx context.Context, s *github.Snapshot, head st
 }
 
 // renderMergedClose is the comment of a task's close once its PR, pr,
-// merged into its story branch as commit, by by, a trusted user, or by the
-// App for "" (SPEC §7.2): the merger's login isn't the App's text, so it's
-// in code, defused. Transition escapes it.
-func renderMergedClose(pr int, commit, by string) string {
-	if by == "" {
-		return fmt.Sprintf("The App merged PR #%d into the story branch as `%s`, so this task is complete.", pr, commit)
+// merged into its story branch, or for main, into main once retargeted
+// there, as commit, "" for none read, by by, a trusted user, or by the App
+// for "" (SPEC §7.2): the merger's login isn't the App's text, so it's in
+// code, defused. Transition escapes it.
+func renderMergedClose(pr int, commit, by string, main bool) string {
+	who := "the App"
+	if by != "" {
+		who = "`" + defuse(by) + "`"
 	}
-	return fmt.Sprintf("`%s` merged PR #%d into the story branch as `%s`, so this task is complete.", defuse(by), pr, commit)
+	as := ""
+	if commit != "" {
+		as = fmt.Sprintf(" as `%s`", commit)
+	}
+	if main {
+		return fmt.Sprintf("PR #%d was retargeted from the story branch to `%s`, and %s merged it there%s, so this task is complete, though its work isn't on the story branch.",
+			pr, prBase, who, as)
+	}
+	if by == "" {
+		who = "The App"
+	}
+	return fmt.Sprintf("%s merged PR #%d into the story branch%s, so this task is complete.", who, pr, as)
+}
+
+// mergedBy says how a task's PR merged, by who, for the comments on an
+// untrusted merge: into the story branch, or for main, into main once
+// retargeted there.
+func mergedBy(main bool, who string) string {
+	if main {
+		return fmt.Sprintf("retargeted from the story branch to `%s` and merged there by %s", prBase, who)
+	}
+	return "merged into the story branch by " + who
 }
 
 // mergedHandoffFields are the fields of the hand-off for a task's PR
-// merged into its story branch by someone untrusted (SPEC §9.3), in the
-// daemon's own words, as no run gave any, with the PR as its link.
-func mergedHandoffFields(link string) implementerHandoffFields {
+// merged into its story branch, or for main, into main once retargeted
+// there, by someone untrusted (SPEC §9.3), in the daemon's own words, as
+// no run gave any, with the PR as its link.
+func mergedHandoffFields(link string, main bool) implementerHandoffFields {
+	goal, on := "whose PR someone who isn't trusted merged into the story branch", "the story branch"
+	if main {
+		goal, on = "whose PR was "+mergedBy(main, "someone who isn't trusted"), "`"+prBase+"`"
+	}
 	return implementerHandoffFields{
-		Goal:      "Decide what becomes of this task, whose PR someone who isn't trusted merged into the story branch.",
+		Goal:      "Decide what becomes of this task, " + goal + ".",
 		WhyBlocks: "its merge is accepted, or the task is started over",
 		Steps: []string{
-			"Check the merged work on the story branch.",
+			"Check the merged work on " + on + ".",
 			"If it's right, close this issue as completed.",
 			"If it isn't, say what to change in a comment, then reply `/done`: a new round on this task.",
 		},
@@ -372,18 +409,19 @@ func mergedHandoffFields(link string) implementerHandoffFields {
 }
 
 // renderUntrustedMergeHandoff is the hand-off comment on task n when its
-// PR, pr, at link, was merged into its story branch by by, who isn't
-// trusted, or by nobody GitHub names for "" (SPEC §7.5, §9.3), escaped:
+// PR, pr, at link, was merged into its story branch, or for main, into
+// main once retargeted there, by by, who isn't trusted, or by nobody
+// GitHub names for "" (SPEC §7.5, §9.3), escaped:
 // renderHandoffEnding with mergedHandoffFields, opening with the merge,
 // and ending with the ways on: close the issue to accept the merge, or
 // /done or a 👍 for a new round. The merger's login isn't the App's text:
 // it's in code, defused.
-func renderUntrustedMergeHandoff(n, pr int, link, by string, notify []string) string {
+func renderUntrustedMergeHandoff(n, pr int, link, by string, main bool, notify []string) string {
 	who := "`" + defuse(by) + "`, who isn't trusted"
 	if by == "" {
 		who = "someone GitHub doesn't name"
 	}
-	intro := fmt.Sprintf("PR #%d for this task was merged into the story branch by %s, and only the App's or a trusted user's merge closes the task, so it waits on you.", pr, who)
+	intro := fmt.Sprintf("PR #%d for this task was %s, and only the App's or a trusted user's merge closes the task, so it waits on you.", pr, mergedBy(main, who))
 	finish := "Closing this issue accepts the merge. Replying `/done` on this issue or reacting 👍 to this comment sends it back to `ready` for a new round."
-	return renderHandoffEnding(intro, mergedHandoffFields(link), finish, n, notify)
+	return renderHandoffEnding(intro, mergedHandoffFields(link, main), finish, n, notify)
 }

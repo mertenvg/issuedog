@@ -324,7 +324,7 @@ type Runs struct {
 	pickSearched time.Time
 	// pickLogged is the key of the last log of why no task in a story is
 	// picked, by the story's number, so a wait that lasts is logged once
-	// (pickStoryOnce).
+	// (pickStoryOnce). A closed story's is pruned (pruneClosed).
 	pickLogged map[int]string
 
 	// passed holds the pass of the checks of each task at verifying, by
@@ -335,7 +335,7 @@ type Runs struct {
 
 	// startWaited is the key of the last log of why a task's run doesn't
 	// start, by issue number, as it waits for its story branch's tip
-	// (startWaitOnce).
+	// (startWaitOnce). A closed task's is pruned (pruneClosed).
 	startWaited map[int]string
 
 	// prWarned is the key of the last warning the PR step logged for each
@@ -366,7 +366,8 @@ func (p checksPassed) holds(head, target string) bool {
 	return p.Head == head && p.Target.SHA == target
 }
 
-// Work is Daemon.Work. On its first pass it first removes what a crash
+// Work is Daemon.Work. Each pass it first forgets what it remembers of
+// closed issues (pruneClosed). On its first pass it then removes what a crash
 // left (sweep). Then it finishes a lease a run left, after a
 // restart or a failed apply (resume). Then, unless a usage limit closed
 // the gate, it runs the first issue, by priority then number, whose stage
@@ -378,8 +379,9 @@ func (p checksPassed) holds(head, target string) bool {
 // comes after the other stages and triage (SPEC §8.1, step 4). If none ran
 // either, it runs SPEC §10.1's checks on the tip of the first open story's
 // branch, by priority then number, that has no App issuedog/tip naming the
-// branch, one tip a pass (tipCheck). If none ran either, it runs SPEC
-// §10.1's checks on the first task at verifying, by
+// branch, one tip a pass (tipCheck); a failure to check or post it is
+// returned after the rest, which runs all the same. If none ran either,
+// it runs SPEC §10.1's checks on the first task at verifying, by
 // priority then number, whose head hasn't passed them, or a verifier run
 // on one whose head has, with no pass of the verifier's yet, or the PR step
 // on one with a pass that has a write to make (verifyTask). If none ran
@@ -411,6 +413,7 @@ func (r *Runs) Work(ctx context.Context, ready []Ready) (err error) {
 			err = errors.Join(err, fmt.Errorf("note the worker's lease: %w", lerr))
 		}
 	}()
+	r.pruneClosed()
 	if !r.swept {
 		r.swept = r.sweep(ctx)
 	}
@@ -472,10 +475,12 @@ func (r *Runs) Work(ctx context.Context, ready []Ready) (err error) {
 	// No run is in progress here, and none starts until the checks on a
 	// story branch's tip are done, so their commands never overlap a
 	// claude run (tipCheck).
-	ran, err = r.tipCheck(ctx, ready, skip)
+	// A failure there backs the tip off (tipCheck), and is returned once
+	// the rest of step 4 has run, so it holds up no task.
+	ran, tipErr := r.tipCheck(ctx, ready, skip)
 	switch {
-	case err != nil:
-		return fmt.Errorf("the checks on a story branch's tip: %w", err)
+	case tipErr != nil:
+		defer func() { err = errors.Join(fmt.Errorf("the checks on a story branch's tip: %w", tipErr), err) }()
 	case ran:
 		return nil
 	}
@@ -2216,6 +2221,35 @@ func (r *Runs) remove(path string) error {
 }
 
 func (r *Runs) limit() int { return int(r.Daemon.Config.Loop.MaxAttempts) }
+
+// pruneClosed forgets what the daemon remembers of each closed issue, so
+// its memory doesn't grow with every story and task that ever closed: by
+// issue number, the keys of the last logs in Daemon.storyWarned,
+// Daemon.prMergeLogged, startWaited and pickLogged, and by its branch,
+// issuedog/<n>-, its tip as judged (Daemon.tips), as merged onto
+// (Daemon.tipsMerged) and as backed off (Daemon.tipFailed). An issue is
+// closed when the poll last listed it closed (Daemon.closedListed), or its
+// snapshot is. An open issue's stay. It makes no request.
+func (r *Runs) pruneClosed() {
+	d := r.Daemon
+	if d == nil {
+		return
+	}
+	closed := func(n int) bool {
+		s := d.snaps[n]
+		return d.closedListed[n] || s != nil && s.Closed
+	}
+	for _, m := range []map[int]string{d.storyWarned, d.prMergeLogged, r.startWaited, r.pickLogged} {
+		maps.DeleteFunc(m, func(n int, _ string) bool { return closed(n) })
+	}
+	closedBranch := func(branch string) bool {
+		n, ok := branchIssue(branch)
+		return ok && closed(n)
+	}
+	maps.DeleteFunc(d.tips, func(b string, _ tipJudged) bool { return closedBranch(b) })
+	maps.DeleteFunc(d.tipsMerged, func(b, _ string) bool { return closedBranch(b) })
+	maps.DeleteFunc(d.tipFailed, func(b string, _ tipFailure) bool { return closedBranch(b) })
+}
 
 func (r *Runs) now() time.Time {
 	if r.Now != nil {
