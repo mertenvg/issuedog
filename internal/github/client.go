@@ -45,8 +45,12 @@ type Client struct {
 	Observer evidence.Observer
 	// hits are the issues the last ReadyBlocked found, by "owner/repo" in
 	// lower case, for Blockers' observation of a hit's blockers.
-	hitsMu       sync.Mutex
-	hits         map[string]map[int]bool
+	hitsMu sync.Mutex
+	hits   map[string]map[int]bool
+	// owners are the owners' __typenames the comments query last answered,
+	// User or Organization, by login in lower case, for PersonalOwner.
+	ownersMu     sync.Mutex
+	owners       map[string]string
 	installation *ghinstallation.Transport
 	app          *gogithub.Client // as the App itself, for GET /app
 	clock        *githubClock
@@ -141,6 +145,29 @@ func (c *Client) observe(key evidence.Key, confirmed bool, summary string) {
 	if c.Observer != nil {
 		c.Observer.Observe(key, confirmed, summary)
 	}
+}
+
+// PersonalOwner reports whether owner is a personal account, as the
+// comments query last answered for one of its repos: false until an issue
+// there is read, so it makes no request of its own (SPEC §16).
+func (c *Client) PersonalOwner(owner string) bool {
+	c.ownersMu.Lock()
+	defer c.ownersMu.Unlock()
+	return c.owners[strings.ToLower(owner)] == "User"
+}
+
+// setOwnerType keeps owner's __typename as the comments query answered it,
+// for PersonalOwner. An empty one is no answer, and is ignored.
+func (c *Client) setOwnerType(owner, typename string) {
+	if typename == "" {
+		return
+	}
+	c.ownersMu.Lock()
+	defer c.ownersMu.Unlock()
+	if c.owners == nil {
+		c.owners = map[string]string{}
+	}
+	c.owners[strings.ToLower(owner)] = typename
 }
 
 // ErrCrossHostRedirect is wrapped by the error for a redirect to another

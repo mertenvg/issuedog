@@ -15,6 +15,7 @@ import (
 
 	gogithub "github.com/google/go-github/v92/github"
 
+	"github.com/mertenvg/issuedog/internal/evidence"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/repo"
@@ -167,6 +168,44 @@ func TestHumanCheck(t *testing.T) {
 		if err != nil || pass != tt.pass || found != tt.found {
 			t.Errorf("%s: humanCheck = %t, %q, %v; want %t, %q", tt.name, pass, found, err, tt.pass, tt.found)
 		}
+	}
+}
+
+// humanCheckObserver keeps the reports of an evidence.Observer, by key.
+type humanCheckObserver map[evidence.Key][]bool
+
+func (o humanCheckObserver) Observe(key evidence.Key, confirmed bool, _ string) {
+	o[key] = append(o[key], confirmed)
+}
+
+// The issue-type check on a personal account, once the client has read an
+// issue's snapshot there, says the owner is one, so the read's 404 is
+// observed; before any snapshot, the owner's type isn't known, and nothing
+// is.
+func TestHumanCheckIssueTypePersonalObserved(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := githubtest.New(t, "o/r", "issuedog")
+	f.SetPersonalAccount()
+	n := f.AddIssue("owner", "A", "body")
+	a := humanCheckApplier(t, f, nil)
+	seen := humanCheckObserver{}
+	a.Client.Observer = seen
+	c := state.Origin{Check: state.Check{Kind: state.CheckIssueType, Value: "Bug"}}
+	if _, _, err := a.humanCheck(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if got := seen["issue-types-personal-404"]; got != nil {
+		t.Errorf("issue-types-personal-404 before a snapshot: %v; want nothing", got)
+	}
+	if _, err := a.Client.Snapshot(ctx, "o", "r", n); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := a.humanCheck(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if got := seen["issue-types-personal-404"]; !slices.Equal(got, []bool{true}) {
+		t.Errorf("issue-types-personal-404 after a snapshot: %v; want one, confirmed", got)
 	}
 }
 

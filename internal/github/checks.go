@@ -64,7 +64,8 @@ func (c *Client) LabelExists(ctx context.Context, owner, repo, name string) (boo
 // which needs the organization permission Issue Types read. A 404 gives
 // isOrg false, with no error: a personal account, which has no issue
 // types, or an org the App can't see. user says org is a personal
-// account, and then it observes whether the read answers 404 (SPEC §16).
+// account, as PersonalOwner tells, and then it observes whether the read
+// answers 404 (SPEC §16).
 func (c *Client) OrgIssueTypes(ctx context.Context, org string, user bool) (types []IssueTypeInfo, isOrg bool, err error) {
 	list, resp, err := c.Organizations.ListIssueTypes(ctx, org)
 	if user && resp != nil {

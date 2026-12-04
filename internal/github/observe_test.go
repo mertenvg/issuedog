@@ -435,3 +435,41 @@ func TestObserveBlockedByDelete(t *testing.T) {
 	}
 	log2.want(t, "blocked-by-delete", false, "answered 404")
 }
+
+// The comments query's answer gives the owner's type, so after an issue's
+// snapshot, PersonalOwner says a personal account is one, with no request
+// of its own, and the org issue-types read it's passed to observes its 404.
+// An org is no personal account, and before any snapshot neither is known.
+func TestPersonalOwnerFromSnapshot(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, personal := range []bool{true, false} {
+		f := githubtest.New(t, "o/r", "issuedog")
+		if personal {
+			f.SetPersonalAccount()
+		}
+		n := f.AddIssue("owner", "A", "body")
+		c, log := observedClient(t, f, nil)
+		if c.PersonalOwner("o") {
+			t.Errorf("personal %t: PersonalOwner before a snapshot = true; want false", personal)
+		}
+		if _, err := c.Snapshot(ctx, "o", "r", n); err != nil {
+			t.Fatal(err)
+		}
+		requests := len(f.Requests())
+		if got := c.PersonalOwner("O"); got != personal {
+			t.Errorf("PersonalOwner after a snapshot = %t; want %t", got, personal)
+		}
+		if got := len(f.Requests()); got != requests {
+			t.Errorf("personal %t: PersonalOwner made %d requests; want none", personal, got-requests)
+		}
+		if _, _, err := c.OrgIssueTypes(ctx, "o", c.PersonalOwner("o")); err != nil {
+			t.Fatal(err)
+		}
+		if personal {
+			log.want(t, "issue-types-personal-404", true, "answered 404")
+		} else {
+			log.none(t, "issue-types-personal-404")
+		}
+	}
+}
