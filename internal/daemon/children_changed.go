@@ -350,6 +350,9 @@ func (st *Step) childRewrite(ctx context.Context, s *github.Snapshot, d Dirt, ru
 	if err != nil {
 		return d, fmt.Errorf("edit its title and body: %w", err)
 	}
+	if req.Title != nil {
+		st.Client.NotePatch(s.BodyNode, st.AppSlug+"[bot]")
+	}
 	s.Title, s.Body = is.GetTitle(), is.GetBody()
 	s.BodyEdit = github.Edit{By: github.Author{Login: st.AppSlug + "[bot]", Type: "Bot"}, At: is.GetUpdatedAt().Time}
 	d = maps.Clone(d)

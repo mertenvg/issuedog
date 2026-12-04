@@ -46,7 +46,8 @@ type Client struct {
 	installation *ghinstallation.Transport
 	app          *gogithub.Client // as the App itself, for GET /app
 	clock        *githubClock
-	appID        int64 // Config.AppID, ISSUEDOG_APP_ID's (AppID)
+	appID        int64          // Config.AppID, ISSUEDOG_APP_ID's (AppID)
+	ev           clientEvidence // what Observe keeps (evidence.go)
 }
 
 // githubClock is a RoundTripper that keeps GitHub's clock: the Date of the

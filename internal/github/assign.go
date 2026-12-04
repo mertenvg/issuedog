@@ -3,6 +3,10 @@ package github
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 
 	gogithub "github.com/google/go-github/v92/github"
@@ -23,7 +27,8 @@ import (
 // AddAssignees assigns logins to issue number, and returns its assignees
 // after, as GitHub answered (assignAnswer).
 func (c *Client) AddAssignees(ctx context.Context, owner, repo string, number int, logins []string) ([]string, error) {
-	is, _, err := c.Issues.AddAssignees(ctx, owner, repo, number, logins)
+	is, resp, err := c.Issues.AddAssignees(ctx, owner, repo, number, logins)
+	c.assignEvidence(resp, logins, is)
 	got, err := assignAnswer(owner, repo, is, err)
 	if err != nil {
 		return nil, fmt.Errorf("assign %s to %s/%s#%d: %w", strings.Join(logins, ", "), owner, repo, number, err)
@@ -34,7 +39,8 @@ func (c *Client) AddAssignees(ctx context.Context, owner, repo string, number in
 // RemoveAssignees unassigns logins from issue number, and returns its
 // assignees after, as GitHub answered (assignAnswer).
 func (c *Client) RemoveAssignees(ctx context.Context, owner, repo string, number int, logins []string) ([]string, error) {
-	is, _, err := c.Issues.RemoveAssignees(ctx, owner, repo, number, logins)
+	is, resp, err := c.Issues.RemoveAssignees(ctx, owner, repo, number, logins)
+	c.assignEvidence(resp, nil, nil)
 	got, err := assignAnswer(owner, repo, is, err)
 	if err != nil {
 		return nil, fmt.Errorf("unassign %s from %s/%s#%d: %w", strings.Join(logins, ", "), owner, repo, number, err)
@@ -67,4 +73,43 @@ func assignLogins(users []*gogithub.User) []string {
 		}
 	}
 	return logins
+}
+
+// bareIssue matches the path of an issue itself.
+var bareIssue = regexp.MustCompile(`/issues/\d+$`)
+
+// assignEvidence observes what resp, GitHub's answer to an assignee write,
+// shows (SPEC §16): a 301, which Go followed, for a transferred issue, by
+// where its Location points; and of an add of logins, answered with is, a
+// 201 that leaves one of them out, or a 422.
+func (c *Client) assignEvidence(resp *gogithub.Response, logins []string, is *gogithub.Issue) {
+	if resp == nil || resp.Response == nil || resp.Request == nil {
+		return
+	}
+	path := resp.Request.URL.Path
+	if moved := resp.Request.Response; moved != nil && moved.StatusCode == http.StatusMovedPermanently {
+		shape := "another path"
+		switch u, err := url.Parse(moved.Header.Get("Location")); {
+		case err != nil:
+		case strings.HasSuffix(u.Path, "/assignees"):
+			shape = "a sub-path, the moved issue's assignees"
+		case bareIssue.MatchString(u.Path):
+			shape = "the bare moved issue"
+		}
+		c.Observe("transferred-write-301", path, true, "a write to a transferred issue answered 301, with Location at "+shape)
+		return
+	}
+	switch {
+	case logins == nil:
+	case resp.StatusCode == http.StatusUnprocessableEntity:
+		c.Observe("assign-unassignable", path, false, "assigning a login answered 422")
+	case resp.StatusCode == http.StatusCreated && is != nil:
+		got := assignLogins(is.Assignees)
+		for _, l := range logins {
+			if !slices.ContainsFunc(got, func(g string) bool { return strings.EqualFold(g, l) }) {
+				c.Observe("assign-unassignable", path, true, "assigning a login GitHub can't assign answered 201 with the login left out")
+				return
+			}
+		}
+	}
 }

@@ -252,6 +252,9 @@ func (c *Client) CheckLabels(ctx context.Context, owner, repo string, number int
 	if err != nil {
 		return LabelCheck{}, wrap(err)
 	}
+	if appSlug != "" {
+		c.evidenceLabels(owner, repo, number, events, appSlug+"[bot]")
+	}
 	timeline := make([]*gogithub.Timeline, 0, len(events))
 	for _, e := range events {
 		timeline = append(timeline, &e.Timeline)

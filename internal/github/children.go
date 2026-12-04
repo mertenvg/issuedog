@@ -35,6 +35,7 @@ func (c *Client) CreateChild(ctx context.Context, owner, repo string, child NewC
 	if is.GetNumber() == 0 {
 		return nil, fmt.Errorf("create issue %q in %s/%s: %w", child.Title, owner, repo, errNoNumber)
 	}
+	c.evidenceCreated(owner, repo, is, child)
 	return is, nil
 }
 
@@ -53,6 +54,7 @@ func (c *Client) SubIssues(ctx context.Context, owner, repo string, parent int) 
 	for _, s := range subs {
 		issues = append(issues, (*gogithub.Issue)(s))
 	}
+	c.evidenceSubIssues(issues)
 	return issues, nil
 }
 

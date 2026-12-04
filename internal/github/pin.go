@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	gogithub "github.com/google/go-github/v92/github"
 )
@@ -100,8 +101,10 @@ func (c *Client) PinIssue(ctx context.Context, owner, repo string, number int) e
 		return wrap(err)
 	}
 	var out pinIssueResponse
+	subject := issueSubject(owner+"/"+repo, number)
 	if _, err := c.Do(req, &out); err != nil {
 		if pinRefused(err) {
+			c.Observe("pin-issue-permission", subject, false, "GitHub refused pinIssue with an HTTP 401 or 403")
 			return wrap(fmt.Errorf("%w: %w", ErrGraphQL, err))
 		}
 		return wrap(err)
@@ -110,11 +113,15 @@ func (c *Client) PinIssue(ctx context.Context, owner, repo string, number int) e
 		if out.Data.PinIssue == nil && out.notFound("pinIssue") {
 			return wrap(fmt.Errorf("%w: %w", ErrIssueNotFound, err))
 		}
+		if slices.ContainsFunc(out.Errors, func(e gqlError) bool { return e.Type == "FORBIDDEN" }) {
+			c.Observe("pin-issue-permission", subject, false, "GitHub refused pinIssue with a FORBIDDEN error")
+		}
 		return wrap(err)
 	}
 	if p := out.Data.PinIssue; p == nil || p.Issue == nil || !p.Issue.IsPinned {
 		return wrap(ErrNotPinned)
 	}
+	c.Observe("pin-issue-permission", subject, true, "pinIssue succeeded")
 	return nil
 }
 
