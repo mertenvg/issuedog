@@ -29,9 +29,9 @@ const filedKind = "filed"
 // (followUpsStuck, SPEC §5.3).
 const followUpsErrKind = "followups"
 
-// FollowUpsVisit files the follow-up candidates of a task's passes (SPEC
-// §10.2): the loop calls it after ChildrenVisit, so in step 1, after the
-// task's commands and reactions. The pass comment is the input, not the
+// FollowUpsVisit files the follow-up candidates of a task's passes, and of
+// a story's (SPEC §10.2, §10.3): the loop calls it after ChildrenVisit, so
+// in step 1, after the issue's commands and reactions. The pass comment is the input, not the
 // run's result, so a replay, a restart or a crash between the comment and
 // the filing changes nothing: the next visit files what the comment lists.
 // A closed issue gets nothing. A held one files as any other does, as its
@@ -41,9 +41,13 @@ const followUpsErrKind = "followups"
 // files its follow-ups under its story, the parent (followUpLink,
 // followUpAddendum). One whose parent is in another repo files none, as
 // cross-repo work isn't built (SPEC §14): this repo's issue of that number
-// isn't its story.
+// isn't its story. A story, or an epic planned into tasks (storyIssue),
+// files its story verification's follow-ups under itself, whatever its own
+// parent, so they're worked on its branch and it waits for them (SPEC
+// §10.3).
 //
-// It acts on each clean verify marker of a pass, in a comment
+// It acts on each clean verify marker of a pass, and on a story each clean
+// story-verify marker with verdict=pass and a run, in a comment
 // (markerCommentOf): one in a comment someone else edited isn't read
 // (Derive), so a dirty pass comment files nothing. Once a clean filed
 // record with the pass's run stands (state.FiledRecord), or a followups
@@ -93,8 +97,8 @@ func (st *Step) FollowUpsVisit(ctx context.Context, s *github.Snapshot) error {
 	}
 	is := state.Derive(s, st.AppSlug, d.Has)
 	for i, m := range is.Markers {
-		run := m.Fields["run"]
-		if m.Kind != verifyKind || m.Fields["verdict"] != verdictPass || run == "" {
+		run, story := m.Fields["run"], m.Kind == storyVerifyKind
+		if m.Kind != verifyKind && !story || m.Fields["verdict"] != verdictPass || run == "" {
 			continue
 		}
 		pass, ok := markerCommentOf(s, is, i)
@@ -110,12 +114,20 @@ func (st *Step) FollowUpsVisit(ctx context.Context, s *github.Snapshot) error {
 				st.Owner, st.Repo, s.Number, pass.ID, key)
 			continue
 		}
-		if s.Parent != 0 && s.ParentRepo != "" {
+		parent := s.Parent
+		if story {
+			if ok, err := storyIssue(s, st.AppSlug, d.Has); err != nil || !ok {
+				logr.Debugf("%s/%s#%d: the follow-ups of comment %d aren't filed, as it isn't a story or an epic planned into tasks (%v)",
+					st.Owner, st.Repo, s.Number, pass.ID, err)
+				continue
+			}
+			parent = s.Number
+		} else if s.Parent != 0 && s.ParentRepo != "" {
 			logr.Debugf("%s/%s#%d: the follow-ups of pass comment %d wait, as its parent is in %s, and filing them under a story in another repo isn't built",
 				st.Owner, st.Repo, s.Number, pass.ID, s.ParentRepo)
 			continue
 		}
-		if err := st.followUpsFile(ctx, s, run, pass, key); err != nil {
+		if err := st.followUpsFile(ctx, s, parent, run, pass, key); err != nil {
 			return wrap(err)
 		}
 	}
@@ -131,19 +143,26 @@ func followUpsErrKey(pass, move int64) string {
 	return strconv.FormatInt(pass, 10) + "-" + strconv.FormatInt(move, 10)
 }
 
-// followUpsFile files the follow-ups of run's pass on task s, whose comment
-// is pass, then posts its record (FollowUpsVisit). A failure no later pass
-// gets past is reported under key (followUpsStuckReport), and isn't
-// returned.
-func (st *Step) followUpsFile(ctx context.Context, s *github.Snapshot, run string, pass github.Comment, key string) error {
+// followUpsFile files the follow-ups of run's pass on s, whose comment is
+// pass, under parent, the story to file them under, or 0 for none, then
+// posts its record (FollowUpsVisit): a task passes its own parent, and a
+// story itself, as its verification's follow-ups are its own. A failure no
+// later pass gets past is reported under key (followUpsStuckReport), and
+// isn't returned.
+func (st *Step) followUpsFile(ctx context.Context, s *github.Snapshot, parent int, run string, pass github.Comment, key string) error {
 	link := waitLink(st.Owner, st.Repo, s.Number, pass.ID)
+	story := parent == s.Number // a story verification's pass, not a task's
+	this := "this pass"
+	if story {
+		this = "this verification"
+	}
 	fail := func(err error) error {
 		var stuck *followUpsStuck
 		if !errors.As(err, &stuck) {
 			return fmt.Errorf("pass comment %d: %w", pass.ID, err)
 		}
 		cause := fmt.Errorf("follow-ups of %s/%s#%d, pass comment %d: %w", st.Owner, st.Repo, s.Number, pass.ID, err)
-		if err := st.followUpsStuckReport(ctx, s, fmt.Sprintf("the follow-ups of [this pass](%s)", link), key, stuck, cause); err != nil {
+		if err := st.followUpsStuckReport(ctx, s, fmt.Sprintf("the follow-ups of [%s](%s)", this, link), key, stuck, cause); err != nil {
 			return fmt.Errorf("pass comment %d: %w", pass.ID, err)
 		}
 		return nil
@@ -156,17 +175,17 @@ func (st *Step) followUpsFile(ctx context.Context, s *github.Snapshot, run strin
 	if err != nil {
 		return fail(&followUpsStuck{why: "its candidates don't read back from the pass comment", err: err})
 	}
-	children, err := followUpsDescribe(s.Number, link, run, fs, st.IssueTypes, st.Scopes, st.Notify)
+	children, err := followUpsDescribe(s.Number, story, link, run, fs, st.IssueTypes, st.Scopes, st.Notify)
 	if err != nil {
 		return fail(err)
 	}
-	found, err := st.followUpsFind(ctx, s.Number, s.Parent, run, pass.CreatedAt)
+	found, err := st.followUpsFind(ctx, s.Number, parent, run, pass.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("pass comment %d: %w", pass.ID, err)
 	}
 	var addenda map[int]bool // in a story, the follow-ups with an addendum
-	if s.Parent != 0 {
-		if addenda, err = st.followUpAddenda(ctx, s.Parent, pass.CreatedAt); err != nil {
+	if parent != 0 {
+		if addenda, err = st.followUpAddenda(ctx, parent, pass.CreatedAt); err != nil {
 			return fmt.Errorf("pass comment %d: %w", pass.ID, err)
 		}
 	}
@@ -178,12 +197,12 @@ func (st *Step) followUpsFile(ctx context.Context, s *github.Snapshot, run strin
 				return fail(err)
 			}
 		}
-		if s.Parent != 0 {
-			if err := st.followUpLink(ctx, s, c.Item, f); err != nil {
+		if parent != 0 {
+			if err := st.followUpLink(ctx, s, parent, c.Item, f); err != nil {
 				return fail(err)
 			}
 			if !addenda[f.Number] {
-				if err := st.followUpAddendum(ctx, s, link, c, f.Number); err != nil {
+				if err := st.followUpAddendum(ctx, s, parent, link, c, f.Number); err != nil {
 					return fail(err)
 				}
 			}
@@ -191,6 +210,9 @@ func (st *Step) followUpsFile(ctx context.Context, s *github.Snapshot, run strin
 		filed[k] = filedChild{Item: c.Item, Number: f.Number, Title: c.Title}
 	}
 	intro := fmt.Sprintf("I've filed the follow-ups of [this pass](%s), each waiting at `intake` for its approval:", link)
+	if story {
+		intro = fmt.Sprintf("I've filed the follow-ups of [this verification](%s) under this story, each waiting at `intake` for its approval:", link)
+	}
 	if err := st.followUpsRecord(ctx, s, run, intro, filed); err != nil {
 		return fmt.Errorf("pass comment %d: %w", pass.ID, err)
 	}
@@ -211,13 +233,14 @@ type followUpChild struct {
 }
 
 // followUpsDescribe describes the follow-up of each of fs, run's pass on
-// task, whose comment is at link, before any is filed, so a candidate that
+// task, a story's verification if story, whose comment is at link, before
+// any is filed, so a candidate that
 // can't be written as an issue stops the pass with nothing filed: one whose
 // title is blank once it's on one line (followUpTitle), or whose body is
 // over childMaxBody, as a plan's child's may not be. Each follow-up's
 // origin marker names task, run and its item, as
 // origin verify=#<task> run=<run> item=F<k> (SPEC §5).
-func followUpsDescribe(task int, link, run string, fs []verifierFollowUp, issueTypes bool, scopes, notify []string) ([]followUpChild, error) {
+func followUpsDescribe(task int, story bool, link, run string, fs []verifierFollowUp, issueTypes bool, scopes, notify []string) ([]followUpChild, error) {
 	children := make([]followUpChild, 0, len(fs))
 	for k, c := range fs {
 		item := "F" + strconv.Itoa(k+1)
@@ -231,7 +254,7 @@ func followUpsDescribe(task int, link, run string, fs []verifierFollowUp, issueT
 		if err != nil {
 			return nil, fmt.Errorf("candidate %s's origin marker: %w", item, err)
 		}
-		body := followUpBody(task, link, item, c, notify, origin)
+		body := followUpBody(task, story, link, item, c, notify, origin)
 		if n := textLen(body); n > childMaxBody {
 			return nil, &followUpsStuck{why: fmt.Sprintf("the issue of candidate %s would be too long to file", item),
 				err: fmt.Errorf("candidate %s's body is %d characters, over %d", item, n, childMaxBody)}
@@ -331,26 +354,31 @@ func (st *Step) followUpWrite(ctx context.Context, task int, run string, c follo
 	return childFound{Number: n, ID: is.GetID()}, nil
 }
 
-// followUpLink links f, the follow-up of candidate item of a pass on task
-// s, under s's parent, its story (SPEC §10.2), unless it's a sub-issue of
-// the story already (followUpsFind). The story and f are reported to
-// Touched first, as the link moves their updated_at. A 422 is a failure no
-// later pass gets past (childRefused), as for a story with 100 sub-issues,
-// GitHub's cap, or a follow-up someone linked under another parent.
-func (st *Step) followUpLink(ctx context.Context, s *github.Snapshot, item string, f childFound) error {
+// followUpLink links f, the follow-up of candidate item of a pass on s,
+// under story, s's parent for a task, or s itself for a story's
+// verification (SPEC §10.2), unless it's a sub-issue of the story already
+// (followUpsFind). The story and f are reported to Touched first, as the
+// link moves their updated_at. A 422 is a failure no later pass gets past
+// (childRefused), as for a story with 100 sub-issues, GitHub's cap, or a
+// follow-up someone linked under another parent.
+func (st *Step) followUpLink(ctx context.Context, s *github.Snapshot, story int, item string, f childFound) error {
 	if f.Linked {
 		return nil
 	}
-	st.touch(s.Parent)
+	st.touch(story)
 	st.touch(f.Number)
-	if err := st.Client.AddSubIssue(ctx, st.Owner, st.Repo, s.Parent, f.ID); err != nil {
+	if err := st.Client.AddSubIssue(ctx, st.Owner, st.Repo, story, f.ID); err != nil {
+		err = fmt.Errorf("link #%d, the follow-up of candidate %s, under #%d: %w", f.Number, item, story, err)
 		if childRefused(err) {
-			return &followUpsStuck{why: fmt.Sprintf("GitHub refused to link #%d, the follow-up of candidate %s, under #%d, its story", f.Number, item, s.Parent),
-				err: fmt.Errorf("link #%d, the follow-up of candidate %s, under #%d: %w", f.Number, item, s.Parent, err)}
+			under := fmt.Sprintf("#%d, its story", story)
+			if story == s.Number {
+				under = "this story"
+			}
+			return &followUpsStuck{why: fmt.Sprintf("GitHub refused to link #%d, the follow-up of candidate %s, under %s", f.Number, item, under), err: err}
 		}
-		return fmt.Errorf("link #%d, the follow-up of candidate %s, under #%d: %w", f.Number, item, s.Parent, err)
+		return err
 	}
-	logr.Infof("%s/%s#%d: linked #%d, the follow-up of candidate %s, under its story #%d", st.Owner, st.Repo, s.Number, f.Number, item, s.Parent)
+	logr.Infof("%s/%s#%d: linked #%d, the follow-up of candidate %s, under its story #%d", st.Owner, st.Repo, s.Number, f.Number, item, story)
 	return nil
 }
 
@@ -398,20 +426,22 @@ func (st *Step) followUpAddenda(ctx context.Context, story int, since time.Time)
 }
 
 // followUpAddendum posts the addendum of child, the follow-up of c, a
-// candidate of the pass on task s whose comment is at link, on s's parent,
-// its story (SPEC §10.2): addendumText, then the marker
-// addendum child=<child>, which followUpAddendumOf reads back. The story is
-// reported to Touched first, as the comment moves its updated_at.
-func (st *Step) followUpAddendum(ctx context.Context, s *github.Snapshot, link string, c followUpChild, child int) error {
+// candidate of the pass on s whose comment is at link, on story, s's
+// parent for a task, or s itself for a story's verification (SPEC §10.2):
+// addendumText, then the marker addendum child=<child>, which
+// followUpAddendumOf reads back. The story is reported to Touched first, as
+// the comment moves its updated_at.
+func (st *Step) followUpAddendum(ctx context.Context, s *github.Snapshot, story int, link string, c followUpChild, child int) error {
 	marker, err := github.FormatMarker(github.Marker{Kind: addendumKind, Fields: map[string]string{"child": strconv.Itoa(child)}})
 	if err != nil {
 		return fmt.Errorf("post #%d's addendum: %w", child, err)
 	}
-	st.touch(s.Parent)
-	if err := st.comment(ctx, &github.Snapshot{Number: s.Parent}, join(addendumText(child, s.Number, link, c.Item, c.Title), marker)); err != nil {
+	st.touch(story)
+	text := addendumText(child, s.Number, story == s.Number, link, c.Item, c.Title)
+	if err := st.comment(ctx, &github.Snapshot{Number: story}, join(text, marker)); err != nil {
 		return fmt.Errorf("post #%d's addendum: %w", child, err)
 	}
-	logr.Infof("%s/%s#%d: posted the addendum of #%d, the follow-up of candidate %s, on its story #%d", st.Owner, st.Repo, s.Number, child, c.Item, s.Parent)
+	logr.Infof("%s/%s#%d: posted the addendum of #%d, the follow-up of candidate %s, on its story #%d", st.Owner, st.Repo, s.Number, child, c.Item, story)
 	return nil
 }
 
@@ -449,7 +479,8 @@ func (e *followUpsStuck) Unwrap() error { return e.err }
 // followUpsStuckReport posts the followups state error for stuck on task s,
 // keyed by key, the pass comment's and the task's latest move's
 // (followUpsErrKey), saying it can't file of, such as "the follow-ups of
-// [this pass](<link>)". FollowUpsVisit calls it only while none was posted
+// [this pass](<link>)", or "of [this verification](<link>)" for a story's.
+// FollowUpsVisit calls it only while none was posted
 // or acknowledged with that key (state.Issue.Reported), and so does
 // StoryFindingsVisit on a story, for its verification's comment. Its why
 // is the daemon's text alone, which names a candidate or a finding by its

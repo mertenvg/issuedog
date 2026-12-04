@@ -367,8 +367,8 @@ func (d *Daemon) Run(ctx context.Context) {
 // change none either (DoneByReaction, #286). Each visit ends with
 // ChildrenVisit, which creates the children of a plan approved on the
 // issue (children.go); the children it writes to are touched. Then
-// FollowUpsVisit files the follow-ups of a task's passes
-// (followup_file.go); the task is touched once it writes to it. Then
+// FollowUpsVisit files the follow-ups of a task's or a story's passes
+// (followup_file.go); the issue is touched once it writes to it. Then
 // StoryFindingsVisit files a story's verification findings as tasks under
 // it (story_findings_file.go), touching the story the same way. On each
 // issue step 1 succeeds on, it caches what waits on the owner
@@ -563,9 +563,9 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 		if err == nil {
 			err = d.Step.ChildrenVisit(ctx, s)
 		}
-		// FollowUpsVisit files the follow-ups of a task's passes, after its
-		// commands and reactions too. The task is Touched once it writes to
-		// it.
+		// FollowUpsVisit files the follow-ups of a task's or a story's passes,
+		// after its commands and reactions too. The issue is Touched once it
+		// writes to it.
 		if err == nil {
 			err = d.Step.FollowUpsVisit(ctx, s)
 		}
