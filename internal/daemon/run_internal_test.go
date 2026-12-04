@@ -120,7 +120,7 @@ func TestWorkSweepsTempLeases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &Runs{Runner: &agent.Runner{StateDir: dir}, Gate: gate,
+	r := &Runs{Daemon: &Daemon{}, Runner: &agent.Runner{StateDir: dir}, Gate: gate,
 		Workspace: &workspace.Workspace{RunsDir: t.TempDir(), ContextDir: t.TempDir()}}
 	if err := r.Work(context.Background(), nil); err != nil {
 		t.Fatal(err)
@@ -214,7 +214,7 @@ func sweepRuns(t *testing.T) *Runs {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Runs{Runner: &agent.Runner{StateDir: t.TempDir()}, Gate: gate,
+	return &Runs{Daemon: &Daemon{}, Runner: &agent.Runner{StateDir: t.TempDir()}, Gate: gate,
 		Workspace: &workspace.Workspace{RunsDir: t.TempDir(), ContextDir: t.TempDir()}}
 }
 
