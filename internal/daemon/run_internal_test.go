@@ -106,11 +106,12 @@ func TestReadLeaseRemovesBadOnes(t *testing.T) {
 	}
 }
 
-// The first Work removes the temp leases a crash left, and nothing else.
+// The first Work removes the temp leases and spend records a crash left,
+// and nothing else.
 func TestWorkSweepsTempLeases(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	for _, name := range []string{"lease.123.tmp", "lease.4.tmp", "other.tmp"} {
+	for _, name := range []string{"lease.123.tmp", "lease.4.tmp", "spend.77.tmp", "spend.json", "other.tmp"} {
 		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -124,9 +125,47 @@ func TestWorkSweepsTempLeases(t *testing.T) {
 	if err := r.Work(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 1 || entries[0].Name() != "other.tmp" {
-		t.Errorf("the state dir has %v, %v; want only other.tmp", entries, err)
+	if got := sweepDirNames(t, dir); !slices.Equal(got, []string{"other.tmp", "spend.json"}) {
+		t.Errorf("the state dir has %q; want only other.tmp and spend.json", got)
+	}
+}
+
+// writeStateFile replaces the file through a temp file named for it, which
+// is gone after, and writeLease writes the lease with it: a failing
+// writeStateFile fails writeLease.
+func TestWriteStateFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := writeStateFile(dir, "spend.json", []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeStateFile(dir, "spend.json", []byte("two")); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "spend.json")); err != nil || string(data) != "two" {
+		t.Errorf("spend.json = %q, %v; want two", data, err)
+	}
+	if got := sweepDirNames(t, dir); !slices.Equal(got, []string{"spend.json"}) {
+		t.Errorf("the dir holds %q, want only spend.json", got)
+	}
+	// A dir the temp file can't be made in fails both.
+	missing := filepath.Join(dir, "missing")
+	if err := writeStateFile(missing, "spend.json", nil); err == nil {
+		t.Error("writeStateFile to a missing dir succeeded")
+	}
+	r := &Runs{Runner: &agent.Runner{StateDir: missing}}
+	if err := r.writeLease(Lease{RunID: "ab12"}); err == nil || !strings.Contains(err.Error(), "write the lease") {
+		t.Errorf("writeLease to a missing dir = %v, want a write the lease error", err)
+	}
+	// A rename onto a dir fails, and leaves no temp file.
+	if err := os.Mkdir(filepath.Join(dir, "lease.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Runs{Runner: &agent.Runner{StateDir: dir}}).writeLease(Lease{RunID: "ab12"}); err == nil {
+		t.Error("writeLease over a dir succeeded")
+	}
+	if got := sweepDirNames(t, dir); !slices.Equal(got, []string{"lease.json", "spend.json"}) {
+		t.Errorf("the dir holds %q after a failed write, want no temp file", got)
 	}
 }
 

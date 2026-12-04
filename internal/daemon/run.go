@@ -2091,16 +2091,27 @@ func (r *Runs) workerLeaseNote(ctx context.Context) error {
 	return nil
 }
 
-// writeLease writes the lease through a temp file and a rename, then syncs
-// the state dir, so a restart reads the whole of one lease or another.
+// writeLease writes the lease with writeStateFile, so a restart reads the
+// whole of one lease or another.
 func (r *Runs) writeLease(l Lease) error {
 	data, err := json.Marshal(l)
+	if err == nil {
+		err = writeStateFile(r.Runner.StateDir, filepath.Base(r.leasePath()), data)
+	}
 	if err != nil {
 		return fmt.Errorf("write the lease: %w", err)
 	}
-	f, err := os.CreateTemp(r.Runner.StateDir, "lease.*.tmp")
+	return nil
+}
+
+// writeStateFile writes data to dir/name through a temp file, name's stem
+// and .*.tmp, which it syncs and renames over the file, then syncs dir, so
+// a restart reads the whole of one version or another. sweep removes the
+// temp files a crash leaves.
+func writeStateFile(dir, name string, data []byte) error {
+	f, err := os.CreateTemp(dir, strings.TrimSuffix(name, filepath.Ext(name))+".*.tmp")
 	if err != nil {
-		return fmt.Errorf("write the lease: %w", err)
+		return err
 	}
 	defer func() {
 		// After the rename the temp file is gone, which is fine.
@@ -2116,26 +2127,24 @@ func (r *Runs) writeLease(l Lease) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), r.leasePath())
+		err = os.Rename(f.Name(), filepath.Join(dir, name))
 	}
 	if err == nil {
-		err = dirsync.Sync(r.Runner.StateDir)
+		err = dirsync.Sync(dir)
 	}
-	if err != nil {
-		return fmt.Errorf("write the lease: %w", err)
-	}
-	return nil
+	return err
 }
 
 // sweep removes what a crash left (SPEC §8.2), before any run starts: the
-// temp leases a crash in writeLease left, the temp results one in the
-// runner's save left, and, against the lease, every run's checkout and
-// context dir but the lease's run's, with the temp git configs
-// (workspace.Sweep). The lease's run's files are resume's to remove. It
+// temp leases and spend records a crash in writeStateFile left, the temp
+// results one in the runner's save left, and, against the lease, every
+// run's checkout and context dir but the lease's run's, with the temp git
+// configs (workspace.Sweep). The lease's run's files are resume's to remove. It
 // reports whether it read the lease: while that fails, resume fails too,
 // so no run starts, and the next pass sweeps again.
 func (r *Runs) sweep(ctx context.Context) bool {
 	sweepTemps(filepath.Join(r.Runner.StateDir, "lease.*.tmp"), "temp lease")
+	sweepTemps(filepath.Join(r.Runner.StateDir, "spend.*.tmp"), "temp spend record")
 	sweepTemps(filepath.Join(r.Runner.StateDir, "runs", "*.tmp"), "temp result")
 	l, ok, err := r.readLease(ctx)
 	if err != nil {
