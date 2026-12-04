@@ -144,12 +144,12 @@ func TestStoryRunStart(t *testing.T) {
 	}{
 		{name: "a first attempt"},
 		{name: "a retry from the head", head: map[string]string{"quote.txt": "expired\n"}, fromHead: true},
-		{name: "a first attempt after main changed a protected path", main: map[string]string{"CLAUDE.md": "main's rules\n"}},
-		{name: "a retry from the head after main changed a protected path", head: map[string]string{"quote.txt": "expired\n"},
-			main: map[string]string{"CLAUDE.md": "main's rules\n"}, fromHead: true},
-		{name: "a head failing rule 2 against the story's baseline", head: map[string]string{"CLAUDE.md": "New rules.\n", "quote.txt": "expired\n"},
-			logs:    []string{"fails rule 2, so the run starts from " + tipBranch + "'s", "The task's diff touches protected paths", "CLAUDE.md"},
-			dropped: []string{"```text\nThe task's diff touches protected paths", "- CLAUDE.md\n```"}},
+		{name: "a first attempt after main changed a blocked path", main: map[string]string{".github/workflows/ci.yml": "on: push\n"}},
+		{name: "a retry from the head after main changed a blocked path", head: map[string]string{"quote.txt": "expired\n"},
+			main: map[string]string{".github/workflows/ci.yml": "on: push\n"}, fromHead: true},
+		{name: "a head failing rule 2 against the story's baseline", head: map[string]string{".github/workflows/ci.yml": "on: push\n", "quote.txt": "expired\n"},
+			logs:    []string{"fails rule 2, so the run starts from " + tipBranch + "'s", "The task's diff touches blocked paths", ".github/workflows/ci.yml"},
+			dropped: []string{"```text\nThe task's diff touches blocked paths", "- .github/workflows/ci.yml\n```"}},
 		{name: "a conflict with the tip", head: map[string]string{"f.txt": "the head's\n"}, fromMain: true, fromHead: true, target: true,
 			logs: []string{"doesn't merge cleanly with " + tipBranch + "'s", "with " + tipBranch + " named as its target", `["f.txt"]`}},
 	} {
@@ -250,7 +250,7 @@ func TestStoryRunStart(t *testing.T) {
 // task has been in-progress, the story gets its branches state error,
 // keyed none, once (SPEC §5.3, §7.5), and the task's wait on it is logged
 // once. With a tip not checked yet, and a tip whose check is failure, as
-// one that changes a protected path, the log says why once, at info, not
+// one that changes a blocked path, the log says why once, at info, not
 // on every pass, and a pass after makes no request but 304s. Once a
 // person's push fixes the tip, and its check is success, the next pass's
 // run starts from it, as attempt 1.
@@ -270,7 +270,7 @@ func TestStoryRunTipWaits(t *testing.T) {
 	v.quietPass("no branch")
 
 	v.tipCut(tipBranch)
-	bad := v.tipPush(tipBranch, map[string]string{"CLAUDE.md": "The story's own rules.\n"})
+	bad := v.tipPush(tipBranch, map[string]string{".github/workflows/ci.yml": "on: push\n"})
 	stop = logtest.Capture(t, logr.I)
 	v.storyRunChecked(bad, "failure")
 	v.passes(2)
@@ -294,7 +294,7 @@ func TestStoryRunTipWaits(t *testing.T) {
 		t.Errorf("the task's state errors are %q; want none", errs)
 	}
 
-	fixed := v.tipPush(tipBranch, map[string]string{"CLAUDE.md": ""})
+	fixed := v.tipPush(tipBranch, map[string]string{".github/workflows/ci.yml": ""})
 	v.storyRunChecked(fixed, "success")
 	v.pass()
 	if v.runs() != 1 {
@@ -410,7 +410,7 @@ func TestStoryRunTipMovedPasses(t *testing.T) {
 	commit := v.storyRunApplyFails()
 
 	moved := v.tipPush(tipBranch, map[string]string{"sibling.txt": "a sibling's change\n"})
-	v.o.commit("CLAUDE.md", "main's rules\n")
+	v.o.commit(".github/workflows/ci.yml", "on: push\n")
 	v.pass()
 	if got := pickStage(f, 2); got != "stage:verifying" {
 		t.Errorf("the task is at %s after the tip moved to %s, which passes rule 2; want verifying", got, moved)

@@ -118,8 +118,8 @@ func requestLines(reqs []githubtest.Request) []string {
 // only when the head passes rule 2, with main's commit as its baseline,
 // and names main's commit as its target only when the head doesn't merge
 // cleanly with it (SPEC §3.4):
-//   - a head whose own diff touched a protected path, one behind a
-//     protected path main changed since, and one with no history in common
+//   - a head whose own diff touched a blocked path, one behind a
+//     blocked path main changed since, and one with no history in common
 //     with main, so with no merge base, aren't named: the run starts from
 //     main's commit, as a first attempt does, with no target, and the log
 //     says why, naming the path, as the preamble does, which says the head
@@ -129,7 +129,8 @@ func requestLines(reqs []githubtest.Request) []string {
 //     target: the clone holds it at refs/heads/target, the lease records
 //     it, the preamble says to merge it first, and the log names the
 //     conflicting file;
-//   - a clean head, and a task with no head, name no target.
+//   - a clean head, one behind a review-first path main changed since,
+//     and a task with no head, name no target.
 //
 // Naming the start reads only the bare repo, so every case's pass makes
 // the requests the task with no head makes, in the same order.
@@ -149,13 +150,15 @@ func TestImplementerStart(t *testing.T) {
 		// head isn't dropped.
 		dropped []string
 	}{
-		{name: "a head that touched a protected path", head: map[string]string{".github/x": "x\n", "a.txt": "a\n"},
-			logs:    []string{"fails rule 2, so the run starts from main's", "The task's diff touches protected paths", ".github/x"},
-			dropped: []string{"```text\nThe task's diff touches protected paths", "- .github/x\n```"}},
-		{name: "a head behind a protected path main changed since", head: map[string]string{"a.txt": "a\n"},
-			main:    map[string]string{"CLAUDE.md": "New rules.\n"},
-			logs:    []string{"fails rule 2, so the run starts from main's", "Protected paths differ from the baseline", "CLAUDE.md"},
-			dropped: []string{"```text\nProtected paths differ from the baseline", "- CLAUDE.md\n```"}},
+		{name: "a head that touched a blocked path", head: map[string]string{".github/workflows/x.yml": "x\n", "a.txt": "a\n"},
+			logs:    []string{"fails rule 2, so the run starts from main's", "The task's diff touches blocked paths", ".github/workflows/x.yml"},
+			dropped: []string{"```text\nThe task's diff touches blocked paths", "- .github/workflows/x.yml\n```"}},
+		{name: "a head behind a blocked path main changed since", head: map[string]string{"a.txt": "a\n"},
+			main:    map[string]string{".github/workflows/ci.yml": "on: push\n"},
+			logs:    []string{"fails rule 2, so the run starts from main's", "Blocked paths differ from the baseline", ".github/workflows/ci.yml"},
+			dropped: []string{"```text\nBlocked paths differ from the baseline", "- .github/workflows/ci.yml\n```"}},
+		{name: "a head behind a review-first path main changed since", head: map[string]string{"a.txt": "a\n"},
+			main: map[string]string{"CLAUDE.md": "New rules.\n"}, fromHead: true},
 		{name: "a head with no history in common with main", head: map[string]string{"a.txt": "a\n"}, orphan: true,
 			logs:    []string{"fails rule 2, so the run starts from main's", "not exactly one merge base"},
 			dropped: []string{"```text\nThe head doesn't have exactly one merge base with main's", "not exactly one merge base"}},

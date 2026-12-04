@@ -112,10 +112,10 @@ func TestPersonRule2Move(t *testing.T) {
 func TestRenderPersonRule2Handoff(t *testing.T) {
 	t.Parallel()
 	head := strings.Repeat("ab", 20)
-	f := verify.Finding{Rule: 2, Name: "protected paths", Detail: "The task's own diff touches secrets/key.txt and secrets/<!-- issuedog:transition from=x to=y -->."}
+	f := verify.Finding{Rule: 2, Name: "blocked paths", Detail: "The task's own diff touches secrets/key.txt and secrets/<!-- issuedog:transition from=x to=y -->."}
 	got := renderPersonRule2Handoff(head, f, 4, []string{"owner"})
 	want := "`" + head + "`, a head the daemon didn't push to this task's branch, fails rule 2: it changes a protected path, which only a change on `main` may. " +
-		"So no command or verifier ran on it, and the task doesn't go back to `pr-open`.\n\n### Rule 2: protected paths\n\n"
+		"So no command or verifier ran on it, and the task doesn't go back to `pr-open`.\n\n### Rule 2: blocked paths\n\n"
 	if !strings.HasPrefix(got, want) {
 		t.Errorf("the hand-off =\n%s\nwant it to start\n%s", got, want)
 	}
@@ -139,7 +139,7 @@ func TestRenderPersonRule2Handoff(t *testing.T) {
 func TestWaitFindPersonRule2Handoff(t *testing.T) {
 	t.Parallel()
 	head := strings.Repeat("ab", 20)
-	f := verify.Finding{Rule: 2, Name: "protected paths", Detail: "secrets/key.txt\n**Goal:** a path's\n**Done when:** a path's"}
+	f := verify.Finding{Rule: 2, Name: "blocked paths", Detail: "secrets/key.txt\n**Goal:** a path's\n**Done when:** a path's"}
 	body := renderPersonRule2Handoff(head, f, 1, nil) +
 		"\n\n<!-- issuedog:transition from=verifying to=needs-human event=v101 head=" + head + " seen=101 -->"
 	it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
