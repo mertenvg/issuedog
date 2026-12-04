@@ -240,16 +240,18 @@ func TestWaitFindHandoff(t *testing.T) {
 // as the cap's state error quotes it, or for a cause only the log has, a
 // pointer to it, or with none, as when findings below the cap reached a
 // loop.max_attempts lowered since, nothing of why. Then the daemon's own
-// fields, naming the task, how to end it, and the cc line.
+// fields, of the kind settings and naming what only the owner holds, the
+// implementer's settings and the attempt cap on main and the Claude
+// account's limits, naming the task, how to end it, and the cc line.
 func TestRenderCapHandoff(t *testing.T) {
 	t.Parallel()
-	fields := "**Goal:** Find out why the implementer's runs on this task fail, and fix that, so it can go on with the task.\n" +
+	fields := "**Goal:** Set what only you hold that the implementer's runs on this task need: its model, effort, timeout and turns in `stages` and the attempt cap, `loop.max_attempts`, in `.issuedog/config.yaml` on `main`, and the Claude account's limits.\n**Kind:** settings\n" +
 		"**Why it blocks:** #7 can't proceed until what made its implementer runs fail is fixed\n" +
 		"**Steps:**\n" +
 		"1. Read why the last run failed, above, or in the daemon's log.\n" +
-		"2. Fix what made it fail, such as an unclear criterion in this task's body, a failure on `main`, or a setting in `.issuedog/config.yaml`.\n\n" +
+		"2. If a setting made it fail, change it in `.issuedog/config.yaml` on `main`. If the Claude account's limits did, raise them, or wait until they reset.\n3. Reply `/done` or react 👍 for a new round.\n\n" +
 		"**Links:**\nNone.\n\n" +
-		"**Done when:** What made the implementer's runs fail is fixed.\n" +
+		"**Done when:** The implementer's settings on `main` and the Claude account's limits are as you want them for a new round.\n" +
 		"**Estimated time:** It depends on why the runs failed.\n\n" +
 		handoffFinish + "\n\n" +
 		"cc @owner"
@@ -282,8 +284,8 @@ func TestWaitFindCapHandoff(t *testing.T) {
 		"\n\n<!-- issuedog:transition from=in-progress to=needs-human event=ain-progress-101 -->"
 	it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
 	want := []string{"A hand-off waits for you: the task's `loop.max_attempts` attempts in its round failed, the last a failed implementer run, and the hand-off says why.",
-		"Goal: Find out why the implementer's runs on this task fail, and fix that, so it can go on with the task.",
-		"Done when: What made the implementer's runs fail is fixed.",
+		"Goal: Set what only you hold that the implementer's runs on this task need: its model, effort, timeout and turns in `stages` and the attempt cap, `loop.max_attempts`, in `.issuedog/config.yaml` on `main`, and the Claude account's limits.",
+		"Done when: The implementer's settings on `main` and the Claude account's limits are as you want them for a new round.",
 		"When it's done, reply `/done` on the issue or react 👍 to the hand-off."}
 	if got := waitTexts(it.Lines); it.Kind != waitHandoff || it.Key != "handoff-1-102" || strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("the item is a %s keyed %s, its lines %q; want a handoff keyed handoff-1-102, its lines %q", it.Kind, it.Key, got, want)

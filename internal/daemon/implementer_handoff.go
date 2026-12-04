@@ -15,8 +15,10 @@ import (
 // the same form, with its own opening and fields, and so have the verify
 // cap's (renderVerifyCapHandoff) and the verifier's failed runs'
 // (renderVerifierCapHandoff). The implementer's hand-off has a kind
-// (humanKinds), which its comment shows on the Kind line after the Goal;
-// the daemon's own hand-offs have none, and so no Kind line.
+// (humanKinds), which its comment shows on the Kind line after the Goal.
+// The daemon's own hand-offs, these and the ones for a person's head that
+// fails rule 2 and for a task's PR, have the kind settings, and their
+// fields say what only the owner holds that their cause is in.
 
 // handoffTask is h as a human task's fields, so a hand-off is checked
 // (checkHumanTask) and rendered (humanFields) as a human task is. Its
@@ -90,24 +92,30 @@ func renderHandoffEnding(intro string, h implementerHandoffFields, finish string
 }
 
 // capHandoffFields are the fields of the attempt cap's hand-off (SPEC
-// §8.3, §9.3), in the daemon's own words, as no run gave any. It has no
-// links: what to fix depends on why the runs failed, which its opening
-// says (renderCapHandoff).
+// §8.3, §9.3), in the daemon's own words, as no run gave any: the kind
+// settings, and what only the owner holds that the runs need, the
+// implementer's settings and the attempt cap in the config on main, and
+// the Claude account's limits. It has no links: what to change depends on
+// why the runs failed, which its opening says (renderCapHandoff).
 var capHandoffFields = implementerHandoffFields{
-	Goal:      "Find out why the implementer's runs on this task fail, and fix that, so it can go on with the task.",
+	Kind: humanKindSettings,
+	Goal: "Set what only you hold that the implementer's runs on this task need: its model, effort, timeout and turns in `stages` and the attempt cap, " +
+		"`loop.max_attempts`, in `.issuedog/config.yaml` on `main`, and the Claude account's limits.",
 	WhyBlocks: "what made its implementer runs fail is fixed",
 	Steps: []string{
 		"Read why the last run failed, above, or in the daemon's log.",
-		"Fix what made it fail, such as an unclear criterion in this task's body, a failure on `main`, or a setting in `.issuedog/config.yaml`.",
+		"If a setting made it fail, change it in `.issuedog/config.yaml` on `main`. If the Claude account's limits did, raise them, or wait until they reset.",
+		"Reply `/done` or react 👍 for a new round.",
 	},
-	DoneWhen:      "What made the implementer's runs fail is fixed.",
+	DoneWhen:      "The implementer's settings on `main` and the Claude account's limits are as you want them for a new round.",
 	EstimatedTime: "It depends on why the runs failed.",
 }
 
 // renderCapHandoff is the attempt cap's hand-off comment on task n (SPEC
-// §8.3, §9.3), escaped: renderHandoff with capHandoffFields, opening with
-// the task's attempts attempts in its round failing, its implementer's
-// runs and its verifies alike, then that the last was a run that failed,
+// §8.3, §9.3), escaped: renderHandoff with capHandoffFields, of the kind
+// settings and naming what only the owner holds, opening with the task's
+// attempts attempts in its round failing, its implementer's runs and its
+// verifies alike, then that the last was a run that failed,
 // and why, failure, as the cap's state error quotes it
 // (Lease.PublicFailure, publicCauseText): fenced, or for
 // publicCauseLogged, a pointer to the daemon's log. With no failure, as
@@ -134,23 +142,30 @@ const capCauseWhat = "attempt, a run,"
 
 // verifierCapFields are the fields of the hand-off for the verifier's
 // failed runs (SPEC §8.3, §9.3), in the daemon's own words, as no run gave
-// any. It has no links: what to fix depends on why the runs failed, which
-// its opening says (renderVerifierCapHandoff).
+// any: the kind settings, and what only the owner holds that the runs
+// need, the verifier's settings and the attempt cap in the config on main,
+// and the Claude account's limits. It has no links: what to change depends
+// on why the runs failed, which its opening says
+// (renderVerifierCapHandoff).
 var verifierCapFields = implementerHandoffFields{
-	Goal:      "Find out why the verifier's runs on this task fail, and fix that, so it can judge the task's head.",
+	Kind: humanKindSettings,
+	Goal: "Set what only you hold that the verifier's runs on this task need: its model, effort, timeout and turns in `stages` and the attempt cap, " +
+		"`loop.max_attempts`, in `.issuedog/config.yaml` on `main`, and the Claude account's limits.",
 	WhyBlocks: "what made its verifier runs fail is fixed",
 	Steps: []string{
 		"Read why the last run failed, above, or in the daemon's log.",
-		"Fix what made it fail, such as a limit in `stages` in `.issuedog/config.yaml`, or the prompt in `.issuedog/prompts/verifier.md`.",
+		"If a setting made it fail, change it in `.issuedog/config.yaml` on `main`, or the prompt in `.issuedog/prompts/verifier.md`. If the Claude account's limits did, raise them, or wait until they reset.",
+		"Reply `/done` or react 👍 for a new round.",
 	},
-	DoneWhen:      "What made the verifier's runs fail is fixed.",
+	DoneWhen:      "The verifier's settings on `main` and the Claude account's limits are as you want them for a new round.",
 	EstimatedTime: "It depends on why the runs failed.",
 }
 
 // renderVerifierCapHandoff is the hand-off comment on task n when the
 // verifier's runs on its head failed (SPEC §8.3, §9.3), escaped:
-// renderHandoff with verifierCapFields, opening with the attempts runs in a
-// row that failed, loop.max_attempts or more, as a limit lowered since may
+// renderHandoff with verifierCapFields, of the kind settings and naming
+// what only the owner holds, opening with the attempts runs in a row that
+// failed, loop.max_attempts or more, as a limit lowered since may
 // be below them, that they say nothing of the head and use none of the
 // task's attempts, then why the last failed, failure, as the cap's state
 // error quotes it (Lease.PublicFailure, publicCauseText): fenced, or for

@@ -237,7 +237,9 @@ func TestPRMergedUntrusted(t *testing.T) {
 	link := "https://github.com/o/r/pull/" + strconv.Itoa(pr)
 	for _, text := range []string{
 		"PR #" + strconv.Itoa(pr) + " for this task was merged into the story branch by `mallory`, who isn't trusted, and only the App's or a trusted user's merge closes the task, so it waits on you.\n\n",
-		"**Goal:** Decide what becomes of this task, whose PR someone who isn't trusted merged into the story branch.\n",
+		"**Goal:** Set what only you hold for this task: the state of its PR on GitHub, which only a trusted user may set, and which someone who isn't trusted merged into the story branch.\n**Kind:** settings\n",
+		"1. Read the merged work on the story branch.\n2. If it's right, accept the merge as yours: close this issue as completed.\n",
+		"**Done when:** The PR's merge is accepted, with the issue closed, or a new round is asked for.\n",
 		"- " + link + "\n",
 		"Closing this issue accepts the merge. Replying `/done` on this issue or reacting 👍 to this comment sends it back to `ready` for a new round.\n\ncc @" + wholeRunOwner,
 	} {

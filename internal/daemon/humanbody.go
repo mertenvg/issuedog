@@ -56,9 +56,9 @@ func humanBody(it planItem, check state.Check, blocks []int, parent int, pri str
 // says, and an empty one reads "None.". The steps are numbered "1.", "2."
 // and so on, and the links are a "-" list, each set apart by a blank line
 // after it, so the field after it isn't read as part of its last item.
-// A Kind line follows the Goal line when h has a kind, and none when it
-// has none, as the daemon's own hand-offs and the interviewer's human task
-// don't yet.
+// A Kind line follows the Goal line when h has a kind, as the daemon's
+// own hand-offs have, settings, and none when it has none, as the
+// interviewer's human task doesn't yet.
 func humanFields(h planHumanTask, why, done string) string {
 	steps := make([]string, len(h.Steps))
 	for i, s := range h.Steps {

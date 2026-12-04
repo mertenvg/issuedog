@@ -12,7 +12,8 @@ import (
 // This file writes what filing a failure on a story branch posts (SPEC
 // §7.5, A failure on the story branch): the human task's and the bugs'
 // titles and bodies, without their origin markers (failureChild adds
-// them), and the comment on an open failure's bug. Each is escaped (SPEC
+// them), and the comment on an open failure's bug. The human task has the
+// kind settings, as the daemon's own hand-offs do. Each is escaped (SPEC
 // §5.1), and each rule's detail and output, and each failed command's,
 // is fenced and cut to its last findingChars characters, as findingsText
 // cuts them.
@@ -54,22 +55,26 @@ func failureHeader(story int, pri string) string {
 // branch, branch, in owner/repo, whose tip tip fails rule 2 (SPEC §7.5,
 // Rule 2; §9.3, A story branch's failure), escaped: its header, what
 // failed, rule 2's finding, rule2, cut and fenced (findingSection), then
-// the template's fields in the daemon's own words: revert the change on
-// the story branch with a new commit, and land it on main in a PR of its
-// own if it's wanted. Its "Done when" is its tip check, that the branch's
-// tip isn't tip any more (humanDoneWhen), and the cc line for notify
-// closes it.
+// the template's fields in the daemon's own words, of the kind settings
+// and naming what only the owner holds, the protected paths in the config
+// on main and the right to land a change to them on main: revert the
+// change on the story branch with a new commit, and land it on main in a
+// PR of its own if it's wanted. Its "Done when" is its tip check, that
+// the branch's tip isn't tip any more (humanDoneWhen), and the cc line for
+// notify closes it.
 func renderFailureHuman(owner, repo string, story int, pri, branch, tip string, rule2 verify.Finding, notify []string) (string, error) {
 	done, err := humanDoneWhen("", state.Check{Kind: state.CheckTip, Value: tip})
 	if err != nil {
 		return "", fmt.Errorf("its done when: %w", err)
 	}
 	h := planHumanTask{
-		Goal: fmt.Sprintf("Take the change to protected paths at `%s` off the story branch `%s`, so its tip passes rule 2 again.", tip, branch),
+		Kind: humanKindSettings,
+		Goal: fmt.Sprintf("Take the change to protected paths at `%s` off the story branch `%s`, as only you hold the protected paths, "+
+			"`verify.protected_paths` in `.issuedog/config.yaml` on `main` and the built-in list, and the right to land a change to them on `main`.", tip, branch),
 		Steps: []string{
 			"Read rule 2's finding above: it names each protected path the tip changes against the story's baseline.",
 			fmt.Sprintf("Revert those changes on `%s` with a new commit, and push it to the branch.", branch),
-			"If the change is wanted, land it on `main` in a PR of its own.",
+			"If the change is wanted, land it on `main` yourself, in a PR of its own. If a path in `verify.protected_paths` shouldn't be protected, take it out of `.issuedog/config.yaml` on `main`.",
 		},
 		Links: []string{
 			fmt.Sprintf("https://github.com/%s/%s/commit/%s", owner, repo, tip),

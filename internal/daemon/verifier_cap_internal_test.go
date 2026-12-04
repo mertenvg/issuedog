@@ -12,16 +12,18 @@ import (
 // failed, fenced and escaped, as the cap's state error quotes it, or for a
 // cause only the log has, or none kept, a pointer to the log: a run always
 // failed last here. Then the daemon's own fields, every one of SPEC §9.3's
-// filled, naming the task, how to end it, and the cc line.
+// filled, of the kind settings and naming what only the owner holds, the
+// verifier's settings and the attempt cap on main and the Claude account's
+// limits, naming the task, how to end it, and the cc line.
 func TestRenderVerifierCapHandoff(t *testing.T) {
 	t.Parallel()
-	fields := "**Goal:** Find out why the verifier's runs on this task fail, and fix that, so it can judge the task's head.\n" +
+	fields := "**Goal:** Set what only you hold that the verifier's runs on this task need: its model, effort, timeout and turns in `stages` and the attempt cap, `loop.max_attempts`, in `.issuedog/config.yaml` on `main`, and the Claude account's limits.\n**Kind:** settings\n" +
 		"**Why it blocks:** #7 can't proceed until what made its verifier runs fail is fixed\n" +
 		"**Steps:**\n" +
 		"1. Read why the last run failed, above, or in the daemon's log.\n" +
-		"2. Fix what made it fail, such as a limit in `stages` in `.issuedog/config.yaml`, or the prompt in `.issuedog/prompts/verifier.md`.\n\n" +
+		"2. If a setting made it fail, change it in `.issuedog/config.yaml` on `main`, or the prompt in `.issuedog/prompts/verifier.md`. If the Claude account's limits did, raise them, or wait until they reset.\n3. Reply `/done` or react 👍 for a new round.\n\n" +
 		"**Links:**\nNone.\n\n" +
-		"**Done when:** What made the verifier's runs fail is fixed.\n" +
+		"**Done when:** The verifier's settings on `main` and the Claude account's limits are as you want them for a new round.\n" +
 		"**Estimated time:** It depends on why the runs failed.\n\n" +
 		handoffFinish + "\n\n" +
 		"cc @owner"
@@ -76,8 +78,8 @@ func TestWaitFindVerifierCapHandoff(t *testing.T) {
 			"\n\n<!-- issuedog:transition from=verifying to=needs-human event=averifying-101 seen=101 -->"
 		it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
 		want := []string{"A hand-off waits for you: the verifier's runs on this head failed, and the hand-off says why.",
-			"Goal: Find out why the verifier's runs on this task fail, and fix that, so it can judge the task's head.",
-			"Done when: What made the verifier's runs fail is fixed.",
+			"Goal: Set what only you hold that the verifier's runs on this task need: its model, effort, timeout and turns in `stages` and the attempt cap, `loop.max_attempts`, in `.issuedog/config.yaml` on `main`, and the Claude account's limits.",
+			"Done when: The verifier's settings on `main` and the Claude account's limits are as you want them for a new round.",
 			"When it's done, reply `/done` on the issue or react 👍 to the hand-off."}
 		if got := waitTexts(it.Lines); it.Kind != waitHandoff || it.Key != "handoff-1-102" || strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Errorf("failure %q: the item is a %s keyed %s, its lines %q; want a handoff keyed handoff-1-102, its lines %q", failure, it.Kind, it.Key, got, want)
