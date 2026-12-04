@@ -14,7 +14,9 @@ import (
 // (handback.go). The attempt cap's hand-off (capHandoff, SPEC §8.3) has
 // the same form, with its own opening and fields, and so have the verify
 // cap's (renderVerifyCapHandoff) and the verifier's failed runs'
-// (renderVerifierCapHandoff).
+// (renderVerifierCapHandoff). The implementer's hand-off has a kind
+// (humanKinds), which its comment shows on the Kind line after the Goal;
+// the daemon's own hand-offs have none, and so no Kind line.
 
 // handoffTask is h as a human task's fields, so a hand-off is checked
 // (checkHumanTask) and rendered (humanFields) as a human task is. Its
@@ -29,8 +31,10 @@ func handoffTask(h implementerHandoffFields) planHumanTask {
 // hand-off, and no title, summary or questions (rule outcome); every field
 // of SPEC §9.3's template is filled, at least one step and one link
 // included, and each is one line (checkHumanTask, rule human-task or
-// one-line); and its comment, as renderHandoff posts it for f, is within
-// maxText less textRoom (rule length).
+// one-line); its kind is one of humanKinds (rule human-kind), and its goal
+// doesn't test, confirm or check something (rule human-goal), each failure
+// naming "the hand-off"; and its comment, as renderHandoff posts it for f,
+// is within maxText less textRoom (rule length).
 func checkHandoff(out implementerOutput, f implementerFacts, fail func(string, string, ...any)) {
 	if out.Handoff == nil {
 		fail(ruleOutcome, "handoff has a hand-off")
@@ -47,7 +51,7 @@ func checkHandoff(out implementerOutput, f implementerFacts, fail func(string, s
 	if out.Handoff == nil {
 		return
 	}
-	checkHumanTask("the hand-off", handoffTask(*out.Handoff), false, fail)
+	checkHumanTask("the hand-off", handoffTask(*out.Handoff), true, fail)
 	if n := textLen(renderHandoff(handoffIntro, *out.Handoff, f.Issue, f.Notify)); n > maxText-textRoom {
 		fail(ruleLength, "the comment is %d characters, over %d", n, maxText-textRoom)
 	}

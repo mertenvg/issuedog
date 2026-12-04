@@ -325,10 +325,10 @@ func planBodies(it planItem) string {
 // checkHumanTask checks that a human task fills every field of the SPEC
 // §9.3 template, the one-line fields are one line, and its "Done when"
 // check, if any, is valid (validCheck). With kinded, for a planned human
-// task, its kind is one of humanKinds (rule human-kind), and its goal
-// doesn't test, confirm or check something (humanGoalVerb, rule
-// human-goal). A hand-off's and the interviewer's human task have no kind
-// yet, so they pass kinded false.
+// task or the implementer's hand-off, its kind is one of humanKinds (rule
+// human-kind), and its goal doesn't test, confirm or check something
+// (humanGoalVerb, rule human-goal). The interviewer's human task has no
+// kind yet, so it passes kinded false.
 func checkHumanTask(at string, h planHumanTask, kinded bool, fail func(string, string, ...any)) {
 	if kinded {
 		if !validHumanKind(h.Kind) {
