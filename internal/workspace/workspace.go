@@ -308,7 +308,11 @@ var literalPaths = []string{"GIT_LITERAL_PATHSPECS=1"}
 // pin sets the paths of c.Baseline and c.Start that match c.Pin to
 // c.Baseline's, in dir's working tree and index, as agent, leaving HEAD at
 // c.Start and the restore uncommitted: it removes those Start has and
-// Baseline lacks, then checks out Baseline's. With no Pin it does nothing.
+// Baseline lacks, then checks out Baseline's. The checkout replaces any
+// path of Start's in the way of one of Baseline's, such as a dir or a
+// symlink where Baseline has a file, or a file where it has a dir, never
+// writing through a symlink, so a pinned path whose type Start changed is
+// restored too. With no Pin it does nothing.
 func (w *Workspace) pin(ctx context.Context, dir string, c Commits) error {
 	if len(c.Pin) == 0 {
 		return nil
