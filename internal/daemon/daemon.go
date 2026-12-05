@@ -542,6 +542,11 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 		if err == nil {
 			err = d.Step.ReviewVisit(ctx, s)
 		}
+		// PlanReviewEndedVisit moves an epic or story found at plan-review,
+		// no longer a stage, on (plan_review_ended.go).
+		if err == nil {
+			err = d.Step.PlanReviewEndedVisit(ctx, s)
+		}
 		if err == nil {
 			err = d.Step.IntakeVisit(ctx, s)
 		}

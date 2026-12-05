@@ -43,6 +43,7 @@ const (
 )
 
 // revMove applies m to issue n from a fresh client, as a run's move would,
+// or a move to plan-review as before plan review ended (legacyPlanMove),
 // and returns its comment's ID.
 func revMove(t testing.TB, f *githubtest.Fake, n int, m daemon.Move) int64 {
 	t.Helper()
@@ -50,6 +51,9 @@ func revMove(t testing.TB, f *githubtest.Fake, n int, m daemon.Move) int64 {
 	s, err := c.Snapshot(context.Background(), "o", "r", n)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if m.To == state.PlanReview && m.Trigger == state.TriggerPlanValid {
+		return legacyPlanMove(t, f, s, m)
 	}
 	a := &daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: slug}
 	if err := a.Transition(context.Background(), s, clean, m); err != nil {

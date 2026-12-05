@@ -13,10 +13,10 @@ import (
 	"github.com/mertenvg/logr/v2"
 )
 
-// planDirtyText is the App's line above the move to plan-review it records
-// again (reviewDirtyRestore).
-const planDirtyText = "A comment of mine was edited without approval, and it held this issue's move to `plan-review`, so I've recorded the move again here. " +
-	"There's no clean plan revision to approve. To get a new plan, post `/revise <notes>`, or any other comment."
+// planDirtyText is the App's line above the plan comment's move to planned
+// it records again (reviewDirtyRestore).
+const planDirtyText = "A comment of mine was edited without approval, and it held this issue's move to `planned`, so I've recorded the move again here. " +
+	"It's no revision of the plan, so no more items are created or changed from it."
 
 // specDirtyText is the App's line above the move to spec-review it records
 // again (reviewDirtyRestore). The record is no spec revision: ReviewVisit
@@ -59,7 +59,7 @@ type reviewDirtyMove struct {
 // (SPEC §6.4). No two have the same from and to.
 var reviewDirtyMoves = []reviewDirtyMove{
 	{state.Clarifying, state.SpecReview, state.TriggerSpecWritten, specDirtyKeyPrefix, specDirtyText},
-	{state.Planning, state.PlanReview, state.TriggerPlanValid, planDirtyKeyPrefix, planDirtyText},
+	{state.Planning, state.Planned, state.TriggerPlanValid, planDirtyKeyPrefix, planDirtyText},
 	{state.Held, state.PlanReview, state.TriggerResume, planDirtyKeyPrefix, planResumeDirtyText},
 }
 
@@ -67,7 +67,7 @@ var reviewDirtyMoves = []reviewDirtyMove{
 // App's move to a review stage that a dirty App comment hid (#315, #447,
 // #485), before the label rules act on events: a spec revision comment
 // carries the interviewer's move to spec-review, a plan comment the
-// planner's move to plan-review (SPEC §7.4, §11.4), and the comment
+// planner's move to planned (SPEC §7.4, §11.4), and the comment
 // applying a /resume its move back to plan-review from held (SPEC §6.4),
 // and once anyone but the App edits it, it's dirty, and its markers no
 // longer count (SPEC §5.1). The label rules would then put the label back
@@ -78,7 +78,7 @@ var reviewDirtyMoves = []reviewDirtyMove{
 //
 // It acts only on a disagreement that is no override and not the App's
 // own write cut short (Unfinished), where all of these hold:
-//   - the one stage label is spec-review or plan-review. The label rules
+//   - the one stage label is spec-review, plan-review or planned. The label rules
 //     have just judged it, so an untrusted change of it is reverted
 //     already, and a trusted one would be an override: the App set it,
 //     with its own move there (discRestore relies on the same);

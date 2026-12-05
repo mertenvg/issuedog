@@ -603,7 +603,7 @@ func TestRenderRevisionGolden(t *testing.T) {
 		"Validation (11.3): 2 open and new tasks, within `plan.max_tasks` of 10, each with one scope from the list; " +
 			"every child listed once, kept, changed or dropped, and each closed one kept; no dependency cycles; " +
 			"4 sub-issues in all, within 100; at most 2 dependency links of one type per issue, within 50.",
-		"cc @mertenvg", planApproveLine,
+		"cc @mertenvg", planWorkedLine(124),
 	} {
 		if !strings.Contains(got, "\n"+w+"\n") && !strings.HasPrefix(got, w+"\n") && !strings.HasSuffix(got, "\n"+w) {
 			t.Errorf("no line %q in\n%s", w, got)

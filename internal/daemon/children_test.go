@@ -130,14 +130,11 @@ func atPlanning(k childPlan, more func(t testing.TB, f *githubtest.Fake)) func(t
 }
 
 // planOfK posts k's plan, revision 1, on issue 1 as comment 1002, with the
-// planner's move to: plan-review, or planned when it skips review.
+// planner's move to: planned, or plan-review as before plan review ended
+// (legacyPlanMove).
 func planOfK(t testing.TB, f *githubtest.Fake, k childPlan, to state.Stage) {
 	t.Helper()
-	trigger := state.TriggerPlanValid
-	if to == state.Planned {
-		trigger = state.TriggerPlanNoReview
-	}
-	moveOn(t, f, 1, daemon.Move{To: to, Trigger: trigger, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1,
+	moveOn(t, f, 1, daemon.Move{To: to, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1,
 		Text: planText(1, 1), Markers: []github.Marker{planData(t, k)}}, 1002)
 }
 

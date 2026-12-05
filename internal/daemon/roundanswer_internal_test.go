@@ -38,8 +38,8 @@ func TestRoundAnswerMove(t *testing.T) {
 }
 
 // planEntry looks through a planner round and its answer by 👍 to the move
-// that put the issue at planning, so a plan after a hold's origin still
-// waits for review (planSkipsReview).
+// that put the issue at planning, so a plan after a hold still finds the
+// interviewer's move (plannerHoldOf).
 func TestPlanEntryThroughRoundAnswer(t *testing.T) {
 	t.Parallel()
 	entry := answerMarker(map[string]string{"from": "clarifying", "to": "planning", "origin": "planning", "run": "iv2", "replan": "1"})
@@ -51,8 +51,5 @@ func TestPlanEntryThroughRoundAnswer(t *testing.T) {
 	}}
 	if got := planEntry(is); got.Fields["run"] != "iv2" {
 		t.Errorf("planEntry = %v, want %v", got, entry)
-	}
-	if planSkipsReview(false, state.ClassStory, is) {
-		t.Error("a plan after a hold skips review once a 👍 answered its round")
 	}
 }

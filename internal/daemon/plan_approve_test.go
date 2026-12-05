@@ -3,12 +3,15 @@ package daemon_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/mertenvg/issuedog/internal/daemon"
+	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/state"
 )
@@ -40,6 +43,7 @@ func planComment(n, rev int) string {
 }
 
 // moveOn applies m to issue n from a fresh client, as a run's move would,
+// or a move to plan-review as before plan review ended (legacyPlanMove),
 // and fails t unless its comment's ID is want.
 func moveOn(t testing.TB, f *githubtest.Fake, n int, m daemon.Move, want int64) {
 	t.Helper()
@@ -48,6 +52,12 @@ func moveOn(t testing.TB, f *githubtest.Fake, n int, m daemon.Move, want int64) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	if m.To == state.PlanReview && m.Trigger == state.TriggerPlanValid {
+		if got := legacyPlanMove(t, f, s, m); got != want {
+			t.Fatalf("move's comment ID = %d, want %d", got, want)
+		}
+		return
+	}
 	a := &daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: slug}
 	if err := a.Transition(context.Background(), s, clean, m); err != nil {
 		t.Fatal(err)
@@ -55,6 +65,42 @@ func moveOn(t testing.TB, f *githubtest.Fake, n int, m daemon.Move, want int64) 
 	if got := s.Comments[len(s.Comments)-1].ID; got != want {
 		t.Fatalf("move's comment ID = %d, want %d", got, want)
 	}
+}
+
+// legacyPlanMove writes m, the planner's move from planning to plan-review,
+// on s as Applier.Transition wrote it before plan review ended (SPEC §7.2),
+// with its stage label, and returns its comment's ID: no row leads there
+// now, so an issue at plan-review is one left there from before.
+func legacyPlanMove(t testing.TB, f *githubtest.Fake, s *github.Snapshot, m daemon.Move) int64 {
+	t.Helper()
+	fields := map[string]string{"from": string(state.Planning), "to": string(state.PlanReview), m.Key.Field: m.Key.ID}
+	maps.Copy(fields, m.Fields)
+	if m.PlanRev > 0 {
+		fields["rev"] = strconv.Itoa(m.PlanRev)
+	}
+	marker, err := github.FormatMarker(github.Marker{Kind: "transition", Fields: fields})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range m.Markers {
+		more, err := github.FormatMarker(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		marker += "\n" + more
+	}
+	body := github.Escape(m.Text) + "\n\n" + marker
+	if m.PlanRev > 0 {
+		body += fmt.Sprintf("\n<!-- issuedog:revision kind=plan rev=%d body=%s -->", m.PlanRev, state.BodyHash(body))
+	}
+	id := f.AddComment(s.Number, app, body)
+	for _, l := range s.Labels {
+		if strings.HasPrefix(l, "stage:") {
+			f.RemoveLabel(s.Number, app, l)
+		}
+	}
+	f.AddLabel(s.Number, app, "stage:plan-review")
+	return id
 }
 
 // postPlan posts plan revision rev on issue n, with the planner's move from

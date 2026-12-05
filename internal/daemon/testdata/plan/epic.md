@@ -9,7 +9,7 @@ This plan adds:
 - the expiry time on every quote a customer sees (S2);
 - expired quotes in the monthly report, marked as expired (S3).
 
-**Assumptions to confirm with your 👍:**
+**Assumptions:**
 - A quote's lifetime is 24 hours for every customer, as the spec says.
 - Expiry is checked only when a quote is booked, so nothing runs in the background.
 - An expired quote is kept, so support can still look it up.
@@ -45,4 +45,4 @@ Validation (11.3): 3 stories, with no tasks; no dependency cycles; 3 sub-issues 
 
 cc @mertenvg
 
-**To approve this plan, react 👍 to this comment.** Any other comment sends it back for revision.
+This plan is being worked: #123 moves to `planned`, and its items are created in the next pass. To overrule a decision in it, comment on this issue naming the decision. To pause the work, post `/hold`.
