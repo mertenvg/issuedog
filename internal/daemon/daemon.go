@@ -32,7 +32,8 @@ type Daemon struct {
 	Step *Step
 	// Clone is the bare clone that config and trust are read from.
 	Clone *repo.Repo
-	// Config is the last config that loaded from main.
+	// Config is the last config that loaded from main, with the
+	// installation overrides applied over it (overrides).
 	Config *config.Config
 	// Work, if set, gets each issue whose step 1 succeeded on the snapshot
 	// held, by number, with the Inputs it returned: stage work (Runs.Work).
@@ -93,6 +94,23 @@ type Daemon struct {
 	commentsSince time.Time
 	polled        time.Time // when the last poll began
 	relabel       bool      // a reload added models whose labels aren't created yet
+
+	// configData is main's config file as it last loaded well, which
+	// SetOverrides parses again with a new set.
+	configData []byte
+	// overrides are the installation overrides applied over main's config
+	// on each reload, in key order (SPEC §13).
+	overrides []config.Override
+	// settingsRestored is set once a start has restored the overrides from
+	// the newest settings record, or found none (settings_state.go).
+	settingsRestored bool
+	// settingsCandidates are the closed issues with the settings label
+	// that the start's first poll listed, by number, with their closed_at,
+	// till the overrides are restored from them (settingsRestore).
+	settingsCandidates map[int]time.Time
+	// settingsFound is the set a start read from a record while
+	// SetOverrides refuses it, tried again after each reload till it takes.
+	settingsFound *settingsFound
 
 	// startPolled is set once the start's first poll has listed the
 	// issues. The poll after digestDrop lists every issue again too, but
@@ -319,13 +337,6 @@ func (d *Daemon) CurrentModels() config.Models {
 	return d.Config.Models
 }
 
-// Overrides returns the installation overrides in force over main's config
-// (SPEC §13), in key order, as the interviewer's preamble lists them. None
-// are read from the settings records yet, so there are none.
-func (d *Daemon) Overrides() []config.Override {
-	return nil
-}
-
 // Ready is an issue whose step 1 succeeded on S, with its Inputs.
 type Ready struct {
 	S      *github.Snapshot
@@ -422,6 +433,9 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 	if err := d.poll(ctx); err != nil {
 		return fmt.Errorf("poll %s/%s: %w", d.Step.Owner, d.Step.Repo, err)
 	}
+	// A start's overrides come from the newest settings record, before
+	// step 1, so this pass's runs already use them (settings_state.go).
+	d.settingsRestore(ctx)
 	// Closes still to judge, before the reads: an issue it reopens is read
 	// and visited this pass (closing.go).
 	var errs []error
@@ -727,8 +741,9 @@ func (d *Daemon) reread(n int, gone bool) {
 	}
 }
 
-// reload syncs the clone, then loads config and trust from main. A failure
-// keeps the last good ones, and is logged. The Applier's IssueTypes follows
+// reload syncs the clone, then loads config and trust from main, the config
+// with the installation overrides applied over it, which a line logs. A
+// failure keeps the last good ones, and is logged. The Applier's IssueTypes follows
 // the config's types, and on a repo that uses labels, no issue type waits
 // (typeWaitClear). A config that allows a new model
 // gets its labels created, until that succeeds.
@@ -746,16 +761,21 @@ func (d *Daemon) reload(ctx context.Context) {
 	// it, so no tip the App merged onto is held back any more
 	// (tipMergedOnto).
 	d.tipsMerged = nil
-	if cfg, err := config.Load(ctx, d.Clone); err != nil {
-		logr.Errorf("loading the config of %s/%s from main failed, so the last good one stays: %v", a.Owner, a.Repo, err)
+	if data, cfg, err := config.LoadWith(ctx, d.Clone, d.overrides); err != nil {
+		with := ""
+		if len(d.overrides) > 0 {
+			with = fmt.Sprintf(" with its %d installation settings overrides", len(d.overrides))
+		}
+		logr.Errorf("loading the config of %s/%s from main%s failed, so the last good one stays: %v", a.Owner, a.Repo, with, err)
 	} else {
-		d.relabel = d.relabel || newModels(d.Config, cfg)
-		d.Config = cfg
+		d.configData = data
+		d.useConfig(cfg)
+		if len(d.overrides) > 0 {
+			logr.Infof("%s/%s: applying %s", a.Owner, a.Repo, overridesLine(d.overrides))
+		}
 	}
 	if d.Config != nil {
-		a.IssueTypes = d.Config.Types == "issue-types"
-		d.Step.Notify = d.Config.Notify
-		d.Step.Scopes = d.Config.Scopes
+		d.configFollow()
 	}
 	// A switch to types: labels leaves no issue type waiting (#246).
 	d.typeWaitClear()
@@ -828,6 +848,9 @@ func (d *Daemon) poll(ctx context.Context) error {
 			case is.IsPullRequest():
 				d.prKeep(is) // one the App opened (prs.go)
 			case d.digest.listed(a.AppSlug, is) || is.GetState() != "open": // a digest is never in the pipeline
+				if start && is.GetState() != "open" {
+					d.settingsList(is) // for settingsRestore
+				}
 				if is.GetState() != "open" && !d.digest.has(n) {
 					// A close still to judge is kept (closing.go), with
 					// the parent it was held open below, or else the
