@@ -17,20 +17,22 @@ import (
 // Override is one installation override (SPEC §13): a dotted key, such as
 // stages.model.planner, and its value as one line of YAML, such as opus, 20m
 // or [a, b]. Issue, By and At record the settings issue that set it, who
-// approved it and when; only Key and Value change the config.
+// approved it and when; only Key and Value change the config. The JSON
+// names are the settings record's (SPEC §5).
 type Override struct {
-	Key   string
-	Value string
-	Issue int
-	By    string
-	At    time.Time
+	Key   string    `json:"key"`
+	Value string    `json:"value"`
+	Issue int       `json:"issue"`
+	By    string    `json:"by"`
+	At    time.Time `json:"at"`
 }
 
-// Change sets Key to Value, or with Reset drops Key's override.
+// Change sets Key to Value, or with Reset drops Key's override. The JSON
+// names are the settings draft's (SPEC §5).
 type Change struct {
-	Key   string
-	Value string
-	Reset bool
+	Key   string `json:"key"`
+	Value string `json:"value,omitempty"`
+	Reset bool   `json:"reset,omitempty"`
 }
 
 // protectedKeys are the keys no override may set: they decide who is

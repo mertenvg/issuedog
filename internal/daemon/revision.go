@@ -440,6 +440,7 @@ var classWords = []struct {
 	{state.ClassUntyped, "an issue with no type"},
 	{state.ClassNewBug, "a bug before `ready`"},
 	{state.ClassNewOwnerTask, "a task filed by the owner before `ready`"},
+	{state.ClassSettings, "a settings request"},
 }
 
 // rowClasses words the classes the table moves from from to to on trigger

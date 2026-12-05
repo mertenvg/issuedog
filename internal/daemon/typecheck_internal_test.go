@@ -46,8 +46,26 @@ func TestTypeErrCause(t *testing.T) {
 		{state.Held, "feature", true},
 		{state.Ready, "Task", false}, // in any case, as ClassOf reads it
 	} {
-		if got := typeErrCause(tc.stage, tc.typ); got != tc.want {
+		if got := typeErrCause(tc.stage, state.Item{Type: tc.typ}); got != tc.want {
 			t.Errorf("typeErrCause(%s, %q) = %t, want %t", tc.stage, tc.typ, got, tc.want)
+		}
+	}
+}
+
+// A settings request's type is never a type error's cause, as its class
+// ignores the type (SPEC §5.3): untyped at spec-review, or of any type, the
+// unknown included, at any stage. An untyped issue that isn't one still is
+// at spec-review.
+func TestTypeErrCauseSettings(t *testing.T) {
+	t.Parallel()
+	if !typeErrCause(state.SpecReview, state.Item{}) {
+		t.Error("an untyped issue at spec-review: typeErrCause = false, want true")
+	}
+	for _, typ := range []string{"", "epic", "story", "task", "bug", "feature"} {
+		for _, stage := range []state.Stage{state.Intake, state.Clarifying, state.SpecReview, state.Held, state.Closed, state.Ready} {
+			if typeErrCause(stage, state.Item{Type: typ, Settings: true}) {
+				t.Errorf("a settings request of type %q at %s: typeErrCause = true, want false", typ, stage)
+			}
 		}
 	}
 }

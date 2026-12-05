@@ -933,3 +933,42 @@ func TestDeriveFailureOrigin(t *testing.T) {
 		t.Errorf("Any of %+v = false, want true", failure)
 	}
 }
+
+// Derive sets Settings from a counted App transition marker with
+// kind=settings, the draft's move or a later one that copies it, whatever
+// the type, and from no other: not a dirty one, nor someone else's, nor
+// another marker kind with kind=settings, nor a transition of another
+// kind.
+func TestDeriveSettings(t *testing.T) {
+	t.Parallel()
+	const (
+		draft = "<!-- issuedog:transition from=clarifying to=spec-review kind=settings run=r1 -->"
+		back  = "<!-- issuedog:transition from=spec-review to=clarifying kind=settings cmd=9 -->"
+	)
+	app, two := []github.Author{appBot}, []github.Author{appBot, appBot}
+	for _, tt := range []struct {
+		name  string
+		s     *github.Snapshot
+		dirty func(int64) bool
+		want  bool
+	}{
+		{"the draft's move", snap("", app, draft), clean, true},
+		{"a later move after a dirty draft", snap("", two, draft, back), dirtyIDs(1), true},
+		{"a dirty draft's move", snap("", app, draft), dirtyIDs(1), false},
+		{"someone else's", snap("", []github.Author{owner}, draft), clean, false},
+		{"an escaped one", snap("", app, github.Escape(draft)), clean, false},
+		{"a settings record", snap("", app, "<!-- issuedog:settings kind=settings set=%5B%5D -->"), clean, false},
+		{"an error of kind settings", snap("", app, "<!-- issuedog:error kind=settings key=1 -->"), clean, false},
+		{"a move of another kind", snap("", app, "<!-- issuedog:transition from=clarifying to=spec-review kind=plan run=r1 -->"), clean, false},
+		{"a move with no kind", snap("", app, "<!-- issuedog:transition from=clarifying to=spec-review run=r1 -->"), clean, false},
+	} {
+		for _, typ := range []string{"", "epic", "task"} {
+			tt.s.Type = typ
+			it := Derive(tt.s, slug, tt.dirty).Item
+			c, err := ClassOf(it)
+			if it.Settings != tt.want || err != nil || (c == ClassSettings) != tt.want {
+				t.Errorf("%s, type %q: Settings = %v, class %s, %v; want Settings %v", tt.name, typ, it.Settings, c, err, tt.want)
+			}
+		}
+	}
+}

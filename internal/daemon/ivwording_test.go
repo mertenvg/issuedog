@@ -255,7 +255,7 @@ func ivWordingLostFinal(quote, reason, id string) string {
 func TestIvWordingLostReplyAfterEdit(t *testing.T) {
 	t.Parallel()
 	atReview := []string{"stage:spec-review"}
-	storyOnly := "only an epic, or a story with no parent, goes from `spec-review` to `clarifying` on a revision request, and this is a story issue"
+	storyOnly := "only an epic, a story with no parent, or a settings request, goes from `spec-review` to `clarifying` on a revision request, and this is a story issue"
 	for _, tt := range []struct {
 		name  string
 		setup func(testing.TB) *githubtest.Fake
