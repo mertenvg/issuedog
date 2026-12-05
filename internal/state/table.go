@@ -67,6 +67,7 @@ const (
 	TriggerStoryVerified          Trigger = "story-verified"
 	TriggerChildrenClosed         Trigger = "children-closed"
 	TriggerTaskQuestion           Trigger = "task-question"
+	TriggerTaskAnswered           Trigger = "task-answered"
 	TriggerScheduled              Trigger = "scheduled"
 	TriggerImplementerQuestion    Trigger = "implementer-question"
 	TriggerImplemented            Trigger = "implemented"
@@ -162,6 +163,7 @@ var table = []Row{
 	{Planned, Closed, AnyStory | ClassEpic, TriggerStoryVerified},
 	{Planned, Closed, ClassEpic, TriggerChildrenClosed},
 	{Planned, Planned, AnyStory | ClassEpic, TriggerTaskQuestion},
+	{Planned, Planned, AnyStory | ClassEpic, TriggerTaskAnswered},
 	{Ready, InProgress, AnyTask, TriggerScheduled},
 	{InProgress, Clarifying, AnyTask, TriggerImplementerQuestion},
 	{InProgress, Verifying, AnyTask, TriggerImplemented},

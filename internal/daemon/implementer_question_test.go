@@ -52,7 +52,7 @@ func storyRoundText(round int, run string) string {
 		"**1. Should a quote booked at the exact second it expires be refused or accepted?** Blocks: #126\n" +
 		"   a. Refused (recommended): the expiry time is the first moment the quote is no longer valid, as the quote API documents it\n" +
 		"   b. Accepted, and refused only after that second\n\n" +
-		"Reply in plain words, in one comment.\n\n" +
+		"Reply in plain words, in one comment, or react 👍 to this comment to take every recommended option.\n\n" +
 		"Asked by the implementer working on #2; only this story's tasks wait for the answer.\n\n" +
 		"cc @" + wholeRunOwner + "\n\n" +
 		fmt.Sprintf("<!-- issuedog:transition from=planned to=planned round=%d run=%s asker=implementer questions=1 task=2 -->", round, run)

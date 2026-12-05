@@ -37,18 +37,20 @@ func storyRoundMove(m github.Marker) bool {
 // storyRoundOpen returns the round a task asked on the story in state is,
 // and true, while it waits: while the story's latest transition, looking
 // through a hold it went back from (ivHoldLatest), is that round's move
-// (storyRoundMove).
+// (storyRoundMove). Once the answer's move is written (storyAnsweredMove),
+// that move is the latest, so the round is no longer open.
 func storyRoundOpen(is state.Issue) (github.Marker, bool) {
 	m := ivHoldLatest(is, true)
 	return m, storyRoundMove(m)
 }
 
 // renderStoryRound renders questions as round round on story, as
-// renderQuestions does with the plain reply line, then a line naming task,
-// whose asker's run asked them, then the cc line for notify.
+// renderQuestions does with the 👍 reply line, as a 👍 answers it too
+// (StoryAnswerVisit), then a line naming task, whose asker's run asked
+// them, then the cc line for notify.
 func renderStoryRound(questions []interviewQuestion, story, round, task int, asker string, notify []string) string {
 	lines := append([]string{fmt.Sprintf("Asked by the %s working on #%d; only this story's tasks wait for the answer.", asker, task)}, ccLines(notify)...)
-	return renderQuestions(interviewOutput{Questions: questions}, story, round, roundReplyPlain, nil) + "\n\n" +
+	return renderQuestions(interviewOutput{Questions: questions}, story, round, roundReplyThumb, nil) + "\n\n" +
 		github.Escape(strings.Join(lines, "\n\n"))
 }
 
@@ -110,4 +112,40 @@ func (d *Daemon) taskStory(ctx context.Context, s *github.Snapshot) (*github.Sna
 		return nil, Dirt{}, err
 	}
 	return story, dirt, nil
+}
+
+// storyAnsweredMove reports whether m is the move that answers a task's
+// round on its story (Step.StoryAnswerVisit): planned → planned, keyed by
+// the first answer's comment or a 👍, cmd=, by no run, naming the task by
+// task=. A round's move is keyed by the run that asked it instead
+// (storyRoundMove).
+func storyAnsweredMove(m github.Marker) bool {
+	return m.Kind == "transition" && m.Fields["cmd"] != "" && m.Fields["run"] == "" && m.Fields[fieldTask] != "" &&
+		state.Stage(m.Fields["from"]) == state.Planned && state.Stage(m.Fields["to"]) == state.Planned
+}
+
+// storyRoundTask returns the task that m, a story's round or its answer,
+// names by task=, and true, or false when it names none.
+func storyRoundTask(m github.Marker) (int, bool) {
+	n, err := strconv.Atoi(m.Fields[fieldTask])
+	return n, err == nil && n > 0
+}
+
+// renderStoryAnswered is the comment on a story's move that answers
+// round, asked for task: who answered, the logins by, in code, and how,
+// in words or by a 👍 and the options it took, then that the decisions are
+// recorded and the task goes back to ready. It has no cc line.
+func renderStoryAnswered(round, task int, by []string, how string) string {
+	who := make([]string, len(by))
+	for i, l := range by {
+		who[i] = "`" + defuse(l) + "`"
+	}
+	return fmt.Sprintf("%s answered round %d, asked for #%d, %s. The decision is recorded under the Decisions heading, and #%d goes back to `ready`.",
+		strings.Join(who, " and "), round, task, how, task)
+}
+
+// renderTaskAnswered is the comment on a task's move back to ready once
+// round on story is answered.
+func renderTaskAnswered(story int, round string) string {
+	return fmt.Sprintf("Round %s on story #%d has an answer, so the task goes back to `ready`.", round, story)
 }

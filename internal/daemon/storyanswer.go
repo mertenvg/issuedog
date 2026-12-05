@@ -1,0 +1,208 @@
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/mertenvg/logr/v2"
+
+	"github.com/mertenvg/issuedog/internal/github"
+	"github.com/mertenvg/issuedog/internal/state"
+)
+
+// This file ends a task's question round on its story (SPEC §7.2, §9.1):
+// the owner answers on the story, in plain words or by a 👍 on the round,
+// the story records the decision, and the task that asked goes back to
+// ready in the same visit, so the pass's pick can take it.
+
+// StoryAnswerVisit ends a visit to an open story at planned whose round a
+// task asked is open (storyRoundOpen): the loop calls it after
+// AnswerVisit. The answer is the story's trusted, clean comments above
+// the round's bound that aren't commands (storyAnswers), or with none, the
+// earliest trusted 👍 on the round's clean comment, not a bot's, as a 👍
+// answers an interviewer's or a planner's round (roundThumb), taking each
+// question's recommended option (thumbTaken). With neither, it writes
+// nothing.
+//
+// It records the decision under the story's Decisions heading
+// (RecordDecisions): a line for each answer in words (answerLine), or for
+// each question the 👍 answered (thumbLine). Then it moves the story
+// planned → planned on task-answered, keyed cmd=<the first answer's ID>,
+// or cmd=r<reaction id> for a 👍, with task=, round= and seen=, the newest
+// answer, or for a 👍 the newest comment read, so the round is no longer
+// open. Then the asking task moves clarifying → ready (storyTaskReady).
+// Each write is checked first, so a replay after a crash writes none of
+// them twice, and one whose story's move is written finishes the task's.
+func (st *Step) StoryAnswerVisit(ctx context.Context, s *github.Snapshot) error {
+	wrap := func(err error) error {
+		if err == nil {
+			return nil
+		}
+		return fmt.Errorf("story answer on %s/%s#%d: %w", st.Owner, st.Repo, s.Number, err)
+	}
+	if s.Closed {
+		return nil
+	}
+	d, err := st.Dirty(ctx, s, st.trustOnceTrust())
+	if err != nil {
+		return wrap(err)
+	}
+	is := state.Derive(s, st.AppSlug, d.Has)
+	if is.Stage != state.Planned {
+		return nil
+	}
+	latest := ivHoldLatest(is, true)
+	if storyAnsweredMove(latest) {
+		return wrap(st.storyTaskReady(ctx, s.Number, latest))
+	}
+	round, rerr := strconv.Atoi(latest.Fields["round"])
+	n, nerr := strconv.Atoi(latest.Fields["questions"])
+	task, ok := storyRoundTask(latest)
+	if !storyRoundMove(latest) || rerr != nil || nerr != nil || !ok || round < 1 || n < 1 {
+		return nil
+	}
+	var comment int64
+	for _, r := range questionRounds(s, st.AppSlug, d.Has, storyRoundMove) {
+		if r.Number == round {
+			comment = r.Comment
+		}
+	}
+	if comment == 0 {
+		return nil
+	}
+	counts, err := st.counted(ctx, s, d)
+	if err != nil {
+		return wrap(err)
+	}
+	var key state.Key
+	var lines, by []string
+	var how string
+	var seen int64
+	if answers := storyAnswers(s, is, counts); len(answers) > 0 {
+		var ids []string
+		for _, c := range answers {
+			lines = append(lines, answerLine(round, task, c))
+			by = withLogins(by, []string{c.Author.Login})
+			ids = append(ids, strconv.FormatInt(c.ID, 10))
+		}
+		key, seen = state.CmdKey(answers[0].ID), answers[len(answers)-1].ID
+		how = "in words, in comment " + strings.Join(ids, ", ")
+	} else {
+		first, err := roundThumb(ctx, st.Applier, st.trustOnceTrust(), s, round, comment)
+		if err != nil || first == nil {
+			return err
+		}
+		thumbs, taken, ok := thumbTaken(s, comment, round, n, first.User.Login)
+		if !ok {
+			logr.Infof("%s/%s#%d: ignoring %s's 👍 on round %d: its questions don't read back from comment %d",
+				st.Owner, st.Repo, s.Number, first.User.Login, round, comment)
+			return nil
+		}
+		lines, by = thumbs, []string{first.User.Login}
+		key, seen = state.ReactionKey(first.ID), newestRead(s, st.AppSlug, comment)
+		how = "with a 👍, taking the recommended option of each question: " + strings.Join(taken, "; ")
+	}
+	if !is.Moved(key) {
+		if err := st.RecordDecisions(ctx, s, lines); err != nil {
+			return wrap(err)
+		}
+	}
+	m := Move{To: state.Planned, Trigger: state.TriggerTaskAnswered, Key: key,
+		Fields: map[string]string{fieldTask: strconv.Itoa(task), "round": strconv.Itoa(round), state.FieldSeen: strconv.FormatInt(seen, 10)},
+		Text:   renderStoryAnswered(round, task, by, how)}
+	err = st.Transition(ctx, s, d.Has, m)
+	switch {
+	case StateError(err):
+		return nil // reported once by Transition
+	case err != nil:
+		return wrap(err)
+	}
+	logr.Infof("%s/%s#%d: round %d, asked for #%d, is answered, keyed %s=%s", st.Owner, st.Repo, s.Number, round, task, key.Field, key.ID)
+	if latest = ivHoldLatest(state.Derive(s, st.AppSlug, d.Has), true); !storyAnsweredMove(latest) {
+		return nil
+	}
+	return wrap(st.storyTaskReady(ctx, s.Number, latest))
+}
+
+// storyAnswers are the answers in words to the round that is's latest
+// transition asked on story s: its comments above the round's bound that
+// counts accepts as trusted input, clean and by no bot (Step.counted),
+// that aren't commands, and that no cmd or reply marker names, oldest
+// first, as state.Issue.Inputs reads a round's answers at clarifying.
+func storyAnswers(s *github.Snapshot, is state.Issue, counts map[int64]bool) []github.Comment {
+	var in []github.Comment
+	for _, c := range s.Comments {
+		if _, cmd := state.ParseCommand(c.Body); counts[c.ID] && c.ID > is.Round && !cmd && !is.Keys[state.CmdKey(c.ID)] {
+			in = append(in, c)
+		}
+	}
+	return in
+}
+
+// answerLine is the decision answer c, in words, makes on round, asked for
+// task (SPEC §11.1), for RecordDecisions: "Round <r> for #<task> → <its
+// first line>: answered in words in comment <id> (<login>, answer to round
+// <r>)", escaped as renderDecision escapes it, its login defused.
+func answerLine(round, task int, c github.Comment) string {
+	lines := strings.Split(strings.ReplaceAll(c.Body, "\r\n", "\n"), "\n")
+	first := lines[max(0, slices.IndexFunc(lines, func(l string) bool { return strings.TrimSpace(l) != "" }))]
+	return renderDecision(decision{Kind: decisionAnswer, Choice: fmt.Sprintf("Round %d for #%d → %s", round, task, first),
+		Reason: "answered in words in comment " + strconv.FormatInt(c.ID, 10), By: defuse(c.Author.Login), Where: fmt.Sprintf("answer to round %d", round)})
+}
+
+// storyTaskReady moves the task that m, the move answering its round on
+// story, names back to ready: clarifying → ready on answered, keyed as m
+// is, with story= and round=, NoAck, as m's key is on the story. The
+// task's snapshot is the one the daemon holds (Step.HeldSnap), which the
+// move updates, so the pass's pick sees it at ready. It writes nothing on
+// a task it doesn't hold, a closed one, one moved by that key already, or
+// one no longer waiting on that round: at clarifying, its latest
+// transition, looking through a hold it went back from, the round's move
+// naming story and round (taskRoundMove).
+func (st *Step) storyTaskReady(ctx context.Context, story int, m github.Marker) error {
+	n, ok := storyRoundTask(m)
+	t := st.HeldSnap(n)
+	if !ok || t == nil || t.Closed {
+		logr.Debugf("%s/%s#%d: the task round %s asked for, #%d, isn't held open", st.Owner, st.Repo, story, m.Fields["round"], n)
+		return nil
+	}
+	d, err := st.Dirty(ctx, t, st.trustOnceTrust())
+	if err != nil {
+		return err
+	}
+	is := state.Derive(t, st.AppSlug, d.Has)
+	key := state.Key{Field: "cmd", ID: m.Fields["cmd"]}
+	w := ivHoldLatest(is, true)
+	if is.Moved(key) || is.Stage != state.Clarifying || !taskRoundMove(w) ||
+		w.Fields[fieldStory] != strconv.Itoa(story) || w.Fields["round"] != m.Fields["round"] {
+		return nil
+	}
+	err = st.Transition(ctx, t, d.Has, Move{To: state.Ready, Trigger: state.TriggerAnswered, Key: key,
+		Fields: map[string]string{fieldStory: strconv.Itoa(story), "round": m.Fields["round"]},
+		Text:   renderTaskAnswered(story, m.Fields["round"]), NoAck: true})
+	switch {
+	case StateError(err):
+		return nil // reported once by Transition
+	case err != nil:
+		return err
+	}
+	logr.Infof("%s/%s#%d: round %s on story #%d is answered, so the task goes back to %s", st.Owner, st.Repo, n, m.Fields["round"], story, state.Ready)
+	return nil
+}
+
+// storyRoundWaits reports whether s may be a story waiting at planned on a
+// round a task asked: open, with the stage label of planned, and its
+// latest transition, as the markers in s give it, taking no content as
+// dirty, such a round (storyRoundOpen). It reads only s, so it costs no
+// request: Iterate visits such a story on every pass, as a 👍 on its round
+// changes no updated_at, as roundWaits does an interviewer's round.
+func storyRoundWaits(s *github.Snapshot, appSlug string) bool {
+	if s.Closed || !slices.ContainsFunc(s.Labels, func(l string) bool { st, ok := state.ParseLabel(l); return ok && st == state.Planned }) {
+		return false
+	}
+	_, open := storyRoundOpen(state.Derive(s, appSlug, func(int64) bool { return false }))
+	return open
+}
