@@ -1,0 +1,75 @@
+package daemon
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/mertenvg/issuedog/internal/github"
+	"github.com/mertenvg/issuedog/internal/state"
+)
+
+// fieldReplan is the field of a task's move to planning in place of its
+// attempt cap's hand-off (SPEC §7.2, §8.3): replan=1.
+const fieldReplan = "replan"
+
+// replanMove reports whether m is a task's move to planning on its first
+// attempt cap (SPEC §8.3): from in-progress, for the implementer's failed
+// runs (capHandoff), or from verifying, for the checks' findings
+// (verifyFindings) or the verifier's (applyChanges), with replan=1. The
+// interviewer's plan move, clarifying → planning, carries replan=1 too
+// (ivReplanField), but it isn't one.
+func replanMove(m github.Marker) bool {
+	from := state.Stage(m.Fields["from"])
+	return m.Kind == "transition" && (from == state.InProgress || from == state.Verifying) &&
+		state.Stage(m.Fields["to"]) == state.Planning && m.Fields[fieldReplan] == "1"
+}
+
+// replannedBefore reports whether task is was re-planned on an attempt cap
+// before: whether any of its markers is a replanMove. Then its next cap
+// hands it off, as one task is re-planned once. It reads only is, so it
+// costs no request.
+func replannedBefore(is state.Issue) bool {
+	return slices.ContainsFunc(is.Markers, replanMove)
+}
+
+// replanFields are the fields of a re-plan's move, beside its key: seen,
+// when above 0, and replan=1.
+func replanFields(seen int64) map[string]string {
+	fields := map[string]string{fieldReplan: "1"}
+	if seen > 0 {
+		fields[state.FieldSeen] = strconv.FormatInt(seen, 10)
+	}
+	return fields
+}
+
+// renderReplanNotice is the comment of a task's move to planning on its
+// first attempt cap (SPEC §8.3), in the App's words: the task's attempts,
+// as many as its round used, failed, so before it's handed to the owner,
+// it's re-planned once, with a narrower scope or a different approach,
+// and a second cap hands it off; then account, the round's account
+// (roundAccount), escaped already; then that the rewritten task starts a
+// new round at ready. It names nobody, and has no cc line, as nothing
+// waits on the owner.
+func renderReplanNotice(attempts int, account string) string {
+	parts := []string{
+		fmt.Sprintf("This task's %d attempts in this round failed. Before I hand it to the owner, I'm re-planning it once, "+
+			"with a narrower scope or a different approach. If the re-planned task reaches its attempt cap too, I'll hand it off.", attempts),
+	}
+	if account != "" {
+		parts = append(parts, account)
+	}
+	parts = append(parts, "The rewritten task starts a new round at `ready`.")
+	return strings.Join(parts, "\n\n")
+}
+
+// replanText is renderReplanNotice's comment for task is, as Derive read
+// it from s, at the cap after attempts attempts, with the round's account
+// since taskRoundBound (roundAccount), last its last attempt's findings,
+// not yet posted. At verifying, the implementer's move there ended the
+// round's count of failed runs in memory (Runs.apply), so the account
+// points to the daemon's log for each.
+func replanText(s *github.Snapshot, is state.Issue, attempts int, last string) string {
+	return renderReplanNotice(attempts, roundAccount(s, is, taskRoundBound(is), nil, last))
+}

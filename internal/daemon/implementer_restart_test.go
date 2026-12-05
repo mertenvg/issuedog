@@ -338,7 +338,7 @@ func restartCapComment(key string, seen int64) string {
 func TestImplementerAttemptCapHandoff(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
-	n := implementerTask(f)
+	n := replannedTask(f)
 	next := pickReady(f, "p2")
 	g := restartCapRig(t, f, digestNotifyOrigin(t), t.TempDir())
 	key := restartKey(t, f, n)
@@ -383,7 +383,7 @@ func TestImplementerAttemptCapHandoffEnds(t *testing.T) {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
 			f := newFake(t)
-			n := implementerTask(f)
+			n := replannedTask(f)
 			g := restartCapRig(t, f, digestNotifyOrigin(t), t.TempDir())
 			key := restartKey(t, f, n)
 			for range 3 {
@@ -443,7 +443,7 @@ func TestImplementerAttemptCapReplay(t *testing.T) {
 	roots, rigs := map[*githubtest.Fake]string{}, map[*githubtest.Fake]*rig{}
 	githubtest.Replay(t, func(tb testing.TB) *githubtest.Fake {
 		f := newFake(tb)
-		implementerTask(f)
+		replannedTask(f)
 		roots[f] = t.TempDir()
 		restartEnded(tb, f, roots[f], "ended", 2)
 		return f

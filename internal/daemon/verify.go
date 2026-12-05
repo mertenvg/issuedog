@@ -539,8 +539,12 @@ func commandsFailed(results []verify.CommandResult) int {
 // name, then gives the findings and ends with the cc line for notify
 // (SPEC §8.3, §9.3). That releases the worker (SPEC §8.1), and /done or a
 // trusted 👍 on the hand-off sends the task back to ready, a new round
-// (handback.go). A move to verifying that names no attempt, as one by
-// hand, never reaches the cap.
+// (handback.go). On a task not re-planned before (replannedBefore), the
+// move is to planning on replan instead, keyed the same, with head=,
+// replan=1 and seen=, and its comment the re-plan's notice, with the
+// round's account, these findings as the last attempt's (replanText),
+// and no cc line (SPEC §8.3). A move to verifying that names no attempt,
+// as one by hand, never reaches the cap.
 //
 // Before the move, it reads the issue again, and runs CheckLabels and the
 // look for discussion triggers on it, as a run's apply does (SPEC §8.2).
@@ -587,6 +591,19 @@ func (r *Runs) verifyFindings(ctx context.Context, rd Ready, is state.Issue, hea
 		seen = max(seen, c.ID)
 	}
 	attempt := verifyAttempt(is)
+	if attempt >= r.limit() && !replannedBefore(now) {
+		m := Move{To: state.Planning, Trigger: state.TriggerReplan, Key: verifyKey(is.TransitionComment), Fields: replanFields(seen),
+			Text: replanText(s, now, attempt, findingsText(head, t.label(), attempt, r.limit(), fs, cmds))}
+		if head != "" {
+			m.Fields["head"] = head
+		}
+		if err := a.Transition(ctx, s, d.Has, m); err != nil {
+			return fmt.Errorf("re-plan on the verify cap: %w", err)
+		}
+		logr.Warnf("%s/%s#%d: its head %s fails the checks against %s, in %d rules and %d commands, on attempt %d of %d, so it's re-planned once at %s",
+			a.Owner, a.Repo, n, head, t, len(fs), commandsFailed(cmds), attempt, r.limit(), state.Planning)
+		return nil
+	}
 	if attempt >= r.limit() {
 		m := Move{To: state.NeedsHuman, Trigger: state.TriggerAttemptCap, Key: verifyKey(is.TransitionComment),
 			Text: renderVerifyCapHandoff(attempt, findingsText(head, t.label(), attempt, r.limit(), fs, cmds), n, r.Daemon.Config.Notify)}

@@ -20,16 +20,18 @@ const (
 
 // Trigger names what caused a transition. Each §7.2 row has its own, but
 // for TriggerCreated, whose four rows differ by class, and
-// TriggerAttemptCap, TriggerMerged, TriggerUntrustedMerge and
-// TriggerRoundAnswered, whose rows differ by the stage they move from.
+// TriggerAttemptCap, TriggerReplan, TriggerMerged, TriggerUntrustedMerge
+// and TriggerRoundAnswered, whose rows differ by the stage they move from.
 type Trigger string
 
 // The §7.2 triggers, one per row and in table order, TriggerCreated once
 // for its four rows, TriggerAttemptCap once for its two: a task's move to
 // needs-human with a hand-off once its runs reach the cap (SPEC §8.3), from
 // in-progress for the implementer's failed runs, and from verifying for the
-// verify loop's findings, TriggerMerged once for its two, a task's close
-// once its PR merged, from pr-open or needs-human,
+// verify loop's findings, TriggerReplan once for its two: the same caps'
+// move to planning in place of that hand-off, on a task not re-planned
+// before, from in-progress or verifying, TriggerMerged once for its two, a
+// task's close once its PR merged, from pr-open or needs-human,
 // TriggerUntrustedMerge once for its four: a task's hand-off once someone
 // untrusted merged its PR into its story branch (SPEC §7.5), from pr-open,
 // in-progress, verifying or needs-human, and TriggerRoundAnswered once for
@@ -72,6 +74,7 @@ const (
 	TriggerImplementerBlocked     Trigger = "implementer-blocked"
 	TriggerFindings               Trigger = "findings"
 	TriggerAttemptCap             Trigger = "attempt-cap"
+	TriggerReplan                 Trigger = "replan"
 	TriggerVerifierQuestion       Trigger = "verifier-question"
 	TriggerVerified               Trigger = "verified"
 	TriggerPersonPushed           Trigger = "person-pushed"
@@ -165,8 +168,10 @@ var table = []Row{
 	{InProgress, Verifying, AnyTask, TriggerImplemented},
 	{InProgress, NeedsHuman, AnyTask, TriggerImplementerBlocked},
 	{InProgress, NeedsHuman, AnyTask, TriggerAttemptCap},
+	{InProgress, Planning, AnyTask, TriggerReplan},
 	{Verifying, InProgress, AnyTask, TriggerFindings},
 	{Verifying, NeedsHuman, AnyTask, TriggerAttemptCap},
+	{Verifying, Planning, AnyTask, TriggerReplan},
 	{Verifying, Clarifying, AnyTask, TriggerVerifierQuestion},
 	{Verifying, PROpen, AnyTask, TriggerVerified},
 	{Verifying, PROpen, AnyTask, TriggerPersonPushed},

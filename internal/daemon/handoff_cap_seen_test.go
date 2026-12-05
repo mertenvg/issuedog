@@ -146,7 +146,7 @@ func TestVerifyCapDuringChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := newFake(t)
-	move := roundVerifying(f, head)
+	move := replannedVerifying(f, head)
 	g := verifyRig(t, f, o)
 	g.d.Config = parsed
 	g.d.Step.Commands["done"] = daemon.DoneCommand()
@@ -207,7 +207,7 @@ func TestVerifyCapDuringChecks(t *testing.T) {
 func TestImplementerAttemptCapDuringRun(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
-	n := implementerTask(f)
+	n := replannedTask(f)
 	g := restartCapRig(t, f, digestNotifyOrigin(t), t.TempDir())
 	key := restartKey(t, f, n)
 	im := duringImplementer{Implementer: &daemon.Implementer{Daemon: g.d}}
@@ -246,10 +246,11 @@ func TestImplementerAttemptCapDuringRun(t *testing.T) {
 	}
 }
 
-// verifyingAttempt files task 1 at verifying, as the implementer's move
-// by run r<attempt> left it, with attempt= and head head.
+// verifyingAttempt files task 1, re-planned before (replannedTask), at
+// verifying, as the implementer's move by run r<attempt> left it, with
+// attempt= and head head.
 func verifyingAttempt(f *githubtest.Fake, head string, attempt int) {
-	n := implementerTask(f)
+	n := replannedTask(f)
 	f.RemoveLabel(n, app, "stage:in-progress")
 	f.AddLabel(n, app, "stage:verifying")
 	f.AddComment(n, app, fmt.Sprintf("The implementer committed.\n\n"+
@@ -304,7 +305,7 @@ func TestImplementerAttemptCapLoweredLimit(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFake(t)
-			n := implementerTask(f)
+			n := replannedTask(f)
 			g := roundRig(t, f, roundConfig(4, "xhigh"), tt.outs...)
 			for range len(tt.outs) {
 				g.pass()

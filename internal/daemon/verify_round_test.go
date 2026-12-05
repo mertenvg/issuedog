@@ -88,7 +88,7 @@ func roundFindingsInput(attempt int, findings string) string {
 func TestVerifyRoundMixesRunsAndFindings(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
-	n := implementerTask(f)
+	n := replannedTask(f)
 	commits := ivResult(t, implementerOutput(t, "commits"))
 	g := roundRig(t, f, roundConfig(3, "high"), failOut, commits, failOut, commits)
 	key := restartKey(t, f, n)
@@ -252,7 +252,7 @@ func TestVerifyRoundRestart(t *testing.T) {
 func TestVerifyRoundFindingsAtCap(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
-	roundTask(f, 2, "abc", "")
+	replannedRoundTask(f, 2, "abc")
 	g := roundRig(t, f, roundConfig(2, "xhigh"), ivResult(t, implementerOutput(t, "commits")))
 	key := restartKey(t, f, 1)
 
