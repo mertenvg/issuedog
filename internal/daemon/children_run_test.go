@@ -27,7 +27,9 @@ import (
 // them, and Daemon.Iterate is the loop. Config and trust come from main on
 // the origin: mertenvg owns CODEOWNERS and is notify, the scopes are the
 // golden plans', and models.allowed is opus and sonnet. plan.review is
-// the default, true, so a story's plan waits for review.
+// the default, true, but no plan waits for review: plan review is no
+// longer a stage, so each valid plan moves its issue straight to planned,
+// and the next pass creates its children.
 
 // The run's owner and the epic's body.
 const (
@@ -221,17 +223,28 @@ func (l *childrenRunLoop) digest(step string, d int, items []string, assigned ..
 }
 
 // planned checks that issue n's newest comment is the App's plan
-// revision 1, posted at plan-review by claude run k, which asks for review,
-// and returns it.
+// revision 1, posted by claude run k as the move from planning to planned
+// (plannedRev), and returns it.
 func (l *childrenRunLoop) planned(step string, n, k int) github.Comment {
+	l.t.Helper()
+	return l.plannedRev(step, n, 1, k)
+}
+
+// plannedRev checks that issue n's newest comment is the App's plan
+// revision rev, posted by claude run k as the move from planning to
+// planned, which says the plan is being worked and asks for no review,
+// and returns it.
+func (l *childrenRunLoop) plannedRev(step string, n, rev, k int) github.Comment {
 	l.t.Helper()
 	cs := l.comments(n)
 	c := cs[len(cs)-1]
-	move := fmt.Sprintf("\n\n<!-- issuedog:transition from=planning to=plan-review rev=1 run=run%d ", k)
-	if c.Author.Login != app || !strings.HasPrefix(c.Body, fmt.Sprintf("### Plan for #%d (rev 1)\n\n", n)) || !strings.Contains(c.Body, move) ||
-		!strings.Contains(c.Body, "\n\n**To approve this plan, react 👍 to this comment.**") || !strings.Contains(c.Body, "\n<!-- issuedog:plan-data ") ||
-		!strings.HasSuffix(c.Body, fmt.Sprintf("\n<!-- issuedog:revision kind=plan rev=1 body=%s -->", childrenRunPlanHash(c.Body))) {
-		l.t.Errorf("%s: #%d's newest comment, by %s, =\n%s\nwant the App's plan revision 1 from run %d, asking for review", step, n, c.Author.Login, c.Body, k)
+	move := fmt.Sprintf("\n\n<!-- issuedog:transition from=planning to=planned rev=%d run=run%d ", rev, k)
+	worked := fmt.Sprintf("\n\nThis plan is being worked: #%d moves to `planned`, and its items are created in the next pass. ", n)
+	if c.Author.Login != app || !strings.HasPrefix(c.Body, fmt.Sprintf("### Plan for #%d (rev %d)\n\n", n, rev)) || !strings.Contains(c.Body, move) ||
+		!strings.Contains(c.Body, worked) || strings.Contains(c.Body, "To approve this plan") || !strings.Contains(c.Body, "\n<!-- issuedog:plan-data ") ||
+		!strings.HasSuffix(c.Body, fmt.Sprintf("\n<!-- issuedog:revision kind=plan rev=%d body=%s -->", rev, childrenRunPlanHash(c.Body))) {
+		l.t.Errorf("%s: #%d's newest comment, by %s, =\n%s\nwant the App's plan revision %d from run %d, moving it to planned",
+			step, n, c.Author.Login, c.Body, rev, k)
 	}
 	return c
 }
@@ -291,18 +304,42 @@ func childrenRunAtPlanning(f *githubtest.Fake, labels ...string) int {
 	return n
 }
 
+// childrenRunStoryRevision is the planner's revision of
+// childrenRunStoryPlan: T1 changed, so the lifetime has a default, and
+// the human task T2, which set it in production, dropped.
+func childrenRunStoryRevision(t *testing.T) map[string]any {
+	t.Helper()
+	out := childrenRunStoryPlan(t)
+	plan := childrenRunPlanOf(t, out)
+	t1 := plItem(t, out, 0)
+	t1["status"], t1["title"] = "changed", "Record when each quote expires, with a default lifetime"
+	t1["outcome"] = "Every quote knows its expiry time, from the lifetime in the booking service's settings, 24 hours if they set none."
+	plan["items"] = []any{t1, map[string]any{"id": "T2", "title": "Set the quote lifetime in production", "status": "dropped"}}
+	plan["order"] = "T1"
+	plan["assumptions"] = []any{"A default of 24 hours is right for every environment that sets none."}
+	plan["summary"] = "**Today** the plan records each quote's expiry time (T1), and sets the lifetime in production (T2).\n\n" +
+		"This revision:\n- changes T1, so the lifetime has a default;\n- drops T2, as production needs no setting."
+	plan["message"] = "The lifetime gets a default, so production needs no setting."
+	return out
+}
+
 // TestChildrenRun is the whole run (#279's acceptance criteria). The fake
 // holds mertenvg's epic, #1, at planning, its spec approved. The first
 // pass creates the digest, #2, and the planner posts the epic's plan of
-// two stories, S2 depending on S1, at plan-review. Then:
-//   - mertenvg's 👍 approves it, and the stories are filed as #3 and #4,
-//     through two crashes: just after S1's create, and just after its
-//     link, each followed by a restart that writes only what was missing;
-//   - the planner runs on S1, whose plan of two tasks waits at
-//     plan-review, then on S2, without waiting for S1's review;
-//   - mertenvg's /approve on S1's plan files T1 at ready, with its model
-//     and effort, and the human task T2 at needs-human, blocked by T1;
-//   - mertenvg closes both tasks, and S1 is listed as a finished story,
+// two stories, S2 depending on S1, as the move to planned: plan review is
+// no longer a stage, so nothing waits on mertenvg. Then:
+//   - the next pass files the stories as #3 and #4, each keyed by the plan
+//     comment, through two crashes: just after S1's create, and just after
+//     its link, each followed by a restart that writes only what was
+//     missing;
+//   - the planner runs on S1, whose plan of two tasks moves it to planned,
+//     then on S2, while the same pass files S1's tasks from its plan
+//     comment: T1 at ready, with its model and effort, and the human task
+//     T2 at needs-human, blocked by T1. The pass after files S2's;
+//   - mertenvg sets S2 back to planning by hand, and the planner's
+//     revision, posted as the move to planned, is applied in the pass
+//     after: T1's child is rewritten, and T2's closed as not planned;
+//   - mertenvg closes S1's tasks, and S1 is listed as a finished story,
 //     and assigned, till he closes it.
 //
 // The writes are checked after every pass, every unchanged pass costs no
@@ -316,63 +353,46 @@ func TestChildrenRun(t *testing.T) {
 	l.outs(childrenRunEpicPlan(t))
 
 	// 1. The first pass creates and pins the digest, and the planner posts
-	// the epic's plan revision 1 at plan-review, which the pass after lists
-	// and assigns.
+	// the epic's plan revision 1, which moves it to planned. The digest
+	// lists nothing, and no one is assigned: the epic waits on no one.
 	l.step("the epic's plan", 1, "POST /issues", "POST /graphql", "PATCH /issues/2",
 		"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning")
 	plan := l.planned("the epic's plan", epic, 1)
-	l.step("the epic's plan listed", 1, "PATCH /issues/2", "POST /issues/1/assignees")
-	l.digest("the epic's plan listed", 2, []string{"#1 Plan approval p2 1"}, epic)
-	l.quiet("the epic's plan")
+	l.labels("the epic's plan", epic, false, "stage:planned", "type:epic")
+	l.digest("the epic's plan", 2, nil)
 
-	// 2. mertenvg's 👍 approves the plan. The same pass files S1, #3, but
-	// dies just after its create: the issue is there, unlinked, with no
-	// first move. The epic's visit failed, so the digest and assignment
-	// stay as they were.
-	up := f.AddReaction(plan.ID, childrenRunOwner, "+1")
-	upFrom := len(f.Requests())
-	l.crash("the approval, crashing after S1's create", 4, 1,
-		"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review", "POST /issues")
-	approval := fmt.Sprintf("Revision 1 of the plan is approved, by %s's 👍.\n\n"+
-		"<!-- issuedog:transition from=plan-review to=planned rev=1 body=%s cmd=r%d seen=%d -->", childrenRunOwner, childrenRunPlanHash(plan.Body), up, plan.ID)
-	if added := l.added(epic); !slices.Equal(added, []string{approval}) {
-		t.Errorf("the approval: added %q; want\n%s", added, approval)
-	}
+	// 2. The next pass files S1, #3, from the plan comment, but dies just
+	// after its create: the issue is there, unlinked, with no first move.
+	from := len(f.Requests())
+	l.crash("the epic's children, crashing after S1's create", 1, 1, "POST /issues")
 	if st := f.State(); len(st.Issues) != 3 || st.Issues[2].Parent != 0 || len(st.Issues[2].Comments) != 0 || len(st.Issues[0].SubIssues) != 0 {
-		t.Fatalf("the approval: %d issues, #3 under #%d with comments %+v; want S1 alone, unlinked, with none", len(st.Issues), st.Issues[2].Parent, st.Issues[2].Comments)
+		t.Fatalf("the epic's children: %d issues, #3 under #%d with comments %+v; want S1 alone, unlinked, with none", len(st.Issues), st.Issues[2].Parent, st.Issues[2].Comments)
 	}
-	l.digest("the approval", 2, []string{"#1 Plan approval p2 1"}, epic)
-	approvedBy := l.comments(epic)[len(l.comments(epic))-1]
 
-	// 3. A restart finds S1 in the issues listed since the approval, and
-	// links it, but dies just after the link: S1 is under the epic, with no
-	// first move, and no second issue was filed. The epic's visit failed,
-	// so the new daemon's digest keeps the epic's item as its body showed
-	// it, and its assignment stays, so the two agree (SPEC §9.4, After a
-	// restart, #360), though the epic waits on no one at planned.
+	// 3. A restart finds S1 in the issues listed since the plan comment,
+	// and links it, but dies just after the link: S1 is under the epic,
+	// with no first move, and no second issue was filed.
 	l.start()
 	l.crash("the first restart, crashing after S1's link", 1, 1, "POST /issues/1/sub_issues")
-	l.digest("the first restart", 2, []string{"#1 Plan approval p2 1"}, epic)
 	if st := f.State(); len(st.Issues) != 3 || st.Issues[2].Parent != epic || len(st.Issues[2].Comments) != 0 {
 		t.Fatalf("the first restart: %d issues, #3 under #%d with comments %+v; want S1 alone, linked, with none", len(st.Issues), st.Issues[2].Parent, st.Issues[2].Comments)
 	}
 
 	// 4. A second restart finds S1 among the epic's sub-issues, and writes
 	// only what's missing: S1's first move, then S2, #4, filed, linked and
-	// moved, S2's blocked-by link to S1 and the record, last. Then the
-	// digest drops the epic's item, and mertenvg is unassigned from the
-	// epic, in the same pass.
+	// moved, S2's blocked-by link to S1 and the record, last. Each first
+	// move is keyed by the plan comment, the epic's move into planned.
 	l.start()
 	l.step("the second restart", 1, slices.Concat([]string{"POST /issues/3/comments"}, childWrites(epic, 4), blockWrites(4),
-		[]string{recordWrite(epic), "PATCH /issues/2", "DELETE /issues/1/assignees"})...)
+		[]string{recordWrite(epic)})...)
 	stories := []wantChild{
 		{"S1", "S1. Quotes expire after 24 hours", "", []string{"effort:high", "model:opus", "priority:p1", "stage:planning", "type:story"}, state.Planning},
 		{"S2", "S2. Customers see when a quote expires", "", []string{"priority:p2", "stage:planning", "type:story"}, state.Planning},
 	}
-	runChildren(t, f, "the second restart", epic, 1, approvedBy.ID, 3, stories)
+	runChildren(t, f, "the second restart", epic, 1, plan.ID, 3, stories)
 	runRecord(t, f, "the second restart", epic, 1, 3, stories, map[int][]int{4: {3}})
-	if !childrenLooked(f, upFrom, approvedBy.CreatedAt) {
-		t.Errorf("the restarts didn't look for the epic's children in the issues listed since its approval")
+	if !childrenLooked(f, from, plan.CreatedAt) {
+		t.Errorf("the restarts didn't look for the epic's children in the issues listed since its plan comment")
 	}
 	for _, r := range f.Requests() {
 		if strings.HasPrefix(r.Path, "/search") {
@@ -392,60 +412,40 @@ func TestChildrenRun(t *testing.T) {
 	// 5. The planner runs on each story in turn, one a pass, as the stories
 	// skipped the rest of the pass that filed them. S1's model:* and
 	// effort:* labels set its run's --model and --effort (SPEC §3.3). Its
-	// plan of two tasks waits at plan-review, and the pass after lists it
-	// and assigns S1, while the planner runs on S2, which has no override
-	// labels, without waiting for S1's review. The pass after that lists
-	// S2's plan too. The epic makes no request for creation: its record
-	// stands (#277).
+	// plan of two tasks moves it to planned.
 	storyPlan := childrenRunStoryPlan(t)
 	l.outs(storyPlan, storyPlan)
-	from := len(f.Requests())
+	from = len(f.Requests())
 	l.step("S1's plan", 2, "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:planning")
 	s1Plan := l.planned("S1's plan", 3, 2)
 	l.g.checkFlags(2, "opus", "high", "")
-	l.step("S2's plan", 3, "PATCH /issues/2", "POST /issues/3/assignees",
-		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:planning")
-	l.planned("S2's plan", 4, 3)
-	l.g.checkFlags(3, "", "", "")
-	l.step("S2's plan listed", 3, "PATCH /issues/2", "POST /issues/4/assignees")
-	// S1 blocks S2, so it scores 2 (SPEC §9.4, The order).
-	plans := []string{"#3 Plan approval p1 2", "#4 Plan approval p2 1"}
-	l.digest("S2's plan listed", 2, plans, 3, 4)
-	l.labels("S2's plan listed", 3, false, "effort:high", "model:opus", "priority:p1", "stage:plan-review", "type:story")
-	l.labels("S2's plan listed", 4, false, "priority:p2", "stage:plan-review", "type:story")
-	recordStands(t, f, "the stories' plans", from, epic, approvedBy.CreatedAt, []int{4}, false)
-	l.quiet("the stories' plans")
+	l.labels("S1's plan", 3, false, "effort:high", "model:opus", "priority:p1", "stage:planned", "type:story")
 
-	// 6. mertenvg's /approve on S1 approves its plan, with a 👍, and the
-	// same pass files its tasks as #5 and #6, in plan order, each created,
-	// linked under S1 and moved, keyed by the approval: T1 at ready, with
-	// its item's model:* and effort:* labels, and the human task T2 at
-	// needs-human, with its §9.3 body and cc line. Then T2 is blocked by
-	// T1, and the record goes on S1, last. Then S1's plan's assumptions go
-	// under its Decisions (#896), and its plan leaves the digest. S1,
-	// written to, is unassigned on the next pass. T2, blocked, isn't listed.
-	approve := f.AddComment(3, childrenRunOwner, "/approve")
-	from = len(f.Requests())
-	l.step("S1's /approve", 3, slices.Concat(
-		[]string{"POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:plan-review", discRunReact(approve)},
-		childWrites(3, 5, 6), blockWrites(6), []string{recordWrite(3), "PATCH /issues/3", "PATCH /issues/2"})...)
+	// 6. The next pass files S1's tasks as #5 and #6, in plan order, each
+	// created, linked under S1 and moved, keyed by S1's plan comment: T1 at
+	// ready, with its item's model:* and effort:* labels, and the human
+	// task T2 at needs-human, with its §9.3 body and cc line. Then T2 is
+	// blocked by T1, and the record goes on S1, last, and S1's plan's
+	// assumptions go under its Decisions (#896). The planner runs on S2,
+	// which has no override labels, in the same pass. T2, blocked, isn't
+	// listed.
 	tasks := []wantChild{
 		{"T1", "Record when each quote expires", "", []string{"effort:medium", "model:sonnet", "priority:p1", "scope:booking", "stage:ready", "type:task"}, state.Ready},
 		{"T2", "Set the quote lifetime in production", "", []string{"priority:p1", "scope:infra", "stage:needs-human", "type:task"}, state.NeedsHuman},
 	}
-	s1Approval := fmt.Sprintf("Revision 1 of the plan is approved, by %s's `/approve`.\n\n"+
-		"<!-- issuedog:transition from=plan-review to=planned rev=1 body=%s cmd=%d seen=%d -->", childrenRunOwner, childrenRunPlanHash(s1Plan.Body), approve, approve)
-	if added, want := l.added(3), []string{s1Approval, recordOf(1, 5, tasks)}; !slices.Equal(added, want) {
-		t.Errorf("S1's /approve: added %q; want the approval, then the record:\n%q", added, want)
+	tasksFrom := len(f.Requests())
+	l.step("S1's tasks", 3, slices.Concat(childWrites(3, 5, 6), blockWrites(6), []string{recordWrite(3), "PATCH /issues/3",
+		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:planning"})...)
+	if added, want := l.added(3), []string{recordOf(1, 5, tasks)}; !slices.Equal(added, want) {
+		t.Errorf("S1's tasks: added %q; want the record:\n%q", added, want)
 	}
-	cs := l.comments(3)
-	runChildren(t, f, "S1's /approve", 3, 1, cs[len(cs)-2].ID, 5, tasks)
-	runRecord(t, f, "S1's /approve", 3, 1, 5, tasks, map[int][]int{6: {5}})
-	if !childrenLooked(f, from, cs[len(cs)-2].CreatedAt) {
-		t.Errorf("S1's /approve: the pass didn't look for S1's children in the issues listed since its approval")
+	runChildren(t, f, "S1's tasks", 3, 1, s1Plan.ID, 5, tasks)
+	runRecord(t, f, "S1's tasks", 3, 1, 5, tasks, map[int][]int{6: {5}})
+	if !childrenLooked(f, tasksFrom, s1Plan.CreatedAt) {
+		t.Errorf("S1's tasks: the pass didn't look for S1's children in the issues listed since its plan comment")
 	}
 	if got := f.State().Issues[4].Body; !strings.HasPrefix(got, "**Parent:** #3   **Scope:** scope:booking   **Priority:** p1\n\n## Context\n\n- `internal/booking/quote.go`: ") {
-		t.Errorf("S1's /approve: T1's body =\n%s\nwant the §11.2 task, naming its files in its Context", got)
+		t.Errorf("S1's tasks: T1's body =\n%s\nwant the §11.2 task, naming its files in its Context", got)
 	}
 	t2Body := "**Parent:** #3   **Scope:** scope:infra   **Priority:** p1\n\n" +
 		"**Goal:** Set the quote lifetime to 24 hours in production's settings.\n" +
@@ -456,27 +456,87 @@ func TestChildrenRun(t *testing.T) {
 		"**Done when:** The file `deploy/production.env` on `main` contains `QUOTE_TTL=24h`. I check this when you reply `/done` or react 👍 to this issue.\n" +
 		"**Estimated time:** 5 min\n\ncc @" + childrenRunOwner + "\n\n<!-- issuedog:origin plan=#3 rev=1 item=T2" + planRunHumanOrigin + " -->"
 	if got := f.State().Issues[5].Body; got != t2Body {
-		t.Errorf("S1's /approve: T2's body =\n%s\nwant\n%s", got, t2Body)
+		t.Errorf("S1's tasks: T2's body =\n%s\nwant\n%s", got, t2Body)
 	}
-	l.labels("S1's /approve", 3, false, "effort:high", "model:opus", "priority:p1", "stage:planned", "type:story")
-	l.digest("S1's /approve", 2, plans[1:], 3, 4)
 	if body := f.State().Issues[2].Body; !strings.Contains(body, "\n## Decisions\n\n- D1. The lifetime has no default, so the service refuses "+
 		"to start without it and production can't run without expiry by mistake. (issuedog, plan rev 1)\n") {
-		t.Errorf("S1's /approve: S1's body =\n%s\nwant its plan's assumptions under its Decisions", body)
+		t.Errorf("S1's tasks: S1's body =\n%s\nwant its plan's assumptions under its Decisions", body)
 	}
-	l.step("S1's unassign", 3, "DELETE /issues/3/assignees")
-	l.digest("S1's unassign", 2, plans[1:], 4)
-	l.quiet("the tasks")
+	s2Plan := l.planned("S1's tasks", 4, 3)
+	l.g.checkFlags(3, "", "", "")
+	l.labels("S1's tasks", 3, false, "effort:high", "model:opus", "priority:p1", "stage:planned", "type:story")
+	l.labels("S1's tasks", 4, false, "priority:p2", "stage:planned", "type:story")
 
-	// 7. mertenvg closes T1 and T2. The pass that judges the closes, the
-	// newest first, sets stage:completed on each, and, as every child S1's
-	// record names has closed, lists S1 as a finished story, keyed done-3,
-	// ranked after every other kind of item of the same score, but first
-	// here, as it blocks S2, announces it once and assigns mertenvg on it
-	// (#278).
+	// 7. The pass after files S2's tasks, #7 and #8, keyed by its plan
+	// comment, at S2's p2, and S2's plan's assumptions go under its
+	// Decisions. The epic makes no request for creation since its stories
+	// were filed, nor S1 since its tasks were: their records stand (#277).
+	s2Tasks := []wantChild{
+		{"T1", "Record when each quote expires", "", []string{"effort:medium", "model:sonnet", "priority:p2", "scope:booking", "stage:ready", "type:task"}, state.Ready},
+		{"T2", "Set the quote lifetime in production", "", []string{"priority:p2", "scope:infra", "stage:needs-human", "type:task"}, state.NeedsHuman},
+	}
+	s1Done := len(f.Requests())
+	l.step("S2's tasks", 3, slices.Concat(childWrites(4, 7, 8), blockWrites(8), []string{recordWrite(4), "PATCH /issues/4"})...)
+	runChildren(t, f, "S2's tasks", 4, 1, s2Plan.ID, 7, s2Tasks)
+	runRecord(t, f, "S2's tasks", 4, 1, 7, s2Tasks, map[int][]int{8: {7}})
+	if childrenLooked(f, from, plan.CreatedAt) || childrenLooked(f, s1Done, s1Plan.CreatedAt) {
+		t.Errorf("S2's tasks: a pass looked for the epic's children, or S1's, again, with its record standing")
+	}
+	l.digest("S2's tasks", 2, nil)
+	quiet := len(f.Requests())
+	l.quiet("the tasks")
+	recordStands(t, f, "the tasks", quiet, epic, plan.CreatedAt, nil, false)
+
+	// 8. mertenvg sets S2 back to planning by hand, which the next pass
+	// records, and the planner revises S2's plan, as a revision of
+	// revision 1, whatever plan.review says: T1 changed, T2 dropped. Its
+	// revision 2 is the move to planned, which the pass after applies,
+	// keyed by its comment: T1's child, #7, is rewritten from the revision
+	// and sent back to ready, and T2's, #8, closed as not planned, its
+	// blocked-by link to #7 removed. The record of the revision goes on
+	// S2, and the revision's assumption under its Decisions. The pass after
+	// that judges #8's close sets stage:discarded on it.
+	f.RemoveLabel(4, childrenRunOwner, "stage:planned")
+	f.AddLabel(4, childrenRunOwner, "stage:planning")
+	l.outs(childrenRunStoryRevision(t))
+	l.step("S2 sent back", 4, "POST /issues/4/comments", "POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:planning")
+	s2Rev := l.plannedRev("S2 sent back", 4, 2, 4)
+	l.labels("S2 sent back", 4, false, "priority:p2", "stage:planned", "type:story")
+	l.step("S2's revision", 4, "PATCH /issues/7", "POST /issues/7/comments", "POST /issues/8/comments", "PATCH /issues/8",
+		"DELETE /issues/8/dependencies/blocked_by/700007", recordWrite(4), "PATCH /issues/4")
+	t1 := f.State().Issues[6]
+	if t1.Title != "Record when each quote expires, with a default lifetime" || !strings.HasSuffix(t1.Body, "\n\n<!-- issuedog:origin plan=#4 rev=2 item=T1 -->") {
+		t.Errorf("S2's revision: T1's child is %q, with body\n%s\nwant it rewritten from revision 2", t1.Title, t1.Body)
+	}
+	if got := t1.Comments[len(t1.Comments)-1].Body; !strings.HasSuffix(got, fmt.Sprintf("\n\n<!-- issuedog:transition from=ready to=ready event=p%d -->", s2Rev.ID)) {
+		t.Errorf("S2's revision: T1's child's newest comment is\n%s\nwant its move back to ready, keyed by revision 2's plan comment", got)
+	}
+	l.labels("S2's revision", 7, false, "effort:medium", "model:sonnet", "priority:p2", "scope:booking", "stage:ready", "type:task")
+	if t2 := f.State().Issues[7]; !t2.Closed || droppedReason(t, f, 8) != "not_planned" ||
+		!strings.HasPrefix(t2.Comments[len(t2.Comments)-1].Body, fmt.Sprintf("Closed as not planned, since #4's plan, rev 2, drops T2 ([the plan](https://github.com/o/r/issues/4#issuecomment-%d)).", s2Rev.ID)) {
+		t.Errorf("S2's revision: T2's child is closed %t, as %q, with comments %+v; want it closed as not planned, by revision 2", t2.Closed, droppedReason(t, f, 8), t2.Comments)
+	}
+	wantRec := "I've applied plan rev 2 to the children, which are now:\n- T1 #7: Record when each quote expires, with a default lifetime\n\n" +
+		"<!-- issuedog:created rev=2 children=7 -->"
+	if got := records(f.State().Issues[3]); !slices.Equal(got, []string{recordOf(1, 7, s2Tasks), wantRec}) {
+		t.Errorf("S2's revision: S2's records are\n%q\nwant revision 1's, then\n%q", got, wantRec)
+	}
+	if body := f.State().Issues[3].Body; !strings.Contains(body, "A default of 24 hours is right for every environment that sets none. (issuedog, plan rev 2)\n") {
+		t.Errorf("S2's revision: S2's body =\n%s\nwant revision 2's assumption under its Decisions", body)
+	}
+	l.step("T2's close judged", 4, "POST /issues/8/labels", "DELETE /issues/8/labels/stage:needs-human")
+	l.labels("T2's close judged", 8, true, "priority:p2", "scope:infra", "stage:discarded", "type:task")
+	l.quiet("S2's revision")
+
+	// 9. mertenvg closes S1's T1 and T2. The pass that judges the closes,
+	// the newest first, sets stage:completed on each, and, as every child
+	// S1's record names has closed, lists S1 as a finished story, keyed
+	// done-3, ranked after every other kind of item of the same score, but
+	// first here, as it blocks S2, announces it once and assigns mertenvg
+	// on it (#278).
 	f.CloseBy(5, childrenRunOwner)
 	f.CloseBy(6, childrenRunOwner)
-	l.step("the tasks closed", 3, "POST /issues/6/labels", "DELETE /issues/6/labels/stage:needs-human",
+	l.step("the tasks closed", 4, "POST /issues/6/labels", "DELETE /issues/6/labels/stage:needs-human",
 		"POST /issues/5/labels", "DELETE /issues/5/labels/stage:ready", "POST /issues/2/comments", "PATCH /issues/2", "POST /issues/3/assignees")
 	l.labels("the tasks closed", 5, true, "effort:medium", "model:sonnet", "priority:p1", "scope:booking", "stage:completed", "type:task")
 	l.labels("the tasks closed", 6, true, "priority:p1", "scope:infra", "stage:completed", "type:task")
@@ -492,32 +552,31 @@ func TestChildrenRun(t *testing.T) {
 	if body := f.State().Issues[1].Body; !strings.Contains(body, finished) {
 		t.Errorf("the tasks closed: the digest =\n%s\nwant S1's item\n%s", body, finished)
 	}
-	done := append([]string{"#3 Finished story p1 2"}, plans[1:]...)
-	l.digest("the tasks closed", 2, done, 3, 4)
+	done := []string{"#3 Finished story p1 2"}
+	l.digest("the tasks closed", 2, done, 3)
 	l.quiet("S1 finished")
 	l.restart("S1 finished")
-	l.digest("S1 finished: the restart", 2, done, 3, 4)
+	l.digest("S1 finished: the restart", 2, done, 3)
 
-	// 8. mertenvg closes S1, as its item asks once story verification
+	// 10. mertenvg closes S1, as its item asks once story verification
 	// passes. The close judge sets stage:completed, and S1's item ends. Its
 	// assignee stays, as on any closed issue (SPEC §9.6).
 	f.CloseBy(3, childrenRunOwner)
-	l.step("S1 closed", 3, "POST /issues/3/labels", "DELETE /issues/3/labels/stage:planned", "PATCH /issues/2")
+	l.step("S1 closed", 4, "POST /issues/3/labels", "DELETE /issues/3/labels/stage:planned", "PATCH /issues/2")
 	l.labels("S1 closed", 3, true, "effort:high", "model:opus", "priority:p1", "stage:completed", "type:story")
-	l.digest("S1 closed", 2, plans[1:], 3, 4)
+	l.digest("S1 closed", 2, nil, 3)
 	l.quiet("S1 closed")
 
-	// 9. A restart writes nothing and starts no run. Each child was filed
+	// 11. A restart writes nothing and starts no run. Each child was filed
 	// once, and the digest announced the finished story once.
 	l.restart("the end")
-	if n, news := len(f.State().Issues), digestComments(f, 2); n != 6 || len(news) != 1 {
-		t.Errorf("the end: %d issues, the digest's comments %q; want the epic, the digest, 2 stories and 2 tasks, and one announcement", n, news)
+	if n, news := len(f.State().Issues), digestComments(f, 2); n != 8 || len(news) != 1 {
+		t.Errorf("the end: %d issues, the digest's comments %q; want the epic, the digest, 2 stories and 4 tasks, and one announcement", n, news)
 	}
 	for i := range tasks { // closed, as T1 and T2 are now
 		tasks[i].labels = slices.Concat(slices.DeleteFunc(slices.Clone(tasks[i].labels), func(l string) bool { return strings.HasPrefix(l, "stage:") }), []string{"stage:completed"})
 		slices.Sort(tasks[i].labels)
 	}
-	runChildren(t, f, "the end", 3, 1, cs[len(cs)-2].ID, 5, tasks)
 	runRecord(t, f, "the end", 3, 1, 5, tasks, map[int][]int{6: {5}})
 	runRecord(t, f, "the end", epic, 1, 3, stories, map[int][]int{4: {3}})
 }
@@ -525,9 +584,10 @@ func TestChildrenRun(t *testing.T) {
 // TestChildrenRunIssueTypes is the shorter run on an origin whose main
 // types by issue type (types: issue-types): mertenvg's story, #1, typed
 // Story by him, at planning, its spec approved, gets its plan from the
-// planner, at plan-review, and his /approve files its tasks, #3 and #4,
-// with the issue type Task and no type label, linked under it and moved,
-// T2 blocked by T1, and the record. A restart writes nothing.
+// planner, as the move to planned, and the next pass files its tasks, #3
+// and #4, keyed by the plan comment, with the issue type Task and no type
+// label, linked under it and moved, T2 blocked by T1, and the record. A
+// restart writes nothing.
 func TestChildrenRunIssueTypes(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -539,36 +599,30 @@ func TestChildrenRunIssueTypes(t *testing.T) {
 	l.outs(childrenRunStoryPlan(t))
 
 	// 1. The first pass creates the digest, #2, and the planner posts the
-	// story's plan at plan-review, which the pass after lists and assigns.
+	// story's plan, which moves it to planned. Nothing waits on mertenvg,
+	// so the digest lists nothing.
 	l.step("the story's plan", 1, "POST /issues", "POST /graphql", "PATCH /issues/2",
 		"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning")
 	plan := l.planned("the story's plan", story, 1)
-	l.step("the story's plan listed", 1, "PATCH /issues/2", "POST /issues/1/assignees")
-	l.digest("the story's plan listed", 2, []string{"#1 Plan approval p2 1"}, story)
-	l.quiet("the story's plan")
+	l.labels("the story's plan", story, false, "stage:planned")
+	l.digest("the story's plan", 2, nil)
 
-	// 2. mertenvg's /approve files T1 and T2, each of type Task, with no
-	// type label, at the story's p2, then T2's blocked-by link to T1 and
-	// the record, and ends the story's item and assignment.
-	approve := f.AddComment(story, childrenRunOwner, "/approve")
-	l.step("the /approve", 1, slices.Concat(
-		[]string{"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review", discRunReact(approve)},
-		childWrites(story, 3, 4), blockWrites(4), []string{recordWrite(story), "PATCH /issues/2", "DELETE /issues/1/assignees"})...)
+	// 2. The next pass files T1 and T2, each of type Task, with no type
+	// label, at the story's p2, then T2's blocked-by link to T1 and the
+	// record, and the plan's assumptions go under the story's Decisions.
+	l.step("the story's tasks", 1, slices.Concat(childWrites(story, 3, 4), blockWrites(4), []string{recordWrite(story)})...)
 	tasks := []wantChild{
 		{"T1", "Record when each quote expires", "Task", []string{"effort:medium", "model:sonnet", "priority:p2", "scope:booking", "stage:ready"}, state.Ready},
 		{"T2", "Set the quote lifetime in production", "Task", []string{"priority:p2", "scope:infra", "stage:needs-human"}, state.NeedsHuman},
 	}
-	approval := fmt.Sprintf("Revision 1 of the plan is approved, by %s's `/approve`.\n\n"+
-		"<!-- issuedog:transition from=plan-review to=planned rev=1 body=%s cmd=%d seen=%d -->", childrenRunOwner, childrenRunPlanHash(plan.Body), approve, approve)
-	if added, want := l.added(story), []string{approval, recordOf(1, 3, tasks)}; !slices.Equal(added, want) {
-		t.Errorf("the /approve: added %q; want the approval, then the record:\n%q", added, want)
+	if added, want := l.added(story), []string{recordOf(1, 3, tasks)}; !slices.Equal(added, want) {
+		t.Errorf("the story's tasks: added %q; want the record:\n%q", added, want)
 	}
-	cs := l.comments(story)
-	runChildren(t, f, "the /approve", story, 1, cs[len(cs)-2].ID, 3, tasks)
-	runRecord(t, f, "the /approve", story, 1, 3, tasks, map[int][]int{4: {3}})
-	l.labels("the /approve", story, false, "stage:planned")
-	l.digest("the /approve", 2, nil)
+	runChildren(t, f, "the story's tasks", story, 1, plan.ID, 3, tasks)
+	runRecord(t, f, "the story's tasks", story, 1, 3, tasks, map[int][]int{4: {3}})
+	l.labels("the story's tasks", story, false, "stage:planned")
+	l.digest("the story's tasks", 2, nil)
 	l.quiet("the tasks")
 	l.restart("the end")
-	runChildren(t, f, "the end", story, 1, cs[len(cs)-2].ID, 3, tasks)
+	runChildren(t, f, "the end", story, 1, plan.ID, 3, tasks)
 }
