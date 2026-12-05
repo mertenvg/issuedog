@@ -73,3 +73,58 @@ func renderReplanNotice(attempts int, account string) string {
 func replanText(s *github.Snapshot, is state.Issue, attempts int, last string) string {
 	return renderReplanNotice(attempts, roundAccount(s, is, taskRoundBound(is), nil, last))
 }
+
+// The headings and introduction of the planner's attempts.md on a task
+// re-planned at its attempt cap (plannerAttempts).
+const (
+	replanNoticeLabel    = "the re-plan notice, with the round's account"
+	plannerAttemptsIntro = "The round of attempts that reached this task's attempt cap: issuedog's re-plan notice, " +
+		"which gives what each attempt tried and why it failed, then the findings of each attempt that reached verify, oldest first, " +
+		"with issuedog's markers left out."
+)
+
+// plannerAttempts is attempts.md for task is, at planning after its
+// re-plan, whose snapshot is s: the comment of its latest re-plan move
+// (replanMove), the notice with the round's account, then each findings
+// comment of that round, the verify loop's moves back with attempt= above
+// the round's start as it was before the move (taskRoundBound), oldest
+// first, under a heading naming its attempt (findingsLabel). Each is the
+// App's comment with its markers left out, fenced and escaped (ivSection).
+// It reads only s and is, so it costs no request.
+func plannerAttempts(s *github.Snapshot, is state.Issue) string {
+	at := -1
+	for i, m := range is.Markers {
+		if replanMove(m) {
+			at = i
+		}
+	}
+	title := "Attempts on #" + strconv.Itoa(s.Number)
+	notice, ok := is.MarkerComment(at)
+	if !ok {
+		return ivFile(title, plannerAttemptsIntro, nil, "None: issuedog finds no re-plan notice on this task.")
+	}
+	// A prefix of the markers keeps its comment IDs, so the round's start
+	// is the one the re-plan's move ended.
+	before := is
+	before.Markers, before.MarkerComments = is.Markers[:at], is.MarkerComments[:at]
+	bound := taskRoundBound(before)
+	findings := map[int64]int{}
+	for i, m := range before.Markers {
+		id, ok := before.MarkerComment(i)
+		if ok && id > bound && verifyLoopMove(m) && state.Stage(m.Fields["to"]) == state.InProgress && markerAttempt(m) > 0 {
+			findings[id] = markerAttempt(m)
+		}
+	}
+	var sections []string
+	for _, c := range s.Comments {
+		if c.ID == notice {
+			sections = append(sections, ivSection(replanNoticeLabel, ivStripMarkers(c.Body)))
+		}
+	}
+	for _, c := range s.Comments {
+		if k, ok := findings[c.ID]; ok {
+			sections = append(sections, ivSection(findingsLabel(k), ivStripMarkers(c.Body)))
+		}
+	}
+	return ivFile(title, plannerAttemptsIntro, sections, "")
+}
