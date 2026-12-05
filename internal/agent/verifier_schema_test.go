@@ -144,9 +144,9 @@ func TestVerifierSchemaFields(t *testing.T) {
 	}
 }
 
-// A question is the interviewer's own question shape, so the daemon checks
-// it as it checks the interviewer's (SPEC §9.1), not a near variant of it,
-// though it has no kind: only the interviewer's and the planner's are classed.
+// A question is the interviewer's own question shape, direction mark
+// included, so the daemon checks it as it checks the interviewer's (SPEC
+// §9.1), not a near variant of it.
 func TestVerifierQuestionShapeIsTheInterviewers(t *testing.T) {
 	t.Parallel()
 	raw, err := StageSchema("interviewer")
@@ -161,9 +161,6 @@ func TestVerifierQuestionShapeIsTheInterviewers(t *testing.T) {
 	for _, k := range []string{"type", "items"} {
 		got := valueAt(t, verifier, "properties", "questions", k)
 		want := valueAt(t, interviewer, "properties", "questions", k)
-		if k == "items" {
-			want = unclassed(t, want)
-		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("questions.%s is %v, want the interviewer's %v", k, got, want)
 		}
@@ -289,10 +286,10 @@ func TestVerifierPrompt(t *testing.T) {
 		"- `scenario`:", "- `likelihood`:", "- `impact`:",
 		"Return none of the follow-ups `followups.md` lists, open or closed",
 		"Only a `pass` files its candidates: any other verdict files none.",
-		// A question only for an ambiguous criterion, in the interviewer's
-		// shape.
-		"Return `question` only when an acceptance criterion is ambiguous: when it can be read more than one way, " +
-			"the readings need different code, and the issue, the conversation and the code don't settle which.",
+		// A question only for a direction reading of a criterion, in the
+		// interviewer's shape.
+		"Return `question` only for a direction question, and only when the preamble says the task has a story.",
+		"when the readings need different code and the issue, the conversation and the code don't settle which.",
 		"At most the per-round limit the preamble gives",
 		"`recommended` first, with a one-line `why`, then 1 to 3 `others`",
 		// The output: each verdict and its fields, notes always, and no
@@ -300,7 +297,7 @@ func TestVerifierPrompt(t *testing.T) {
 		"Set `verdict` and `notes`, then only the fields that go with the verdict",
 		"- `pass`: neither `findings` nor `questions`.",
 		"- `request_changes`: `findings`, at least one.",
-		"- `question`: `questions`.",
+		"- `question`: `questions`, direction questions only, on a task with a story.",
 		"`follow_ups` and `decisions` go with any verdict.",
 		"Output that breaks any of these rules counts as `request_changes`",
 	} {

@@ -282,7 +282,7 @@ func TestVerifierPromptBar(t *testing.T) {
 		"Put anything rarer than the bar in `follow_ups`",
 		"Return `pass` when no defect meets the bar and no criterion needs a question.",
 		"When a defect meets the bar and a criterion is also ambiguous, return `request_changes`: the next run can ask.",
-		"Doubt about whether something is a defect is yours to settle by the bar, not a question. A criterion with two real readings is one.",
+		"Doubt about whether something is a defect is yours to settle by the bar, not a question. A criterion with two real direction readings is one.",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("verifier.md doesn't contain %q", want)
@@ -703,5 +703,62 @@ func TestQuestionKindPrompts(t *testing.T) {
 		"A 👍 answer, `Q<r>.<k> → a. <option>: <why> (<login>, 👍 on round <r>)`, answers question `Q<r>.<k>` with `a`, by that login, in round `<r>`."
 	if !strings.Contains(string(shippedPrompt(t, "interviewer")), carry) {
 		t.Errorf("interviewer.md doesn't contain %q", carry)
+	}
+}
+
+// promptSection is the text of the shipped prompt name's section under
+// heading, up to the next heading.
+func promptSection(t *testing.T, name, heading string) string {
+	t.Helper()
+	p := string(shippedPrompt(t, name))
+	_, after, ok := strings.Cut(p, "\n## "+heading+"\n")
+	if !ok {
+		t.Fatalf("%s.md has no %q section", name, heading)
+	}
+	section, _, _ := strings.Cut(after, "\n## ")
+	return section
+}
+
+// The implementer and the verifier ask only direction questions, which their
+// prompts define, and only on a task with a story, where the round goes;
+// anything else, and any ambiguity on a task with no story, is decided by the
+// simplest sound option and recorded, never asked (SPEC §12). Their schemas
+// say the same of question, and their golden questions carry the direction
+// mark, which each question needs.
+func TestDirectionQuestionsOnlyOnAStory(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ stage, outcome string }{{"implementer", "outcome"}, {"verifier", "verdict"}} {
+		asking := promptSection(t, c.stage, "Asking questions")
+		for _, want := range []string{
+			"direction question", "only when the preamble says the task has a story",
+			"what is built, for whom, scope, user-visible behaviour, or a trade-off the owner cares about, such as cost or security posture",
+			"Set its `kind` to `direction`.",
+			"The round is posted on the task's story, and only that story's tasks wait for it.",
+			"On a task with no story, never return `question`",
+			"by the simplest sound", "record it in `decisions`",
+		} {
+			if !strings.Contains(strings.ToLower(asking), strings.ToLower(want)) {
+				t.Errorf("%s.md's asking section doesn't say %q", c.stage, want)
+			}
+		}
+		if strings.Contains(asking, "1a 2c") {
+			t.Errorf("%s.md's asking section gives a fixed reply syntax", c.stage)
+		}
+		desc, _ := valueAt(t, stageSchemaDoc(t, c.stage), "properties", c.outcome, "description").(string)
+		for _, want := range []string{"question: only on a task with a story, a direction question", "any ambiguity on a task with no story", "never asked"} {
+			if !strings.Contains(desc, want) {
+				t.Errorf("%s's %s description doesn't say %q: %q", c.stage, c.outcome, want, desc)
+			}
+		}
+		out := golden(t, c.stage, "question")
+		for i, q := range out["questions"].([]any) {
+			if kind := q.(map[string]any)["kind"]; kind != "direction" {
+				t.Errorf("%s's golden question %d has kind %v, want direction", c.stage, i+1, kind)
+			}
+		}
+		checkBad(t, c.stage, map[string]badOutput{
+			"no kind":      {"question", remove, []any{"questions", 0, "kind"}, "at '/questions/0': missing property 'kind'"},
+			"unknown kind": {"question", "choice", []any{"questions", 0, "kind"}, "at '/questions/0/kind': value must be one of"},
+		})
 	}
 }

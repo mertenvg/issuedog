@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "properties": {
     "outcome": {
-      "description": "commits: the change is committed in the clone; set title and summary. question: a criterion is ambiguous; set questions. handoff: an action only the owner can do blocks the task; set handoff. Set no other outcome's fields.",
+      "description": "commits: the change is committed in the clone; set title and summary. question: only on a task with a story, a direction question on what is built, for whom, scope, user-visible behaviour or a trade-off the owner cares about; set questions. Anything else, and any ambiguity on a task with no story, is decided by the simplest sound option and recorded in decisions, never asked. handoff: an action only the owner can do blocks the task; set handoff. Set no other outcome's fields.",
       "enum": ["commits", "question", "handoff"]
     },
     "title": {
@@ -60,9 +60,13 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["text", "blocks", "recommended", "others"],
+        "required": ["kind", "text", "blocks", "recommended", "others"],
         "additionalProperties": false,
         "properties": {
+          "kind": {
+            "description": "direction: what is built, for whom, scope, user-visible behaviour, and trade-offs the owner cares about, such as cost or security posture. implementation: everything else, decided by recommended, the simplest sound option, and never posted.",
+            "enum": ["direction", "implementation"]
+          },
           "text": {
             "description": "The question, in one line that stands alone.",
             "type": "string",
