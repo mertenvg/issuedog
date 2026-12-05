@@ -21,12 +21,14 @@ import (
 // This file is #318: an owner's comment posted while an interviewer or
 // planner run is in progress, when the run is left as a lease to resume.
 // Step 1 👍s the comment as an answer before Work resumes the lease, so the
-// comment must reach a run as input, or be a revision request at the review
-// stage the run's move lands at: never neither, and never both.
+// comment must reach a run as input, or be a revision request at the stage
+// the run's move lands at, spec-review or planned: never neither, and
+// never both.
 
 // reviewResumeStage is a fakeStage whose Apply posts what the stage's agent
-// posts on its move to review: at clarifying, a spec, with the next spec
-// revision (PostRevision), and at planning, plan revision 1 (planText). Its
+// posts on its move on: at clarifying, a spec, with the next spec revision
+// (PostRevision), and at planning, plan revision 1 (planText), moving to
+// planned. Its
 // Context gives the inputs' bodies as the prompt.
 type reviewResumeStage struct {
 	*fakeStage
@@ -35,7 +37,7 @@ type reviewResumeStage struct {
 
 func (rs reviewResumeStage) Apply(ctx context.Context, a *daemon.Applier, r daemon.Result) error {
 	if rs.at == state.Planning {
-		m := r.Move(state.PlanReview, state.TriggerPlanValid)
+		m := r.Move(state.Planned, state.TriggerPlanValid)
 		m.PlanRev, m.Text = 1, planText(r.S.Number, 1)
 		return a.Transition(ctx, r.S, r.Dirt.Has, m)
 	}
@@ -80,12 +82,12 @@ func reviewResumePlanning(f *githubtest.Fake) int64 {
 }
 
 // The issue's case, through the loop with step 1 wired as daemon.NewStep
-// wires it, for each review stage: the owner's comment posted during the
+// wires it, for each stage run: the owner's comment posted during the
 // run is 👍'd as an answer by the first pass after a restart, which drops
 // the resumed result rather than lose it (SPEC §8.2). The next pass's run
-// has it as input, and its move's seen covers it, so at the review stage
-// it's no revision request. Two more passes write nothing and start no run,
-// and the second, unchanged, asks only conditional GETs answered 304.
+// has it as input, and its move's seen covers it, so at the stage it moves
+// to it's no revision request. Two more passes write nothing and start no
+// run, and the second, unchanged, asks only conditional GETs answered 304.
 func TestReviewResumeLease(t *testing.T) {
 	t.Parallel()
 	for _, stage := range []state.Stage{state.Clarifying, state.Planning} {
@@ -94,7 +96,7 @@ func TestReviewResumeLease(t *testing.T) {
 			f := newFake(t)
 			review, seen := state.SpecReview, int64(0)
 			if stage == state.Planning {
-				review, seen = state.PlanReview, reviewResumePlanning(f)
+				review, seen = state.Planned, reviewResumePlanning(f)
 			} else {
 				seen = interview(f)
 			}
