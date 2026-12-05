@@ -94,6 +94,10 @@ const (
 	ruleCommits    = "commits"
 	ruleTitleType  = "title-type"
 	ruleTitleLimit = "title-length"
+	// A question is asked only on a task with a story, and only a
+	// direction question (SPEC §9.1).
+	ruleQuestionStory = "question-story"
+	ruleQuestionClass = "question-class"
 )
 
 // implementerFacts is what checkImplementer checks an output against.
@@ -108,10 +112,13 @@ type implementerFacts struct {
 	Issue        int
 	MaxQuestions int
 	Notify       []string
-	// Rounds is the question count of each round of every stage on the
-	// task so far (ivRoundCounts of allRounds): a question round is asked
-	// as round len(Rounds)+1, as nextRound numbers it (SPEC §9.1).
-	Rounds []int
+	// Story is the task's story (Daemon.taskStory), or nil for none. A
+	// question is asked only on a story, as its round (SPEC §9.1).
+	Story *github.Snapshot
+	// StoryRounds is the question count of each round of every stage on
+	// the story so far (ivRoundCounts of allRounds): a question round is
+	// asked there as round len(StoryRounds)+1, as nextRound numbers it.
+	StoryRounds []int
 }
 
 // checkImplementer checks out against f after the schema. Its error joins
@@ -124,10 +131,11 @@ type implementerFacts struct {
 //     and its comment, its text (renderCommits), its pr-text marker
 //     (commitsData) and its decisions marker together, within maxText
 //     less textRoom.
-//   - question has questions, and no title, summary or hand-off. Its
-//     questions follow the interviewer's question rules (checkQuestions),
-//     and its comment (renderQuestions), with its decisions marker, fits
-//     within maxText less textRoom.
+//   - question has questions, and no title, summary or hand-off. It needs
+//     a story, and every question marked direction. Its questions follow
+//     the interviewer's question rules (checkQuestions), and its comment on
+//     the story (renderStoryRound), with its decisions marker, fits within
+//     maxText less textRoom.
 //   - handoff has a hand-off, and no title, summary or questions. Every
 //     field of the hand-off is filled, as a human task's (checkHandoff),
 //     and its comment (renderHandoff), with its decisions marker, is
@@ -225,8 +233,19 @@ func checkImplementerQuestion(out implementerOutput, f implementerFacts, fail fu
 	if out.Handoff != nil {
 		fail(ruleOutcome, "question has no hand-off")
 	}
+	story := 0
+	if f.Story == nil {
+		fail(ruleQuestionStory, "the task has no story, so it asks no question: decide by the simplest sound option, and record it in decisions")
+	} else {
+		story = f.Story.Number
+	}
+	for i, q := range out.Questions {
+		if q.Kind != kindDirection {
+			fail(ruleQuestionClass, "question %d is %q, not direction: decide it by the simplest sound option, and record it in decisions", i+1, q.Kind)
+		}
+	}
 	checkQuestions(out.Questions, interviewFacts{MaxQuestions: f.MaxQuestions, Unclassed: true}, fail)
-	text := renderQuestions(interviewOutput{Questions: out.Questions}, f.Issue, len(f.Rounds)+1, roundReplyPlain, f.Notify)
+	text := renderStoryRound(out.Questions, story, len(f.StoryRounds)+1, f.Issue, implementerAgent, f.Notify)
 	if n := textLen(text) + decisionsLen(out.Decisions); n > maxText-textRoom {
 		fail(ruleLength, "the question round's comment is %d characters, over %d", n, maxText-textRoom)
 	}
@@ -234,27 +253,42 @@ func checkImplementerQuestion(out implementerOutput, f implementerFacts, fail fu
 
 // facts are what checkImplementer holds r's output to: the config's
 // pr.title_types, loop.max_questions_per_round and notify, the run's head,
-// the task's number, and the rounds of every stage on r.S so far.
-func (im *Implementer) facts(r Result) implementerFacts {
+// the task's number, and its story, if any, with the rounds of every stage
+// on it so far. It reads only what step 1 left (Daemon.taskStory).
+func (im *Implementer) facts(ctx context.Context, r Result) (implementerFacts, error) {
 	c := im.Daemon.Config
-	return implementerFacts{
+	f := implementerFacts{
 		TitleTypes:   c.PR.TitleTypes,
 		Head:         r.Head,
 		Issue:        r.S.Number,
 		MaxQuestions: int(c.Loop.MaxQuestionsPerRound),
 		Notify:       c.Notify,
-		Rounds:       ivRoundCounts(allRounds(r.S, im.Daemon.Step.AppSlug, r.Dirt.Has)),
 	}
+	story, dirt, err := im.Daemon.taskStory(ctx, r.S)
+	if err != nil {
+		return implementerFacts{}, err
+	}
+	if story != nil {
+		f.Story = story
+		f.StoryRounds = ivRoundCounts(allRounds(story, im.Daemon.Step.AppSlug, dirt.Has))
+	}
+	return f, nil
 }
 
 // Check checks r's output after its schema (checkImplementer): a broken
-// rule is a failed attempt, with nothing written. It reads nothing.
-func (im *Implementer) Check(_ context.Context, r Result) error {
+// rule is a failed attempt, with nothing written. A read that fails while
+// finding the task's story is a *checkReadError, so the result is applied
+// again on the next pass.
+func (im *Implementer) Check(ctx context.Context, r Result) error {
 	out, err := decodeImplementer(r.Output)
 	if err != nil {
 		return fmt.Errorf("check implementer run %s: %w", r.RunID, err)
 	}
-	return checkImplementer(out, im.facts(r))
+	f, err := im.facts(ctx, r)
+	if err != nil {
+		return &checkReadError{fmt.Errorf("the implementer's facts on #%d: %w", r.S.Number, err)}
+	}
+	return checkImplementer(out, f)
 }
 
 // renderCommits renders the comment of a commits outcome, on the move to
@@ -323,11 +357,14 @@ func runMoved(is state.Issue, r Result, triggers map[state.Stage]state.Trigger) 
 //     (Result.Attempt), and its comment renderCommits', with the pr-text
 //     marker after the transition marker (prTextMarker), which keeps the
 //     title and the summary for the task's PR (SPEC §11.5).
-//   - question: in-progress → clarifying on implementer-question, with
-//     round= and questions=, the round the next of every stage's
-//     (nextRound, SPEC §9.1), and its comment the round in the SPEC §9.1
-//     format, then the cc line (renderQuestions). The task waits there for
-//     its answer (Step.AnswerVisit).
+//   - question: first the round on the task's story (askOnStory), the
+//     next of every stage's there (nextRound, SPEC §9.1); then the task's
+//     in-progress → clarifying on implementer-question, with story= and
+//     round=, and no questions=, so the task's own rounds don't count it,
+//     and its comment linking the story's round (renderTaskAsked). A story
+//     not at planned, with no round of the run's on it, makes the apply
+//     wait for a later pass (errApplyWaits), the task still at
+//     in-progress.
 //   - handoff: in-progress → needs-human on implementer-blocked, and its
 //     comment the hand-off (renderHandoff), ending in the cc line.
 //
@@ -356,22 +393,42 @@ func (im *Implementer) Apply(ctx context.Context, a *Applier, r Result) error {
 	if err != nil {
 		return wrap(err)
 	}
-	f := im.facts(r)
+	f, err := im.facts(ctx, r)
+	if err != nil {
+		return wrap(err)
+	}
 	if err := checkImplementer(out, f); err != nil {
 		return wrap(err)
 	}
 	if out.Outcome == implementerQuestion {
-		round := nextRound(allRounds(r.S, a.AppSlug, r.Dirt.Has))
+		// The story is read again, as the task is, before its move.
+		story, err := a.Client.Snapshot(ctx, a.Owner, a.Repo, f.Story.Number)
+		if err != nil {
+			return wrap(err)
+		}
+		dirt, err := a.Dirty(ctx, story, im.Daemon.Step.Trust)
+		if err != nil {
+			return wrap(err)
+		}
+		sis := state.Derive(story, a.AppSlug, dirt.Has)
+		if key := (state.Key{Field: "run", ID: r.RunID}); !sis.Moved(key) && sis.Stage != state.Planned {
+			logr.Infof("%s/%s#%d: run %s's question waits for its story #%d, at %s, to be at %s", a.Owner, a.Repo, r.S.Number, r.RunID, story.Number, sis.Stage, state.Planned)
+			return wrap(fmt.Errorf("story #%d is at %s, not %s: %w", story.Number, sis.Stage, state.Planned, errApplyWaits))
+		}
+		round, err := askOnStory(ctx, a, story, dirt, r, out.Questions, implementerAgent, f.Notify)
+		if err != nil {
+			return wrap(err)
+		}
 		m := r.Move(state.Clarifying, state.TriggerImplementerQuestion)
 		if m.Fields == nil {
 			m.Fields = map[string]string{}
 		}
-		m.Fields["round"], m.Fields["questions"] = strconv.Itoa(round), strconv.Itoa(len(out.Questions))
-		m.Text = renderQuestions(interviewOutput{Questions: out.Questions}, r.S.Number, round, roundReplyPlain, f.Notify)
+		m.Fields[fieldStory], m.Fields["round"] = strconv.Itoa(story.Number), strconv.Itoa(round)
+		m.Text = renderTaskAsked(story.Number, round, implementerAgent)
 		if m.Markers, err = withDecisions(m.Markers, out.Decisions); err != nil {
 			return wrap(err)
 		}
-		logr.Infof("%s/%s#%d: run %s asks round %d, of %d questions, moving to %s", a.Owner, a.Repo, r.S.Number, r.RunID, round, len(out.Questions), state.Clarifying)
+		logr.Infof("%s/%s#%d: run %s asked round %d on story #%d, moving to %s", a.Owner, a.Repo, r.S.Number, r.RunID, round, story.Number, state.Clarifying)
 		if err := a.Transition(ctx, r.S, r.Dirt.Has, m); err != nil {
 			return wrap(err)
 		}

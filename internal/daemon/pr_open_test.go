@@ -149,7 +149,7 @@ var prMoveWrites = []string{"POST /check-runs", "POST /issues/1/comments", "POST
 // label, then checks the head and moves the task to pr-open
 // (pr_move_test.go), which releases the worker. The pass after reads no
 // PR, but assigns notify to it (prs.go), and picks the next task, whose
-// run asks a question, and once those
+// run hands off an owner action, and once those
 // writes are read, each unchanged pass after makes no request but 304s,
 // none of them for a PR: no second push, PR or label.
 func TestPROpenWholeRun(t *testing.T) {
@@ -160,7 +160,7 @@ func TestPROpenWholeRun(t *testing.T) {
 	v.out(1, ivResult(t, out))
 	notes := "The expiry check runs before the write, as the criteria ask."
 	v.out(2, verifierPass(t, notes))
-	v.out(3, ivResult(t, implementerOutput(t, "question")))
+	v.out(3, ivResult(t, implementerOutput(t, "handoff")))
 	n := f.AddIssue(wholeRunOwner, "Refuse an expired quote", "Booking an expired quote returns 410.", "type:task", "priority:p1", "scope:booking")
 	f.AddLabel(n, wholeRunOwner, "stage:in-progress")
 	ready := fileAt(f, "ready", "The next task.", "priority:p1", "scope:booking", "type:task")
@@ -219,14 +219,14 @@ func TestPROpenWholeRun(t *testing.T) {
 	if reads, prWrites := prRequests(f, from); reads != 0 || prWrites != 0 {
 		t.Errorf("the pass after the PR read /pulls %d times, and wrote it %d times; want neither", reads, prWrites)
 	}
-	if pickStage(f, ready) != "stage:clarifying" || v.runs() != 3 {
-		t.Errorf("the next task is at %s, after %d runs; want it picked, as the task at pr-open released the worker, and its run's question at clarifying",
+	if pickStage(f, ready) != "stage:needs-human" || v.runs() != 3 {
+		t.Errorf("the next task is at %s, after %d runs; want it picked, as the task at pr-open released the worker, and its run's hand-off at needs-human",
 			pickStage(f, ready), v.runs())
 	}
 	if got := assignees(f, pr.Number); !slices.Equal(got, []string{wholeRunOwner}) {
 		t.Errorf("the PR's assignees = %q; want %s, as the pass read the task's move to pr-open", got, wholeRunOwner)
 	}
-	// The next pass reads the question, lists it on the digest and assigns
+	// The next pass reads the hand-off, lists it on the digest and assigns
 	// notify to it, and the one after reads those writes.
 	v.passes(2)
 	for _, step := range []string{"first", "second"} {

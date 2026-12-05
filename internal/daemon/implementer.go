@@ -86,7 +86,8 @@ func (*Implementer) Pending(in Input) bool {
 //     sent it back to ready was an answer's and no implementer run has
 //     moved it since (implementerAnswers), then in.Inputs, or with
 //     neither, "none: first run".
-//   - system.md: the preamble (implementerPreamble), naming in.Target, on
+//   - system.md: the preamble (implementerPreamble), naming the task's
+//     story, if any (Daemon.taskStory), with its rounds, in.Target, on
 //     in.Branch, when the run has one, and in.Dropped when the task's head
 //     was dropped, then .issuedog/prompts/implementer.md from
 //     main or the shipped default (agent.Prompt).
@@ -137,6 +138,15 @@ func (im *Implementer) Context(ctx context.Context, in Input) (map[string][]byte
 	input = append(input, contextInputs(in.Inputs, func(github.Comment) string {
 		return "new since the task came to in-progress"
 	})...)
+	story, storyDirt, err := d.taskStory(ctx, s)
+	if err != nil {
+		return nil, wrap(err)
+	}
+	var storyRounds []interviewerRound
+	storyNumber := 0
+	if story != nil {
+		storyNumber, storyRounds = story.Number, allRounds(story, a.AppSlug, storyDirt.Has)
+	}
 	overruled, err := overrulesFor(ctx, d, s, in.Issue, in.Dirt, tc, nil, nil)
 	if err != nil {
 		return nil, wrap(err)
@@ -151,7 +161,7 @@ func (im *Implementer) Context(ctx context.Context, in Input) (map[string][]byte
 		"input.md": []byte(ivFile("Input for this run", implementerInputIntro,
 			input, "none: first run")),
 		"prompt.md": []byte(implementerTask(s.Number, in.ContextDir)),
-		"system.md": []byte(implementerPreamble(d.Config, all, in.Branch, in.Target, in.Dropped, in.Conflict) + "\n\n" + string(prompt)),
+		"system.md": []byte(implementerPreamble(d.Config, storyNumber, storyRounds, in.Branch, in.Target, in.Dropped, in.Conflict) + "\n\n" + string(prompt)),
 	}
 	return files, nil
 }
@@ -313,14 +323,17 @@ func implementerTask(number int, dir string) string {
 //     verify.test_globs, which it lists, as SPEC §10.1's rule 6 counts it;
 //   - the protected paths of SPEC §6.3, then verify.protected_paths
 //     (verify.Protected);
-//   - the rounds so far, every stage's (all), the next round's number
-//     (nextRound), and loop.max_questions_per_round;
+//   - whether the task has a story, story, and with one, that a question
+//     round is posted there and only of direction questions, the story's
+//     rounds so far, every stage's (storyRounds), the next round's number
+//     (nextRound), and loop.max_questions_per_round, or with none, that it
+//     never returns question (checkImplementerQuestion);
 //   - that a hand-off's kind is required and one of humanKinds, and that a
 //     goal that tests, confirms or checks something fails the run, as
 //     checkHandoff enforces them;
 //   - that commits needs commits past the run's start, and the comment's
 //     length (maxText less textRoom), as checkCommits counts it.
-func implementerPreamble(c *config.Config, all []interviewerRound, branch, target, dropped, conflict string) string {
+func implementerPreamble(c *config.Config, story int, storyRounds []interviewerRound, branch, target, dropped, conflict string) string {
 	types := make([]string, len(c.PR.TitleTypes))
 	for i, t := range c.PR.TitleTypes {
 		types[i] = "`" + github.Escape(t) + "`"
@@ -337,9 +350,16 @@ func implementerPreamble(c *config.Config, all []interviewerRound, branch, targe
 		}
 		testFiles = ": " + strings.Join(globs, ", ") + ". Test files don't count. It's a hard limit."
 	}
-	asked := fmt.Sprintf("No questions have been asked on this issue yet, so a question round now is round %d.", nextRound(all))
-	if len(all) > 0 {
-		asked = fmt.Sprintf("Questions so far on this issue: %s. A question round now is round %d.", ivRoundList(all), nextRound(all))
+	asked := "This task has no story, so never return `question`: decide every ambiguity by the simplest sound option, and record it in `decisions`."
+	if story != 0 {
+		asked = fmt.Sprintf("This task is in story #%d, so a question round is posted there, as the story's round, and only that story's tasks wait for its answer. "+
+			"Return `question` only for direction questions, each with `kind` `direction`: decide anything else by the simplest sound option, and record it in `decisions`. ", story)
+		if len(storyRounds) == 0 {
+			asked += fmt.Sprintf("No questions have been asked on story #%d yet, so a question round now is round %d.", story, nextRound(storyRounds))
+		} else {
+			asked += fmt.Sprintf("Questions so far on story #%d: %s. A question round now is round %d.", story, ivRoundList(storyRounds), nextRound(storyRounds))
+		}
+		asked += fmt.Sprintf(" At most %d questions in a round, each with 2 to 4 options.", c.Loop.MaxQuestionsPerRound)
 	}
 	has := "with its history but no branches and no remote"
 	if target != "" {
@@ -385,7 +405,7 @@ func implementerPreamble(c *config.Config, all []interviewerRound, branch, targe
 			c.Verify.MaxDiffLines, testFiles),
 		"- Never touch a protected path: " + strings.Join(paths, ", ") + ". A change that needs one is an owner action.",
 		"- `commits` needs at least one commit past the commit your checkout started at. Uncommitted work doesn't count.",
-		"- " + asked + fmt.Sprintf(" At most %d questions in a round, each with 2 to 4 options.", c.Loop.MaxQuestionsPerRound),
+		"- " + asked,
 		"- A hand-off's `kind` is required, and is one of: `" + strings.Join(humanKinds, "`, `") + "`. " +
 			"Testing, confirming or checking something is never a hand-off: a goal that tests, confirms or checks something fails the run.",
 		fmt.Sprintf("- The comment issuedog posts from your output, its PR title and summary, is at most %d characters. "+

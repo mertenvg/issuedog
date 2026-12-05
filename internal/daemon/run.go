@@ -393,8 +393,8 @@ func (p checksPassed) holds(head, target string) bool {
 // picks the next ready task,
 // moves it to in-progress and starts its run (pickTask), unless a task
 // holds the worker, or step 1 didn't finish on every issue this pass. A lease
-// whose issue has labels held back
-// (ErrLabelsHeld) waits, and no run starts until it's applied. So does a
+// whose issue has labels held back (ErrLabelsHeld), or whose Apply waits
+// (errApplyWaits), waits, and no run starts until it's applied. So does a
 // saved result on an issue step 1 didn't finish on this pass (resume),
 // whose wait resume logs: Work's error is then only a failure to keep the
 // lease, as step 1's own, if any, is the pass's already. An issue
@@ -418,7 +418,7 @@ func (r *Runs) Work(ctx context.Context, ready []Ready) (err error) {
 		r.swept = r.sweep(ctx)
 	}
 	skip, err := r.resume(ctx, ready)
-	if errors.Is(err, ErrLabelsHeld) {
+	if applyWaits(err) {
 		// The lease waits to be applied, and no run may start before it is.
 		return nil
 	}
@@ -822,7 +822,7 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 	}
 	// Step 1's read, rd.S, is from before the run, which was given all of
 	// it, so the apply has no later one to look at.
-	if err := r.applyLease(ctx, l, st, raw, out, nil); !errors.Is(err, ErrLabelsHeld) {
+	if err := r.applyLease(ctx, l, st, raw, out, nil); !applyWaits(err) {
 		return true, wrap(err)
 	}
 	return true, nil // the lease waits for the next pass to apply it
@@ -967,8 +967,9 @@ func outcome(raw []byte) (failed bool, text string) {
 // issue whose labels CheckLabels holds back: the error wraps
 // ErrLabelsHeld, and the lease and the result stay as they are, for a
 // later pass to apply once the labels are explained, or left out after
-// github.HoldBound. A result its Checker rejects (a checkError) is a failed
-// attempt, not a failure to apply. read is as for apply.
+// github.HoldBound. So is a result whose Apply waits (errApplyWaits). A
+// result its Checker rejects (a checkError) is a failed attempt, not a
+// failure to apply. read is as for apply.
 func (r *Runs) applyLease(ctx context.Context, l Lease, st Stage, raw []byte, out json.RawMessage, read *github.Snapshot) error {
 	err := r.apply(ctx, l, st, raw, out, read)
 	var ending *endError
@@ -979,7 +980,7 @@ func (r *Runs) applyLease(ctx context.Context, l Lease, st Stage, raw []byte, ou
 	if errors.As(err, &check) {
 		return r.failed(ctx, st, l, check.err)
 	}
-	if errors.Is(err, ErrLabelsHeld) {
+	if applyWaits(err) {
 		logr.Infof("run %s on #%d waits to be applied, which isn't counted as a failure: %v", l.RunID, l.Issue, err)
 		// A later pass applies it, and judges the assignees then (SPEC
 		// §9.6), as for a failed apply.
@@ -2314,4 +2315,17 @@ func stageOf(s *github.Snapshot) state.Stage {
 // spec-review and plan-review a revision request (SPEC §8.2).
 func overruleInput(stage state.Stage) bool {
 	return roundStage(stage) || stage == state.SpecReview || stage == state.PlanReview
+}
+
+// errApplyWaits is wrapped by a Stage's Apply error for a result it can't
+// write yet, such as a task's question round while its story isn't at
+// planned (askOnStory): as for labels held back (ErrLabelsHeld), the lease
+// and the result stay, uncounted, for a later pass to apply, and no run
+// starts before it's applied.
+var errApplyWaits = errors.New("the result waits for a later pass to apply it")
+
+// applyWaits reports whether err is an apply's that waits for a later
+// pass, uncounted: labels held back, or an Apply that waits.
+func applyWaits(err error) bool {
+	return errors.Is(err, ErrLabelsHeld) || errors.Is(err, errApplyWaits)
 }

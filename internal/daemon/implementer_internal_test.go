@@ -14,9 +14,11 @@ import (
 // with the config's values: the PR title types and the title's limit, the
 // diff limit, counting only files outside verify.test_globs, which it
 // lists (SPEC §10.1, rule 6), the protected paths
-// of SPEC §6.3 and verify.protected_paths, and the questions per round with
-// the rounds so far and the next round's number, which follows every
-// stage's rounds (nextRound), and that a hand-off's kind is
+// of SPEC §6.3 and verify.protected_paths, the task's story, if any, that
+// it asks only direction questions there, and the questions per round with
+// the story's rounds so far and the next round's number, which follows
+// every stage's rounds (nextRound), or with no story, that it never asks,
+// and that a hand-off's kind is
 // required and one of humanKinds, and a goal that tests, confirms or
 // checks something fails the run.
 func TestImplementerPreamble(t *testing.T) {
@@ -28,7 +30,7 @@ func TestImplementerPreamble(t *testing.T) {
 	c.Verify.ProtectedPaths = []string{"secrets/**", "deploy/<prod>", "ops/<!--`x"}
 	c.Loop.MaxQuestionsPerRound = 4
 	rounds := []interviewerRound{{Number: 1, Questions: 2}, {Number: 2, Questions: 1}}
-	got := implementerPreamble(c, rounds, "main", "", "", "")
+	got := implementerPreamble(c, 879, rounds, "main", "", "", "")
 	for _, want := range []string{
 		"- A PR title's `type` is one of: `feat`, `fix`, `perf` (`pr.title_types`), exactly as written. " +
 			"The title, `<type>: <sentence>`, is one line of at most 256 characters.",
@@ -36,7 +38,9 @@ func TestImplementerPreamble(t *testing.T) {
 			"`**/*_test.go`, `e2e/**`, `fix&lt;!--`/**`. Test files don't count. It's a hard limit.",
 		"- Never touch a protected path: `CODEOWNERS`, `.github/CODEOWNERS`, `docs/CODEOWNERS`, `.github/**`, `.issuedog/**`, " +
 			"`.claude/**`, `**/CLAUDE.md`, `**/CLAUDE.local.md`, `.mcp.json`, `secrets/**`, `deploy/<prod>`, `ops/&lt;!--`x`. A change that needs one is an owner action.",
-		"- Questions so far on this issue: round 1 (Q1.1–1.2), round 2 (Q2.1). A question round now is round 3. " +
+		"- This task is in story #879, so a question round is posted there, as the story's round, and only that story's tasks wait for its answer. " +
+			"Return `question` only for direction questions, each with `kind` `direction`: decide anything else by the simplest sound option, and record it in `decisions`. " +
+			"Questions so far on story #879: round 1 (Q1.1–1.2), round 2 (Q2.1). A question round now is round 3. " +
 			"At most 4 questions in a round, each with 2 to 4 options.",
 		"- A hand-off's `kind` is required, and is one of: `credentials`, `settings`, `spending`. " +
 			"Testing, confirming or checking something is never a hand-off: a goal that tests, confirms or checks something fails the run.",
@@ -48,11 +52,17 @@ func TestImplementerPreamble(t *testing.T) {
 			t.Errorf("the preamble =\n%s\nwant it to say\n%s", got, want)
 		}
 	}
-	if none := implementerPreamble(c, nil, "main", "", "", ""); !strings.Contains(none, "No questions have been asked on this issue yet, so a question round now is round 1.") {
-		t.Errorf("the preamble with no rounds =\n%s\nwant round 1 next", none)
+	if first := implementerPreamble(c, 879, nil, "main", "", "", ""); !strings.Contains(first, "- This task is in story #879, ") ||
+		!strings.Contains(first, "No questions have been asked on story #879 yet, so a question round now is round 1. At most 4 questions in a round") {
+		t.Errorf("the preamble with a story and no rounds =\n%s\nwant story #879 named, and round 1 next", first)
+	}
+	none := implementerPreamble(c, 0, nil, "main", "", "", "")
+	if want := "\n\n- This task has no story, so never return `question`: decide every ambiguity by the simplest sound option, and record it in `decisions`.\n\n"; !strings.Contains(none, want) ||
+		strings.Contains(none, "round 1") || strings.Contains(none, "questions in a round") {
+		t.Errorf("the preamble with no story =\n%s\nwant it to say\n%s\nand to give no round", none, want)
 	}
 	c.Verify.TestGlobs = nil
-	if all := implementerPreamble(c, nil, "main", "", "", ""); !strings.Contains(all, "counting only files outside `verify.test_globs`, which is empty, so every file counts.") {
+	if all := implementerPreamble(c, 0, nil, "main", "", "", ""); !strings.Contains(all, "counting only files outside `verify.test_globs`, which is empty, so every file counts.") {
 		t.Errorf("the preamble with no test globs =\n%s\nwant every file to count", all)
 	}
 }
@@ -65,7 +75,7 @@ func TestImplementerPreambleTarget(t *testing.T) {
 	t.Parallel()
 	c := config.Defaults()
 	target := strings.Repeat("ab", 20)
-	got := implementerPreamble(c, nil, "main", target, "", "")
+	got := implementerPreamble(c, 0, nil, "main", target, "", "")
 	for _, want := range []string{
 		"- You run in a detached checkout of the commit issuedog named for this task, with its history and one branch, `target` (below), but no remote, " +
 			"so git commands name HEAD. Commit your work there.",
@@ -76,7 +86,7 @@ func TestImplementerPreambleTarget(t *testing.T) {
 			t.Errorf("the preamble with a target =\n%s\nwant it to say\n%s", got, want)
 		}
 	}
-	none := implementerPreamble(c, nil, "main", "", "", "")
+	none := implementerPreamble(c, 0, nil, "main", "", "", "")
 	if strings.Contains(none, "`target`") || !strings.Contains(none, "with its history but no branches and no remote, so git commands name HEAD.") {
 		t.Errorf("the preamble with no target =\n%s\nwant no target named, and no branches", none)
 	}
@@ -91,7 +101,7 @@ func TestImplementerPreambleDropped(t *testing.T) {
 	t.Parallel()
 	c := config.Defaults()
 	finding := "The task's diff touches protected paths (SPEC 6.3 and verify.protected_paths):\n- .github/<!-- issuedog:x -->\n- ```"
-	got := implementerPreamble(c, nil, "main", "", finding, "")
+	got := implementerPreamble(c, 0, nil, "main", "", finding, "")
 	want := "issuedog checks your output and posts it.\n" +
 		"- The head your earlier runs left on this task fails verify's rule 2, as the finding below says, so issuedog dropped it: " +
 		"your checkout starts from `main`, as a first run's does, and holds none of their work. Do the task again from here. " +
@@ -104,7 +114,7 @@ func TestImplementerPreambleDropped(t *testing.T) {
 	if strings.Contains(got, "<!--") {
 		t.Errorf("the preamble with a dropped head =\n%s\nwant the finding's marker escaped", got)
 	}
-	if none := implementerPreamble(c, nil, "main", "", "", ""); strings.Contains(none, "dropped") || strings.Contains(none, "rule 2") {
+	if none := implementerPreamble(c, 0, nil, "main", "", "", ""); strings.Contains(none, "dropped") || strings.Contains(none, "rule 2") {
 		t.Errorf("the preamble with no dropped head =\n%s\nwant nothing of a dropped head", none)
 	}
 }
@@ -117,7 +127,7 @@ func TestImplementerPreambleStoryBranch(t *testing.T) {
 	t.Parallel()
 	c := config.Defaults()
 	target := strings.Repeat("cd", 20)
-	got := implementerPreamble(c, nil, "issuedog/1-a`b<!--", target, "a finding", "")
+	got := implementerPreamble(c, 0, nil, "issuedog/1-a`b<!--", target, "a finding", "")
 	for _, want := range []string{
 		"- Your checkout's `target` branch is ``issuedog/1-a`b&lt;!--`` at `" + target + "`, which your starting commit",
 		"so issuedog dropped it: your checkout starts from ``issuedog/1-a`b&lt;!--``, as a first run's does,",
@@ -126,7 +136,7 @@ func TestImplementerPreambleStoryBranch(t *testing.T) {
 			t.Errorf("the preamble on a story branch =\n%s\nwant it to say\n%s", got, want)
 		}
 	}
-	if none := implementerPreamble(c, nil, "", target, "a finding", ""); !strings.Contains(none, "branch is `main` at `"+target+"`") ||
+	if none := implementerPreamble(c, 0, nil, "", target, "a finding", ""); !strings.Contains(none, "branch is `main` at `"+target+"`") ||
 		!strings.Contains(none, "your checkout starts from `main`, as a first run's does") {
 		t.Errorf("the preamble with no branch named =\n%s\nwant main named", none)
 	}
@@ -143,7 +153,7 @@ func TestImplementerPreambleConflict(t *testing.T) {
 	t.Parallel()
 	c := config.Defaults()
 	tip, main := strings.Repeat("ef", 20), strings.Repeat("12", 20)
-	got := implementerPreamble(c, nil, "issuedog/1-a`b<!--", tip, "a finding", main)
+	got := implementerPreamble(c, 0, nil, "issuedog/1-a`b<!--", tip, "a finding", main)
 	for _, want := range []string{
 		"- This task is a conflict bug: `main` at `" + main + "` doesn't merge cleanly into the story branch ``issuedog/1-a`b&lt;!--``. " +
 			"Your checkout starts from that `main` commit, or from your earlier runs' work on it, and its `target` branch is ``issuedog/1-a`b&lt;!--`` at `" + tip + "`, " +
@@ -158,7 +168,7 @@ func TestImplementerPreambleConflict(t *testing.T) {
 	if strings.Contains(got, "which your starting commit doesn't merge with cleanly") {
 		t.Errorf("the conflict bug's preamble =\n%s\nwant no plain target line", got)
 	}
-	if none := implementerPreamble(c, nil, "issuedog/1-a`b<!--", "", "", main); strings.Contains(none, "conflict bug") || strings.Contains(none, "`target`") {
+	if none := implementerPreamble(c, 0, nil, "issuedog/1-a`b<!--", "", "", main); strings.Contains(none, "conflict bug") || strings.Contains(none, "`target`") {
 		t.Errorf("the conflict bug's preamble with no target =\n%s\nwant no target named", none)
 	}
 }

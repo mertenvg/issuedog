@@ -214,16 +214,20 @@ func taskRoundMove(m github.Marker) bool {
 
 // roundMove reports whether m is a stage run's move that may carry a
 // question round: the interviewer's (ivRoundMove), the planner's
-// (planRoundMove), or the implementer's or the verifier's (taskRoundMove).
-// Their rounds share one numbering per issue (SPEC §9.1).
+// (planRoundMove), the implementer's or the verifier's (taskRoundMove), or
+// a task's on its story (storyRoundMove). Their rounds share one numbering
+// per issue (SPEC §9.1).
 func roundMove(m github.Marker) bool {
-	return ivRoundMove(m) || planRoundMove(m) || taskRoundMove(m)
+	return ivRoundMove(m) || planRoundMove(m) || taskRoundMove(m) || storyRoundMove(m)
 }
 
 // roundAsker names the stage whose run asked the round on m, a move that
-// roundMove reports.
+// roundMove reports. A task's round on its story names its stage by
+// asker= (storyRoundMove).
 func roundAsker(m github.Marker) string {
 	switch {
+	case storyRoundMove(m):
+		return m.Fields[fieldAsker]
 	case ivRoundMove(m):
 		return interviewerAgent
 	case planRoundMove(m):
