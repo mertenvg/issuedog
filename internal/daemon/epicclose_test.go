@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -137,7 +138,8 @@ func TestEpicClose(t *testing.T) {
 
 // An epic planned into tasks acts as its own story (SPEC §4), and waits
 // for story verification, so once its tasks have all closed it stays
-// open, with no write: the digest lists it instead (TestDoneStoryEpic).
+// open, with one comment saying so, and the digest lists it
+// (TestDoneStoryEpic).
 func TestEpicCloseIntoTasks(t *testing.T) {
 	t.Parallel()
 	f, o := newFake(t), newOrigin(t)
@@ -152,9 +154,17 @@ func TestEpicCloseIntoTasks(t *testing.T) {
 		f.CloseBy(c, "owner")
 	}
 	for _, step := range []string{"every task closed", "the pass after", "the pass after that"} {
-		if w := epicCloseStep(t, f, d); len(w) != 0 {
-			t.Errorf("%s: the epic got %q; want nothing", step, w)
+		want := []string(nil)
+		if step == "every task closed" {
+			want = []string{"POST /issues/1/comments"} // it says it's finished (storydone.go)
 		}
+		if w := epicCloseStep(t, f, d); !slices.Equal(w, want) {
+			t.Errorf("%s: the epic got %q; want %q", step, w, want)
+		}
+	}
+	// Its notify is empty, so the comment has no cc line.
+	if c := f.State().Issues[0].Comments; !regexp.MustCompile(`^Every child of this story is closed, .* Its children: #2, #3, #4\.\n\n<!-- issuedog:finished key=[0-9]+ -->$`).MatchString(c[len(c)-1].Body) {
+		t.Errorf("the epic's newest comment is\n%s\nwant it to say it's finished", c[len(c)-1].Body)
 	}
 	if st, _ := epicCloseReason(t, f, 1); st != "open" {
 		t.Errorf("the epic planned into tasks is %s; want it open, waiting for story verification", st)

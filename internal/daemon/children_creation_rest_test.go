@@ -24,11 +24,12 @@ import (
 
 // creationRestStuck fails t unless issue 1 of f has one state error, for
 // plan revision rev's children, saying why, keyed by p, the comment
-// holding its move into planned, and a visit after it makes no request.
+// holding its move into planned, ending in the cc line of childrenStep's
+// notify, and a visit after it makes no request.
 func creationRestStuck(t *testing.T, f *githubtest.Fake, k childPlan, rev int, p int64, why string) {
 	t.Helper()
-	want := "I can't create the children of plan rev " + strconv.Itoa(rev) + ", as " + why +
-		". I won't try again until this issue moves, as by `/hold` and `/resume`. The daemon's log has the error.\n\n" + childrenCrashError(p)
+	want := errCC("I can't create the children of plan rev "+strconv.Itoa(rev)+", as "+why+
+		". I won't try again until this issue moves, as by `/hold` and `/resume`. The daemon's log has the error.\n\n"+childrenCrashError(p), "owner")
 	if got := childrenCrashErrors(f.State().Issues[0]); !reflect.DeepEqual(got, []string{want}) {
 		t.Errorf("issue 1's state errors are\n%q\nwant one\n%q", got, want)
 	}

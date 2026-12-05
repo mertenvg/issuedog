@@ -115,7 +115,7 @@ func TestPRLabelLeavesClosed(t *testing.T) {
 // crash comes at (SPEC §5.2): mallory swapped the PR's priority:p1 for
 // priority:p0 and added bug, and bob is assigned, so a pass removes
 // priority:p0, adds the task's priority:p1 back, leaves bug, and swaps
-// bob for notify.
+// bob for notify, and the PR's body gets the cc line.
 func TestPRLabelAndAssigneesReplay(t *testing.T) {
 	t.Parallel()
 	o := prItemOrigin(t)
@@ -136,7 +136,7 @@ func TestPRLabelAndAssigneesReplay(t *testing.T) {
 	if err := pass(clean); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"DELETE /issues/2/labels/priority:p0", "POST /issues/2/labels", "DELETE /issues/2/assignees", "POST /issues/2/assignees"}
+	want := []string{"DELETE /issues/2/labels/priority:p0", "POST /issues/2/labels", "PATCH /issues/2", "DELETE /issues/2/assignees", "POST /issues/2/assignees"}
 	if got := writesOf(clean); !slices.Equal(got, want) {
 		t.Errorf("the clean pass wrote %q; want %q", got, want)
 	}

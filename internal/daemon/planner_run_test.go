@@ -846,7 +846,7 @@ func TestPlannerWholeRunFails(t *testing.T) {
 		// them, as the comment quotes only a *ruleError (#320).
 		!strings.Contains(stopped, "\n\nThe last attempt failed:\n\n```text\nrule ") ||
 		!strings.Contains(stopped, `rule scope: T3's scope "web" isn't on the list`) ||
-		!strings.HasSuffix(stopped, fmt.Sprintf("\n```\n\n<!-- issuedog:error kind=attempts key=planning-%d -->", cs[0].ID)) {
+		!strings.HasSuffix(stopped, fmt.Sprintf("\n```\n\ncc @%s\n\n<!-- issuedog:error kind=attempts key=planning-%d -->", wholeRunOwner, cs[0].ID)) {
 		t.Errorf("%d attempts errors, the newest comment =\n%s\nwant one, naming the scope rule, fenced", errs, stopped)
 	}
 	p.labels("attempt 3", "stage:planning", "type:epic")

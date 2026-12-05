@@ -144,7 +144,7 @@ func (a *Applier) typeErrReport(ctx context.Context, s *github.Snapshot, is stat
 	if err != nil {
 		return fmt.Errorf("report the type: %w", err)
 	}
-	if err := a.comment(ctx, s, join(github.Escape(typeErrText(is)), marker)); err != nil {
+	if err := a.comment(ctx, s, join(github.Escape(discCC(typeErrText(is), a.Notify)), marker)); err != nil {
 		return fmt.Errorf("report the type: %w", err)
 	}
 	logr.Errorf("state error: %s", desc)

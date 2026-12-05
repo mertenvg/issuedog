@@ -316,7 +316,7 @@ func TestPlanDirtyResume(t *testing.T) {
 		{"a /resume back to planning, with the plan after it, still disagrees",
 			planDirtyResumedToPlanning,
 			func(testing.TB, *githubtest.Fake) issueWant {
-				return issueWant{[]string{"stage:held"}, []string{planDirtyDisagreed(state.Held, "`stage:plan-review`", 9008)}}
+				return issueWant{[]string{"stage:held"}, []string{errCC(planDirtyDisagreed(state.Held, "`stage:plan-review`", 9008), "owner")}}
 			}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -333,8 +333,8 @@ func TestChildrenStuckReported(t *testing.T) {
 			f := run(t, tt.setup, pass)
 			st := f.State()
 			p, _ := planMoveID(t, f)
-			want := "I can't create the children of plan rev 1, as " + tt.why +
-				". I won't try again until this issue moves, as by `/hold` and `/resume`. The daemon's log has the error.\n\n" + childrenCrashError(p)
+			want := errCC("I can't create the children of plan rev 1, as "+tt.why+
+				". I won't try again until this issue moves, as by `/hold` and `/resume`. The daemon's log has the error.\n\n"+childrenCrashError(p), "owner")
 			if got := childrenCrashErrors(st.Issues[0]); !reflect.DeepEqual(got, []string{want}) {
 				t.Errorf("issue 1's state errors are\n%q\nwant one\n%q", got, want)
 			}
