@@ -33,23 +33,25 @@ func closerErrMarker(event int64) string {
 // issue that by closed, as event, whose question failed on passes. It
 // says how to settle it without GitHub's answer, as a 👍 isn't read on a
 // closed issue, and that the daemon's log has the question's error, which
-// is GitHub's text, where it once quoted it (closerErrCause, #320).
+// is GitHub's text, where it once quoted it (closerErrCause, #320). It
+// ends in the cc line of digestNotifyOrigin's notify, owner.
 func closerErrOnClosed(by string, event int64, passes int) string {
 	return fmt.Sprintf("I can't tell how this issue was closed: asking GitHub whether %s's close was a merge failed on %d passes. "+
 		"So I've neither accepted nor reverted it, and its stage label stays as it is. "+
 		"I ask again on every pass, and judge the close once GitHub answers. "+
 		"A 👍 here isn't read while the issue is closed. To settle it yourself, reopen the issue and close it again: "+
-		"a trusted user's close stands without asking GitHub how it was made.\n\nThe last question failed; see the daemon's log for why.\n\n%s",
+		"a trusted user's close stands without asking GitHub how it was made.\n\nThe last question failed; see the daemon's log for why.\n\ncc @owner\n\n%s",
 		by, passes, closerErrMarker(event))
 }
 
 // closerErrOnOpen is the closer state error the App posts on an open issue
 // that by closed, as event, whose question failed on passes, saying the
-// daemon's log has the question's error, as closerErrOnClosed does.
+// daemon's log has the question's error and ending in owner's cc line, as
+// closerErrOnClosed does.
 func closerErrOnOpen(by string, event int64, passes int) string {
 	return fmt.Sprintf("%s closed this issue, and it was reopened, but I can't tell whether that close was a merge: "+
 		"asking GitHub how it was made failed on %d passes. Until GitHub answers, that close holds nothing here. "+
-		"I ask again on every pass, and this error ends once it answers.\n\nThe last question failed; see the daemon's log for why.\n\n%s",
+		"I ask again on every pass, and this error ends once it answers.\n\nThe last question failed; see the daemon's log for why.\n\ncc @owner\n\n%s",
 		by, passes, closerErrMarker(event))
 }
 

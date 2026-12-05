@@ -176,7 +176,7 @@ func TestAdoptedRepostBeforeTypeCheck(t *testing.T) {
 	had := len(before.State().Issues[2].Comments)
 	githubtest.Replay(t, setup, adoptedChildStep(t, 3))
 	f := run(t, setup, adoptedChildStep(t, 3))
-	want := []string{adoptedRepostLine + "\n\n" + changedRepostOrigin, typeErrWant("feature", "ready", retype, true)}
+	want := []string{adoptedRepostLine + "\n\n" + changedRepostOrigin, errCC(typeErrWant("feature", "ready", retype, true), "owner")}
 	if added := originAdded(f, 3, had); !slices.Equal(added, want) {
 		t.Errorf("T2's child's new comments are\n%q\nwant\n%q", added, want)
 	}

@@ -31,11 +31,12 @@ import (
 
 // listedPR is what the poll last listed of a PR the App opened, or what a
 // write to it answered: whether it's open, whether it merged, when it
-// closed and when it was last updated, its title, which is raw, and its
-// labels and assignees.
+// closed and when it was last updated, its title and body, which are raw,
+// and its labels and assignees.
 type listedPR struct {
 	Number              int
 	Title               string
+	Body                string
 	Open, Merged        bool
 	ClosedAt, UpdatedAt time.Time
 	Labels, Assignees   []string
@@ -59,7 +60,7 @@ func (d *Daemon) prKeep(is *gogithub.Issue) {
 	if d.prs == nil {
 		d.prs = map[int]listedPR{}
 	}
-	p := listedPR{Number: is.GetNumber(), Title: is.GetTitle(), Open: is.GetState() == "open",
+	p := listedPR{Number: is.GetNumber(), Title: is.GetTitle(), Body: is.GetBody(), Open: is.GetState() == "open",
 		Merged: !is.GetPullRequestLinks().GetMergedAt().IsZero(), ClosedAt: is.GetClosedAt().Time, UpdatedAt: is.GetUpdatedAt().Time,
 		Labels: labels, Assignees: assignListed(is)}
 	if old, ok := d.prs[p.Number]; p.Open && !p.Merged && (!ok || !old.UpdatedAt.Equal(p.UpdatedAt)) {
@@ -171,6 +172,52 @@ func (d *Daemon) prLabel(ctx context.Context, p listedPR, task int, want string)
 	d.prs[p.Number] = p
 	logr.Infof("%s/%s#%d: added %s to it, its task #%d's priority", a.Owner, a.Repo, p.Number, want, task)
 	return nil
+}
+
+// prCCPass mentions notify on each PR a pull request item that stands
+// names (waitItem.AssignPR, digestCacheOf), as the PR waits on the owner
+// at pr-open (SPEC §9, #1103): a body with no cc line (holdItemCCRE) gets
+// one appended, and one with a cc line already, as after a restart, is
+// left alone. A task to be read again, as after step 2 failed to move it,
+// waits for that read. It's judged from what the poll listed and the
+// answer to the last write, so an unchanged poll makes no request.
+// Iterate runs it after the digest, if Daemon.Assign is set, as it goes
+// with the PR's assignees (assignPRs). A failed write is the pass's error, and the rest
+// carry on: the next pass writes again if the body still has no cc line.
+func (d *Daemon) prCCPass(ctx context.Context) error {
+	a := d.Step.Applier
+	cc := ccLines(a.Notify)
+	if !d.Assign || len(cc) == 0 {
+		return nil
+	}
+	want := map[int]bool{}
+	for _, n := range slices.Sorted(maps.Keys(d.digestCache)) {
+		if d.stale[n] { // its item may be gone once it's read again, as after a failed move
+			continue
+		}
+		for _, it := range d.digestCacheOf(n) {
+			if it.Kind == waitPR {
+				want[it.AssignPR] = true
+			}
+		}
+	}
+	var errs []error
+	for _, n := range slices.Sorted(maps.Keys(want)) {
+		p := d.prs[n]
+		if holdItemCCRE.MatchString(p.Body) {
+			continue
+		}
+		body := join(p.Body, cc[0])
+		got, _, err := a.Client.Issues.Update(ctx, a.Owner, a.Repo, n, gogithub.UpdateIssueRequest{Body: &body})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("the cc line of PR %s/%s#%d: %w", a.Owner, a.Repo, n, err))
+			continue
+		}
+		p.Body = got.GetBody()
+		d.prs[n] = p
+		logr.Infof("%s/%s#%d: added the cc line to its body, as it waits on the owner", a.Owner, a.Repo, n)
+	}
+	return errors.Join(errs...)
 }
 
 // prLink is the link to PR pr, for its digest item.

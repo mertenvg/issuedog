@@ -460,7 +460,7 @@ func (st *Step) followUpsStuckReport(ctx context.Context, s *github.Snapshot, li
 	}
 	text := fmt.Sprintf("I can't file the follow-ups of [this pass](%s), as %s, so I've stopped filing them. "+
 		"I won't try again until this issue moves, as by `/hold` and `/resume`. The daemon's log has the error.", link, stuck.why)
-	if err := st.comment(ctx, s, join(github.Escape(text), marker)); err != nil {
+	if err := st.comment(ctx, s, join(github.Escape(discCC(text, st.Notify)), marker)); err != nil {
 		return fmt.Errorf("report why the follow-ups can't be filed: %w", err)
 	}
 	logr.Errorf("state error: %v", cause)

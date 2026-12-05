@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/mertenvg/issuedog/internal/daemon"
+	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/state"
 )
@@ -155,6 +156,11 @@ func TestDoneStory(t *testing.T) {
 		!strings.Contains(c[len(c)-1], "<!-- issuedog:digest-new items=done-1 -->") {
 		t.Errorf("the announcement is\n%s\nwant the finished story, keyed done-1", c[len(c)-1])
 	}
+	doneFinished(t, f, 1, "after the last child closed")
+	if c := f.State().Issues[0].Comments; !strings.HasPrefix(c[len(c)-1].Body, "Every child of this story is closed, so it waits for story verification, "+
+		"which runs by hand for now. Close it once that passes. Its children: #2, #3, #4.\n\ncc @owner\n\n<!-- issuedog:finished key=") {
+		t.Errorf("the story's newest comment is\n%s\nwant it to say it's finished, ending in the cc line", c[len(c)-1].Body)
+	}
 	doneStep(t, f, d, "a pass that reads the closed children's judged closes")
 	doneUnchanged(t, f, d)
 	if w := digestPass(t, f, doneStoryDaemon(t, f, o)); len(w) != 0 {
@@ -174,6 +180,7 @@ func TestDoneStory(t *testing.T) {
 	if got := digestRunNews(f, digestN); got != news+1 {
 		t.Errorf("the digest has %d digest-new comments after it came back; want %d, no second announcement", got, news+1)
 	}
+	doneFinished(t, f, 1, "after #4 closed again, with no new move into planned")
 
 	extra := f.AddIssue("owner", "One more thing", "Added by hand.")
 	f.SetParent(extra, 1)
@@ -194,6 +201,45 @@ func TestDoneStory(t *testing.T) {
 	}
 	if got := assignees(f, 1); !slices.Equal(got, []string{"owner"}) {
 		t.Errorf("the closed story's assignees = %q; want owner left, as on any closed issue", got)
+	}
+
+	// The owner reopens the story, which holds it, and resumes it: a new
+	// move into planned, so it finishes again, and says so again, once.
+	f.ReopenBy(1, "owner")
+	iterate(t, d)
+	iterate(t, d)
+	f.AddComment(1, "owner", "/resume")
+	iterate(t, d)
+	iterate(t, d)
+	if got := doneFinishedKeys(f, 1); len(got) != 2 || got[0] == got[1] {
+		t.Errorf("after the story was reopened and resumed, its finished comments are keyed %q; want two, keyed apart", got)
+	}
+	doneUnchanged(t, f, d)
+	if w := digestPass(t, f, doneStoryDaemon(t, f, o)); len(w) != 0 {
+		t.Errorf("a restart after it finished again wrote %q; want nothing", w)
+	}
+}
+
+// doneFinishedKeys returns the keys of the App's finished comments on
+// issue n, in order, that say every child is closed and end in the cc
+// line.
+func doneFinishedKeys(f *githubtest.Fake, n int) []string {
+	var keys []string
+	for _, c := range f.State().Issues[n-1].Comments {
+		for _, m := range github.TrustedMarkers(github.Author{Login: c.Author, Type: "Bot"}, c.Body, slug) {
+			if m.Kind == "finished" && strings.HasPrefix(c.Body, "Every child of this story is closed") && strings.Contains(c.Body, "\n\ncc @owner\n\n<!--") {
+				keys = append(keys, m.Fields["key"])
+			}
+		}
+	}
+	return keys
+}
+
+// doneFinished fails t unless issue n has exactly one finished comment.
+func doneFinished(t *testing.T, f *githubtest.Fake, n int, step string) {
+	t.Helper()
+	if got := doneFinishedKeys(f, n); len(got) != 1 {
+		t.Errorf("%s: #%d's finished comments are keyed %q; want one", step, n, got)
 	}
 }
 

@@ -238,7 +238,7 @@ func (a *Applier) closerErrReport(ctx context.Context, s *github.Snapshot, dirty
 	if t.cause != nil {
 		text += publicCauseText("question", publicCause(t.cause))
 	}
-	if err := a.comment(ctx, s, join(github.Escape(text), marker)); err != nil {
+	if err := a.comment(ctx, s, join(github.Escape(discCC(text, a.Notify)), marker)); err != nil {
 		return 0, fmt.Errorf("report the closer of close %d: %w", cl.ID, err)
 	}
 	logr.Errorf("state error: %s/%s#%d: how its close %d was made is unknown after %d passes: %v",

@@ -479,8 +479,8 @@ func TestTypeErrTriageUnknownType(t *testing.T) {
 	if errs := errorMarkers(f, 1); g.runs() != 1 || !slices.Equal(errs, want) {
 		t.Fatalf("%d runs, errors %q after a change to another unknown type; want still one run, and %q", g.runs(), errs, want)
 	}
-	if got := commentBodies(f, 1); len(got) == 0 || got[len(got)-1] != typeErrWant("idea", "intake", next, true) {
-		t.Errorf("comments %q; want the last %q", got, typeErrWant("idea", "intake", next, true))
+	if got, last := commentBodies(f, 1), errCC(typeErrWant("idea", "intake", next, true), "owner"); len(got) == 0 || got[len(got)-1] != last {
+		t.Errorf("comments %q; want the last %q", got, last)
 	}
 	// The rig records no ack, so the App's ack reply stands for one.
 	r := f.AddReaction(digestRunCommentID(t, f, 1, want[1]), "owner", "+1")

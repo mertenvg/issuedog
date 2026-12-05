@@ -1780,7 +1780,7 @@ func (r *Runs) reportCap(ctx context.Context, s *github.Snapshot, st Stage, l Le
 		}
 		text += publicCauseText("attempt", quote)
 	}
-	if err := a.comment(ctx, s, join(github.Escape(text), marker)); err != nil {
+	if err := a.comment(ctx, s, join(github.Escape(discCC(text, a.Notify)), marker)); err != nil {
 		return wrap(err)
 	}
 	logr.Errorf("state error: the %s run on %s/%s#%d failed %d times", st.Agent(), a.Owner, a.Repo, l.Issue, r.limit())
@@ -1821,7 +1821,7 @@ func (r *Runs) reportLabels(ctx context.Context, s, fresh *github.Snapshot, stag
 	}
 	text := fmt.Sprintf("I can't start the %s run, because of this issue's model and effort labels: %s. Nothing runs here until they're fixed: "+
 		"at most one label of each kind, each naming a model in models.allowed or an effort level.", st.Agent(), why)
-	if err := a.comment(ctx, fresh, join(github.Escape(text), marker)); err != nil {
+	if err := a.comment(ctx, fresh, join(github.Escape(discCC(text, a.Notify)), marker)); err != nil {
 		return fmt.Errorf("report the labels of #%d: %w", n, err)
 	}
 	logr.Errorf("state error: %s/%s#%d: no %s run: %v", a.Owner, a.Repo, n, st.Agent(), cause)
@@ -1916,7 +1916,7 @@ func (r *Runs) blocked(ctx context.Context, s *github.Snapshot, d Dirt, st Stage
 			return fmt.Errorf("report run %s's move: %w", l.RunID, err)
 		}
 		text := fmt.Sprintf("I can't apply the result of the %s run: %v. It won't run again until this issue changes.", st.Agent(), cause)
-		if err := a.comment(ctx, s, join(github.Escape(text), marker)); err != nil {
+		if err := a.comment(ctx, s, join(github.Escape(discCC(text, a.Notify)), marker)); err != nil {
 			return fmt.Errorf("report run %s's move: %w", l.RunID, err)
 		}
 		logr.Errorf("state error: %s/%s#%d: run %s: %v", a.Owner, a.Repo, l.Issue, l.RunID, cause)

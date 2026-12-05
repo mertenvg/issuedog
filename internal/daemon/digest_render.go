@@ -277,7 +277,10 @@ func digestRenderKindName(k waitKind) string {
 // line (prMove), a stalled task, as nothing the App posts says it's
 // stalled, and a task a revision dropped while its PR is open, as its
 // hold's comment has no cc line (droppedHoldText). A kind added later gets
-// the mention unless it's listed here.
+// the mention unless it's listed here. A state error's comment, a finished
+// story's comment (storyDonePass) and a pull request's body (prCCPass) now
+// end in a cc line too (#1103), but they keep the digest's mention till the
+// digest stops posting, so none goes unmentioned in between.
 func digestRenderMentions(it waitItem) bool {
 	switch it.Kind {
 	case waitApproval, waitPlanApproval, waitQuestion, waitFlag, waitHuman, waitHandoff, waitFollowUp:

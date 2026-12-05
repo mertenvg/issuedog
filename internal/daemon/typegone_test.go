@@ -113,7 +113,7 @@ func TestTypeGoneLoop(t *testing.T) {
 	f.SetOrgIssueTypes(githubtest.OrgIssueType{Name: "Bug"}, githubtest.OrgIssueType{Name: "Epic"})
 	key := f.SetTypeBy(1, "mallory", "Epic")
 	d.pass(t)
-	if got, want := commentBodies(f, 1)[1:], []string{typeGoneWant("`Epic`", false, fmt.Sprint(key))}; !slices.Equal(got, want) {
+	if got, want := commentBodies(f, 1)[1:], []string{errCC(typeGoneWant("`Epic`", false, fmt.Sprint(key)), "owner")}; !slices.Equal(got, want) {
 		t.Errorf("comments %q; want %q", got, want)
 	}
 	if got := digestRunNews(f, 2); got != news+1 {

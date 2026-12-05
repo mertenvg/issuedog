@@ -89,7 +89,7 @@ func TestPhase1PinDigestDisagreement(t *testing.T) {
 	digestRunStep(t, f, d, "the removal", fmt.Sprintf("POST /issues/%d/comments", n), fmt.Sprintf("POST /issues/%d/labels", n),
 		fmt.Sprintf("POST /issues/%d/comments", digest), fmt.Sprintf("PATCH /issues/%d", digest))
 	if got, want := newestComment(f, n), "The stage labels didn't match this issue's latest transition, to `ready`, so I've set them to match. "+
-		"They were: none.\n\n<!-- issuedog:error kind=disagreement key="+key+" -->"; got != want {
+		"They were: none.\n\ncc @"+digestRunOwner+"\n\n<!-- issuedog:error kind=disagreement key="+key+" -->"; got != want {
 		t.Errorf("newest comment on #%d = %q; want the disagreement, %q", n, got, want)
 	}
 	if got := ivLabels(f, n); !slices.Equal(got, []string{"stage:ready"}) {
@@ -133,7 +133,7 @@ func TestPhase1PinDigestTransition(t *testing.T) {
 		fmt.Sprintf("POST /issues/%d/comments", parent), fmt.Sprintf("POST /issues/%d/labels", parent),
 		fmt.Sprintf("DELETE /issues/%d/labels/stage:held", parent), fmt.Sprintf("POST /issues/comments/%d/reactions", resume))
 	if got, want := newestComment(f, child), "I can't move this issue from `held` to `ready` on resume: the transition table (SPEC §7.2) "+
-		"has no such row for a untyped issue. It stays at `held`.\n\n<!-- issuedog:error kind=transition key="+key+" -->"; got != want {
+		"has no such row for a untyped issue. It stays at `held`.\n\ncc @"+digestRunOwner+"\n\n<!-- issuedog:error kind=transition key="+key+" -->"; got != want {
 		t.Errorf("newest comment on #%d = %q; want the transition error, %q", child, got, want)
 	}
 	if got := ivLabels(f, child); !slices.Equal(got, []string{"stage:held"}) {

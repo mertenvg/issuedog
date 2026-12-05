@@ -971,7 +971,7 @@ func TestClosingStageAfterReopenHold(t *testing.T) {
 	iterate(t, d)
 	is := f.State().Issues[0]
 	want := fmt.Sprintf("The stage labels didn't match this issue's latest transition, to `held`, so I've set them to match. "+
-		"They were: `stage:completed`, `stage:held`. `stage:completed` and `stage:discarded` are only for a closed issue.\n\n"+
+		"They were: `stage:completed`, `stage:held`. `stage:completed` and `stage:discarded` are only for a closed issue.\n\ncc @owner\n\n"+
 		"<!-- issuedog:error kind=disagreement key=%d -->", event)
 	if got := closingComments(f, 1, 2); !slices.Equal(is.Labels, []string{"stage:held"}) || !slices.Equal(got, []string{want}) {
 		t.Errorf("labels %q, comments\n%q\nwant stage:held and\n%q", is.Labels, got, want)

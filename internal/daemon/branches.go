@@ -251,7 +251,7 @@ func (d *Daemon) branchesJudge(ctx context.Context, s *github.Snapshot, names []
 	if err != nil {
 		return wrap(err)
 	}
-	if err := a.comment(ctx, s, join(github.Escape(branchesText(n, names, story)), marker)); err != nil {
+	if err := a.comment(ctx, s, join(github.Escape(discCC(branchesText(n, names, story), a.Notify)), marker)); err != nil {
 		return wrap(err)
 	}
 	logr.Errorf("state error: %s", desc)

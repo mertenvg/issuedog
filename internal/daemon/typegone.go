@@ -59,7 +59,7 @@ func (a *Applier) typeGoneReport(ctx context.Context, s *github.Snapshot, dirty 
 	if err != nil {
 		return fmt.Errorf("report the issue type the org deleted: %w", err)
 	}
-	if err := a.comment(ctx, s, join(github.Escape(typeGoneText(*lo)), marker)); err != nil {
+	if err := a.comment(ctx, s, join(github.Escape(discCC(typeGoneText(*lo), a.Notify)), marker)); err != nil {
 		return fmt.Errorf("report the issue type the org deleted: %w", err)
 	}
 	logr.Errorf("state error: %s", desc)
