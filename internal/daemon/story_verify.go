@@ -43,6 +43,18 @@ func storyVerified(is state.Issue, tip, children string) bool {
 	})
 }
 
+// storyVerdictLatest is the verdict, pass or findings, and the tip of is's
+// latest clean story-verify marker, a story's state (as for
+// storyVerified), or "" and "" with none.
+func storyVerdictLatest(is state.Issue) (verdict, tip string) {
+	for _, m := range slices.Backward(is.Markers) {
+		if m.Kind == storyVerifyKind {
+			return m.Fields["verdict"], m.Fields["tip"]
+		}
+	}
+	return "", ""
+}
+
 // storyChildrenList is story's sub-issues in this repo, open and closed, as
 // plannerSubIssues lists them, by number, sorted and joined by commas, or
 // state.CreatedNone with none. It costs one request a page of 100.

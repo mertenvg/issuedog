@@ -15,7 +15,7 @@
 
 **Finished story**, priority p1, unblocks 1 open issue (itself included)
 
-- Every child of this story is closed, so it waits for story verification, which runs by hand for now. Close it once that passes.
+- Every child of this story is closed, so it waits for story verification, which issuedog runs on its story branch's tip, or on `main` with no branch.
 - Its children: #12, #13.
 - Answer here: https://github.com/o/r/issues/50
 

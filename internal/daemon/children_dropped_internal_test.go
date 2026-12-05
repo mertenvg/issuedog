@@ -29,11 +29,11 @@ func TestDroppedText(t *testing.T) {
 // dropped them all (state.CreatedNone), says so, rather than listing none.
 func TestDroppedWaitDoneNone(t *testing.T) {
 	t.Parallel()
-	got := waitDoneLines([]int{})
+	got := waitDoneLines([]int{}, state.Issue{})
 	if len(got) != 2 || got[1].Text != "Its plan's latest revision left it no children." {
 		t.Errorf("waitDoneLines(none) = %+v, want its second line to say it has no children", got)
 	}
-	if got := waitDoneLines([]int{2, 3}); !slices.ContainsFunc(got, func(l waitLine) bool { return l.Text == "Its children: #2, #3." }) {
+	if got := waitDoneLines([]int{2, 3}, state.Issue{}); !slices.ContainsFunc(got, func(l waitLine) bool { return l.Text == "Its children: #2, #3." }) {
 		t.Errorf("waitDoneLines(#2, #3) = %+v, want them listed", got)
 	}
 }

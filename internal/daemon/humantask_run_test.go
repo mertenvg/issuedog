@@ -448,7 +448,7 @@ func TestHumanTaskRun(t *testing.T) {
 		t.Errorf("T3 completed: the digest's new comments %q; want the announcement\n%s", added, news)
 	}
 	finished := "### 1. #1: Quote lifetime\n\n**Finished story**, priority p2, unblocks 1 open issue (itself included)\n\n" +
-		"- Every child of this story is closed, so it waits for story verification, which runs by hand for now. Close it once that passes.\n" +
+		"- Every child of this story is closed, so it waits for story verification, which issuedog runs on its story branch's tip, or on `main` with no branch.\n" +
 		"- Its children: #4, #5, #6, #3.\n" +
 		"- Answer here: https://github.com/o/r/issues/1\n"
 	if body := f.State().Issues[1].Body; !strings.Contains(body, finished) {

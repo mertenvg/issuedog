@@ -70,7 +70,7 @@ func doneSnap(t *testing.T, n int, typ, golden string, children ...int) *github.
 // doneLinesWant is the lines of a finished story whose record names
 // children 12 and 13.
 var doneLinesWant = []string{
-	"Every child of this story is closed, so it waits for story verification, which runs by hand for now. Close it once that passes.",
+	"Every child of this story is closed, so it waits for story verification, which issuedog runs on its story branch's tip, or on `main` with no branch.",
 	"Its children: #12, #13.",
 }
 

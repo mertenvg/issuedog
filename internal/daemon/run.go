@@ -1567,9 +1567,11 @@ func (r *Runs) failed(ctx context.Context, st Stage, l Lease, cause error) error
 // loop.max_attempts failed in a row, or for a task, the last attempt of its
 // round (SPEC §8.3). For a Committer's run at in-progress, the
 // implementer's on a task, or an AfterChecks Stage's at verifying, the
-// verifier's, it's a hand-off at needs-human (capHandoff), which releases the worker. For every other stage, it's
-// the kind=attempts state error (reportCap), and the stage runs no more
-// until the round changes.
+// verifier's, it's a hand-off at needs-human (capHandoff), which releases
+// the worker. For every other stage, it's the kind=attempts state error
+// (reportCap), and the stage runs no more until the round changes: the
+// story verifier's too, an AfterChecks Stage at planned, as a story has no
+// hand-off to make.
 func (r *Runs) atCap(ctx context.Context, st Stage, l Lease) error {
 	_, commits := st.(Committer)
 	_, after := st.(AfterChecks)
@@ -1672,8 +1674,9 @@ func (r *Runs) count(l Lease) int {
 }
 
 // reportCap posts the state error for l's stage failing loop.max_attempts
-// times, keyed by l.AttemptKey, on s or, if nil, the issue read again. An
-// issue that has it, has moved on, by a marker or a stage label not yet
+// times, keyed by l.AttemptKey, on s or, if nil, the issue read again: for
+// every stage but the implementer's and the verifier's on a task (atCap),
+// the story verifier's on its story among them. An issue that has it, has moved on, by a marker or a stage label not yet
 // recorded, or is closed or gone gets none. For the Unlabeled stage, whose
 // round of input never changes, the text names the ways into the pipeline
 // instead of new input. For every stage, it then quotes l.PublicFailure, if
