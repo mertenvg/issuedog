@@ -242,7 +242,7 @@ func publicCauseTypedCases() []publicCauseTyped {
 			n, seen := plFiled(f, "task", false, plEntry)
 			changedSaveLease(t, root, n, seen, ivResult(t, plGolden(t, "story-plan")))
 		}, func(g *rig) { g.planner(false) },
-			`the planner no longer runs on #1, with type "task" and a parent false: it runs only on an epic or a story`},
+			`the planner no longer runs on #1, with type "task" and a parent false: it runs only on an epic or a story, or a task re-planned at its attempt cap`},
 		{"the planner, with no approved plan to revise", func(t testing.TB, f *githubtest.Fake, root string) {
 			n, seen := plFiled(f, "story", false, plEntry, "from=planning to=planned rev=1 run=p0", "from=planned to=planning by=owner event=8")
 			changedSaveLease(t, root, n, seen, ivResult(t, plGolden(t, "story-plan")))

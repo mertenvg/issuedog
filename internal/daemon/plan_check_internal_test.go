@@ -98,7 +98,7 @@ func TestCheckPlanRules(t *testing.T) {
 		{"stories for an owner's story", "epic-plan", ruleStructure, "a story's plan has tasks, not stories", func(_ *planOutput, f *planFacts) {
 			f.Class = state.ClassOwnerStory
 		}},
-		{"a task planned", "story-plan", ruleStructure, "only an epic or a story is planned", func(_ *planOutput, f *planFacts) {
+		{"a task planned", "story-plan", ruleOutcome, `a task re-planned at its attempt cap gets a task, never "plan"`, func(_ *planOutput, f *planFacts) {
 			f.Class = state.ClassTask
 		}},
 		{"unknown kind", "epic-plan", ruleStructure, `unknown plan kind "epics"`, func(o *planOutput, _ *planFacts) { o.Plan.Kind = "epics" }},

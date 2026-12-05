@@ -31,14 +31,17 @@ type planChecked struct {
 // broken one named. A broken rule is a failed attempt, with nothing
 // written. So is an issue the planner no longer runs on, read again:
 //   - one that isn't an epic or a story (plannerClass), such as one the
-//     owner retyped to a task during the run;
+//     owner retyped to a task during the run, nor a task re-planned at its
+//     attempt cap (replanTask);
 //   - one planned before whose approved plan revision can't be read back
 //     (planPriorOf), so a revision can't be checked.
 //
 // An issue planned before gets a revision, checked against its approved
 // plan's children (checkStatuses). A read that fails while gathering the
 // facts, of the sub-issues or the children, is a *checkReadError, so the
-// result is kept and applied again on the next pass.
+// result is kept and applied again on the next pass. A re-planned task
+// reads none: its output is checked against a task's facts alone
+// (checkReplanTask).
 func (p *Planner) Check(ctx context.Context, r Result) error {
 	out, err := decodePlan(r.Output)
 	if err != nil {
@@ -46,9 +49,12 @@ func (p *Planner) Check(ctx context.Context, r Result) error {
 	}
 	is := state.Derive(r.S, p.Daemon.Step.AppSlug, r.Dirt.Has)
 	class, err := state.ClassOf(is.Item)
-	if err != nil || !plannerClass(is.Item) {
+	if err != nil || !plannerClass(is.Item) && !replanTask(is) {
 		return &daemonCause{fmt.Errorf("the planner no longer runs on #%d, with type %q and a parent %t: "+
-			"it runs only on an epic or a story", r.S.Number, is.Item.Type, is.Item.HasParent)}
+			"it runs only on an epic or a story, or a task re-planned at its attempt cap", r.S.Number, is.Item.Type, is.Item.HasParent)}
+	}
+	if class&state.AnyTask != 0 {
+		return checkPlan(out, p.facts(r, is, class, planChecked{}))
 	}
 	if _, err := planPriorOf(r.S, p.Daemon.Step.AppSlug, is, r.Dirt.Has); err != nil {
 		return planPriorCause(r.S.Number, err)
@@ -125,11 +131,14 @@ func (p *Planner) read(ctx context.Context, r Result, is state.Issue, cached boo
 //     whether it skips review (planSkipsReview), and the move's marker
 //     fields (Result.Move): they change the comment, so the length rule
 //     counts it as it's posted, but for the run's ID (planCommentBody);
-//   - for a revision, the approved plan and its children (planPrior).
+//   - for a revision, the approved plan and its children (planPrior);
+//   - for a re-planned task, its header's parent, the attempts of the
+//     round its re-plan ended (replanAttempts), the App's slug and the
+//     day by GitHub's clock, which its body's Decisions line gives.
 func (p *Planner) facts(r Result, is state.Issue, class state.Class, read planChecked) planFacts {
 	c, a := p.Daemon.Config, p.Daemon.Step.Applier
 	latest, _ := state.LatestRevision(r.S, a.AppSlug, state.PlanRevision, r.Dirt.Has)
-	return planFacts{
+	f := planFacts{
 		Issue:        r.S.Number,
 		Class:        class,
 		Scopes:       c.Scopes,
@@ -145,6 +154,11 @@ func (p *Planner) facts(r Result, is state.Issue, class state.Class, read planCh
 		Fields:       r.Move(state.PlanReview, state.TriggerPlanValid).Fields,
 		Prior:        read.prior,
 	}
+	if class&state.AnyTask != 0 {
+		f.Parent, f.Attempts = taskParent(r.S), replanAttempts(is, int(c.Loop.MaxAttempts))
+		f.By, f.Date = a.AppSlug, a.Client.Now().UTC().Format("2006-01-02")
+	}
+	return f
 }
 
 // planSkipsReview reports whether a plan on an issue in state is, of class
@@ -208,6 +222,9 @@ func planEntry(is state.Issue) github.Marker {
 //     with a revision's kept items in full (planPrior.keptData),
 //     then the plan revision marker, rev= one more than the latest plan
 //     revision, with the hash of everything above it (Move.PlanRev).
+//   - On a task re-planned at its attempt cap, the task outcome rewrites
+//     the body and moves planning → ready on replanned (applyTask), with
+//     no sub-issues read.
 //
 // Each move is r.Move's, keyed by the run, with seen= and the run's
 // model= and effort=.
@@ -230,6 +247,12 @@ func (p *Planner) Apply(ctx context.Context, a *Applier, r Result) error {
 	class, err := state.ClassOf(is.Item)
 	if err != nil {
 		return wrap(fmt.Errorf("the issue's class: %w", err))
+	}
+	if class&state.AnyTask != 0 {
+		if err := p.applyTask(ctx, a, r, is, out, p.facts(r, is, class, planChecked{})); err != nil {
+			return wrap(err)
+		}
+		return nil
 	}
 	read, err := p.read(ctx, r, is, true)
 	if err != nil {
@@ -273,4 +296,42 @@ func (p *Planner) Apply(ctx context.Context, a *Applier, r Result) error {
 		return wrap(err)
 	}
 	return nil
+}
+
+// applyTask is Apply's task outcome on task is, re-planned at its attempt
+// cap (SPEC §8.3), with the facts f, once its move isn't written yet:
+// nothing is written from output that fails checkPlan. The body is
+// rewritten whole (taskWriteBody), as the task f.replanBody renders,
+// its origin marker kept last (ivOriginMarker), then the scope:* label is
+// the output's alone (taskSetScope), then the task moves planning → ready
+// on replanned, keyed by the run, with replan=1 and seen=, its comment
+// saying it was re-planned and why (renderReplanned), after the line
+// naming whose edit the body replaced, if any. Each write is checked
+// first, so a replay after a crash writes each once (SPEC §5.2).
+func (p *Planner) applyTask(ctx context.Context, a *Applier, r Result, is state.Issue, out planOutput, f planFacts) error {
+	if err := checkPlan(out, f); err != nil {
+		return err
+	}
+	marker, err := ivOriginMarker(is)
+	if err != nil {
+		return err
+	}
+	replaced, err := taskWriteBody(ctx, a, r.S, r.Dirt, r.RunID, ivWithMarker(f.replanBody(*out.Task), marker))
+	if err != nil {
+		return err
+	}
+	if err := taskSetScope(ctx, a, r.S, out.Task.Scope); err != nil {
+		return err
+	}
+	m := r.Move(state.Ready, state.TriggerReplanned)
+	if m.Fields == nil {
+		m.Fields = map[string]string{}
+	}
+	m.Fields[fieldReplan] = "1"
+	m.Text = renderReplanned(out.Task.Reason)
+	if replaced != "" {
+		m.Text = rewriteReplacedText("task", replaced) + "\n\n" + m.Text
+	}
+	logr.Infof("%s/%s#%d: the re-planned task is rewritten, so it starts a new round at %s", a.Owner, a.Repo, r.S.Number, state.Ready)
+	return a.Transition(ctx, r.S, r.Dirt.Has, m)
 }

@@ -57,13 +57,22 @@ const (
 	planTestRound    = "app: from=planning to=planning run=pl1 seen=101 round=3 questions=2"
 )
 
+// A task's pick (101) and its implementer's commit on attempt 1 (102),
+// before a re-plan.
+const (
+	planTestPicked    = "app: from=ready to=in-progress event=p5"
+	planTestCommitted = "app: from=in-progress to=verifying attempt=1 run=r1 head=aaa"
+)
+
 // TestPlannerPending: the planner runs at once on an epic or a story that
 // came to planning by anything but its own round, and after its round only
 // once a trusted answer came in, looking through a hold, but never on a
 // task, an untyped issue, an issue at another stage, or one planned before
 // whose approved plan can't be read back. One planned before with an
 // approved plan runs again, as a revision (SPEC §11.3), however it came
-// back to planning.
+// back to planning. A task or a bug at planning gets a run at once, with
+// no input, only when its move there is a re-plan's on its attempt cap,
+// looking through a hold, never after a move by hand.
 func TestPlannerPending(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -96,6 +105,23 @@ func TestPlannerPending(t *testing.T) {
 			"app: from=planning to=held at=planning reason=owner cmd=90 seen=101",
 			"app: from=held to=planning cmd=91 seen=100"), true},
 		{"a task", planTestIssue(7, "task", false, "app: from=intake to=planning event=5"), false},
+		{"a task after a re-plan from verifying", planTestIssue(7, "task", false, planTestPicked, planTestCommitted,
+			"app: from=verifying to=planning event=v102 head=aaa replan=1 seen=102"), true},
+		{"a bug after a re-plan from in-progress", planTestIssue(7, "bug", false, planTestPicked,
+			"app: from=in-progress to=planning event=ain-progress-101 replan=1 seen=101"), true},
+		{"a task after a re-plan, held and resumed", planTestIssue(7, "task", false, planTestPicked, planTestCommitted,
+			"app: from=verifying to=planning event=v102 head=aaa replan=1 seen=102",
+			"app: from=planning to=held at=planning reason=owner cmd=90 seen=103",
+			"app: from=held to=planning cmd=91 seen=103"), true},
+		{"a task set to planning by hand", planTestIssue(7, "task", false, planTestPicked,
+			"app: from=in-progress to=planning event=77 by=owner"), false},
+		{"a task set to planning by hand after a re-plan", planTestIssue(7, "task", false, planTestPicked, planTestCommitted,
+			"app: from=verifying to=planning event=v102 head=aaa replan=1 seen=102",
+			"app: from=planning to=ready run=pl1 replan=1 seen=103",
+			"app: from=ready to=planning event=78 by=owner"), false},
+		{"a task at ready after its re-plan's rewrite", planTestIssue(7, "task", false, planTestPicked, planTestCommitted,
+			"app: from=verifying to=planning event=v102 head=aaa replan=1 seen=102",
+			"app: from=planning to=ready run=pl1 replan=1 seen=103"), false},
 		{"a bug", planTestIssue(7, "bug", false, "app: from=intake to=planning event=5"), false},
 		{"an untyped issue", planTestIssue(7, "", false, "app: from=intake to=planning event=5"), false},
 		{"an unknown type", planTestIssue(7, "chore", false, "app: from=intake to=planning event=5"), false},

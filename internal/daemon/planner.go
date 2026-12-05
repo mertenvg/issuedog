@@ -70,8 +70,18 @@ func (*Planner) Schema() []byte {
 // (SPEC §11.3, planPriorOf), however it came back to planning. One whose
 // approved plan revision can't be read back gets no run, as a revision
 // couldn't be checked against its children: that's logged once per issue.
+//
+// A task at planning has work only when the move that put it there
+// (planEntry) is a re-plan's on its attempt cap (replanTask): it runs at
+// once, with no input.
 func (p *Planner) Pending(in Input) bool {
-	if in.Issue.Stage != state.Planning || !plannerClass(in.Issue.Item) {
+	if in.Issue.Stage != state.Planning {
+		return false
+	}
+	if replanTask(in.Issue) {
+		return true
+	}
+	if !plannerClass(in.Issue.Item) {
 		return false
 	}
 	if _, err := planPriorOf(in.S, p.Daemon.Step.AppSlug, in.Issue, in.Dirt.Has); err != nil {
@@ -89,6 +99,14 @@ func (p *Planner) Pending(in Input) bool {
 func plannerClass(it state.Item) bool {
 	class, err := state.ClassOf(it)
 	return err == nil && class&(state.ClassEpic|state.AnyStory) != 0
+}
+
+// replanTask reports whether is is a task the planner re-plans (SPEC
+// §8.3): a task, of class state.AnyTask, whose move into planning
+// (planEntry) is a re-plan's on its attempt cap (replanMove).
+func replanTask(is state.Issue) bool {
+	class, err := state.ClassOf(is.Item)
+	return err == nil && class&state.AnyTask != 0 && replanMove(planEntry(is))
 }
 
 // plannedBefore reports whether any of is's clean transition markers

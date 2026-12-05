@@ -468,7 +468,7 @@ func TestPlannerCheckIssue(t *testing.T) {
 		want      string
 	}{
 		{"a story", "story", []string{plEntry}, ""},
-		{"a task", "task", []string{plEntry}, `the planner no longer runs on #1, with type "task" and a parent false: it runs only on an epic or a story`},
+		{"a task", "task", []string{plEntry}, `the planner no longer runs on #1, with type "task" and a parent false: it runs only on an epic or a story, or a task re-planned at its attempt cap`},
 		{"planned before, with no approved plan to revise", "story", []string{plEntry, "from=planning to=planned rev=1 run=p0", "from=planned to=planning by=owner event=8"},
 			"the planner no longer runs on #1: it was planned before, but it has no approved plan revision whose data reads back, so it can't be revised"},
 	} {

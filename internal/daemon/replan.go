@@ -26,6 +26,46 @@ func replanMove(m github.Marker) bool {
 		state.Stage(m.Fields["to"]) == state.Planning && m.Fields[fieldReplan] == "1"
 }
 
+// replannedMove reports whether m is the planner's move of a task it
+// re-planned (SPEC §7.2, §8.3): planning → ready with replan=1.
+func replannedMove(m github.Marker) bool {
+	return m.Kind == "transition" && state.Stage(m.Fields["from"]) == state.Planning &&
+		state.Stage(m.Fields["to"]) == state.Ready && m.Fields[fieldReplan] == "1"
+}
+
+// replanAttempts is the count of attempts of the round that task is's
+// latest re-plan move (replanMove) ended, as its notice counts them
+// (capHandoff, verifyFindings): the attempt= of the round's last verify
+// loop move before it, or limit, loop.max_attempts, if more, as a round
+// of failed runs records none. With no re-plan move, it's limit. It reads
+// only is, so it costs no request.
+func replanAttempts(is state.Issue, limit int) int {
+	at := -1
+	for i, m := range is.Markers {
+		if replanMove(m) {
+			at = i
+		}
+	}
+	if at < 0 || at > len(is.MarkerComments) {
+		return limit
+	}
+	before := is
+	before.Markers, before.MarkerComments = is.Markers[:at], is.MarkerComments[:at]
+	return max(limit, roundAttempts(before, taskRoundBound(before)))
+}
+
+// renderReplanned is the comment of the planner's move of a task it
+// re-planned to ready (SPEC §7.2): that the task was re-planned, in the
+// description above, why, reason, escaped, and that it starts a new round
+// at ready. It names nobody, as nothing waits on the owner.
+func renderReplanned(reason string) string {
+	return github.Escape(strings.Join([]string{
+		"I've re-planned this task after its round's attempts failed, and rewritten it in the description above.",
+		"Why: " + inline(reason),
+		"It starts a new round at `ready`.",
+	}, "\n\n"))
+}
+
 // replannedBefore reports whether task is was re-planned on an attempt cap
 // before: whether any of its markers is a replanMove. Then its next cap
 // hands it off, as one task is re-planned once. It reads only is, so it

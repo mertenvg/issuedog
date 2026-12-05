@@ -124,7 +124,8 @@ func TestReplanOnVerifyCap(t *testing.T) {
 // run, with head=, replan=1, seen= and the run's settings, its findings in
 // the notice as the last attempt's, which checkVerifier accepts, so the
 // run's verdict stands. A mention in a finding is defused, and a fence in
-// it is inside a longer one. A pass after it starts no run.
+// it is inside a longer one. The pass after it runs the planner on the
+// task, to re-plan it.
 func TestReplanOnVerifierCap(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -152,9 +153,9 @@ func TestReplanOnVerifierCap(t *testing.T) {
 		"- Attempt 1: the implementer committed a head, with no PR title kept, and verify found:\n\n  ````text\n"+
 			"  The verifier asked for changes on attempt 1 of 1, at `"+head+"`.\n\n  ### A quote past its expiry time can't be booked\n\n  Class: `criterion`\n\n"+
 			"  Fix it. @\u200balice\n\n  ```\n  broken\n  ```")
-	v.passes(2)
-	if l := v.lease(); l.RunID != "" || v.runs() != 1 || pickStage(f, n) != "stage:planning" {
-		t.Errorf("the lease %+v, %d runs, at %s; want none, one, at planning", l, v.runs(), pickStage(f, n))
+	v.passes(1)
+	if l := v.leaseOf("2"); v.runs() != 2 || l.Issue != n || l.Stage != "planning" {
+		t.Errorf("after the move, %d runs, the next leased %+v; want the planner's run on #%d at planning", v.runs(), l, n)
 	}
 }
 
