@@ -23,6 +23,10 @@ const (
 	// Triage classifies issues with no stage label (SPEC §6.2). It has the
 	// interviewer's settings, so config has no keys of its own for it.
 	Triage Agent = "triage"
+	// StoryVerifier verifies a finished story (SPEC §10.3). It has the
+	// verifier's settings and labels, so config has no keys of its own
+	// for it.
+	StoryVerifier Agent = "story-verifier"
 )
 
 // Settings are a run's model, effort and fallback models, as agent.Stage
@@ -41,8 +45,8 @@ var ErrLabels = errors.New("override labels")
 // RunSettings resolves the settings of a run of agent a on an issue with
 // labels, on implementer attempt attempt, counted from 1 (SPEC §3.3).
 // It starts from the stage's defaults in cfg, then applies the issue's
-// model:* and effort:* labels, or for the verifier its verifier-model:* and
-// verifier-effort:* labels instead. Labels match ignoring case, as GitHub
+// model:* and effort:* labels, or for the verifier and the story verifier
+// their verifier-model:* and verifier-effort:* labels instead. Labels match ignoring case, as GitHub
 // matches them. Each implementer attempt after the first raises effort one
 // level, capped at stages.max_effort; an unset effort stays unset. The
 // fallback models leave out the run's own model, since falling back to it
@@ -60,7 +64,7 @@ func RunSettings(a Agent, labels []string, cfg *config.Config, attempt int) (Set
 		return Settings{}, fmt.Errorf("run settings: unknown agent %q", a)
 	}
 	modelPrefix, effortPrefix := github.ModelPrefix, github.EffortPrefix
-	if a == Verifier {
+	if a == Verifier || a == StoryVerifier {
 		modelPrefix, effortPrefix = github.VerifierModelPrefix, github.VerifierEffortPrefix
 	}
 
@@ -105,7 +109,7 @@ func RunSettings(a Agent, labels []string, cfg *config.Config, attempt int) (Set
 }
 
 // forAgent returns a's value in p, or false for an unknown agent. Triage
-// has the interviewer's.
+// has the interviewer's, and the story verifier the verifier's.
 func forAgent[T any](p config.PerStage[T], a Agent) (T, bool) {
 	switch a {
 	case Interviewer, Triage:
@@ -114,7 +118,7 @@ func forAgent[T any](p config.PerStage[T], a Agent) (T, bool) {
 		return p.Planner, true
 	case Implementer:
 		return p.Implementer, true
-	case Verifier:
+	case Verifier, StoryVerifier:
 		return p.Verifier, true
 	}
 	var zero T

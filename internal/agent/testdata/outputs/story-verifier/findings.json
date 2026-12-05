@@ -1,0 +1,20 @@
+{
+  "verdict": "findings",
+  "notes": "Booking works end to end, but an expired quote is still booked through the API, and the confirmation email no longer goes out.",
+  "findings": [
+    {
+      "title": "The API books an expired quote",
+      "criterion": "A quote past its expiry time can't be booked",
+      "class": "criterion",
+      "scope": "api",
+      "detail": "`Book` refuses an expired quote, but `POST /bookings` in `api/booking.go` calls `store.Insert` directly and never reaches it. The e2e suite books only fresh quotes, so it passes."
+    },
+    {
+      "title": "No confirmation email after a booking",
+      "criterion": "A customer who books gets a confirmation email",
+      "class": "regression",
+      "scope": "booking",
+      "detail": "#43 moved the booking into a transaction, and `notify.Confirm` now runs before the commit, which skips it when the transaction isn't done. Every booking on the tip sends no email."
+    }
+  ]
+}

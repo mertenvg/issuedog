@@ -304,7 +304,9 @@ type Runs struct {
 	Now       func() time.Time // nil is time.Now
 	NewID     func() string    // nil makes random run IDs; it names the checks' checkouts too
 	// Commands runs verify.commands for the checks at verifying
-	// (verifyTask). With none, no task gets checks or a verifier run.
+	// (verifyTask), and verify.story_commands for story verification
+	// (storyVerify). With none, no task gets checks or a verifier run,
+	// and no story is verified.
 	Commands *verify.Commands
 
 	attempts   map[string]int  // failed runs, by countKey
@@ -332,6 +334,13 @@ type Runs struct {
 	// don't run again until either changes (verifyTask), and a verifier
 	// run reads what they gave (checksPassed).
 	passed map[int]checksPassed
+
+	// storyPassed holds the results of verify.story_commands on each due
+	// story, by issue number, keyed by the commit they ran on and the
+	// story's sub-issue list, so they don't run again until either
+	// changes, and the story verifier reads what they gave (storyVerify).
+	// A closed story's is pruned (pruneClosed).
+	storyPassed map[int]storyPass
 
 	// startWaited is the key of the last log of why a task's run doesn't
 	// start, by issue number, as it waits for its story branch's tip
@@ -372,7 +381,9 @@ func (p checksPassed) holds(head, target string) bool {
 // restart or a failed apply (resume). Then, unless a usage limit closed
 // the gate, it runs the first issue, by priority then number, whose stage
 // has a Stage with work pending, other than a Committer. If none ran, it
-// runs Unlabeled, if set, on the newest issue, by number, with no stage
+// runs verify.story_commands on the first due story, by priority then
+// number, whose results aren't kept for its tip and sub-issue list, one
+// story a pass (storyVerify). If none ran either, it runs Unlabeled, if set, on the newest issue, by number, with no stage
 // label and no transition marker that it has work for. If none ran either,
 // it runs a Committer, such as the implementer, on the first issue, by
 // priority then number, whose stage has one with work pending: task work
@@ -443,6 +454,15 @@ func (r *Runs) Work(ctx context.Context, ready []Ready) (err error) {
 	switch {
 	case err != nil:
 		return fmt.Errorf("stage work: %w", err)
+	case ran:
+		return nil
+	}
+	// Story verification is step 3's stage work too, after the other
+	// stages and before triage (storyVerify).
+	ran, err = r.storyVerify(ctx, ready, skip)
+	switch {
+	case err != nil:
+		return fmt.Errorf("story verification: %w", err)
 	case ran:
 		return nil
 	}
@@ -2249,6 +2269,8 @@ func (r *Runs) pruneClosed() {
 	for _, m := range []map[int]string{d.storyWarned, d.prMergeLogged, r.startWaited, r.pickLogged} {
 		maps.DeleteFunc(m, func(n int, _ string) bool { return closed(n) })
 	}
+	maps.DeleteFunc(d.storyStands, func(n int, _ storyStand) bool { return closed(n) })
+	maps.DeleteFunc(r.storyPassed, func(n int, _ storyPass) bool { return closed(n) })
 	closedBranch := func(branch string) bool {
 		n, ok := branchIssue(branch)
 		return ok && closed(n)
