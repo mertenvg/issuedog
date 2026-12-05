@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -118,8 +119,8 @@ func TestSpendMissingFile(t *testing.T) {
 	if got := s.Total(spendDec); got != 0 {
 		t.Errorf("Total = %v, want 0", got)
 	}
-	if s.Reached(spendDec, 1) {
-		t.Error("Reached(1) of the empty record = true")
+	if reached, err := s.Reached(spendDec, 1); reached || err != nil {
+		t.Errorf("Reached(1) of the empty record = %t, %v; want false, nil", reached, err)
 	}
 	if got := sweepDirNames(t, dir); len(got) != 0 {
 		t.Errorf("the dir holds %q after reads, want nothing", got)
@@ -134,11 +135,21 @@ func TestSpendUnreadableFile(t *testing.T) {
 	if err := os.WriteFile(s.Path, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if reached, err := s.Reached(spendDec, 1); reached || err == nil || !strings.Contains(err.Error(), "read the spend record") {
+		t.Errorf("Reached(1) of a malformed record = %t, %v; want false and the read's error", reached, err)
+	}
 	if err := s.Add(spendDec, "ab12", 1); err == nil {
 		t.Error("Add over a malformed record succeeded")
 	}
 	if data, err := os.ReadFile(s.Path); err != nil || string(data) != "{" {
 		t.Errorf("spend.json = %q, %v; want it untouched", data, err)
+	}
+	// Once the record is fixed, the next read finds it.
+	if err := os.WriteFile(s.Path, []byte(`{"month":"2026-12","total_usd":2,"last_run":"ab12"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if reached, err := s.Reached(spendDec, 1); !reached || err != nil {
+		t.Errorf("Reached(1) of the fixed record at $2 = %t, %v; want true, nil", reached, err)
 	}
 }
 
@@ -147,12 +158,12 @@ func TestSpendReached(t *testing.T) {
 	s, _ := newSpend(t)
 	mustAdd(t, s, spendDec, "ab12", 10)
 	for ceiling, want := range map[float64]bool{10.01: false, 10: true, 9.5: true} {
-		if got := s.Reached(spendDec, ceiling); got != want {
-			t.Errorf("Reached(%v) at a total of 10 = %v, want %v", ceiling, got, want)
+		if got, err := s.Reached(spendDec, ceiling); got != want || err != nil {
+			t.Errorf("Reached(%v) at a total of 10 = %v, %v; want %v, nil", ceiling, got, err, want)
 		}
 	}
-	if s.Reached(spendJan, 10) {
-		t.Error("Reached(10) in the next month = true")
+	if reached, err := s.Reached(spendJan, 10); reached || err != nil {
+		t.Errorf("Reached(10) in the next month = %t, %v; want false, nil", reached, err)
 	}
 }
 
@@ -161,7 +172,7 @@ func TestSpendNextMonthAndMonth(t *testing.T) {
 	s := &Spend{}
 	for now, want := range map[time.Time]time.Time{
 		spendDec: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
-		time.Date(2027, 1, 31, 23, 59, 59, 0, time.UTC): time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2027, 1, 31, 23, 59, 59, 0, time.UTC):                        time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC),
 		time.Date(2026, 12, 31, 20, 0, 0, 0, time.FixedZone("UTC-5", -5*3600)): time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC),
 	} {
 		if got := s.NextMonth(now); !got.Equal(want) || got.Location() != time.UTC {

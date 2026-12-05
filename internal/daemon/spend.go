@@ -98,7 +98,13 @@ func (s *Spend) Total(now time.Time) float64 {
 	return s.rec.TotalUSD
 }
 
-// Reached reports whether now's month's total is at or above ceiling.
-func (s *Spend) Reached(now time.Time, ceiling float64) bool {
-	return s.Total(now) >= ceiling
+// Reached reports whether now's month's total is at or above ceiling. A
+// record that can't be read holds nothing (SPEC §3.3): Reached is false,
+// with the read's error, so the check that holds stage work can log it
+// before any add fails on it too.
+func (s *Spend) Reached(now time.Time, ceiling float64) (bool, error) {
+	if err := s.load(); err != nil {
+		return false, err
+	}
+	return s.Total(now) >= ceiling, nil
 }
