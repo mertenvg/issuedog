@@ -37,7 +37,12 @@ import (
 // Each write is checked first, so a replay after a crash writes none of
 // them twice, and one whose story's move is written finishes the task's.
 func (st *Step) StoryAnswerVisit(ctx context.Context, s *github.Snapshot) error {
-	wrap := func(err error) error { return fmt.Errorf("story answer on %s/%s#%d: %w", st.Owner, st.Repo, s.Number, err) }
+	wrap := func(err error) error {
+		if err == nil {
+			return nil
+		}
+		return fmt.Errorf("story answer on %s/%s#%d: %w", st.Owner, st.Repo, s.Number, err)
+	}
 	if s.Closed {
 		return nil
 	}
