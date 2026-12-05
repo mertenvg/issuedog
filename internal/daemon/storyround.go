@@ -149,3 +149,80 @@ func renderStoryAnswered(round, task int, by []string, how string) string {
 func renderTaskAnswered(story int, round string) string {
 	return fmt.Sprintf("Round %s on story #%d has an answer, so the task goes back to `ready`.", round, story)
 }
+
+// storyRoundSections are the sections of a task's conversation.md that
+// its story gives (SPEC §12): each of story's question rounds that task
+// asked (storyRoundMove, naming it by task=), the round's clean comment
+// with its markers left out, headed with the story, the stage that asked
+// and the round's number and questions, then the round's answer, once its
+// move is written (storyAnsweredMove): the trusted, clean comments that
+// aren't commands from that move's key to its seen, or for a 👍, the
+// move's own comment, which records the decision. Oldest first. A round
+// asked for another task, and the story's other comments, are left out.
+// dirty is the story's dirty content; trust is tc's.
+func storyRoundSections(ctx context.Context, story *github.Snapshot, task int, appSlug string, dirty Dirt, tc trustCache) ([]string, error) {
+	if story == nil {
+		return nil, nil
+	}
+	mine := func(m github.Marker) bool { n, ok := storyRoundTask(m); return ok && n == task }
+	rounds := questionRounds(story, appSlug, dirty.Has, func(m github.Marker) bool { return storyRoundMove(m) && mine(m) })
+	var sections []string
+	for _, c := range story.Comments {
+		for _, r := range rounds {
+			if r.Comment == c.ID {
+				sections = append(sections, ivSection(fmt.Sprintf("comment %d on story #%d, asked by the %s for this task: Round %d, %s",
+					c.ID, story.Number, r.Asker, r.Number, ivQuestionRange(r)), ivStripMarkers(c.Body)))
+			}
+		}
+		if dirty.Has(c.ID) {
+			continue
+		}
+		for _, m := range github.TrustedMarkers(c.Author, c.Body, appSlug) {
+			if !storyAnsweredMove(m) || !mine(m) {
+				continue
+			}
+			round := m.Fields["round"]
+			if _, words := (state.Key{Field: "cmd", ID: m.Fields["cmd"]}).Comment(); !words {
+				sections = append(sections, ivSection(storyCommentAt(c, story.Number, appSlug)+", the answer to round "+round+" by a 👍", ivStripMarkers(c.Body)))
+				continue
+			}
+			answers, err := storyWordAnswers(ctx, story, m, dirty, tc)
+			if err != nil {
+				return nil, err
+			}
+			for _, a := range answers {
+				sections = append(sections, ivSection(storyCommentAt(a, story.Number, appSlug)+", an answer to round "+round, a.Body))
+			}
+		}
+	}
+	return sections, nil
+}
+
+// storyWordAnswers are the answers in words that m, a move on story that
+// answers a task's round (storyAnsweredMove), keyed by a comment, read:
+// story's comments from that key to its seen, or the key alone with no
+// seen, that are clean, trusted and not commands, as StoryAnswerVisit
+// counted them. Trust is tc's. A move keyed by a 👍 reads none.
+func storyWordAnswers(ctx context.Context, story *github.Snapshot, m github.Marker, dirty Dirt, tc trustCache) ([]github.Comment, error) {
+	first, ok := state.Key{Field: "cmd", ID: m.Fields["cmd"]}.Comment()
+	if !ok {
+		return nil, nil
+	}
+	return trustedBetween(ctx, story, first, m.Fields[state.FieldSeen], dirty, tc)
+}
+
+// storyCommentAt names comment c on story in a heading, as contextAt names
+// one on the issue itself: its ID, the story, and its author's login
+// (ivLogin), or issuedog for the App's.
+func storyCommentAt(c github.Comment, story int, appSlug string) string {
+	by := ivLogin(c.Author.Login)
+	if state.IsApp(c.Author, appSlug) {
+		by = "issuedog"
+	}
+	return fmt.Sprintf("comment %d on story #%d by %s", c.ID, story, by)
+}
+
+// storyRoundsIntro is the line of a task's conversation.md introduction
+// on its story's sections (storyRoundSections).
+const storyRoundsIntro = "Then come the question rounds asked for this task on its story, each naming the story and the stage that asked, " +
+	"and the answers to them, oldest first."

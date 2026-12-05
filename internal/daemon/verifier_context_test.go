@@ -105,7 +105,8 @@ func TestVerifierContextFiles(t *testing.T) {
 	wantConversation := "# Conversation on #1\n\n" +
 		"Question rounds and comments by people this repo trusts, oldest first, with issuedog's markers left out. " +
 		"Rounds are labelled with the stage that asked, their numbers and questions. " +
-		"The round a comment is in is the latest round asked before it, so it answers that round's questions.\n\nNone yet.\n"
+		"The round a comment is in is the latest round asked before it, so it answers that round's questions. " +
+		"Then come the question rounds asked for this task on its story, each naming the story and the stage that asked, and the answers to them, oldest first.\n\nNone yet.\n"
 	if files["conversation.md"] != wantConversation {
 		t.Errorf("conversation.md =\n%s\nwant\n%s", files["conversation.md"], wantConversation)
 	}
@@ -188,7 +189,8 @@ func TestVerifierContextConversation(t *testing.T) {
 		ivOnlyIn(t, files, left)
 	}
 	want := fmt.Sprintf("Rounds are labelled with the stage that asked, their numbers and questions. "+
-		"The round a comment is in is the latest round asked before it, so it answers that round's questions.\n\n"+
+		"The round a comment is in is the latest round asked before it, so it answers that round's questions. "+
+		"Then come the question rounds asked for this task on its story, each naming the story and the stage that asked, and the answers to them, oldest first.\n\n"+
 		"## Comment %d, asked by the interviewer: Round 1, Q1.1–1.2\n\n```text\n### Questions for #1 (round 1)\n\nASKED-1\n```\n\n"+
 		"## Comment %d by owner, in round 1\n\n```text\n1a 2b\n```\n\n"+
 		"## Comment %d, asked by the implementer: Round 2, Q2.1\n\n```text\n### Questions for #1 (round 2)\n\nASKED-2\n```\n\n"+
