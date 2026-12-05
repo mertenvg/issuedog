@@ -574,33 +574,6 @@ func TestPlanReviewRun(t *testing.T) {
 	}
 }
 
-// planReviewRunAlone is a loop on a fake holding only mertenvg's epic, 1,
-// at planning (planReviewRunEpic), whose fake claude prints the golden
-// epic plan (planReviewRunOutput), then more, one a run. Its first pass
-// creates the digest, 2, and the planner posts plan revision 1, which
-// moves the epic straight to planned, waiting on no one: plan review is
-// no longer a stage. The pass after, which the caller runs, files the
-// plan's stories from it. It returns the loop, plan revision 1's comment,
-// and the ID of the spec's approval, which put the epic at planning.
-func planReviewRunAlone(t *testing.T, more ...map[string]any) (*planReviewRunLoop, github.Comment, int64) {
-	t.Helper()
-	f := newFake(t)
-	f.SetPermission(planReviewRunOwner, "admin")
-	epic, entry := planReviewRunEpic(f)
-	out := planReviewRunOutput(t, nil)
-	l := newPlanReviewRunLoop(t, f, append([]map[string]any{out}, more...)...)
-	l.step("the first pass", 1, "POST /issues", "POST /graphql", "PATCH /issues/2",
-		"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning")
-	rev1 := l.newest("plan revision 1", epic)
-	l.planComment("plan revision 1", rev1, epic, 1, 1, entry, out)
-	l.labels("plan revision 1", epic, "stage:planned", "type:epic")
-	if got := l.digest(2); len(got) != 0 {
-		t.Errorf("plan revision 1: items %q; want none", got)
-	}
-	assignWant(t, f, "plan revision 1", nil)
-	return l, rev1, entry
-}
-
 // planReviewRunLeft is a loop on a fake holding only mertenvg's epic, 1,
 // left at plan-review from before plan review ended: at planning
 // (planReviewRunEpic), then plan revision 1 of the golden epic plan, with
