@@ -1,0 +1,19 @@
+{
+  "outcome": "task",
+  "task": {
+    "scope": "booking",
+    "context": "Booking checks a quote's expiry in `booking/quote.go`. The attempts proved that comparing in UTC in `isExpired` works, but each one also rewrote `booking/clock.go`, and verify found the diff over the line limit.",
+    "change": "Compare in UTC in `isExpired` in `booking/quote.go` only, leaving `booking/clock.go` as it is, and add the cases to `booking/quote_test.go`.",
+    "acceptance_criteria": [
+      "Booking a quote issued 24 hours and 1 minute ago, in any time zone, returns an expired error.",
+      "A quote issued 23 hours and 59 minutes ago still books."
+    ],
+    "definition_of_done": [
+      "Tests added or updated for every changed behavior",
+      "verify.commands pass",
+      "No new skip markers"
+    ],
+    "test_plan": "`TestIsExpired` in `booking/quote_test.go` covers a quote just inside and just past 24 hours, in UTC and in two other time zones.",
+    "reason": "Narrowed to the expiry check alone, as every attempt's clock rewrite took the diff over the limit."
+  }
+}

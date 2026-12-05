@@ -53,7 +53,7 @@ func planItems(t *testing.T, name string) []map[string]any {
 
 func TestPlannerGolden(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"epic-plan", "story-plan", "story-revision", "questions"} {
+	for _, name := range []string{"epic-plan", "story-plan", "story-revision", "questions", "task"} {
 		if err := validateOutput(t, "planner", golden(t, "planner", name)); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -169,6 +169,52 @@ func TestPlannerGoldenVisibleFieldsNameNoFiles(t *testing.T) {
 	}
 }
 
+// A re-planned task's body is the interviewer's task, field by field, with
+// a reason beside it, so the daemon writes either into the task template
+// the same way.
+func TestPlannerTaskMirrorsInterviewer(t *testing.T) {
+	t.Parallel()
+	task := func(stage string) map[string]any {
+		raw, err := StageSchema(stage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		return valueAt(t, doc, "properties", "task").(map[string]any)
+	}
+	planner, interviewer := task("planner"), task("interviewer")
+	pp, ip := planner["properties"].(map[string]any), interviewer["properties"].(map[string]any)
+	if len(pp) != len(ip)+1 || pp["reason"] == nil {
+		t.Errorf("the planner's task has %d fields, want the interviewer's %d and reason", len(pp), len(ip))
+	}
+	// Each field is the interviewer's but for its description.
+	bare := func(v any) string {
+		m := map[string]any{}
+		for k, f := range v.(map[string]any) {
+			if k != "description" {
+				m[k] = f
+			}
+		}
+		raw, _ := json.Marshal(m)
+		return string(raw)
+	}
+	for k, v := range ip {
+		if got, want := bare(valueAt(t, pp, k)), bare(v); got != want {
+			t.Errorf("task.%s = %s, want the interviewer's %s", k, got, want)
+		}
+	}
+	req, _ := json.Marshal(planner["required"])
+	if want := `["scope","context","change","acceptance_criteria","definition_of_done","test_plan","reason"]`; string(req) != want {
+		t.Errorf("the planner's task requires %s, want %s", req, want)
+	}
+	if pattern := valueAt(t, pp, "reason", "pattern"); pattern != `^[^\r\n]*\S[^\r\n]*$` {
+		t.Errorf("task.reason's pattern = %v, want the one-line pattern", pattern)
+	}
+}
+
 func TestPlannerPrompt(t *testing.T) {
 	t.Parallel()
 	p := string(shippedPrompt(t, "planner"))
@@ -263,6 +309,34 @@ func TestPlannerPrompt(t *testing.T) {
 		if !strings.Contains(humanFiles, want) {
 			t.Errorf("planner.md's paragraph on a human task's files doesn't say %q: %q", want, humanFiles)
 		}
+	}
+}
+
+// planner.md's section on a task re-planned at its attempt cap says to
+// read the attempts, keep what they proved, narrow the scope or change the
+// approach, give a reason, and return task alone, never a question, and
+// its Output section lists task.
+func TestPlannerPromptReplan(t *testing.T) {
+	t.Parallel()
+	p := string(shippedPrompt(t, "planner"))
+	section := plannerPromptSection(t, p, "Re-planning a task")
+	for _, want := range []string{
+		"When the preamble says the issue is a task re-planned at its attempt cap",
+		"Read `attempts.md`",
+		"Keep what the attempts proved works",
+		"Narrow the scope or change the approach",
+		"the task template's sections: `context`, `change`, `acceptance_criteria`, `definition_of_done` and `test_plan`",
+		"with a `scope` from the preamble's list",
+		"Set `reason` to one line on what changed and why.",
+		"Return `task` only, never `plan` or `questions`.",
+		"Never ask a question on a task",
+	} {
+		if !strings.Contains(section, want) {
+			t.Errorf("planner.md's re-planning section doesn't say %q:\n%s", want, section)
+		}
+	}
+	if out := plannerPromptSection(t, p, "Output"); !strings.Contains(out, "- `task`: `task`, only on a task re-planned at its attempt cap.") {
+		t.Errorf("planner.md's Output section doesn't list task:\n%s", out)
 	}
 }
 
@@ -571,6 +645,16 @@ func TestPlannerBadOutputs(t *testing.T) {
 		"unknown outcome": {"epic-plan", "spec", []any{"outcome"}, "at '/outcome': value must be one of"},
 		"no outcome":      {"epic-plan", remove, []any{"outcome"}, "missing property 'outcome'"},
 		"extra field":     {"questions", "x", []any{"message"}, "additional properties 'message' not allowed"},
+
+		// A re-planned task: the task template's body, a scope and a
+		// one-line reason.
+		"re-planned task with no scope":          {"task", remove, []any{"task", "scope"}, "at '/task': missing property 'scope'"},
+		"re-planned task with no reason":         {"task", remove, []any{"task", "reason"}, "at '/task': missing property 'reason'"},
+		"re-planned task with a two-line reason": {"task", "Narrowed.\nReally.", []any{"task", "reason"}, "at '/task/reason'"},
+		"re-planned task with a blank reason":    {"task", " ", []any{"task", "reason"}, "at '/task/reason'"},
+		"re-planned task with no criteria":       {"task", []any{}, []any{"task", "acceptance_criteria"}, "at '/task/acceptance_criteria': minItems"},
+		"re-planned task with no test plan":      {"task", remove, []any{"task", "test_plan"}, "at '/task': missing property 'test_plan'"},
+		"re-planned task with an extra field":    {"task", "x", []any{"task", "title"}, "additional properties 'title' not allowed"},
 
 		// The questions are the interviewer's.
 		"4 others":           {"questions", []any{"b", "c", "d", "e"}, []any{"questions", 0, "others"}, "at '/questions/0/others': maxItems"},
