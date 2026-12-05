@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -550,7 +551,8 @@ func (r *Runs) prText(ctx context.Context, s *github.Snapshot, is state.Issue, d
 // from the pr-text marker on its latest move to verifying, as is reads its
 // markers, with SummaryLink, that move's comment, and the decisions
 // recorded on the task, as s reads them now (prDecisions), with dirty as
-// for state.Derive. A move on a new head (newHeadMove) is looked through:
+// for state.Derive, and the follow-ups its filed records name
+// (prFollowUpsOf). A move on a new head (newHeadMove) is looked through:
 // a head someone else pushed has no summary of its own, so its PR keeps
 // the implementer's (personBack). Text that doesn't read back is left out,
 // and logged with warnf, so the PR gets the fallback.
@@ -575,7 +577,49 @@ func (d *Daemon) prSummary(ctx context.Context, s *github.Snapshot, is state.Iss
 		}
 	}
 	src.Decisions = d.prDecisions(ctx, s, is, dirty, warnf)
+	src.FollowUps = prFollowUpsOf(s, is)
 	return src
+}
+
+// filedLineRE is a line of a filed record's text, "- F1 #812: title"
+// (filedText), with the follow-up's number and its title.
+var filedLineRE = regexp.MustCompile(`(?m)^- F[0-9]+ #([0-9]+): (.*)$`)
+
+// prFollowUpsOf are the follow-ups task s's PR lists (SPEC §11.5): those
+// each filed record among is's markers names (state.FiledRecord), in
+// record order, each once, the first kept. is counts only clean markers,
+// so a record in a dirty comment names none. A title is read from its
+// record comment's line for its number, and a number with no line that
+// reads back has none.
+func prFollowUpsOf(s *github.Snapshot, is state.Issue) []prFollowUp {
+	var out []prFollowUp
+	seen := map[int]bool{}
+	for i, m := range is.Markers {
+		if m.Kind != filedKind {
+			continue
+		}
+		nums, ok := state.FiledRecord(is, m.Fields["run"])
+		if !ok {
+			continue
+		}
+		titles := map[int]string{}
+		if c, ok := markerCommentOf(s, is, i); ok {
+			for _, l := range filedLineRE.FindAllStringSubmatch(c.Body, -1) {
+				if n, err := strconv.Atoi(l[1]); err == nil {
+					if _, dup := titles[n]; !dup {
+						titles[n] = l[2]
+					}
+				}
+			}
+		}
+		for _, n := range nums {
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, prFollowUp{Number: n, Title: titles[n]})
+			}
+		}
+	}
+	return out
 }
 
 // prDecisions are the decisions recorded on task s, whose state is is, as
