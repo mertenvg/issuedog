@@ -408,7 +408,7 @@ func (st *Step) followUpAddenda(ctx context.Context, story int, since time.Time)
 // followUpAddendum posts the addendum of child, the follow-up of c, a
 // candidate of the pass on task s whose comment is at link, on s's parent,
 // its story (SPEC §10.2): addendumText, then the marker
-// addendum child=<child>, which followUpAddendumOf reads back. The story is
+// addendum child=<child>, which followUpAddenda reads back. The story is
 // reported to Touched first, as the comment moves its updated_at.
 func (st *Step) followUpAddendum(ctx context.Context, s *github.Snapshot, link string, c followUpChild, child int) error {
 	marker, err := github.FormatMarker(github.Marker{Kind: addendumKind, Fields: map[string]string{"child": strconv.Itoa(child)}})

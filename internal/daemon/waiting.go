@@ -43,9 +43,8 @@ import (
 
 // waitKind is a kind of item. The order's tie-break after the unblock
 // count (SPEC §9.4, The order) goes by waitKind.rank: state errors, then
-// discussion holds (#192), then approvals, then follow-ups waiting for
-// their approval (SPEC §10.2), then questions, then human tasks (#287) and
-// hand-offs, then flags, then finished stories (#278). A pull request's
+// discussion holds (#192), then approvals, then questions, then human
+// tasks (#287) and hand-offs, then flags, then finished stories (#278). A pull request's
 // review ranks as an approval, a hand-off
 // and a task stalled at verifying as a human task, and a task a revision
 // dropped while its PR is open as a discussion hold, as each is an issue
@@ -62,7 +61,6 @@ const (
 	waitHuman
 	waitDone
 	waitHandoff
-	waitFollowUp
 	waitPR
 	waitStalled
 	waitDropped
@@ -70,9 +68,8 @@ const (
 
 // rank is k's place in SPEC §9.4's order of kinds, lowest first: a pull
 // request's is an approval's, as a PR waits for the
-// owner's yes to finished work, a follow-up's comes after an approval's
-// and before a question's, a human task's, a hand-off's and a stalled
-// task's after a question's and before a flag's (#287), as each is an
+// owner's yes to finished work, a human task's, a hand-off's and a
+// stalled task's after a question's and before a flag's (#287), as each is an
 // owner action a task waits on, a flag's after that, and a finished
 // story's after every other kind's (#278), as story verification unblocks
 // no other issue. A task a revision dropped while its PR is open ranks as
@@ -85,16 +82,14 @@ func (k waitKind) rank() int {
 		return int(waitHold)
 	case waitPR:
 		return int(waitApproval)
-	case waitFollowUp:
-		return int(waitApproval) + 1
 	case waitQuestion:
-		return int(waitApproval) + 2
+		return int(waitApproval) + 1
 	case waitHuman, waitHandoff, waitStalled:
-		return int(waitApproval) + 3
+		return int(waitApproval) + 2
 	case waitFlag:
-		return int(waitApproval) + 4
+		return int(waitApproval) + 3
 	case waitDone:
-		return int(waitApproval) + 5
+		return int(waitApproval) + 4
 	}
 	return int(k)
 }
@@ -117,8 +112,6 @@ func (k waitKind) String() string {
 		return "done"
 	case waitHandoff:
 		return "handoff"
-	case waitFollowUp:
-		return "followup"
 	case waitPR:
 		return "pr"
 	case waitStalled:
@@ -138,9 +131,8 @@ type waitItem struct {
 	// rev-<n>-<rev> (rev-<n>-0 when there's no revision yet),
 	// flag-<n>-<comment id>,
 	// err-<n>-<kind>-<key>, hold-<n>-<hold marker id> (holdItemOf),
-	// human-<n> for a human task's (#287), done-<n> for a finished
-	// story's (#278) or followup-<n> for a follow-up's (SPEC §10.2), of
-	// each of which an issue has one at most, or
+	// human-<n> for a human task's (#287) or done-<n> for a finished
+	// story's (#278), of each of which an issue has one at most, or
 	// handoff-<n>-<comment id> for a hand-off's, naming its comment, or
 	// pr-<n>-<PR number> for a pull request's, naming the PR, or
 	// stalled-<n>-<run> for a task stalled at verifying, naming the run of
@@ -263,13 +255,6 @@ type waitInput struct {
 	// that an open issue blocks, as its visit read them (Daemon.humanBlocked,
 	// #287), and unset for any other issue.
 	Blocked bool
-	// Addendum is the ID of the clean addendum comment on S's story that
-	// names S, a follow-up waiting at intake, as the story's snapshot the
-	// daemon holds shows it (followUpAddendumOf), at no request, or 0 for
-	// none: for a follow-up with no parent, or whose story the daemon
-	// doesn't hold or has no clean addendum for it, and for any other
-	// issue (Daemon.digestCacheSet).
-	Addendum int64
 	// PR is S's PR, the pr= of its latest move into pr-open that names
 	// one (taskPR), as the poll last listed it, if the App opened it, or
 	// nil (Daemon.prOfDigest).
@@ -346,9 +331,6 @@ type waitInput struct {
 //     plan revision's children stands (waitDoneChildren), whether or not
 //     they're closed: the digest and assignment judge that on each pass
 //     (Daemon.digestDoneStands). It links the issue;
-//   - at intake, a follow-up its first move hasn't moved on yet (SPEC
-//     §10.2, followUpAtIntake). It links its addendum on its story,
-//     in.Addendum, or with none the issue (waitFollowUpLines);
 //   - at intake with no stage label, a flag: when the latest triage
 //     marker has verdict=ask, as FlagByReaction answers it.
 //
@@ -465,15 +447,6 @@ func waitFind(in waitInput) ([]waitItem, error) {
 		add(waitDone, "", state.BodyID, waitDoneLines(children))
 		items[len(items)-1].Key = fmt.Sprintf("%s-%d", waitKeyPrefix[waitDone], s.Number)
 		items[len(items)-1].Children = children
-	case followUpAtIntake(s, is):
-		// An issue is one follow-up at most: its key is followup-<n>. It
-		// links its clean addendum, on its story, if there is one.
-		add(waitFollowUp, "", state.BodyID, waitFollowUpLines(in, is))
-		it := &items[len(items)-1]
-		it.Key = fmt.Sprintf("%s-%d", waitKeyPrefix[waitFollowUp], s.Number)
-		if in.Addendum != 0 {
-			it.Link, it.Comment = waitLink(in.Owner, in.Repo, s.Parent, in.Addendum), in.Addendum
-		}
 	case is.Stage == state.Intake && stageOf(s) == "" && is.Triage.Verdict == triageAsk:
 		lines := []waitLine{{Text: "Triage flagged this issue: should issuedog handle it?"}}
 		heading := fmt.Sprintf("### Should issuedog handle #%d?", s.Number)
@@ -500,7 +473,7 @@ const waitReplyThumb = "Reply in plain words, or react 👍 to the round comment
 
 // waitKeyPrefix starts each kind's key.
 var waitKeyPrefix = map[waitKind]string{waitError: "err", waitHold: "hold", waitApproval: "rev", waitQuestion: "q", waitFlag: "flag",
-	waitHuman: "human", waitDone: "done", waitHandoff: "handoff", waitFollowUp: "followup", waitPR: "pr",
+	waitHuman: "human", waitDone: "done", waitHandoff: "handoff", waitPR: "pr",
 	waitStalled: "stalled", waitDropped: "dropped"}
 
 // waitLink is the link to comment id on issue n, or to the issue itself
@@ -987,26 +960,6 @@ func waitDroppedLines(s *github.Snapshot, is state.Issue, p listedPR) []waitLine
 		first,
 		{Text: p.Title, PR: p.Number},
 		{Text: "Merge the PR into the story branch, and I close this task as completed; close the PR, and I close the task as not planned; or close the task yourself. `/resume` doesn't end this hold."},
-	}
-}
-
-// waitFollowUpLines returns the lines of a follow-up waiting at intake for
-// its approval (SPEC §9.4, §10.2), whose state is is: that it waits, naming
-// the issue whose verify found it, from its origin marker, then how to
-// approve it, and that closing it drops it. A 👍 on its addendum approves
-// it only on a clean one on its story (followUpAddendumOf), in.Addendum,
-// which the item then links. With none, the lines name only a 👍 on the
-// issue, which the item links. Every line is this file's own words, with
-// only numbers in them.
-func waitFollowUpLines(in waitInput, is state.Issue) []waitLine {
-	approve := "React 👍 to the issue to approve it, and it goes to `ready`."
-	if in.Addendum != 0 {
-		approve = fmt.Sprintf("React 👍 to its addendum on #%d, or to the issue, to approve it, and it goes to `ready`.", in.S.Parent)
-	}
-	return []waitLine{
-		{Text: fmt.Sprintf("A follow-up the verifier found on #%d waits for your approval.", is.Origin.Verify)},
-		{Text: approve},
-		{Text: "Close the issue to drop it."},
 	}
 }
 

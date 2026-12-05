@@ -355,7 +355,7 @@ func TestPollClosedListed(t *testing.T) {
 // it.
 func TestWaitDoneRank(t *testing.T) {
 	t.Parallel()
-	for _, k := range []waitKind{waitError, waitHold, waitApproval, waitFollowUp, waitQuestion, waitHuman, waitHandoff, waitFlag, waitPR, waitStalled, waitDropped} {
+	for _, k := range []waitKind{waitError, waitHold, waitApproval, waitQuestion, waitHuman, waitHandoff, waitFlag, waitPR, waitStalled, waitDropped} {
 		if k.rank() >= waitDone.rank() {
 			t.Errorf("%s ranks %d, a finished story %d; want %s first", k, k.rank(), waitDone.rank(), k)
 		}

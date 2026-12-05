@@ -207,14 +207,14 @@ func TestWaitHumanLines(t *testing.T) {
 	}
 }
 
-// SPEC §9.4's order of kinds: a follow-up comes after an approval and
-// before a question, a human task after a question and before a flag, a
-// pull request's with an approval, a finished story after flags, and a
-// kind not mapped after that (#287, #278). No kind is a plan's approval:
-// the kinds end at waitDropped, and every one has a name of its own.
+// SPEC §9.4's order of kinds: a question comes after an approval, a human
+// task after a question and before a flag, a pull request's with an
+// approval, a finished story after flags, and a kind not mapped after that
+// (#287, #278). No kind is a plan's approval or a follow-up's: the kinds
+// end at waitDropped, and every one has a name of its own.
 func TestWaitKindRank(t *testing.T) {
 	t.Parallel()
-	order := []waitKind{waitError, waitHold, waitApproval, waitFollowUp, waitQuestion, waitHuman, waitFlag, waitDone, waitKind(13)}
+	order := []waitKind{waitError, waitHold, waitApproval, waitQuestion, waitHuman, waitFlag, waitDone, waitKind(13)}
 	for i := 1; i < len(order); i++ {
 		if a, b := order[i-1], order[i]; a.rank() >= b.rank() {
 			t.Errorf("%s ranks %d, %s ranks %d; want %s first", a, a.rank(), b, b.rank(), a)
@@ -228,6 +228,13 @@ func TestWaitKindRank(t *testing.T) {
 			strings.Contains(digestRenderKindName(k), "Plan") {
 			t.Errorf("kind %d is %q, keyed %q, named %q; want no plan kind and every kind named", k, name, waitKeyPrefix[k], digestRenderKindName(k))
 		}
+		if name := k.String(); strings.Contains(name, "follow") || strings.Contains(waitKeyPrefix[k], "follow") ||
+			strings.Contains(digestRenderKindName(k), "Follow") {
+			t.Errorf("kind %d is %q, keyed %q, named %q; want no follow-up kind", k, name, waitKeyPrefix[k], digestRenderKindName(k))
+		}
+	}
+	if _, ok := digestKeptKind("Follow-up"); ok {
+		t.Error("digestKeptKind(Follow-up) reads back a kind; want none, as no item is a follow-up's")
 	}
 }
 

@@ -795,3 +795,26 @@ func TestAssignClosedForgets(t *testing.T) {
 		t.Errorf("issue 3's assignees = %q; want bob and mertenvg kept", got)
 	}
 }
+
+// A follow-up has no item, so no notify assignment (SPEC §9.6): one at
+// intake before its first move that an older daemon assigned notify to
+// while it waited for approval has notify removed on the first pass, as a
+// pipeline issue with no item, and is never assigned again, at intake or
+// at ready once its first move takes it there.
+func TestAssignFollowUpNone(t *testing.T) {
+	t.Parallel()
+	f := followFiled(func(_ testing.TB, f *githubtest.Fake) { f.SetAssignees(1, "owner") })(t)
+	d := followDaemon(t, f, digestNotifyOrigin(t))
+	d.Step.Reactions = nil
+	d.Assign = true
+	assignStep(t, f, d, "the first pass", assignRemove(1, "owner"))
+	assignStep(t, f, d, "the pass that reads the issue written to again")
+	assignStep(t, f, d, "a pass at intake where nothing changed")
+	d.Step.Reactions = daemon.FollowUpStart(d.Step)
+	assignStep(t, f, d, "the first move's pass")
+	followState(t, f, []string{"priority:p3", "stage:ready"}, []string{startMove(7, "F1", "run3")})
+	assignStep(t, f, d, "a pass at ready")
+	if got := assignees(f, 1); len(got) != 0 {
+		t.Errorf("the follow-up's assignees = %q; want none", got)
+	}
+}
