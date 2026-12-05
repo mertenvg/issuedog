@@ -101,7 +101,7 @@ Read the discussion against the issue, then pick one:
 
 - Nothing in it changes the issue: return `unchanged`, with a `message` saying why if that helps the owner. The issue goes back to the stage it came from, and a spec revision that was waiting for approval still stands. Only return `unchanged` when the preamble says you may.
 - It changes the spec: write the revised spec, with what changed in `message`. The owner approves the new revision.
-- The spec stands, but its plan changes: its stories or tasks, their order, or what one of them covers. Return `plan`, with `message` written as notes for the planner: what the discussion changes in the plan, and why. The issue goes to `planning`, the planner reads your notes and the discussion's owner input, and the owner approves its new plan. Only return `plan` when the preamble says you may: after a hold from `planning`, `plan-review` or `planned`, on an epic or a story.
+- The spec stands, but its plan changes: its stories or tasks, their order, or what one of them covers. Return `plan`, with `message` written as notes for the planner: what the discussion changes in the plan, and why. The issue goes to `planning`, the planner reads your notes and the discussion's owner input, and writes a new plan that is worked at once. Only return `plan` when the preamble says you may: after a hold from `planning`, `plan-review` or `planned`, on an epic or a story.
 - It changes a task's body: on a task or a bug, return `task`, with the whole new body; on a human task, return `human`. Only when the preamble says you may.
 - It needs answers first: ask a round, as at any other time.
 

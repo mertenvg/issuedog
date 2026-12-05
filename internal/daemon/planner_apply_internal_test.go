@@ -15,8 +15,8 @@ import (
 // The comment Apply posts for a plan is exactly planCommentBody of the
 // facts Check holds it to, but for the run's ID and so the hash, with the
 // run's seen, model, effort and ran in its transition marker: the length
-// rule counts what's posted (#257's verify). So for a story's plan that
-// skips review.
+// rule counts what's posted (#257's verify). Each moves to planned,
+// whatever plan.review says.
 func TestPlannerApplyPostsCheckedBody(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -24,8 +24,9 @@ func TestPlannerApplyPostsCheckedBody(t *testing.T) {
 		review            bool
 		to                state.Stage
 	}{
-		{"an epic's plan", "epic", "epic-plan", true, state.PlanReview},
-		{"a story's plan that skips review", "story", "story-plan", false, state.Planned},
+		{"an epic's plan", "epic", "epic-plan", true, state.Planned},
+		{"a story's plan with review true", "story", "story-plan", true, state.Planned},
+		{"a story's plan with review false", "story", "story-plan", false, state.Planned},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -38,7 +39,7 @@ func TestPlannerApplyPostsCheckedBody(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg := config.Defaults()
-			cfg.Scopes, cfg.Notify, cfg.Plan.Review = []string{"booking", "infra"}, []string{"owner"}, tt.review
+			cfg.Scopes, cfg.Notify, cfg.Plan.Review = []string{"booking", "infra"}, []string{"owner"}, new(tt.review)
 			cfg.Models.Allowed = []config.Model{{Name: "opus"}, {Name: "sonnet"}}
 			a := &Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog"}
 			p := &Planner{Daemon: &Daemon{Config: cfg, Step: &Step{Applier: a}}}
@@ -56,9 +57,9 @@ func TestPlannerApplyPostsCheckedBody(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			facts := p.facts(r, is, class, planChecked{})
-			if facts.NoReview != (tt.to == state.Planned) || facts.Rev != 1 {
-				t.Fatalf("facts %+v, want rev 1, skipping review %t", facts, tt.to == state.Planned)
+			facts := p.facts(r, class, planChecked{})
+			if facts.Rev != 1 || facts.Fields["seen"] != "1001" {
+				t.Fatalf("facts %+v, want rev 1 and seen 1001", facts)
 			}
 			want, err := planCommentBody(*plannerOutput(t, tt.golden).Plan, facts)
 			if err != nil {

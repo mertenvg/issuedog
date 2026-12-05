@@ -86,6 +86,9 @@ func prVerified(head, main string, pass int64) string {
 // prNoDecisions is the PR body's Decisions for a task with none.
 const prNoDecisions = "## Decisions\n\nNone.\n\n"
 
+// prNoFollowUps is the PR body's Follow-ups for a task with none.
+const prNoFollowUps = "## Follow-ups\n\nNone."
+
 // prResults is the PR body's Results for v's two commands, all passed.
 func (v *verdictRig) prResults() string {
 	return "## Results\n\n| Check | Result |\n|---|---|\n" +
@@ -99,7 +102,7 @@ func (v *verdictRig) prResults() string {
 func (v *verdictRig) prFallbackBody(head, main string, pass int64) string {
 	return "Closes #1\n\n## What changed\n\n" +
 		"The implementer's summary isn't on #1: the task's move to `verifying` keeps no `pr-text` data, as a move made by hand doesn't.\n\n" +
-		prNoDecisions + v.prResults() + "\n\n## Verifier notes\n\nFine.\n\n" + prVerified(head, main, pass)
+		prNoDecisions + v.prResults() + "\n\n## Verifier notes\n\nFine.\n\n" + prNoFollowUps + "\n\n" + prVerified(head, main, pass)
 }
 
 // prRequests counts the requests to /pulls since from, and the writes.
@@ -197,7 +200,7 @@ func TestPROpenWholeRun(t *testing.T) {
 	whatChanged, _ := sum["what_changed"].(string)
 	why, _ := sum["why"].(string)
 	body := "Closes #1\n\n## What changed\n\n" + whatChanged + "\n\n## Why\n\n" + why + "\n\n## Tests\n\n" + strings.Join(tests, "\n") + "\n\n" +
-		prNoDecisions + v.prResults() + "\n\n## Verifier notes\n\n" + notes + "\n\n" + prVerified(head, main, pass)
+		prNoDecisions + v.prResults() + "\n\n## Verifier notes\n\n" + notes + "\n\n" + prNoFollowUps + "\n\n" + prVerified(head, main, pass)
 	want := githubtest.PRState{Number: pr.Number, Head: prBranch, Base: "main", HeadSHA: head,
 		Title: "feat: refuse booking an expired quote, with a link to a new one", Body: body, State: "open"}
 	if pr != want {
@@ -423,7 +426,8 @@ func TestPROpenPassWithNoNotes(t *testing.T) {
 }
 
 // A pass with candidates moves on only once its filed record stands
-// (SPEC §10.2): the pass that files them opens no PR, and the next does.
+// (SPEC §10.2): the pass that files them opens no PR, and the next does,
+// and its body lists the follow-up the record names (SPEC §11.5).
 func TestPROpenWaitsForTheFiledRecord(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -441,8 +445,13 @@ func TestPROpenWaitsForTheFiledRecord(t *testing.T) {
 			filingFollowUps(f), f.State().PRs, v.originTip(prBranch))
 	}
 	v.pass()
-	if prs := f.State().PRs; len(prs) != 1 || prs[0].HeadSHA != head {
-		t.Errorf("the PRs = %+v; want one, at %s, once the record stands", prs, head)
+	prs := f.State().PRs
+	if len(prs) != 1 || prs[0].HeadSHA != head {
+		t.Fatalf("the PRs = %+v; want one, at %s, once the record stands", prs, head)
+	}
+	listed := "## Follow-ups\n\n- #" + strconv.Itoa(filingFollowUps(f)[0].Number) + ": A quote that expires mid-booking\n\nVerified at"
+	if !strings.Contains(prs[0].Body, listed) {
+		t.Errorf("the PR's body =\n%s\nwant it to hold\n%s", prs[0].Body, listed)
 	}
 }
 

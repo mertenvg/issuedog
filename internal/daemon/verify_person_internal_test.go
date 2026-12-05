@@ -207,14 +207,15 @@ func TestPRSummaryPersonHead(t *testing.T) {
 
 // A PR's body for a person's head that fails verify keeps the
 // implementer's summary, then names the head as failing in place of
-// Results, with no notes, and never says it's verified (SPEC §11.5).
+// Results, with no notes, and never says it's verified, and still lists its
+// follow-ups (SPEC §11.5).
 func TestRenderPRBodyFailed(t *testing.T) {
 	t.Parallel()
 	title, sum := implementerTitle{Type: "feat", Sentence: "refuse an expired quote"}, implementerSummary{WhatChanged: "It refuses #12.", Why: "It's expired."}
-	got := renderPRBody(prSource{Task: 1, Title: &title, Summary: &sum, Head: "abc", Main: "def", Notes: "Unread.", Failed: true})
+	got := renderPRBody(prSource{Task: 1, Title: &title, Summary: &sum, Head: "abc", Main: "def", Notes: "Unread.", FollowUps: []prFollowUp{{Number: 4, Title: "Fixes #3"}}, Failed: true})
 	want := "Closes #1\n\n## What changed\n\nIt refuses #" + zeroWidthSpace + "12.\n\n## Why\n\nIt's expired.\n\n## Tests\n\nNone.\n\n## Decisions\n\nNone.\n\n" +
 		"## Results\n\n`abc`, a head the daemon didn't push, fails verify, so it isn't verified: its `issuedog/verify` check has the findings.\n\n" +
-		"## Verifier notes\n\nNone, as the head didn't pass."
+		"## Verifier notes\n\nNone, as the head didn't pass.\n\n## Follow-ups\n\n- #4: Fixes #" + zeroWidthSpace + "3"
 	if got != want {
 		t.Errorf("the body =\n%s\nwant\n%s", got, want)
 	}

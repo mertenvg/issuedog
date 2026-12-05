@@ -150,7 +150,7 @@ func TestStep(t *testing.T) {
 			}),
 			comments: []string{"owner set `stage:needs-human` by hand, so I've recorded it as an owner override.\n\n" +
 				"<!-- issuedog:transition from=ready to=needs-human by=owner event=9002 -->",
-				rejected("/approve", "wrong stage: `/approve` applies only at `spec-review` or `plan-review`, "+
+				rejected("/approve", "wrong stage: `/approve` applies only at `spec-review`, "+
 					"and this issue is at `needs-human`", "1003")},
 			downs: []string{"/approve"}},
 		{name: "a rejection is a 👎, then one reply, and a later /hold doesn't apply it",

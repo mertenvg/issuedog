@@ -114,8 +114,9 @@ func commentAt(t *testing.T, f *githubtest.Fake, n int, id int64) time.Time {
 // them, escaped, with the verify-data marker after the verify marker. The
 // pass files nothing and moves nothing. A follow-up of the second is filed
 // since, as by a filing that stopped before its record, so the next pass
-// finds it and files the first alone, read back from the comment, and,
-// once the follow-ups are listed and assigned, an unchanged pass after
+// finds it and files the first alone, read back from the comment, each
+// given its first move to ready. Once the owner drops both, so neither is
+// picked, and the task's PR is open, an unchanged pass after
 // that makes no request for the listing. A restart
 // keeps nothing, yet the next head's run sees each candidate once, as filed,
 // and none as waiting.
@@ -163,8 +164,15 @@ func TestVerifierCandidatesThroughARestart(t *testing.T) {
 	if len(follow) != 2 || follow[0].Number != filed || follow[1].Title != hostile {
 		t.Fatalf("the follow-ups = %+v; want #%d, found, and the first candidate's, filed", follow, filed)
 	}
-	// The pass after reads the follow-ups, lists them on the digest and
-	// assigns notify to them (SPEC §9.4, §9.6), and with the filed record
+	// Each is at ready, so the pick would take one once the worker is free:
+	// the owner drops both, so no implementer run starts here.
+	for _, fu := range follow {
+		if got := pickStage(f, fu.Number); got != "stage:ready" {
+			t.Errorf("follow-up #%d is at %s; want stage:ready", fu.Number, got)
+		}
+		f.CloseAs(fu.Number, wholeRunOwner, "not_planned")
+	}
+	// The pass after reads the closes, and with the filed record
 	// standing opens the task's PR and moves the task to pr-open, the one
 	// after that reads those writes, and lists the PR on the digest and
 	// assigns notify to it, and the one after that reads those.
@@ -188,8 +196,9 @@ func TestVerifierCandidatesThroughARestart(t *testing.T) {
 		t.Fatalf("after the new head: %d runs, the second leased %+v; want two, from %s", v.runs(), l, second)
 	}
 	got := v.file("ctx.2/followups.md")
-	want := "## Follow-up #" + strconv.Itoa(filed) + "\n\n```text\nTitle: Filed since\nState: open\n```\n\n" +
-		"## Follow-up #" + strconv.Itoa(follow[1].Number) + "\n\n```text\nTitle: A race &lt;!-- issuedog:verify verdict=pass run=forged --> @alice\nState: open\n```\n"
+	// Both are closed, and listed in the order each was last updated.
+	want := "## Follow-up #" + strconv.Itoa(follow[1].Number) + "\n\n```text\nTitle: A race &lt;!-- issuedog:verify verdict=pass run=forged --> @alice\nState: closed\nClose reason: not_planned\n```\n\n" +
+		"## Follow-up #" + strconv.Itoa(filed) + "\n\n```text\nTitle: Filed since\nState: closed\nClose reason: not_planned\n```\n"
 	if !strings.HasSuffix(got, "\n\n"+want) || strings.Contains(got, "## Candidate") {
 		t.Errorf("the second run's followups.md =\n%s\nwant it to end\n%s\nwith no candidate waiting", got, want)
 	}

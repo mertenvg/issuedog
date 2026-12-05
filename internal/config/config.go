@@ -47,8 +47,19 @@ type Config struct {
 }
 
 type Plan struct {
-	MaxTasks Int  `yaml:"max_tasks"`
-	Review   bool `yaml:"review"`
+	MaxTasks Int `yaml:"max_tasks"`
+	// Review is obsolete (Obsolete): nothing reads it.
+	Review *bool `yaml:"review"`
+}
+
+// Obsolete returns the keys c sets that nothing reads any more: plan.review,
+// accepted for configs from before plan review ended, so they keep loading.
+func (c *Config) Obsolete() []string {
+	var keys []string
+	if c.Plan.Review != nil {
+		keys = append(keys, "plan.review")
+	}
+	return keys
 }
 
 type Verify struct {
@@ -264,7 +275,7 @@ func (i *Int) UnmarshalYAML(n *yaml.Node) error {
 func Defaults() *Config {
 	return &Config{
 		Types: "issue-types",
-		Plan:  Plan{MaxTasks: 10, Review: true},
+		Plan:  Plan{MaxTasks: 10},
 		Verify: Verify{
 			CommandTimeout: 20 * time.Minute,
 			MaxDiffLines:   400,

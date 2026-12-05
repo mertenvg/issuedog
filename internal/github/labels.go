@@ -24,7 +24,7 @@ var fixedLabels = []labelSpec{
 	{"stage:clarifying", "fbca04", "Waiting on answers to a question round"},
 	{"stage:spec-review", "fbca04", "Spec written; waiting for /approve or /revise"},
 	{"stage:planning", "c5def5", "Planner is proposing stories or tasks"},
-	{"stage:plan-review", "fbca04", "Plan posted; waiting for /approve or /revise"},
+	{"stage:plan-review", "fbca04", "Obsolete: plan review ended; the daemon moves an issue found here on"},
 	{"stage:planned", "c5def5", "Sub-issues created; closes when children close"},
 	{"stage:ready", "0e8a16", "Task waiting for the scheduler"},
 	{"stage:in-progress", "1d76db", "Implementer is running"},

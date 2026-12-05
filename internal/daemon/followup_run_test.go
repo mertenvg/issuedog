@@ -48,20 +48,18 @@ func filingFollowUps(f *githubtest.Fake) []githubtest.IssueState {
 // next pass runs the checks, and the pass after runs the verifier, which
 // passes the head with two candidates and files nothing. The pass after
 // that files both, in step 1, in the pass's order: each a task the App
-// filed, titled as the candidate, with type:task, priority:p3, its scope
-// and stage:intake, whose body names the pass, gives the candidate's
-// fields, says how to approve it, ends in the cc line and has its origin
-// last, then the record on the task, naming both. The pass after reads
-// what it wrote: the digest, #2, lists both follow-ups, and notify is
-// assigned to each, and with the record standing, the task's PR opens,
-// with its priority label, the head gets its check, and the task moves to
-// pr-open (pr_open.go). The pass after that reads those writes, and lists
-// the PR on the digest, announced, and assigns notify to it (prs.go). The
-// pass after that reads those, and writes nothing, and each unchanged
-// pass after makes no request but 304s,
-// writes nothing and starts no run. claude ran twice in
-// all, the implementer and the verifier, so no other Stage ran, triage, the
-// Unlabeled stage, included, on the follow-ups or anything else.
+// filed, titled as the candidate, with type:task, priority:p3, its scope,
+// whose body names the pass, gives the candidate's fields, says it's being
+// worked, ends in the cc line and has its origin last, each given its
+// first move to ready, keyed by the run, then the record on the task,
+// naming both. The pass after reads what it wrote: the digest lists no
+// follow-up, as neither waits for anything, nor is notify assigned to
+// either, and with the record standing, the task's PR opens, with its
+// priority label, the head gets its check, and the task moves to pr-open
+// (pr_open.go). The pass after that reads those writes, lists the PR on
+// the digest, announced, assigns notify to it (prs.go), and, with the
+// worker free, picks the first follow-up, as any task at ready with no
+// parent is picked: the follow-up is worked at once.
 func TestFollowUpsWholeRun(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -90,16 +88,17 @@ func TestFollowUpsWholeRun(t *testing.T) {
 	if len(got) != 2 || len(f.State().Issues) != issues+2 {
 		t.Fatalf("the follow-ups = %+v; want two, and no other issue", got)
 	}
-	labels := []string{"priority:p3", "scope:booking", "stage:intake", "type:task"}
+	labels := []string{"priority:p3", "scope:booking", "stage:ready", "type:task"}
 	for i, want := range []githubtest.IssueState{
 		{Number: issues + 1, Title: "A quote that expires mid-booking", Author: app, Labels: labels,
 			Body: filingBody(pass, run, "F1", "The scenario of A quote that expires mid-booking", wholeRunOwner)},
 		{Number: issues + 2, Title: "A refund after the quote expires", Author: app, Labels: labels,
 			Body: filingBody(pass, run, "F2", "The scenario of A refund after the quote expires", wholeRunOwner)},
 	} {
+		move := startMove(n, "F"+strconv.Itoa(i+1), run)
 		if g := got[i]; g.Number != want.Number || g.Title != want.Title || g.Author != want.Author || g.Body != want.Body ||
-			!slices.Equal(g.Labels, want.Labels) || g.Parent != 0 || g.Closed {
-			t.Errorf("follow-up %d =\n%+v\nwant\n%+v, open, with no parent", i+1, g, want)
+			!slices.Equal(g.Labels, want.Labels) || g.Parent != 0 || g.Closed || len(g.Comments) != 1 || g.Comments[0].Body != move {
+			t.Errorf("follow-up %d =\n%+v\nwant\n%+v, open, with no parent, and its first move alone", i+1, g, want)
 		}
 	}
 	record := filingRecord(pass, run, []int{issues + 1, issues + 2},
@@ -111,59 +110,43 @@ func TestFollowUpsWholeRun(t *testing.T) {
 		t.Errorf("the task's last comment =\n%s\nwant the record, the filing's last write", comments[len(comments)-1].Body)
 	}
 
-	// The pass after reads the follow-ups, each waiting for its approval:
-	// the digest lists both, and notify is assigned to each, with no
-	// announcement, as each body's cc line mentioned notify (SPEC §9.4,
-	// §9.6). It reads the record too, so the task's PR opens, the next
-	// issue's number, with its priority label, then the head's check, and
-	// the task's move to pr-open.
+	// The pass after reads the follow-ups, at ready: the digest lists
+	// neither, and notify isn't assigned to either. It reads the record
+	// too, so the task's PR opens, the next issue's number, with its
+	// priority label, then the head's check, and the task's move to
+	// pr-open.
 	writes := len(f.Writes())
 	v.pass()
 	pr := issues + 3
-	if got, want := writesOf(f)[writes:], []string{"PATCH /issues/2", "POST /issues/" + strconv.Itoa(issues+1) + "/assignees",
-		"POST /issues/" + strconv.Itoa(issues+2) + "/assignees", "POST /pulls", "POST /issues/" + strconv.Itoa(pr) + "/labels",
+	if got, want := writesOf(f)[writes:], []string{"POST /pulls", "POST /issues/" + strconv.Itoa(pr) + "/labels",
 		"POST /check-runs", "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:verifying"}; !slices.Equal(got, want) {
 		t.Errorf("the pass after the filing wrote %q, want %q", got, want)
 	}
-	digest := f.State().Issues[1].Body
-	if items := digestRunItems(digest); !slices.Equal(items, []string{"#" + strconv.Itoa(issues+1) + " Follow-up p3 1", "#" + strconv.Itoa(issues+2) + " Follow-up p3 1"}) {
-		t.Errorf("the digest lists %q; want the two follow-ups", items)
-	}
 	for _, fu := range []int{issues + 1, issues + 2} {
-		if got := assignees(f, fu); !slices.Equal(got, []string{wholeRunOwner}) {
-			t.Errorf("follow-up #%d's assignees = %q; want %s", fu, got, wholeRunOwner)
+		if got := assignees(f, fu); len(got) != 0 {
+			t.Errorf("follow-up #%d's assignees = %q; want none", fu, got)
 		}
 	}
 	// The pass after that reads the move to pr-open and the PR: the
 	// digest announces the PR's item, as the move has no cc line, and
 	// lists it, and notify is assigned to the PR, whose body gets the cc line
-	// (SPEC §9, §9.4, §9.6).
+	// (SPEC §9, §9.4, §9.6). The worker is free, so the pick takes the first
+	// follow-up.
 	writes = len(f.Writes())
+	fu := strconv.Itoa(issues + 1)
 	v.pass()
-	if got, want := writesOf(f)[writes:], []string{"POST /issues/2/comments", "PATCH /issues/2", "PATCH /issues/" + strconv.Itoa(pr), "POST /issues/" + strconv.Itoa(pr) + "/assignees"}; !slices.Equal(got, want) {
+	if got, want := writesOf(f)[writes:], []string{"POST /issues/2/comments", "PATCH /issues/2", "PATCH /issues/" + strconv.Itoa(pr), "POST /issues/" + strconv.Itoa(pr) + "/assignees",
+		"POST /issues/" + fu + "/comments", "POST /issues/" + fu + "/labels", "DELETE /issues/" + fu + "/labels/stage:ready"}; !slices.Equal(got, want) {
 		t.Errorf("the pass that reads the move to pr-open wrote %q, want %q", got, want)
 	}
-	if items := digestRunItems(f.State().Issues[1].Body); !slices.Contains(items, "#1 Pull request p1 1") {
-		t.Errorf("the digest lists %q; want the task's PR among them", items)
+	if items := digestRunItems(f.State().Issues[1].Body); !slices.Equal(items, []string{"#1 Pull request p1 1"}) {
+		t.Errorf("the digest lists %q; want the task's PR alone", items)
 	}
 	if got := assignees(f, pr); !slices.Equal(got, []string{wholeRunOwner}) {
 		t.Errorf("the PR's assignees = %q; want %s", got, wholeRunOwner)
 	}
-	writes = len(f.Writes())
-	v.pass()
-	if got := f.Writes()[writes:]; len(got) != 0 {
-		t.Errorf("the pass that reads the PR's item and assignees wrote %+v, want nothing", got)
-	}
-	for _, step := range []string{"first", "second"} {
-		v.quietPass(step)
-	}
-	if v.runs() != 2 {
-		t.Errorf("claude ran %d times, want twice: the implementer and the verifier", v.runs())
-	}
-	for _, is := range filingFollowUps(f) {
-		if !slices.Contains(is.Labels, "stage:intake") || len(is.Comments) != 0 {
-			t.Errorf("follow-up #%d has labels %q and comments %q; want stage:intake, and none", is.Number, is.Labels, is.Comments)
-		}
+	if got := pickStage(f, issues+1); got != "stage:in-progress" {
+		t.Errorf("the first follow-up is at %s; want stage:in-progress, picked", got)
 	}
 }
 

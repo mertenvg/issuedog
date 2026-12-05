@@ -167,69 +167,16 @@ func commentRevision(c github.Comment, appSlug string, kind RevisionKind) (Revis
 	return r, true
 }
 
-// PlanReason is a reason the latest plan revision can't be approved
-// (PlanApproval). Each caller words it itself: /approve's rejection, the
-// digest's waiting item.
-type PlanReason int
-
-const (
-	// PlanNoRevision is that there's no plan revision yet. Only
-	// PlanBodyDirty can follow it.
-	PlanNoRevision PlanReason = iota + 1
-	// PlanHidden is that the latest plan revision is Hidden: a dirty or
-	// deleted App comment after it may hide a newer one (SPEC §7.4). A
-	// dirty plan comment is no revision, so it hides the one before it.
-	PlanHidden
-	// PlanChanged is that the plan comment no longer matches its hash
-	// (Revision.Matches).
-	PlanChanged
-	// PlanBodyDirty is that the issue body has an edit that wasn't
-	// approved (SPEC §7.4). A trusted edit to the body leaves the plan
-	// approvable: the plan's hash is of its own comment.
-	PlanBodyDirty
-)
-
-// PlanApproval returns the latest plan revision (LatestRevision), and the
-// reasons it can't be approved, in this order: PlanHidden, PlanChanged and
-// PlanBodyDirty, each when it holds. With none, it can be approved. With no
-// plan revision, it returns the zero plan revision and PlanNoRevision, then
-// PlanBodyDirty when it holds, so a caller still says what clears the body
-// as well as that a new plan is needed (#525). dirty is as for Derive,
-// BodyID included. It doesn't check who approves, when, or the stage: the
-// callers do. A spec revision is never read.
-func PlanApproval(s *github.Snapshot, appSlug string, dirty func(int64) bool) (Revision, []PlanReason) {
-	latest, ok := LatestRevision(s, appSlug, PlanRevision, dirty)
-	if !ok {
-		// LatestRevision may report one Hidden with none before it.
-		why := []PlanReason{PlanNoRevision}
-		if dirty(BodyID) {
-			why = append(why, PlanBodyDirty)
-		}
-		return Revision{Kind: PlanRevision}, why
-	}
-	var why []PlanReason
-	if latest.Hidden {
-		why = append(why, PlanHidden)
-	}
-	if !latest.Matches(s) {
-		why = append(why, PlanChanged)
-	}
-	if dirty(BodyID) {
-		why = append(why, PlanBodyDirty)
-	}
-	return latest, why
-}
-
 // ApprovedPlan returns the plan revision the latest move into planned
 // approved, with its comment, for creating the children (SPEC §5.2) to read
 // the plan's data from (readPlanData, in internal/daemon). That move is the
 // last transition marker with to=planned and a rev, in a clean comment the
 // App wrote, that names the revision's hash:
-//   - by its body field, as an approval from plan-review does;
-//   - or else, for a move from planning that skips review, by its own
-//     comment's plan revision marker of the same rev: that move is the
-//     plan comment (Move.PlanRev), whose transition marker has rev but no
-//     body.
+//   - by its body field, as a move that ended plan review, or an approval
+//     from plan-review from before, does;
+//   - or else, for a move from planning, by its own comment's plan
+//     revision marker of the same rev: that move is the plan comment
+//     (Move.PlanRev), whose transition marker has rev but no body.
 //
 // A move with neither, such as one back from a hold, names none, so the
 // move before it counts. The revision is the last clean App comment whose
@@ -247,8 +194,8 @@ func ApprovedPlan(s *github.Snapshot, appSlug string, dirty func(int64) bool) (R
 // ApprovedPlanMove returns the comment holding the move into planned whose
 // revision ApprovedPlan returns, for creating the children (SPEC §5.2): its
 // ID keys each created child's first move, event=p<ID> (SPEC §5),
-// and the children are filed after it was posted. For a move from planning
-// that skips review, it's the plan comment itself. A move back from a hold
+// and the children are filed after it was posted. For a move from planning,
+// it's the plan comment itself. A move back from a hold
 // names no revision, so it's never that one: the move that approved the
 // plan stays it. It reports false whenever ApprovedPlan does.
 func ApprovedPlanMove(s *github.Snapshot, appSlug string, dirty func(int64) bool) (github.Comment, bool) {

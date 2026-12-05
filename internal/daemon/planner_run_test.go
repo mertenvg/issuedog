@@ -33,8 +33,8 @@ import (
 // Config and trust come from main on the origin: mertenvg and merten_acme
 // own CODEOWNERS, notify is mertenvg, and eve has no access at all. The
 // scopes and models.allowed are those the golden plans use, plan.review is
-// false, so a story's plan skips review, and the planner's model is
-// sonnet, while the interviewer has none.
+// false, though every valid plan moves straight to planned whatever it
+// says, and the planner's model is sonnet, while the interviewer has none.
 //
 // The planner's outputs are internal/agent's golden planner outputs,
 // and its plan comments are checked against renderPlan's golden files in
@@ -447,11 +447,11 @@ func (p *planRun) storyRound(step string, n, k int, model, effort string) {
 // round 3, numbered after the interviewer's two, which waits in the digest
 // with notify assigned. Your answer gets a 👍, and the planner's second run
 // gets it as its input and posts the epic's plan, as revision 1 of the
-// plan, at plan-review, where it waits in the digest with notify assigned.
-// Your 👍 on the plan comment approves the plan, not the spec: the epic
-// moves to planned with plan revision 1, the plan's item and the assignment
-// go, and the same pass files the plan's three stories, each linked under
-// the epic and moved to planning (#276). The planner then runs on each
+// plan, which moves the epic straight to planned, with no approval: plan
+// review is no longer a stage, so nothing waits on you and you're
+// unassigned. The pass after files the plan's three stories, each linked
+// under the epic and moved to planning, keyed by the plan comment (#276),
+// and records the plan's assumptions as decisions. The planner then runs on each
 // story in turn, one a pass, and asks its round 1, which waits in the
 // digest with notify assigned on the story. The spec's revision and
 // approval are as they were, each story was filed once, and a restart
@@ -483,7 +483,7 @@ func TestPlannerWholeRunEpic(t *testing.T) {
 	react := func(id int64) string { return fmt.Sprintf("POST /issues/comments/%d/reactions", id) }
 	// The digest is #2, which the first pass creates and pins, and each
 	// change to what waits on you edits. #1 is assigned to notify while a
-	// round, the spec or the plan waits on you.
+	// round or the spec waits on you: the plan never does.
 	const (
 		digestEdit = "PATCH /issues/2"
 		assign     = "POST /issues/1/assignees"
@@ -553,11 +553,13 @@ func TestPlannerWholeRunEpic(t *testing.T) {
 
 	// 3. Your answer gets a 👍, which takes round 3 out of the digest, and
 	// the planner's second run, with the answer as its input, posts the
-	// plan at plan-review in the same pass, so you stay assigned (SPEC
-	// §9.6). The plan waits in the digest from the pass after.
+	// plan in the same pass, which moves the epic straight to planned: plan
+	// review is no longer a stage. Nothing waits on you, so you're
+	// unassigned at the pass's end (SPEC §9.6), and the plan is no digest
+	// item.
 	a3 := f.AddComment(p.n, wholeRunOwner, "1a 2a")
 	p.iterate("the plan", 5, react(a3), digestEdit,
-		"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning")
+		"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning", unassign)
 	p.acked("the plan", a1, a2, approveCmd, a3)
 	files = p.context(5, state.Planning)
 	if want := fmt.Sprintf("## Comment %d by %s: an answer to round 3\n\n```text\n1a 2a\n```", a3, wholeRunOwner); !strings.Contains(files["input.md"], want) {
@@ -568,49 +570,40 @@ func TestPlannerWholeRunEpic(t *testing.T) {
 	}
 	p.plannerFlags(5)
 	planned := p.planComment("the plan", "epic", 123,
-		fmt.Sprintf("<!-- issuedog:transition from=planning to=plan-review rev=1 run=run5 model=sonnet seen=%d -->", a3), plan)
-	p.labels("the plan", labels("plan-review")...)
-	p.settle("the plan", digestEdit)
-	p.waiting("the plan", []string{"#1 Plan approval p1 1"}, wholeRunOwner)
+		fmt.Sprintf("<!-- issuedog:transition from=planning to=planned rev=1 run=run5 model=sonnet seen=%d -->", a3), plan)
+	p.labels("the plan", labels("planned")...)
+	p.waiting("the plan", nil)
 
-	// 4. Your 👍 on the plan comment approves the plan, and no spec: step 1
-	// moves the epic to planned, with plan revision 1 and the 👍 as its
-	// command. In the same pass, the plan's three stories are filed as #3
-	// to #5, in plan order, each created, linked under the epic and moved
-	// to planning, keyed by the approval (#276). Then S2 and S3, which
-	// depend on S1, are blocked by it, and the record of the stories is
-	// posted on the epic, last (#277). Then the plan's assumptions go under
-	// the epic's Decisions, after the spec's (#896), and the plan leaves the
-	// digest. The epic, written to, is unassigned on the next pass.
-	thumbFrom := len(f.Requests())
-	thumb := f.AddReaction(planned.ID, wholeRunOwner, "+1")
-	p.iterate("a 👍 on the plan", 5, slices.Concat(
-		[]string{"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review"},
+	// 4. The pass after needs no approval: the plan's three stories are
+	// filed as #3 to #5, in plan order, each created, linked under the epic
+	// and moved to planning, keyed by the plan comment's move into planned
+	// (#276), as the planner's move came after the pass's visits. Then S2
+	// and S3, which depend on S1, are blocked by it, and the record of the
+	// stories is posted on the epic, last (#277). Then the plan's
+	// assumptions go under the epic's Decisions, after the spec's (#896).
+	childFrom := len(f.Requests())
+	p.iterate("the stories", 5, slices.Concat(
 		childWrites(p.n, 3, 4, 5), blockWrites(4, 5), []string{recordWrite(p.n)},
-		[]string{"PATCH /issues/1", digestEdit})...)
-	p.labels("a 👍 on the plan", labels("planned")...)
-	p.waiting("a 👍 on the plan", nil, wholeRunOwner)
+		[]string{"PATCH /issues/1"})...)
+	p.labels("the stories", labels("planned")...)
+	p.waiting("the stories", nil)
 	if body := p.f.State().Issues[0].Body; !strings.Contains(body, "\n## Decisions\n\n- D1. ") ||
 		!strings.Contains(body, "- D5. A quote's lifetime is 24 hours for every customer, as the spec says. (issuedog, plan rev 1)\n") {
-		t.Errorf("a 👍 on the plan: the epic's body =\n%s\nwant the plan's assumptions under its Decisions, after the spec's", body)
+		t.Errorf("the stories: the epic's body =\n%s\nwant the plan's assumptions under its Decisions, after the spec's", body)
 	}
 	cs = p.comments()
-	planHash, ok := state.PlanHash(planned.Body)
-	if !ok {
-		t.Fatalf("a 👍 on the plan: the plan comment has no plan hash:\n%s", planned.Body)
-	}
-	// The newest comment is the record, and the approval is just before it.
-	approvedBy := cs[len(cs)-2]
-	if want := fmt.Sprintf("<!-- issuedog:transition from=plan-review to=planned rev=1 body=%s cmd=r%d ", planHash, thumb); approvedBy.Author.Login != app || !strings.Contains(approvedBy.Body, want) {
-		t.Errorf("a 👍 on the plan: the comment before the record, by %s, =\n%s\nwant the App's approval, with %q", approvedBy.Author.Login, approvedBy.Body, want)
+	// The newest comment is the record, and the plan is just before it: no
+	// approval comes between them.
+	if prev := cs[len(cs)-2]; prev.ID != planned.ID {
+		t.Errorf("the stories: the comment before the record =\n%s\nwant the plan comment %d", prev.Body, planned.ID)
 	}
 	if record := cs[len(cs)-1]; record.Author.Login != app || record.Body != recordOf(1, 3, planRunStories) {
-		t.Errorf("a 👍 on the plan: the newest comment, by %s, =\n%s\nwant the App's record\n%s", record.Author.Login, record.Body, recordOf(1, 3, planRunStories))
+		t.Errorf("the stories: the newest comment, by %s, =\n%s\nwant the App's record\n%s", record.Author.Login, record.Body, recordOf(1, 3, planRunStories))
 	}
-	runChildren(t, f, "a 👍 on the plan", p.n, 1, approvedBy.ID, 3, planRunStories)
-	runRecord(t, f, "a 👍 on the plan", p.n, 1, 3, planRunStories, map[int][]int{4: {3}, 5: {3}})
-	if !childrenLooked(f, thumbFrom, approvedBy.CreatedAt) {
-		t.Errorf("a 👍 on the plan: the pass didn't look for the epic's children in the issues listed since its approval")
+	runChildren(t, f, "the stories", p.n, 1, planned.ID, 3, planRunStories)
+	runRecord(t, f, "the stories", p.n, 1, 3, planRunStories, map[int][]int{4: {3}, 5: {3}})
+	if !childrenLooked(f, childFrom, planned.CreatedAt) {
+		t.Errorf("the stories: the pass didn't look for the epic's children in the issues listed since its move into planned")
 	}
 
 	// 5. The planner runs on each new story in turn, one a pass, in plan
@@ -619,14 +612,14 @@ func TestPlannerWholeRunEpic(t *testing.T) {
 	// --effort (SPEC §3.3): S1's opus and high, S2's none, so the planner's
 	// sonnet and no effort, and S3's medium, with sonnet. Each run asks the
 	// story's round 1, which the pass after lists in the
-	// digest, assigning you on the story. The epic, read again as the
-	// approval and its record changed it, makes no request for creation:
-	// its record stands (#277).
+	// digest, assigning you on the story. The epic, read again as its
+	// record and Decisions changed it, makes no request for creation: its
+	// record stands (#277).
 	ask := plGolden(t, "questions")
 	p.outputs(ask, ask, ask)
 	from := len(f.Requests())
-	p.iterate("S1's round", 6, unassign, "POST /issues/3/comments")
-	recordStands(t, f, "S1's round", from, p.n, approvedBy.CreatedAt, []int{4, 5}, true)
+	p.iterate("S1's round", 6, "POST /issues/3/comments")
+	recordStands(t, f, "S1's round", from, p.n, planned.CreatedAt, []int{4, 5}, true)
 	p.storyRound("S1's round", 3, 6, "opus", "high")
 	p.iterate("S2's round", 7, digestEdit, "POST /issues/3/assignees", "POST /issues/4/comments")
 	p.storyRound("S2's round", 4, 7, "sonnet", "")
@@ -641,10 +634,10 @@ func TestPlannerWholeRunEpic(t *testing.T) {
 	p.waiting("the stories' rounds", rounds)
 	owner := []string{wholeRunOwner}
 	assignWant(t, f, "the stories' rounds", map[int][]string{3: owner, 4: owner, 5: owner})
-	recordStands(t, f, "the stories' rounds", from, p.n, approvedBy.CreatedAt, []int{4, 5}, true)
+	recordStands(t, f, "the stories' rounds", from, p.n, planned.CreatedAt, []int{4, 5}, true)
 	from = len(f.Requests())
 	p.restart("the stories' rounds")
-	recordStands(t, f, "the restart", from, p.n, approvedBy.CreatedAt, []int{4, 5}, true)
+	recordStands(t, f, "the restart", from, p.n, planned.CreatedAt, []int{4, 5}, true)
 	p.labels("the end", labels("planned")...)
 	s := p.snapshot(p.n)
 	// The body no longer has the spec's hash: the Decisions written into it
@@ -657,20 +650,23 @@ func TestPlannerWholeRunEpic(t *testing.T) {
 	if approved, c, ok := state.ApprovedPlan(s, slug, func(int64) bool { return false }); !ok || approved.Rev != 1 || c.ID != planned.ID {
 		t.Errorf("the end: the approved plan = %+v in comment %d (found %t); want plan revision 1, in comment %d", approved, c.ID, ok, planned.ID)
 	}
-	approvals, planApprovals := 0, 0
+	approvals, toPlanned, toReview := 0, 0, 0
 	for _, c := range p.comments() {
 		if strings.Contains(c.Body, " to=planning rev=1 ") {
 			approvals++
 		}
 		if strings.Contains(c.Body, " to=planned rev=1 ") {
-			planApprovals++
+			toPlanned++
+		}
+		if strings.Contains(c.Body, " to=plan-review ") {
+			toReview++
 		}
 	}
-	if approvals != 1 || planApprovals != 1 || p.plans() != 1 {
-		t.Errorf("the end: %d spec approvals, %d plan approvals and %d plans; want the one spec approval, by /approve, the one plan approval, by your 👍, and one plan",
-			approvals, planApprovals, p.plans())
+	if approvals != 1 || toPlanned != 1 || toReview != 0 || p.plans() != 1 {
+		t.Errorf("the end: %d spec approvals, %d moves to planned, %d to plan-review and %d plans; want the one spec approval, by /approve, the plan's one move to planned, none to plan-review, and one plan",
+			approvals, toPlanned, toReview, p.plans())
 	}
-	runChildren(t, f, "the end", p.n, 1, approvedBy.ID, 3, planRunStories)
+	runChildren(t, f, "the end", p.n, 1, planned.ID, 3, planRunStories)
 	runRecord(t, f, "the end", p.n, 1, 3, planRunStories, map[int][]int{4: {3}, 5: {3}})
 	p.waiting("the end", rounds)
 	f.Advance(time.Hour)
@@ -679,31 +675,25 @@ func TestPlannerWholeRunEpic(t *testing.T) {
 }
 
 // TestPlannerWholeRunStory: a code owner sets stage:planning on a story
-// with a parent. The planner runs at once, and with plan.review false, the
-// story goes straight to planned, with one plan comment that ends with the
-// skip line, not the review lines, and the story waits in the digest for
+// with a parent. The planner runs at once, and the story goes straight to
+// planned, with one plan comment that ends with the line that it's being
+// worked, asking for no approval, and the story waits in the digest for
 // no one. The pass after files the plan's three tasks, once each, linked
 // under the story and at their first stages (#276), and the pass after
 // that lists the human task, which nothing blocks, in the digest, with
 // notify assigned on it (#336). A story back at planning from a discussion
-// hold, whose move there carries origin, goes to plan-review instead,
-// whatever plan.review says: its plan asks for review, and waits in the
-// digest with notify assigned.
+// hold, whose move there carries origin, goes the same way: plan review is
+// no longer a stage, after a hold or not.
 func TestPlannerWholeRunStory(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// hold puts the story at planning as the interviewer leaves it after
 		// a discussion hold; else a code owner sets stage:planning on it.
-		hold   bool
-		golden string // in testdata/plan
-		to     string
-		// waits is the digest's items once the plan settles: the plan's
-		// approval, at plan-review, which assigns notify.
-		waits []string
+		hold bool
 	}{
-		{"set by a code owner", false, "story-no-review", "planned", nil},
-		{"back from a discussion hold", true, "story", "plan-review", []string{"#2 Plan approval p2 1"}},
+		{"set by a code owner", false},
+		{"back from a discussion hold", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -711,7 +701,7 @@ func TestPlannerWholeRunStory(t *testing.T) {
 			f := p.f
 			parent := f.AddIssue(wholeRunOwner, "Quote expiry", wholeRunBody, "type:epic")
 			f.AddLabel(parent, app, "stage:planned")
-			f.AddComment(parent, app, "Planned.\n\n<!-- issuedog:transition from=plan-review to=planned cmd=r1 rev=1 -->")
+			f.AddComment(parent, app, "Planned.\n\n<!-- issuedog:transition from=planning to=planned rev=1 run=p0 -->")
 			// T1 depends on T3 here, as the booking service won't start
 			// without the lifetime T3 sets, so two items depend on others,
 			// and the links' plan order shows in the writes: T1's, then
@@ -753,60 +743,51 @@ func TestPlannerWholeRunStory(t *testing.T) {
 			if want := fmt.Sprintf(" to=planning by=%s ", wholeRunOwner); !tc.hold && (entry.Author.Login != app || !strings.Contains(entry.Body, want)) {
 				t.Errorf("the owner's stage, recorded by %s, =\n%s\nwant the App's, with %q", entry.Author.Login, entry.Body, want)
 			}
-			planned := p.planComment("the plan", tc.golden, 124,
-				fmt.Sprintf("<!-- issuedog:transition from=planning to=%s rev=1 run=run1 model=sonnet seen=%d -->", tc.to, entry.ID), plan,
+			planned := p.planComment("the plan", "story", 124,
+				fmt.Sprintf("<!-- issuedog:transition from=planning to=planned rev=1 run=run1 model=sonnet seen=%d -->", entry.ID), plan,
 				[2]string{"each quote's expiry time.\n\nDepends on: nothing\n", "each quote's expiry time.\n\nDepends on: T3\n"},
 				[2]string{"**Order:** T1 and T3 in parallel, then T2", "**Order:** T3, then T1, then T2"})
 			if p.plans() != 1 {
 				t.Errorf("%d plan comments; want 1", p.plans())
 			}
-			if body := cs[len(cs)-1].Body; strings.Contains(body, "To approve") != tc.hold || strings.Contains(body, "skips review") == tc.hold {
-				t.Errorf("the plan =\n%s\nwant it to ask for review only back from a discussion hold, and to say it skips review otherwise", body)
+			if body := cs[len(cs)-1].Body; strings.Contains(body, "To approve") || strings.Contains(body, "skips review") ||
+				!strings.Contains(body, fmt.Sprintf("This plan is being worked: #%d moves to `planned`", p.n)) {
+				t.Errorf("the plan =\n%s\nwant it to say it's being worked, with no approval or skip line", body)
 			}
-			p.labels("the plan", "stage:"+tc.to, "type:story")
-			// A plan at plan-review is a digest item, with notify assigned,
-			// from the pass after; a planned story waits on no one. Its plan
-			// files its three tasks, #4 to #6, in plan order, each created,
-			// linked under the story and moved to its first stage, keyed by
-			// the plan comment's move into planned (#276). That's in the pass
-			// after, as the planner's move came after the pass's visits. Then,
-			// in plan order, T1, which depends on T3, the human task, is
-			// blocked by it, and T2, which depends on T1 and T3, by both, and
-			// the record of the tasks is posted on the story, last (#277).
-			// The pass after that reads the story again, as the record
-			// changed it, and makes no request for creation, as the record
-			// stands. It lists the human task, #6, which nothing blocks, in
-			// the digest, and assigns notify on it (#336), and the pass after
-			// its writes reads them back. No task has a stage that runs.
+			p.labels("the plan", "stage:planned", "type:story")
+			// A planned story waits on no one. Its plan files its three
+			// tasks, #4 to #6, in plan order, each created, linked under the
+			// story and moved to its first stage, keyed by the plan comment's
+			// move into planned (#276). That's in the pass after, as the
+			// planner's move came after the pass's visits. Then, in plan
+			// order, T1, which depends on T3, the human task, is blocked by
+			// it, and T2, which depends on T1 and T3, by both, and the record
+			// of the tasks is posted on the story, last (#277). The pass after
+			// that reads the story again, as the record changed it, and makes
+			// no request for creation, as the record stands. It lists the
+			// human task, #6, which nothing blocks, in the digest, and assigns
+			// notify on it (#336), and the pass after its writes reads them
+			// back. No task has a stage that runs.
 			from := len(f.Requests())
-			if tc.waits != nil {
-				p.settle("the plan", "PATCH /issues/3", "POST /issues/2/assignees")
-				p.waiting("the plan", tc.waits, wholeRunOwner)
-			} else {
-				p.iterate("the plan, the pass after", 1, slices.Concat(childWrites(p.n, 4, 5, 6), blockWrites(4, 5, 5), []string{recordWrite(p.n)})...)
-				runChildren(t, f, "the plan", p.n, 1, planned.ID, 4, planRunTasks)
-				runRecord(t, f, "the plan", p.n, 1, 4, planRunTasks, map[int][]int{4: {6}, 5: {4, 6}})
-				if !childrenLooked(f, from, planned.CreatedAt) {
-					t.Errorf("the plan: the pass didn't look for the story's children in the issues listed since its move into planned")
-				}
-				from = len(f.Requests())
-				p.settle("the tasks", "PATCH /issues/3", "POST /issues/6/assignees")
-				// The human task blocks #4 and #5, so it scores 3 (SPEC §9.4,
-				// The order).
-				p.waiting("the tasks", []string{"#6 Human task p2 3"})
-				assignWant(t, f, "the tasks", map[int][]string{6: {wholeRunOwner}})
-				recordStands(t, f, "the tasks", from, p.n, planned.CreatedAt, []int{4, 5}, true)
-				from = len(f.Requests())
+			p.iterate("the plan, the pass after", 1, slices.Concat(childWrites(p.n, 4, 5, 6), blockWrites(4, 5, 5), []string{recordWrite(p.n)})...)
+			runChildren(t, f, "the plan", p.n, 1, planned.ID, 4, planRunTasks)
+			runRecord(t, f, "the plan", p.n, 1, 4, planRunTasks, map[int][]int{4: {6}, 5: {4, 6}})
+			if !childrenLooked(f, from, planned.CreatedAt) {
+				t.Errorf("the plan: the pass didn't look for the story's children in the issues listed since its move into planned")
 			}
+			from = len(f.Requests())
+			p.settle("the tasks", "PATCH /issues/3", "POST /issues/6/assignees")
+			// The human task blocks #4 and #5, so it scores 3 (SPEC §9.4,
+			// The order).
+			p.waiting("the tasks", []string{"#6 Human task p2 3"})
+			assignWant(t, f, "the tasks", map[int][]string{6: {wholeRunOwner}})
+			recordStands(t, f, "the tasks", from, p.n, planned.CreatedAt, []int{4, 5}, true)
+			from = len(f.Requests())
 			p.restart("the plan")
-			if !tc.hold {
-				recordStands(t, f, "the restart", from, p.n, planned.CreatedAt, []int{4, 5}, true)
-				runChildren(t, f, "the restart", p.n, 1, planned.ID, 4, planRunTasks)
-				runRecord(t, f, "the restart", p.n, 1, 4, planRunTasks, map[int][]int{4: {6}, 5: {4, 6}})
-				p.waiting("the restart", []string{"#6 Human task p2 3"})
-			} else if n := len(f.State().Issues); n != 3 {
-				t.Errorf("the restart: %d issues; want the epic, the story and the digest, as a plan at review files nothing", n)
-			}
+			recordStands(t, f, "the restart", from, p.n, planned.CreatedAt, []int{4, 5}, true)
+			runChildren(t, f, "the restart", p.n, 1, planned.ID, 4, planRunTasks)
+			runRecord(t, f, "the restart", p.n, 1, 4, planRunTasks, map[int][]int{4: {6}, 5: {4, 6}})
+			p.waiting("the restart", []string{"#6 Human task p2 3"})
 		})
 	}
 }
@@ -816,7 +797,8 @@ func TestPlannerWholeRunStory(t *testing.T) {
 // run. After loop.max_attempts runs, 3, there's one kind=attempts error,
 // naming the scope rule, and no run follows: not on the next pass, not
 // after a restart, and not for eve's comment. Your comment starts a new
-// run, whose plan is posted, and waits in the digest with you assigned.
+// run, whose plan is posted and moves the epic straight to planned, with
+// you unassigned, and the pass after files its stories.
 func TestPlannerWholeRunFails(t *testing.T) {
 	t.Parallel()
 	p := newPlanRun(t)
@@ -858,17 +840,26 @@ func TestPlannerWholeRunFails(t *testing.T) {
 	p.unchanged("eve's comment")
 
 	// Your comment gets a 👍, takes the error out of the digest, and starts
-	// a new count: its run's plan is posted in the same pass, which keeps
-	// you assigned, as the plan waits on you (SPEC §9.6), and the pass
-	// after lists it in the digest.
+	// a new count: its run's plan is posted in the same pass, which moves
+	// the epic straight to planned, so nothing waits on you and you're
+	// unassigned (SPEC §9.6). The pass after files the plan's three
+	// stories, keyed by the plan comment, and the plan is never a digest
+	// item.
 	again := f.AddComment(p.n, wholeRunOwner, "Please try again: T3's scope is infra.")
 	p.iterate("your comment", 4, fmt.Sprintf("POST /issues/comments/%d/reactions", again), "PATCH /issues/2",
-		"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning")
-	p.labels("your comment", "stage:plan-review", "type:epic")
+		"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning", "DELETE /issues/1/assignees")
+	p.labels("your comment", "stage:planned", "type:epic")
 	cs = p.comments()
-	if want := fmt.Sprintf("\n\n<!-- issuedog:transition from=planning to=plan-review rev=1 run=run4 model=sonnet seen=%d -->\n", again); !strings.Contains(cs[len(cs)-1].Body, want) {
-		t.Errorf("your comment: the newest comment =\n%s\nwant run 4's plan, with %q", cs[len(cs)-1].Body, want)
+	planned := cs[len(cs)-1]
+	if want := fmt.Sprintf("\n\n<!-- issuedog:transition from=planning to=planned rev=1 run=run4 model=sonnet seen=%d -->\n", again); !strings.Contains(planned.Body, want) {
+		t.Errorf("your comment: the newest comment =\n%s\nwant run 4's plan, with %q", planned.Body, want)
 	}
-	p.settle("your comment", "PATCH /issues/2")
-	p.waiting("your comment", []string{"#1 Plan approval p2 1"}, wholeRunOwner)
+	p.waiting("your comment", nil)
+	// The epic has no priority, so S2, which names none, is at p2. Its
+	// body is yours, so no Decisions are written into it.
+	stories := slices.Clone(planRunStories)
+	stories[1].labels = []string{"priority:p2", "stage:planning", "type:story"}
+	p.iterate("your comment, the pass after", 4, slices.Concat(childWrites(p.n, 3, 4, 5), blockWrites(4, 5), []string{recordWrite(p.n)})...)
+	runChildren(t, f, "your comment, the pass after", p.n, 1, planned.ID, 3, stories)
+	p.waiting("your comment, the pass after", nil)
 }

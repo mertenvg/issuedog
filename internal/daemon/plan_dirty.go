@@ -13,10 +13,10 @@ import (
 	"github.com/mertenvg/logr/v2"
 )
 
-// planDirtyText is the App's line above the move to plan-review it records
-// again (reviewDirtyRestore).
-const planDirtyText = "A comment of mine was edited without approval, and it held this issue's move to `plan-review`, so I've recorded the move again here. " +
-	"There's no clean plan revision to approve. To get a new plan, post `/revise <notes>`, or any other comment."
+// planDirtyText is the App's line above the plan comment's move to planned
+// it records again (reviewDirtyRestore).
+const planDirtyText = "A comment of mine was edited without approval, and it held this issue's move to `planned`, so I've recorded the move again here. " +
+	"It's no revision of the plan, so no more items are created or changed from it."
 
 // specDirtyText is the App's line above the move to spec-review it records
 // again (reviewDirtyRestore). The record is no spec revision: ReviewVisit
@@ -24,13 +24,6 @@ const planDirtyText = "A comment of mine was edited without approval, and it hel
 // dirty or was last edited by someone untrusted (SPEC §7.4).
 const specDirtyText = "A comment of mine was edited without approval, and it held this issue's move to `spec-review`, so I've recorded the move again here. " +
 	"It's no revision of the spec: to approve the spec, approve the next revision I post. To send it back, post `/revise <notes>`, or any other comment."
-
-// planResumeDirtyText is the App's line above the /resume move back to
-// plan-review from held that it records again (reviewDirtyRestore). The
-// dirty comment is an App comment after the latest plan revision, so that
-// revision is hidden (state.PlanHidden), as /approve's reply says.
-const planResumeDirtyText = "A comment of mine was edited without approval, and it held this issue's move back to `plan-review` from `held`, so I've recorded the move again here. " +
-	"That comment may have hidden a newer plan revision, so I can't approve the plan. To get a new plan, post `/revise <notes>`, or any other comment."
 
 // planDirtyKeyPrefix and specDirtyKeyPrefix start the event key of a move
 // reviewDirtyRestore records again, before the ID of the dirty comment
@@ -54,20 +47,19 @@ type reviewDirtyMove struct {
 
 // reviewDirtyMoves are the moves reviewDirtyRestore records again: the
 // interviewer's spec, posted with its spec revision (SPEC §7.4), the
-// planner's plan comment, a plan revision (SPEC §11.4), and /resume's
-// move back to plan-review from held, in the App's comment applying it
-// (SPEC §6.4). No two have the same from and to.
+// planner's plan comment, a plan revision (SPEC §11.4). No two have the
+// same from and to. A /resume's move back to plan-review from held isn't
+// one: plan review ended, and PlanReviewEndedVisit moves the issue on.
 var reviewDirtyMoves = []reviewDirtyMove{
 	{state.Clarifying, state.SpecReview, state.TriggerSpecWritten, specDirtyKeyPrefix, specDirtyText},
-	{state.Planning, state.PlanReview, state.TriggerPlanValid, planDirtyKeyPrefix, planDirtyText},
-	{state.Held, state.PlanReview, state.TriggerResume, planDirtyKeyPrefix, planResumeDirtyText},
+	{state.Planning, state.Planned, state.TriggerPlanValid, planDirtyKeyPrefix, planDirtyText},
 }
 
 // reviewDirtyRestore records again, in an App comment of its own, the
 // App's move to a review stage that a dirty App comment hid (#315, #447,
 // #485), before the label rules act on events: a spec revision comment
 // carries the interviewer's move to spec-review, a plan comment the
-// planner's move to plan-review (SPEC §7.4, §11.4), and the comment
+// planner's move to planned (SPEC §7.4, §11.4), and the comment
 // applying a /resume its move back to plan-review from held (SPEC §6.4),
 // and once anyone but the App edits it, it's dirty, and its markers no
 // longer count (SPEC §5.1). The label rules would then put the label back
@@ -78,7 +70,7 @@ var reviewDirtyMoves = []reviewDirtyMove{
 //
 // It acts only on a disagreement that is no override and not the App's
 // own write cut short (Unfinished), where all of these hold:
-//   - the one stage label is spec-review or plan-review. The label rules
+//   - the one stage label is spec-review, plan-review or planned. The label rules
 //     have just judged it, so an untrusted change of it is reverted
 //     already, and a trusted one would be an override: the App set it,
 //     with its own move there (discRestore relies on the same);
@@ -117,10 +109,9 @@ var reviewDirtyMoves = []reviewDirtyMove{
 // Derive reads the review stage from it in the same pass, and a replay
 // finds it and records nothing more. Should anyone edit it, it's dirty in
 // turn, and recorded again, by its own ID. No revision is in it: at
-// plan-review nothing is approvable until a new plan, as the digest item
-// (waitPlanApprovalLines) and /approve's reply (planRejection) say, since
-// the dirty comment is the plan comment or an App comment after the latest
-// plan revision, and at spec-review ReviewVisit posts the next spec
+// plan-review nothing is approved, as plan review ended and
+// PlanReviewEndedVisit moves the issue on, and at spec-review ReviewVisit
+// posts the next spec
 // revision.
 func (a *Applier) reviewDirtyRestore(ctx context.Context, s *github.Snapshot, trust github.Trust, d Dirt, events []github.LabelEvent) (bool, error) {
 	if !slices.ContainsFunc(events, func(ev github.LabelEvent) bool { return ev.Kind == github.LabelDisagreement }) ||

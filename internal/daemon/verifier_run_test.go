@@ -279,12 +279,12 @@ func (v *verdictRig) quietPass(step string) {
 // head, the notes and the candidate, with the verify marker and the
 // candidate's data, and moves nothing. Its commit goes nowhere, nothing of
 // the run is left, and once the next pass has filed the candidate, the one
-// after has read what it wrote, listed and assigned the follow-up, and,
-// with the filed record standing, opened the task's PR (pr_open_test.go),
+// after has read what it wrote, and, with the filed record standing, opened the task's PR (pr_open_test.go),
 // checked its head and moved it to pr-open (pr_move_test.go), which
 // releases the worker, and the one after that has read those writes and
 // picked the next task, whose run asks a question, and the one after has
-// read that, each unchanged pass after makes no request but 304s.
+// read that, and the owner's drop of the follow-up, at ready, each
+// unchanged pass after makes no request but 304s.
 func TestVerifierWholeRun(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -385,9 +385,7 @@ func TestVerifierWholeRun(t *testing.T) {
 	}
 
 	// The next pass files the candidate (followup_run_test.go), the one
-	// after reads the follow-up and the task again, lists the follow-up on
-	// the digest and assigns notify to it (SPEC §9.4, §9.6), and opens the
-	// task's PR, checks its head and moves it to pr-open, and the one after
+	// after reads the follow-up and the task again, and opens the task's PR, checks its head and moves it to pr-open, and the one after
 	// that reads those writes, and picks the next task, whose run asks a
 	// question.
 	v.passes(3)
@@ -401,8 +399,15 @@ func TestVerifierWholeRun(t *testing.T) {
 		t.Errorf("the next task is at %s, after %d runs; want it picked, as the task at pr-open released the worker, and its run's question at clarifying",
 			pickStage(f, ready), v.runs())
 	}
-	// The next pass reads the question, lists it on the digest and assigns
-	// notify to it, and the one after reads those writes.
+	// The follow-up is at ready, by its first move, so the pick would take
+	// it next: the owner drops it. The next pass reads the question and the
+	// close, lists the question on the digest and assigns notify to it, and
+	// the one after reads those writes.
+	fu := filingFollowUps(f)[0].Number
+	if got := pickStage(f, fu); got != "stage:ready" {
+		t.Errorf("the follow-up is at %s; want stage:ready", got)
+	}
+	f.CloseAs(fu, wholeRunOwner, "not_planned")
 	v.passes(2)
 	for _, step := range []string{"first", "second"} {
 		v.quietPass(step)

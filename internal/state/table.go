@@ -45,9 +45,9 @@ const (
 	// planned (SPEC §5). It's also the first move of an issue the daemon
 	// files for a failure on a story branch (SPEC §7.5): needs-human for
 	// the human task a rule 2 failure files, and ready for a bug, keyed
-	// event=t<SHA> by the failing tip.
+	// event=t<SHA> by the failing tip, and of a follow-up, ready, keyed
+	// run=<run id> by the verifier run its origin names (SPEC §10.2).
 	TriggerCreated                Trigger = "created"
-	TriggerFollowUpApproved       Trigger = "follow-up-approved"
 	TriggerMoreQuestions          Trigger = "more-questions"
 	TriggerRoundAnswered          Trigger = "round-answered"
 	TriggerSpecWritten            Trigger = "spec-written"
@@ -57,9 +57,7 @@ const (
 	TriggerSpecApproved           Trigger = "spec-approved"
 	TriggerPlanQuestions          Trigger = "plan-questions"
 	TriggerPlanValid              Trigger = "plan-valid"
-	TriggerPlanNoReview           Trigger = "plan-no-review"
-	TriggerPlanRevise             Trigger = "plan-revise"
-	TriggerPlanApproved           Trigger = "plan-approved"
+	TriggerPlanReviewEnded        Trigger = "plan-review-ended"
 	TriggerParentChangedTask      Trigger = "parent-changed-task"
 	TriggerParentChangedHumanTask Trigger = "parent-changed-human-task"
 	TriggerParentChangedStory     Trigger = "parent-changed-story"
@@ -138,7 +136,6 @@ var table = []Row{
 	{Intake, Clarifying, All, TriggerTrusted},
 	{Intake, Planning, ClassStory, TriggerCreated},
 	{Intake, Ready, ClassTask, TriggerCreated},
-	{Intake, Ready, ClassTask, TriggerFollowUpApproved},
 	{Intake, NeedsHuman, ClassHumanTask, TriggerCreated},
 	{Intake, Ready, ClassBug, TriggerCreated},
 	{Clarifying, Clarifying, All, TriggerMoreQuestions},
@@ -150,10 +147,9 @@ var table = []Row{
 	{SpecReview, Planning, epicOrOwnerStory, TriggerSpecApproved},
 	{Planning, Planning, ClassEpic | AnyStory, TriggerPlanQuestions},
 	{Planning, Planning, ClassEpic | AnyStory, TriggerRoundAnswered},
-	{Planning, PlanReview, ClassEpic | AnyStory, TriggerPlanValid},
-	{Planning, Planned, AnyStory, TriggerPlanNoReview},
-	{PlanReview, Planning, ClassEpic | AnyStory, TriggerPlanRevise},
-	{PlanReview, Planned, ClassEpic | AnyStory, TriggerPlanApproved},
+	{Planning, Planned, ClassEpic | AnyStory, TriggerPlanValid},
+	{PlanReview, Planned, ClassEpic | AnyStory, TriggerPlanReviewEnded},
+	{PlanReview, Planning, ClassEpic | AnyStory, TriggerPlanReviewEnded},
 	{AnyOpen, Ready, AnyTask, TriggerParentChangedTask},
 	{AnyOpen, NeedsHuman, ClassHumanTask, TriggerParentChangedHumanTask},
 	{AnyOpen, Planning, ClassStory, TriggerParentChangedStory},

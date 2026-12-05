@@ -93,8 +93,8 @@ func (st *Step) command(ctx context.Context, s *github.Snapshot, d Dirt, c githu
 // request (requested) at any stage but the review stage it was posted at
 // (requestAt) finds the stage moved on since, so its reason says that,
 // whatever /revise would say at the stage now. It's Final: a new comment
-// now wouldn't send the spec or the plan back. At spec-review or
-// plan-review, a new comment is posted at the stage now, so it doesn't get
+// now wouldn't send the spec back. At spec-review,
+// a new comment is posted at the stage now, so it doesn't get
 // this reason, and is a revision request there, which /revise's checks
 // judge (judge). The reason is Dated when that request would apply. When
 // it wouldn't, as when the table has no such move for the issue's class
@@ -104,9 +104,9 @@ func (st *Step) command(ctx context.Context, s *github.Snapshot, d Dirt, c githu
 // whose reply was lost (Cmd.Reword).
 func (st *Step) why(ctx context.Context, s *github.Snapshot, d Dirt, c github.Comment, cmd state.Command, stage state.Stage, reword bool) (Rejection, Handler, error) {
 	if at := st.requestAt(s, d, c); at != "" && at != stage {
-		r := Rejection{Reason: fmt.Sprintf("it was posted at `%s`, and this issue is at `%s` now. A comment sends the spec back only at `%s`, and the plan only at `%s`",
-			at, stage, state.SpecReview, state.PlanReview), Final: true}
-		if stage != state.SpecReview && stage != state.PlanReview {
+		r := Rejection{Reason: fmt.Sprintf("it was posted at `%s`, and this issue is at `%s` now. A comment sends the spec back only at `%s`",
+			at, stage, state.SpecReview), Final: true}
+		if stage != state.SpecReview {
 			return r, Handler{}, nil
 		}
 		now, _, err := st.judge(ctx, s, d, c, cmd, stage, false) // a new comment, judged now
@@ -153,7 +153,7 @@ const lost = "my reply saying why was lost"
 
 // requestAt returns the stage comment c was posted at (postedAt) if it
 // isn't a command, so it reaches why only as a revision request
-// (requested): spec-review or plan-review. For a command, it returns "".
+// (requested): spec-review. For a command, it returns "".
 func (st *Step) requestAt(s *github.Snapshot, d Dirt, c github.Comment) state.Stage {
 	if _, parsed := state.ParseCommand(c.Body); parsed {
 		return ""
@@ -163,16 +163,11 @@ func (st *Step) requestAt(s *github.Snapshot, d Dirt, c github.Comment) state.St
 
 // rejected posts the reply to c, a command the App 👎'd first (SPEC §9.2,
 // §5.2), saying why it doesn't apply. A revision request,
-// posted at request (requestAt), is worded for the plan if that's
-// plan-review, and else for the spec. For a command, request is "".
+// posted at request (requestAt), is worded for the spec. For a command, request is "".
 func (st *Step) rejected(ctx context.Context, s *github.Snapshot, c github.Comment, r Rejection, request state.Stage) error {
 	logr.Infof("%s/%s#%d: rejected comment %d: %s", st.Owner, st.Repo, s.Number, c.ID, r.Reason)
 	text := "I didn't apply this command: " + r.Reason + "."
-	switch request {
-	case "":
-	case state.PlanReview:
-		text = "I didn't send the plan back for revision: " + r.Reason + "."
-	default:
+	if request != "" {
 		text = "I didn't send the spec back for revision: " + r.Reason + "."
 	}
 	if !r.Final {

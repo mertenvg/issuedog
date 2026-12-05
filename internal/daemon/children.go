@@ -956,6 +956,14 @@ func (st *Step) firstMove(ctx context.Context, parent, n int, what string, stage
 		}
 		child, dirty = s, d.Has
 	}
+	return st.firstMoveOn(ctx, n, child, dirty, stage, key, created)
+}
+
+// firstMoveOn is firstMove on child, issue n, with its dirty content dirty,
+// once it's read: none if it has a move that stands for its first
+// (childMoved), and else intake → stage, or held → held for a held one.
+// child is updated with the move, so the rest of a visit sees it.
+func (st *Step) firstMoveOn(ctx context.Context, n int, child *github.Snapshot, dirty func(int64) bool, stage state.Stage, key state.Key, created string) error {
 	if childMoved(child, st.AppSlug, dirty) {
 		return nil
 	}

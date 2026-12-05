@@ -22,8 +22,13 @@ const (
 	planMaxLinks     = 50  // dependency links of one type per issue
 )
 
-// planApproveLine ends a plan comment that waits for review (SPEC §11.4).
-const planApproveLine = "**To approve this plan, react 👍 to this comment.** Any other comment sends it back for revision."
+// planWorkedLine ends the plan comment on issue n (SPEC §11.4): the plan
+// is being worked, as the comment moves n to planned, and how to overrule
+// a decision in it, or pause the work.
+func planWorkedLine(n int) string {
+	return fmt.Sprintf("This plan is being worked: #%d moves to `planned`, and its items are created in the next pass. "+
+		"To overrule a decision in it, comment on this issue naming the decision. To pause the work, post `/hold`.", n)
+}
 
 // planView is what renderPlan needs to know beyond the plan itself.
 type planView struct {
@@ -33,10 +38,6 @@ type planView struct {
 	// one of its own gets, or "" if the issue has none.
 	Priority string
 	Notify   []string // config's notify, for the cc line
-	// NoReview is set when the plan skips review: a story's task plan with
-	// plan.review false, not after a discussion hold. The issue moves
-	// straight to planned, so nothing waits on the owner.
-	NoReview bool
 	// The validation facts, for the validation line: the daemon checked
 	// the plan against these before it renders it.
 	MaxTasks  int // plan.max_tasks
@@ -53,10 +54,10 @@ type planView struct {
 // renderPlan renders p as plan revision f.Rev's comment on issue f.Issue
 // (SPEC §11.4), its text without markers. In order: the heading; why,
 // then the summary; what changed since the last revision, from the
-// message, if p has one; the assumptions to confirm, if any; each item;
-// the order; the validation line, which the daemon writes from its own
-// counts; then the cc line and how to approve, or, when the plan skips
-// review, a line saying so instead.
+// message, if p has one; the assumptions, if any; each item; the order;
+// the validation line, which the daemon writes from its own counts; then
+// the cc line, and the closing paragraph (planWorkedLine). Nothing waits
+// on the owner's review: the plan comment moves the issue to planned.
 //
 // It shows no file paths (SPEC §11.4): of a task's body, only a human
 // task's "Done when" text, and its check by kind, never its path, label,
@@ -72,21 +73,13 @@ func renderPlan(p planBody, f planView) string {
 		parts = append(parts, block(p.Message))
 	}
 	if len(p.Assumptions) > 0 {
-		lead := "**Assumptions to confirm with your 👍:**"
-		if f.NoReview {
-			lead = "**Assumptions:**"
-		}
-		parts = append(parts, lead+"\n"+bullets(p.Assumptions))
+		parts = append(parts, "**Assumptions:**\n"+bullets(p.Assumptions))
 	}
 	for _, it := range p.Items {
 		parts = append(parts, renderPlanItem(it, p.Kind == planTasks, f.Priority, f.Revised))
 	}
 	parts = append(parts, "**Order:** "+inline(p.Order), planValidation(p, f))
-	if f.NoReview {
-		parts = append(parts, fmt.Sprintf("This plan skips review, as `plan.review` is false: #%d moves straight to `planned`.", f.Issue))
-	} else {
-		parts = append(append(parts, ccLines(f.Notify)...), planApproveLine)
-	}
+	parts = append(append(parts, ccLines(f.Notify)...), planWorkedLine(f.Issue))
 	return github.Escape(strings.Join(parts, "\n\n"))
 }
 

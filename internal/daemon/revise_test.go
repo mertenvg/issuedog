@@ -60,14 +60,15 @@ func overridden(to state.Stage, fields string) string {
 // movedOn is the reply to a revision request, comment id, rejected at stage,
 // after the stage moved on from spec-review.
 func movedOn(quote, id string, stage state.Stage) string {
-	return final(quote, "I didn't send the spec back for revision", movedOnReason(state.SpecReview, stage), id)
+	return final(quote, "I didn't send the spec back for revision", movedOnReason(stage), id)
 }
 
-// movedOnReason is why a revision request posted at posted is rejected at
-// stage, after the stage moved on.
-func movedOnReason(posted, stage state.Stage) string {
-	return "it was posted at `" + string(posted) + "`, and this issue is at `" + string(stage) + "` now. " +
-		"A comment sends the spec back only at `spec-review`, and the plan only at `plan-review`"
+// movedOnReason is why a revision request, posted at spec-review, the only
+// stage where a comment is one, is rejected at stage, after the stage moved
+// on.
+func movedOnReason(stage state.Stage) string {
+	return "it was posted at `spec-review`, and this issue is at `" + string(stage) + "` now. " +
+		"A comment sends the spec back only at `spec-review`"
 }
 
 // lostReply is review with request 1002 👎'd but its reply lost, then the
@@ -215,7 +216,7 @@ func TestReviseAndEdits(t *testing.T) {
 			lostReply(state.Clarifying), owners,
 			outcome{comments: []string{overridden(state.Clarifying, "from=spec-review to=clarifying by=owner event=9003"), movedOn("too long", "1002", state.Clarifying)},
 				labels: clarifying, downs: []string{"too long"}}, nil},
-		{"so does one moved on to plan-review by hand, worded for the spec it was posted on",
+		{"so does one moved on to plan-review by hand, which is no review stage now",
 			lostReply(state.PlanReview), owners,
 			outcome{comments: []string{overridden(state.PlanReview, "from=spec-review to=plan-review by=owner event=9003"), movedOn("too long", "1002", state.PlanReview)},
 				labels: []string{"stage:plan-review"}, downs: []string{"too long"}}, nil},
@@ -624,26 +625,28 @@ func TestReviewVisitRevisionNotifies(t *testing.T) {
 	}
 }
 
-// planComment is plan revision rev's comment as the planner's move writes
-// it, with the move to plan-review whose run read up to comment seen, and
-// the plan revision marker last.
+// revisePlanComment is plan revision rev's comment as the planner's move
+// wrote it before plan review ended, with the move to plan-review whose
+// run read up to comment seen, and the plan revision marker last.
 func revisePlanComment(rev int, seen string) string {
+	return revisePlanCommentTo(state.PlanReview, rev, seen)
+}
+
+// revisePlanCommentTo is revisePlanComment with the planner's move to to:
+// planned, as the planner's move goes now, or plan-review, as it went
+// before plan review ended.
+func revisePlanCommentTo(to state.Stage, rev int, seen string) string {
 	return planRev(rev, fmt.Sprintf("### Plan for #1 (rev %d)\n\nS1. Do it.\n\n"+
-		"<!-- issuedog:transition from=planning to=plan-review rev=%d run=p%d seen=%s -->", rev, rev, rev, seen))
+		"<!-- issuedog:transition from=planning to=%s rev=%d run=p%d seen=%s -->", rev, to, rev, rev, seen))
 }
 
-// planSentBack is the comment sending the plan back on comment id, by owner.
-func planSentBack(id string) string {
-	return "The plan is sent back for revision, with owner's comment as the notes.\n\n" +
-		"<!-- issuedog:transition from=plan-review to=planning cmd=" + id + " seen=" + id + " -->"
-}
-
-// planReviewRun files issue 1, an epic with body "body", at plan-review,
-// set by the App: revision 1 of the spec (comment 1001), approved by the
-// owner's 👍 (reaction 1002, marker 1003). Then during runs, as while the
-// planner ran, and the plan comment, plan revision 1, follows, its run
-// having read up to 1001. Then it runs more.
-func planReviewRun(during, more func(t testing.TB, f *githubtest.Fake)) func(testing.TB) *githubtest.Fake {
+// planRunTo files issue 1, an epic with body "body", at to, set by the App:
+// revision 1 of the spec (comment 1001), approved by the owner's 👍
+// (reaction 1002, marker 1003). Then during runs, as while the planner
+// ran, and the plan comment, plan revision 1, follows, with the planner's
+// move to to (revisePlanCommentTo), its run having read up to 1001. Then
+// it runs more.
+func planRunTo(to state.Stage, during, more func(t testing.TB, f *githubtest.Fake)) func(testing.TB) *githubtest.Fake {
 	return filed(nil, func(t testing.TB, f *githubtest.Fake) {
 		f.SetType(1, "Epic")
 		labelEvent(t, f.AddLabel(1, app, "stage:spec-review"), 9001)
@@ -655,177 +658,89 @@ func planReviewRun(during, more func(t testing.TB, f *githubtest.Fake)) func(tes
 		f.AddLabel(1, app, "stage:planning")
 		f.RemoveLabel(1, app, "stage:spec-review")
 		during(t, f)
-		f.AddComment(1, app, revisePlanComment(1, "1001"))
-		f.AddLabel(1, app, "stage:plan-review")
+		f.AddComment(1, app, revisePlanCommentTo(to, 1, "1001"))
+		f.AddLabel(1, app, "stage:"+string(to))
 		f.RemoveLabel(1, app, "stage:planning")
 		more(t, f)
 	})
 }
 
-// planReview is planReviewRun with nothing during the run, so the plan
-// comment is 1004.
-func revisePlanReview(more func(t testing.TB, f *githubtest.Fake)) func(testing.TB) *githubtest.Fake {
-	return planReviewRun(func(testing.TB, *githubtest.Fake) {}, more)
+// revisePlanned is planRunTo to planned, where the planner's plan comment
+// moves the issue now, with nothing during the run, so the plan comment
+// is 1004.
+func revisePlanned(more func(t testing.TB, f *githubtest.Fake)) func(testing.TB) *githubtest.Fake {
+	return planRunTo(state.Planned, func(testing.TB, *githubtest.Fake) {}, more)
 }
 
-// planBack is planReview with the owner's comment 1005, body, applied: it
-// sent the plan back (marker 1006), and has the App's 👍 (reaction 1007).
-// Then it runs more.
-func planBack(body string, more func(t testing.TB, f *githubtest.Fake)) func(testing.TB) *githubtest.Fake {
-	return revisePlanReview(func(t testing.TB, f *githubtest.Fake) {
-		post(t, f, 1005, "owner", body)
-		post(t, f, 1006, app, planSentBack("1005"))
-		f.AddLabel(1, app, "stage:planning")
-		f.RemoveLabel(1, app, "stage:plan-review")
-		if id := f.AddReaction(1005, app, "+1"); id != 1007 {
-			t.Fatalf("reaction ID = %d, want 1007", id)
-		}
-		more(t, f)
-	})
-}
-
-// At plan-review, a trusted comment that isn't a command, posted after the
-// latest plan revision, or a /revise, sends the plan back to planning,
-// with cmd and seen set to it, and the App's 👍 (SPEC §7.4, Sending a plan
-// back). It's the first of planning's Inputs, so it's the next planner
-// run's notes. Each pass is under Replay, and a second pass writes
-// nothing.
+// At planned, where the planner's plan comment moves the issue, nothing
+// sends the plan back, as there's no plan review (SPEC §7.2, No plan
+// review; §7.4): a trusted comment that isn't a command, posted after the
+// plan comment, is no revision request, so it gets no 👍 or 👎, no reply
+// and no move, and is no input. A /revise gets the App's 👎 and a reply
+// saying it applies only at spec-review. Each pass is under Replay, and a
+// second pass writes nothing.
 func TestRevisePlan(t *testing.T) {
 	t.Parallel()
-	atReview, planning := []string{"stage:plan-review"}, []string{"stage:planning"}
+	planned := []string{"stage:planned"}
 	for _, tt := range []struct {
-		name   string
-		setup  func(testing.TB) *githubtest.Fake
-		want   outcome
-		inputs []string
+		name  string
+		setup func(testing.TB) *githubtest.Fake
+		want  outcome
 	}{
-		{"a plain comment after the latest plan revision sends the plan back, as the notes",
-			revisePlanReview(func(t testing.TB, f *githubtest.Fake) { post(t, f, 1005, "owner", "too long") }),
-			outcome{comments: []string{planSentBack("1005")}, labels: planning, acks: []string{"too long"}},
-			[]string{"too long"}},
-		{"so does /revise",
-			revisePlanReview(func(t testing.TB, f *githubtest.Fake) { post(t, f, 1005, "owner", "/revise shorter\nand split S1") }),
-			outcome{comments: []string{planSentBack("1005")}, labels: planning, acks: []string{"/revise shorter\nand split S1"}},
-			[]string{"/revise shorter\nand split S1"}},
-		{"a comment after the request is planning's input too, after the notes",
-			revisePlanReview(func(t testing.TB, f *githubtest.Fake) {
+		{"a plain comment after the plan comment sends nothing back",
+			revisePlanned(func(t testing.TB, f *githubtest.Fake) { post(t, f, 1005, "owner", "too long") }),
+			outcome{labels: planned}},
+		{"nor do two",
+			revisePlanned(func(t testing.TB, f *githubtest.Fake) {
 				post(t, f, 1005, "owner", "too long")
 				post(t, f, 1006, "owner2", "and add X")
 			}),
-			outcome{comments: []string{planSentBack("1005")}, labels: planning, acks: []string{"too long", "and add X"}},
-			[]string{"too long", "and add X"}},
-		{"a comment beats a pending 👍 on the plan in the same pass, which approves nothing",
-			revisePlanReview(func(t testing.TB, f *githubtest.Fake) {
+			outcome{labels: planned}},
+		{"nor does one beside a 👍 on the plan comment, which approves nothing",
+			revisePlanned(func(t testing.TB, f *githubtest.Fake) {
 				if id := f.AddReaction(1004, "owner", "+1"); id != 1005 {
 					t.Fatalf("reaction ID = %d, want 1005", id)
 				}
 				post(t, f, 1006, "owner", "too long")
 			}),
-			outcome{comments: []string{planSentBack("1006")}, labels: planning, acks: []string{"too long"}},
-			[]string{"too long"}},
-		{"a comment posted during the planner run, after its seen, is a request",
-			planReviewRun(func(t testing.TB, f *githubtest.Fake) { post(t, f, 1004, "owner", "also X") },
+			outcome{labels: planned}},
+		{"nor one posted during the planner run, after its seen",
+			planRunTo(state.Planned, func(t testing.TB, f *githubtest.Fake) { post(t, f, 1004, "owner", "also X") },
 				func(testing.TB, *githubtest.Fake) {}),
-			outcome{comments: []string{planSentBack("1004")}, labels: planning, acks: []string{"also X"}},
-			[]string{"also X"}},
-		{"a spec revision after the plan revision is never taken for it",
-			revisePlanReview(func(t testing.TB, f *githubtest.Fake) {
-				post(t, f, 1005, "owner", "too long")
-				post(t, f, 1006, app, "<!-- issuedog:revision rev=2 body="+state.BodyHash("body")+" seen=1005 -->")
-			}),
-			outcome{comments: []string{planSentBack("1005")}, labels: planning, acks: []string{"too long"}},
-			[]string{"too long"}},
-		{"a story with a parent sends its plan back too",
-			revisePlanReview(func(t testing.TB, f *githubtest.Fake) {
-				f.SetType(1, "Story")
-				f.SetParent(1, f.AddIssue("owner", "Epic", "epic"))
-				post(t, f, 1005, "owner", "too long")
-			}),
-			outcome{comments: []string{planSentBack("1005")}, labels: planning, acks: []string{"too long"}},
-			[]string{"too long"}},
-		{"a comment from before the latest plan revision isn't a request, nor is the applied one",
-			planBack("/revise shorter", func(t testing.TB, f *githubtest.Fake) {
-				post(t, f, 1008, "owner", "also X")
-				f.AddReaction(1008, app, "+1")
-				f.AddComment(1, app, revisePlanComment(2, "1008"))
-				f.AddLabel(1, app, "stage:plan-review")
-				f.RemoveLabel(1, app, "stage:planning")
-			}),
-			outcome{labels: atReview, acks: []string{"/revise shorter", "also X"}}, nil},
-		{"untrusted, App and dirty comments send nothing back",
-			revisePlanReview(func(t testing.TB, f *githubtest.Fake) {
-				post(t, f, 1005, "mallory", "too long")
-				post(t, f, 1006, app, "too long")
-				post(t, f, 1007, "owner", "too long")
-				f.EditComment(1007, "mallory", "too long")
-			}),
-			outcome{labels: atReview}, nil},
-		{"a request edited after it was applied gets one reply, and is no longer the notes",
-			planBack("too long", func(t testing.TB, f *githubtest.Fake) { f.EditComment(1005, "owner", "too short") }),
-			outcome{comments: []string{edited("too short", "1005")}, labels: planning, acks: []string{"too short"}}, nil},
-		{"an applied request is the notes, before what came after it",
-			planBack("too long", func(t testing.TB, f *githubtest.Fake) { post(t, f, 1008, "owner", "and add X") }),
-			outcome{labels: planning, acks: []string{"too long", "and add X"}}, []string{"too long", "and add X"}},
-		{"a request the table can't apply gets a reply saying the plan wasn't sent back",
-			revisePlanReview(func(t testing.TB, f *githubtest.Fake) {
-				f.SetType(1, "Task")
-				post(t, f, 1005, "owner", "too long")
-			}),
-			outcome{comments: []string{final("too long", "I didn't send the plan back for revision",
-				"only an epic, or a story, goes from `plan-review` to `planning` on a revision request, and this is a new-owner-task issue", "1005")},
-				labels: atReview, downs: []string{"too long"}}, nil},
-		{"so does /revise, as a command",
-			revisePlanReview(func(t testing.TB, f *githubtest.Fake) {
-				f.SetType(1, "Task")
-				post(t, f, 1005, "owner", "/revise shorter")
-			}),
-			outcome{comments: []string{final("/revise shorter", "I didn't apply this command",
-				"only an epic, or a story, goes from `plan-review` to `planning` on a revision request, and this is a new-owner-task issue", "1005")},
-				labels: atReview, downs: []string{"/revise shorter"}}, nil},
-		{"a 👎'd request whose reply was lost gets it after a stage change, worded for the plan",
-			revisePlanReview(func(t testing.TB, f *githubtest.Fake) {
-				post(t, f, 1005, "owner", "too long")
-				f.AddReaction(1005, app, "-1")
-				handSet(t, f, state.PlanReview, state.Planning, 9007)
-			}),
-			outcome{comments: []string{overridden(state.Planning, "from=plan-review to=planning by=owner event=9007"),
-				final("too long", "I didn't send the plan back for revision", movedOnReason(state.PlanReview, state.Planning), "1005")},
-				labels: planning, downs: []string{"too long"}}, nil},
-		{"one moved back to spec-review, on a story with a parent, also says a new comment wouldn't send the spec back",
-			revisePlanReview(func(t testing.TB, f *githubtest.Fake) {
-				f.SetType(1, "Story")
-				f.SetParent(1, f.AddIssue("owner", "Epic", "epic"))
-				post(t, f, 1005, "owner", "too long")
-				f.AddReaction(1005, app, "-1")
-				handSet(t, f, state.PlanReview, state.SpecReview, 9007)
-			}),
-			outcome{comments: []string{overridden(state.SpecReview, "from=plan-review to=spec-review by=owner event=9007"),
-				final("too long", "I didn't send the plan back for revision", movedOnReason(state.PlanReview, state.SpecReview)+
-					". Nor would a new comment here: only an epic, or a story with no parent, goes from `spec-review` to `clarifying` "+
-					"on a revision request, and this is a story issue", "1005")},
-				labels: []string{"stage:spec-review"}, downs: []string{"too long"}}, nil},
+			outcome{labels: planned}},
+		{"/revise is rejected, as it applies only at spec-review",
+			revisePlanned(func(t testing.TB, f *githubtest.Fake) { post(t, f, 1005, "owner", "/revise shorter") }),
+			outcome{comments: []string{rejected("/revise shorter", "wrong stage: `/revise` applies only at `spec-review`, and this issue is at `planned`", "1005")},
+				labels: planned, downs: []string{"/revise shorter"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var in []string
 			check(t, tt.setup, visit(t, owners, &in), tt.want)
-			if !reflect.DeepEqual(in, tt.inputs) {
-				t.Errorf("inputs = %q, want %q", in, tt.inputs)
+			if in != nil {
+				t.Errorf("inputs = %q, want none", in)
 			}
 		})
 	}
 }
 
-// A request that sent the plan back is still the notes, first of
-// planning's Inputs, after the issue is held at planning and resumed, and
-// so is a comment posted while it was held (SPEC §7.4, Sending a plan
-// back). The pass applies the /hold and the /resume, under Replay, and a
-// second pass writes nothing.
-func TestRevisePlanAcrossAHold(t *testing.T) {
+// A request that sent the spec back is still the notes, first of
+// clarifying's Inputs, after the issue is held at clarifying and resumed,
+// and so is a comment posted while it was held (SPEC §7.4, §5). The pass
+// applies the /hold and the /resume, under Replay, and a second pass
+// writes nothing.
+func TestReviseAcrossAHold(t *testing.T) {
 	t.Parallel()
-	setup := planBack("too long", func(t testing.TB, f *githubtest.Fake) {
-		post(t, f, 1008, "owner", "/hold")
-		post(t, f, 1009, "owner2", "and add X")
-		post(t, f, 1010, "owner", "/resume")
+	setup := review(func(t testing.TB, f *githubtest.Fake) {
+		post(t, f, 1002, "owner", "too long")
+		post(t, f, 1003, app, sentBack("1002"))
+		f.AddLabel(1, app, "stage:clarifying")
+		f.RemoveLabel(1, app, "stage:spec-review")
+		if id := f.AddReaction(1002, app, "+1"); id != 1004 {
+			t.Fatalf("reaction ID = %d, want 1004", id)
+		}
+		post(t, f, 1005, "owner", "/hold")
+		post(t, f, 1006, "owner2", "and add X")
+		post(t, f, 1007, "owner", "/resume")
 	})
 	var in []string
 	pass := func(f *githubtest.Fake) error {
@@ -844,12 +759,12 @@ func TestRevisePlanAcrossAHold(t *testing.T) {
 	}
 	githubtest.Replay(t, setup, pass)
 	got := run(t, setup, pass).State().Issues[0]
-	if want := []string{"stage:planning"}; !reflect.DeepEqual(got.Labels, want) {
+	if want := []string{"stage:clarifying"}; !reflect.DeepEqual(got.Labels, want) {
 		t.Errorf("labels = %q, want %q", got.Labels, want)
 	}
 	var moves []string
 	for _, c := range got.Comments {
-		if strings.Contains(c.Body, "issuedog:transition from=planning to=held") || strings.Contains(c.Body, "issuedog:transition from=held to=planning") {
+		if strings.Contains(c.Body, "issuedog:transition from=clarifying to=held") || strings.Contains(c.Body, "issuedog:transition from=held to=clarifying") {
 			moves = append(moves, c.Body)
 		}
 	}

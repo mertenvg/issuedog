@@ -93,7 +93,8 @@ func adoptedStory(t testing.TB, f *githubtest.Fake, held bool, edit func(*github
 }
 
 // adoptedApproved is adoptedStory with the golden story revision posted
-// as plan revision 2 at plan-review, with owner's 👍 on it, and the
+// as plan revision 2 at plan-review, as before plan review ended
+// (legacyPlanMove), with owner's 👍 on it, and the
 // writes forgotten: T1 kept, the adopted T2 changed, the adopted T3
 // dropped, and T4 new.
 func adoptedApproved(t testing.TB, f *githubtest.Fake, held bool, edit func(*githubtest.Fake, adoptedIDs)) adoptedIDs {
@@ -106,9 +107,8 @@ func adoptedApproved(t testing.TB, f *githubtest.Fake, held bool, edit func(*git
 func adoptedApprovedWith(t testing.TB, f *githubtest.Fake, held bool, edit func(*githubtest.Fake, adoptedIDs), data github.Marker) adoptedIDs {
 	t.Helper()
 	r := adoptedStory(t, f, held, edit)
-	r.rev = revMove(t, f, r.n, daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
+	r.rev = revMove(t, f, r.n, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
 		PlanRev: 2, Text: planText(r.n, 2), Markers: []github.Marker{data}})
-	f.AddReaction(r.rev, "owner", "+1")
 	f.ForgetWrites()
 	return r
 }
@@ -184,8 +184,9 @@ func TestAdoptedPlannerContext(t *testing.T) {
 
 // A revision that keeps T1, changes the adopted T2, drops the adopted T3
 // and adds T4 passes the revision's checks, each child listed once, so
-// it's posted as plan revision 2 and waits at plan-review: before #372,
-// rule children refused it, as no child of T2 or T3 was found.
+// it's posted as plan revision 2, its comment the move to planned, which
+// the next pass applies: before #372, rule children refused it, as no
+// child of T2 or T3 was found.
 func TestAdoptedPlannerRevision(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -196,8 +197,8 @@ func TestAdoptedPlannerRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, markers := plComment(t, f, r.n)
-	if len(markers) != 3 || !strings.HasPrefix(markers[0], "<!-- issuedog:transition from=planning to=plan-review rev=2 run=run1 ") {
-		t.Fatalf("markers %q, with text\n%s\nwant the move to plan-review with plan revision 2", markers, text)
+	if len(markers) != 3 || !strings.HasPrefix(markers[0], "<!-- issuedog:transition from=planning to=planned rev=2 run=run1 ") {
+		t.Fatalf("markers %q, with text\n%s\nwant the move to planned with plan revision 2", markers, text)
 	}
 	for _, want := range []string{
 		"\n\n**T2. Refuse an expired quote at booking, saying when it expired** · changed · scope:booking · p1\nOutcome: ",
