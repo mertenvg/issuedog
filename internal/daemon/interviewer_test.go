@@ -631,7 +631,8 @@ func TestInterviewerFirstRun(t *testing.T) {
 		"input.md": "# Input for this run\n\nWhat's new since the interviewer last ran, or since the issue came to clarifying: " +
 			"answers to the latest round, or the revision notes that sent the spec back.\n\nnone: first run\n",
 		"prompt.md": "Clarify issue #1. Your context files are in /run/issuedog/run1: issue.md, conversation.md and input.md. " +
-			"Read them, and the code in your working directory, then return a question round, or the spec once nothing that blocks it is open, " +
+			"Read them, and the code in your working directory, then return a question round, or the spec, or a settings draft for a settings request " +
+			"once nothing that blocks it is open, " +
 			"as the system prompt says.\n",
 	}
 	for name, w := range want {
@@ -1701,4 +1702,38 @@ func TestInterviewerAdmissionFlow(t *testing.T) {
 		files := ivContext(t, d, n)
 		ivOnlyIn(t, files, "EVE-APPROVED-BODY", "issue.md")
 	})
+}
+
+// A settings request sent back to clarifying (SPEC §4) gets a run, whose
+// preamble offers questions and settings alone, with its own typing line,
+// even on an epic, and the protected keys, and whose prompt.md asks for the
+// settings draft.
+func TestInterviewerSettingsRequestContext(t *testing.T) {
+	t.Parallel()
+	for _, typ := range []string{"", "epic"} {
+		f := newFake(t)
+		n, _ := ivFiled(f, typ, false, "from=intake to=clarifying event=5")
+		f.AddComment(n, app, "Draft.\n\n<!-- issuedog:transition from=clarifying to=spec-review kind=settings run=iv1 -->")
+		notes := f.AddComment(n, "owner", "/revise make it sonnet")
+		f.AddComment(n, app, fmt.Sprintf("Back.\n\n<!-- issuedog:transition from=spec-review to=clarifying kind=settings cmd=%d seen=%d -->", notes, notes))
+		d := ivDaemon(t, f, newOrigin(t))
+		if !(&daemon.Interviewer{Daemon: d}).Pending(ivInput(t, d, n)) {
+			t.Errorf("type %q: no run on a settings request sent back to clarifying", typ)
+		}
+		files := ivContext(t, d, n)
+		for _, w := range []string{
+			"- The outcomes you may return here: `questions` and `settings`. Any other outcome fails the run.",
+			"- This issue is a settings request, whatever its type, so leave `type` out.",
+			"- This issue is a settings request, so it gets no spec:",
+			"- No overrides are in force for this installation,",
+			"`verify.commands`",
+		} {
+			if !strings.Contains(files["system.md"], w) {
+				t.Errorf("type %q: system.md lacks %q:\n%s", typ, w, files["system.md"])
+			}
+		}
+		if w := "or the settings draft once nothing that blocks it is open"; !strings.Contains(files["prompt.md"], w) {
+			t.Errorf("type %q: prompt.md = %q, want %q", typ, files["prompt.md"], w)
+		}
+	}
 }

@@ -450,7 +450,7 @@ func TestCheckInterviewSpecNoteLengthCountsCC(t *testing.T) {
 // they have every field of the schema the goldens use.
 func TestDecodeInterviewRoundTrip(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"questions", "spec", "typed", "task", "human"} {
+	for _, name := range []string{"questions", "spec", "typed", "task", "human", "settings"} {
 		raw, err := os.ReadFile(filepath.Join("..", "agent", "testdata", "outputs", "interviewer", name+".json"))
 		if err != nil {
 			t.Fatal(err)
@@ -804,6 +804,54 @@ func TestCheckInterviewRules(t *testing.T) {
 		{"task body too long", "task", ruleLength, func(o *interviewOutput, _ *interviewFacts) {
 			o.Task.Change = strings.Repeat("x", maxText)
 		}},
+		// A settings outcome (SPEC §9.1): settings, and a message at most,
+		// on an issue that may get a spec or a settings request, with at
+		// least one entry, each a dotted key of its own, and a one-line
+		// value or a reset, never both. Only a settings outcome has
+		// settings, even an empty list.
+		{"settings with no entries", "settings", ruleSettings, func(o *interviewOutput, _ *interviewFacts) { o.Settings = []interviewSetting{} }},
+		{"settings with none", "settings", ruleSettings, func(o *interviewOutput, _ *interviewFacts) { o.Settings = nil }},
+		{"a repeated key", "settings", ruleSettings, func(o *interviewOutput, _ *interviewFacts) { o.Settings[1].Key = o.Settings[0].Key }},
+		{"a key that isn't dotted", "settings", ruleSettings, func(o *interviewOutput, _ *interviewFacts) { o.Settings[0].Key = "stages..model" }},
+		{"a key in capitals", "settings", ruleSettings, func(o *interviewOutput, _ *interviewFacts) { o.Settings[0].Key = "Stages.Model.Planner" }},
+		{"an empty key", "settings", ruleSettings, func(o *interviewOutput, _ *interviewFacts) { o.Settings[0].Key = "" }},
+		{"a multi-line value", "settings", ruleSettings, func(o *interviewOutput, _ *interviewFacts) { o.Settings[0].Value = "opus\nsonnet" }},
+		{"a lone carriage return in a value", "settings", ruleSettings, func(o *interviewOutput, _ *interviewFacts) { o.Settings[1].Value = "30m\r" }},
+		{"a blank value", "settings", ruleSettings, func(o *interviewOutput, _ *interviewFacts) { o.Settings[0].Value = " " }},
+		{"neither a value nor a reset", "settings", ruleSettings, func(o *interviewOutput, _ *interviewFacts) { o.Settings[2].Reset = false }},
+		{"a value and a reset", "settings", ruleSettings, func(o *interviewOutput, _ *interviewFacts) { o.Settings[0].Reset = true }},
+		{"settings on a bug", "settings", ruleSettings, func(_ *interviewOutput, f *interviewFacts) { f.Class = state.ClassNewBug }},
+		{"settings on a plan's task", "settings", ruleSettings, func(_ *interviewOutput, f *interviewFacts) { f.Class, f.Origin = state.ClassTask, state.Ready }},
+		{"settings on a human task", "settings", ruleSettings, func(_ *interviewOutput, f *interviewFacts) {
+			f.Class, f.Origin = state.ClassHumanTask, state.NeedsHuman
+		}},
+		{"settings on a story with a parent", "settings", ruleSettings, func(_ *interviewOutput, f *interviewFacts) {
+			f.Class, f.Origin = state.ClassStory, state.Planning
+		}},
+		{"settings with a type", "settings", ruleOutcome, func(o *interviewOutput, _ *interviewFacts) {
+			o.Type = &interviewType{Value: "epic", Reason: "It's big."}
+		}},
+		{"settings with a spec", "settings", ruleOutcome, func(o *interviewOutput, _ *interviewFacts) { o.Spec = agentOutput(t, "spec").Spec }},
+		{"settings with a task", "settings", ruleOutcome, func(o *interviewOutput, _ *interviewFacts) { o.Task = agentOutput(t, "task").Task }},
+		{"settings with questions", "settings", ruleOutcome, func(o *interviewOutput, _ *interviewFacts) {
+			o.Questions = agentOutput(t, "questions").Questions
+		}},
+		{"settings message too long", "settings", ruleLength, func(o *interviewOutput, _ *interviewFacts) {
+			o.Message = strings.Repeat("x", maxText)
+		}},
+		{"settings draft too long", "settings", ruleLength, func(o *interviewOutput, _ *interviewFacts) {
+			o.Settings[0].Value = strings.Repeat("x", maxText)
+		}},
+		{"questions with settings", "questions", ruleOutcome, func(o *interviewOutput, _ *interviewFacts) {
+			o.Settings = agentOutput(t, "settings").Settings
+		}},
+		{"spec with settings", "spec", ruleOutcome, func(o *interviewOutput, _ *interviewFacts) { o.Settings = agentOutput(t, "settings").Settings }},
+		{"spec with no settings listed", "spec", ruleOutcome, func(o *interviewOutput, _ *interviewFacts) { o.Settings = []interviewSetting{} }},
+		{"typed with settings", "typed", ruleOutcome, func(o *interviewOutput, _ *interviewFacts) { o.Settings = agentOutput(t, "settings").Settings }},
+		{"task with settings", "task", ruleOutcome, func(o *interviewOutput, _ *interviewFacts) { o.Settings = agentOutput(t, "settings").Settings }},
+		{"unchanged with settings", "settings", ruleOutcome, func(o *interviewOutput, f *interviewFacts) {
+			o.Outcome, f.Origin, f.Class = outcomeUnchanged, state.SpecReview, state.ClassSettings
+		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -972,5 +1020,33 @@ func TestRenderQuestionsSeparatorInOption(t *testing.T) {
 	}
 	if option, _, _ := strings.Cut(lines[1].Text, recommendedSep); option != `Say \(recommended): yes` {
 		t.Errorf("the recommended option reads back as %q", option)
+	}
+}
+
+// The golden settings output passes wherever settings is an outcome
+// (ivOutcomes): on an untyped issue, an epic, a story with no parent and a
+// settings request, after a hold too. So does a message left out, and an
+// entry naming a key no override may set: the request is listed as the
+// owner made it, and issuedog refuses it.
+func TestCheckInterviewSettings(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		class  state.Class
+		origin state.Stage
+	}{
+		{state.ClassUntyped, ""}, {state.ClassEpic, ""}, {state.ClassOwnerStory, ""}, {state.ClassSettings, ""},
+		{state.ClassSettings, state.SpecReview}, {state.ClassEpic, state.PlanReview},
+	} {
+		f := questionFacts()
+		f.Class, f.Origin = c.class, c.origin
+		if err := checkInterview(agentOutput(t, "settings"), f); err != nil {
+			t.Errorf("%s after a hold from %q: %v", c.class, c.origin, err)
+		}
+	}
+	out := agentOutput(t, "settings")
+	out.Message = ""
+	out.Settings = append(out.Settings, interviewSetting{Key: "verify.commands", Value: "[make test]"}, interviewSetting{Key: "notify", Reset: true})
+	if err := checkInterview(out, questionFacts()); err != nil {
+		t.Errorf("no message, and protected keys: %v", err)
 	}
 }

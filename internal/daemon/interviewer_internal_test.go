@@ -6,7 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/state"
 )
@@ -390,6 +392,59 @@ func TestInterviewerPreambleKinds(t *testing.T) {
 		p := interviewerPreamble(4, nil, nil, nil, "typing", ivOutcomes(tt.origin, tt.class, false))
 		if !strings.Contains(p, tt.want) || strings.Contains(p, tt.not) {
 			t.Errorf("%s: the preamble lacks\n%s\nor has\n%s\nin\n%s", tt.class, tt.want, tt.not, p)
+		}
+	}
+}
+
+// Where settings is an outcome, the preamble says what it's for, on a
+// settings request or on an issue that may get a spec, lists the overrides
+// in force, each with the issue that set it and the day, in UTC, or says
+// there are none, and lists every protected key, which only main's config
+// changes (SPEC §12). Where settings isn't, it has none of those lines.
+func TestIvPreambleSettings(t *testing.T) {
+	t.Parallel()
+	none := "- No overrides are in force for this installation, so main's `.issuedog/config.yaml` holds every value."
+	protected := "- Only main's `.issuedog/config.yaml` changes these keys, any key under them, and a key that holds one, never a settings request: " +
+		"`types`, `notify`, `verify.commands`, `verify.story_commands`, `verify.config_paths`, `verify.binary_allow`, `verify.protected_paths`, " +
+		"`escalate`, `network`, `usage_limit` and `cross_repo`. List a request that names one as the owner made it all the same: issuedog refuses it."
+	spec := "- If this issue asks to change how issuedog runs on this repo, such as a stage's model, effort, timeout or turn cap, " +
+		"it's a settings request: return `settings`, not a spec, with no `type`, and issuedog writes its changes into the issue as a draft for the owner's approval."
+	request := "- This issue is a settings request, so it gets no spec: once nothing open blocks it, return `settings`, its changes, " +
+		"and issuedog writes them into the issue as a draft for the owner's approval."
+	overrides := []config.Override{
+		{Key: "stages.model.planner", Value: "opus", Issue: 12, By: "mertenvg", At: time.Date(2026, 12, 1, 23, 30, 0, 0, time.FixedZone("", -3*3600))},
+		{Key: "verify.skip_markers", Value: `["t.Todo(", "<!-- x"]`, Issue: 15, By: "mertenvg", At: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)},
+	}
+	inForce := "- The overrides in force for this installation, over main's `.issuedog/config.yaml`: " +
+		"stages.model.planner=opus, set by #12 on 2026-12-02; " + `verify.skip_markers=["t.Todo(", "&lt;!-- x"], set by #15 on 2026-12-03.`
+	for _, c := range []struct {
+		name      string
+		class     state.Class
+		origin    state.Stage
+		overrides []config.Override
+		want, not []string
+	}{
+		{"an untyped issue", state.ClassUntyped, "", nil, []string{spec, none, protected}, []string{request, "The overrides in force"}},
+		{"an epic, with overrides", state.ClassEpic, "", overrides, []string{spec, inForce, protected}, []string{request, none}},
+		{"a settings request", state.ClassSettings, "", nil, []string{request, none, protected}, []string{spec}},
+		{"a settings request after a hold, with overrides", state.ClassSettings, state.SpecReview, overrides,
+			[]string{request, inForce, protected}, []string{spec, none}},
+		{"a bug", state.ClassNewBug, "", overrides, nil, []string{"settings", "overrides", "`cross_repo`"}},
+		{"a human task", state.ClassHumanTask, state.NeedsHuman, overrides, nil, []string{"settings", "overrides", "`cross_repo`"}},
+		{"a story with a parent", state.ClassStory, state.Planning, overrides, nil, []string{"settings", "overrides", "`cross_repo`"}},
+	} {
+		o := ivOutcomes(c.origin, c.class, true)
+		o.overrides = c.overrides
+		p := interviewerPreamble(4, nil, nil, nil, "typing", o)
+		for _, w := range c.want {
+			if !strings.Contains(p, w+"\n") && !strings.HasSuffix(p, w) {
+				t.Errorf("%s: the preamble lacks the line %q:\n%s", c.name, w, p)
+			}
+		}
+		for _, w := range c.not {
+			if strings.Contains(p, w) {
+				t.Errorf("%s: the preamble has %q:\n%s", c.name, w, p)
+			}
 		}
 	}
 }
