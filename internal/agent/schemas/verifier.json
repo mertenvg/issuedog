@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "properties": {
     "verdict": {
-      "description": "pass: nothing meets the blocking bar. request_changes: something does; set findings. question: a criterion is ambiguous; set questions. Set no other verdict's fields.",
+      "description": "pass: nothing meets the blocking bar. request_changes: something does; set findings. question: only on a task with a story, a direction question on what is built, for whom, scope, user-visible behaviour or a trade-off the owner cares about; set questions. Anything else, and any ambiguity on a task with no story, is judged by the simplest sound reading, said in notes and recorded in decisions, never asked. Set no other verdict's fields.",
       "enum": ["pass", "request_changes", "question"]
     },
     "notes": {
@@ -80,9 +80,13 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["text", "blocks", "recommended", "others"],
+        "required": ["kind", "text", "blocks", "recommended", "others"],
         "additionalProperties": false,
         "properties": {
+          "kind": {
+            "description": "direction: what is built, for whom, scope, user-visible behaviour, and trade-offs the owner cares about, such as cost or security posture. implementation: everything else, decided by recommended, the simplest sound option, and never posted.",
+            "enum": ["direction", "implementation"]
+          },
           "text": {
             "description": "The question, in one line that stands alone.",
             "type": "string",

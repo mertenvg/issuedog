@@ -2,7 +2,6 @@ package agent
 
 import (
 	"encoding/json"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -299,28 +298,4 @@ func checkQuestionKind(t *testing.T, stage string) {
 func TestInterviewerQuestionKind(t *testing.T) {
 	t.Parallel()
 	checkQuestionKind(t, "interviewer")
-}
-
-// unclassed is the interviewer's question item schema, items, without its
-// kind: the implementer's and the verifier's questions aren't classed, as
-// only the interviewer's and the planner's rounds hold implementation
-// questions (SPEC §9.1).
-func unclassed(t *testing.T, items any) map[string]any {
-	t.Helper()
-	m, ok := items.(map[string]any)
-	if !ok {
-		t.Fatalf("%v isn't a schema object", items)
-	}
-	out := maps.Clone(m)
-	props := maps.Clone(m["properties"].(map[string]any))
-	delete(props, "kind")
-	out["properties"] = props
-	var req []any
-	for _, r := range m["required"].([]any) {
-		if r != "kind" {
-			req = append(req, r)
-		}
-	}
-	out["required"] = req
-	return out
 }

@@ -200,7 +200,7 @@ func verifierUnreadables() []verifierUnreadable {
 			return map[string]any{"verdict": "question", "questions": verifierOutput(t, "question")["questions"], "findings": verifierFindings(t)}
 		}), "rule outcome: question has no findings"},
 		{"a round with a repeated option", verdict(func(testing.TB) map[string]any {
-			return map[string]any{"verdict": "question", "questions": []any{map[string]any{"text": "Which?", "blocks": []any{1},
+			return map[string]any{"verdict": "question", "questions": []any{map[string]any{"kind": "direction", "text": "Which?", "blocks": []any{1},
 				"recommended": map[string]any{"text": verifierHostile, "why": "w"}, "others": []any{verifierHostile}}}}
 		}), "rule options: a question breaks the interviewer's question rules"},
 		{"a round over the question limit", verdict(func(t testing.TB) map[string]any {
@@ -208,7 +208,7 @@ func verifierUnreadables() []verifierUnreadable {
 			return map[string]any{"verdict": "question", "questions": slices.Repeat([]any{one}, 8)}
 		}), "rule question-count: a question breaks the interviewer's question rules"},
 		{"a round over the length", verdict(func(testing.TB) map[string]any {
-			return map[string]any{"verdict": "question", "questions": []any{map[string]any{"text": strings.Repeat("Which? ", 10000), "blocks": []any{1},
+			return map[string]any{"verdict": "question", "questions": []any{map[string]any{"kind": "direction", "text": strings.Repeat("Which? ", 10000), "blocks": []any{1},
 				"recommended": map[string]any{"text": "a", "why": "w"}, "others": []any{"b"}}}}
 		}), "rule length: the comment is "},
 		{"two rules broken", verdict(func(t testing.TB) map[string]any {

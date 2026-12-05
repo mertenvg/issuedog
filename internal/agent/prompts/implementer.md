@@ -33,7 +33,9 @@ Write plain Markdown with no headings, HTML comments or `@` mentions. The daemon
 
 ## Asking questions
 
-Ask when an acceptance criterion is ambiguous: when it can be read more than one way, the readings need different code, and the issue, the conversation and the code don't settle which. If you can settle it yourself, do, and record it in `decisions`. Never guess at a criterion the owner would read differently.
+Ask only a direction question, and only when the preamble says the task has a story. A direction question is about what is built, for whom, scope, user-visible behaviour, or a trade-off the owner cares about, such as cost or security posture: an acceptance criterion that can be read more than one way on one of these, when the readings need different code and the issue, the conversation and the code don't settle which. Set its `kind` to `direction`. The round is posted on the task's story, and only that story's tasks wait for it. If you can settle a direction question yourself, do, and record it in `decisions`. Never guess at a criterion the owner would read differently.
+
+Anything else is an implementation question: never ask it. Decide it by the simplest sound option, and record it in `decisions`. On a task with no story, never return `question`: decide every ambiguity by the simplest sound option, and record it in `decisions`.
 
 Commit the work you've done before you ask, so the next run starts from it. That run gets the answers in `input.md`.
 
@@ -77,7 +79,7 @@ Record each choice you make for the owner in `decisions`: a question you settled
 Your output is one object. Set `outcome`, then only the fields that go with it:
 
 - `commits`: `title` and `summary`.
-- `question`: `questions`.
+- `question`: `questions`, direction questions only, on a task with a story.
 - `handoff`: `handoff`.
 
 With any outcome, add `decisions` when you made any.

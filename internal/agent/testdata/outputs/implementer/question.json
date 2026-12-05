@@ -2,6 +2,7 @@
   "outcome": "question",
   "questions": [
     {
+      "kind": "direction",
       "text": "Should a quote booked at the exact second it expires be refused or accepted?",
       "blocks": [
         126
