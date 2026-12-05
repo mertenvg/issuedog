@@ -1028,9 +1028,8 @@ func ivPlanStory(t testing.TB, f *githubtest.Fake, review bool) {
 // plan outcome moves it to planning with origin, so the planner's run that
 // follows has the interviewer's message, the discussion's owner input, the
 // owner's 👍'd comment by mallory and the owner's counter comment, and the
-// /revise as its notes, and its plan goes to plan-review, though
-// plan.review is false: a stage set by hand from there would have skipped
-// review. The /revise is named by the interviewer's move and 👍'd, so it
+// /revise as its notes, and its plan moves the story straight to planned,
+// as every valid plan does after a discussion hold too. The /revise is named by the interviewer's move and 👍'd, so it
 // isn't applied again.
 func TestIvHoldPlanPlanner(t *testing.T) {
 	t.Parallel()
@@ -1056,8 +1055,8 @@ func TestIvHoldPlanPlanner(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if l := ivLabels(f, 1); !slices.Equal(l, []string{"stage:plan-review", "type:story"}) || g.runs() != 2 {
-				t.Fatalf("labels %q after %d runs; want plan-review after the interviewer's run and the planner's", l, g.runs())
+			if l := ivLabels(f, 1); !slices.Equal(l, []string{"stage:planned", "type:story"}) || g.runs() != 2 {
+				t.Fatalf("labels %q after %d runs; want planned after the interviewer's run and the planner's", l, g.runs())
 			}
 			move := ivHoldFind(t, f, "from=clarifying to=planning")
 			m, counter := ivHoldFind(t, f, planHoldMallory), ivHoldFind(t, f, ivPlanCounter)
@@ -1090,16 +1089,16 @@ func TestIvHoldPlanPlanner(t *testing.T) {
 					t.Errorf("the planner's input.md lacks\n%s\nin\n%s", w, in)
 				}
 			}
-			if text, markers := plComment(t, f, 1); len(markers) != 3 || !strings.Contains(markers[0], "from=planning to=plan-review") ||
-				!strings.Contains(text, "To approve this plan") {
-				t.Errorf("the plan comment's markers %q; want the move to plan-review, awaiting approval", markers)
+			if text, markers := plComment(t, f, 1); len(markers) != 3 || !strings.Contains(markers[0], "from=planning to=planned") ||
+				strings.Contains(text, "To approve this plan") || !strings.Contains(text, "This plan is being worked") {
+				t.Errorf("the plan comment's markers %q; want the move to planned, with no approval line", markers)
 			}
 			writes := len(f.Writes())
 			if err := g.work(1); err != nil {
 				t.Fatal(err)
 			}
 			if w := f.Writes(); len(w) != writes || g.runs() != 2 {
-				t.Errorf("a pass at plan-review wrote %+v with %d runs; want nothing", w[writes:], g.runs())
+				t.Errorf("a pass at planned wrote %+v with %d runs; want nothing", w[writes:], g.runs())
 			}
 		})
 	}
@@ -1215,8 +1214,8 @@ func TestIvHoldParentStoryTyped(t *testing.T) {
 // discussion the interviewer ends with unchanged, goes back to planning
 // with origin, as a plan outcome does, but the planner's run that follows
 // has no notes from the interviewer on what the discussion changes in the
-// plan: only a plan outcome's move gives them (SPEC §12). Its plan goes to
-// plan-review, as the move carries origin.
+// plan: only a plan outcome's move gives them (SPEC §12). Its plan moves
+// the story straight to planned, though the move carries origin.
 func TestIvHoldUnchangedPlanner(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -1238,8 +1237,8 @@ func TestIvHoldUnchangedPlanner(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if l := ivLabels(f, 1); !slices.Equal(l, []string{"stage:plan-review", "type:story"}) || g.runs() != 2 {
-		t.Fatalf("labels %q after %d runs; want plan-review after the interviewer's run and the planner's", l, g.runs())
+	if l := ivLabels(f, 1); !slices.Equal(l, []string{"stage:planned", "type:story"}) || g.runs() != 2 {
+		t.Fatalf("labels %q after %d runs; want planned after the interviewer's run and the planner's", l, g.runs())
 	}
 	move := ivHoldFind(t, f, "from=clarifying to=planning")
 	var moveBody string

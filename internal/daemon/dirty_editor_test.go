@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,12 +83,12 @@ func TestApproveDirtyEditorForged(t *testing.T) {
 	}
 }
 
-// Through the loop, a story at plan-review under a parent in another repo,
-// whose body has eve's own note naming owner, gets the reply to /approve
-// naming neither owner nor the parent as "#2", which would link this
-// repo's issue 2, but o/other#2 (#602), and so does its digest item, each
-// saying that plan can't be revised from here (#638). The
-// next pass writes nothing, and the one after, unchanged, sends only
+// Through the loop, a story left at plan-review under a parent in another
+// repo, whose body has eve's own note naming owner, gets the reply to
+// /approve naming neither owner nor the parent as "#2", which would link
+// this repo's issue 2, but o/other#2 (#602), saying that plan can't be
+// revised from here (#638). Then, as plan review is no longer a stage, its
+// clean plan moves it to planned in the same pass. The next pass writes nothing, and the one after, unchanged, sends only
 // conditional GETs that GitHub answers 304: naming the editor and the
 // parent's repo costs no request.
 func TestDirtyEditorQuiet(t *testing.T) {
@@ -102,25 +103,27 @@ func TestDirtyEditorQuiet(t *testing.T) {
 	f.AddComment(1, app, revision(1, "body"))
 	f.AddComment(1, app, approvedRev(1, "owner's 👍", "r9", "1001"))
 	postPlan(t, f, 1, 1, 1003)
+	post(t, f, 1004, "owner", "/approve")
 	d := digestDaemon(t, f, newOrigin(t), nil)
 	d.Work = func(context.Context, []daemon.Ready) error { return nil }
-	iterate(t, d)
-	// Wired as main wires it, once trust has loaded.
+	// Wired as main wires it.
 	d.Step.Commands["approve"] = daemon.ApproveCommand()
-	d.Step.Reactions = daemon.ApproveByReaction(d.Step.CurrentTrust())
-	post(t, f, 1004, "owner", "/approve")
 	iterate(t, d)
 	const elsewhere = "Nor does the interviewer, as this story's description is its item of o/other#2's plan, " +
 		"which I can't revise from here, as it's in another repo."
 	issues := f.State().Issues
-	reply := issues[0].Comments[len(issues[0].Comments)-1].Body
+	var reply string
+	for _, c := range issues[0].Comments {
+		if strings.HasPrefix(c.Body, "> /approve") {
+			reply = c.Body
+		}
+	}
 	if !strings.Contains(reply, "the issue description has an edit by someone that wasn't approved") || !strings.Contains(reply, elsewhere) ||
 		strings.Contains(reply, "owner") || strings.Contains(reply, " #2") {
 		t.Errorf("the reply to /approve is\n%s\nwant it to name someone, not owner, and the parent as o/other#2, not #2", reply)
 	}
-	digest := issues[len(issues)-1].Body
-	if want := "The description is its item of o/other#2's plan, which can't be revised from here, as it's in another repo."; !strings.Contains(digest, want) {
-		t.Errorf("the digest is\n%s\nwant it to name the parent as o/other#2: %q", digest, want)
+	if got := issues[0].Labels; !slices.Contains(got, "stage:planned") {
+		t.Errorf("the story is labelled %v; want stage:planned, as plan review is no longer a stage", got)
 	}
 	n := len(f.Writes())
 	iterate(t, d)
