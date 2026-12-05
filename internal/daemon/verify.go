@@ -248,7 +248,7 @@ func verifyAttempt(is state.Issue) int {
 // commands' results. No head, or one the bare repo lacks, is the one
 // finding, with no rule, and no rule runs. Rule 2 runs first, and its
 // failure stops the checks, so no command runs on a diff that touches a
-// protected path. A head with no merge base with target, or more than
+// blocked path. A head with no merge base with target, or more than
 // one, fails rule 2 too (verify.ErrMergeBases), as the task's own diff
 // then has no start, but a conflict bug's, whose diffs start at commits
 // of their own. Otherwise every command runs, in a fresh checkout of head
@@ -277,7 +277,7 @@ func (r *Runs) verifyChecks(ctx context.Context, s *github.Snapshot, head string
 		base, err = verify.BaseOf(ctx, f)
 		switch {
 		case errors.Is(err, verify.ErrMergeBases):
-			return []verify.Finding{{Rule: 2, Name: "protected paths", Detail: targetBasesDetail(baseline, target, err)}}, nil, nil
+			return []verify.Finding{{Rule: 2, Name: "blocked paths", Detail: targetBasesDetail(baseline, target, err)}}, nil, nil
 		case err != nil:
 			return nil, nil, fmt.Errorf("read the head's base: %w", err)
 		}
@@ -296,7 +296,7 @@ func (r *Runs) verifyChecks(ctx context.Context, s *github.Snapshot, head string
 	if protected != nil {
 		return []verify.Finding{*protected}, nil, nil
 	}
-	results, err := r.Commands.Run(ctx, r.newID(), head, cfg.Commands)
+	results, err := r.Commands.Run(ctx, r.newID(), head, baseline, cfg.Commands)
 	if err != nil {
 		return nil, nil, fmt.Errorf("rule 1: %w", err)
 	}

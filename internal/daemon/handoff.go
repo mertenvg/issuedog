@@ -123,11 +123,12 @@ func firstCommits(base, conflict string) workspace.Commits {
 
 // startAfterChecks names the commits of a run on task n, whose state is
 // is, that only follows the checks: the head they judge, alone (verifyHead,
-// SPEC §10.2), with the target its pass names (Runs.passed). It refuses a
-// head with no pass for it and that target as the pass's sync left it,
-// main's commit or the story branch's tip (Daemon.targetNow), so a run on
-// a head the checks haven't passed never starts, a target that moved
-// since runs them again first, and so does a restart, which empties
+// SPEC §10.2), with the target its pass names (Runs.passed), its agent
+// config pinned to that target's baseline (verify.Pinned, SPEC §3.4). It
+// refuses a head with no pass for it and that target as the pass's sync
+// left it, main's commit or the story branch's tip (Daemon.targetNow), so
+// a run on a head the checks haven't passed never starts, a target that
+// moved since runs them again first, and so does a restart, which empties
 // passed. It reads only the bare repo, so it costs no request.
 func (r *Runs) startAfterChecks(ctx context.Context, is state.Issue, n int) (runStart, error) {
 	head, err := r.verifyHead(ctx, n, is)
@@ -142,7 +143,7 @@ func (r *Runs) startAfterChecks(ctx context.Context, is state.Issue, n int) (run
 	if now == "" || !p.holds(head, now) {
 		return runStart{}, fmt.Errorf("the head %q has no pass of the checks against %s", head, VerifyTarget{Branch: p.Target.Branch, SHA: now})
 	}
-	return runStart{Commits: workspace.Commits{Start: head}, Against: p.Target}, nil
+	return runStart{Commits: workspace.Commits{Start: head, Baseline: p.Target.Baseline, Pin: verify.Pinned}, Against: p.Target}, nil
 }
 
 // startFrom names the commits of a run on task n, whose head is head, with

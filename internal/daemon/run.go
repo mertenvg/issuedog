@@ -224,6 +224,10 @@ type Lease struct {
 	// with its story branch's tip as Target (SPEC §7.5, A conflict).
 	Start  string `json:"start,omitempty"`
 	Target string `json:"target,omitempty"`
+	// Baseline is the commit an AfterChecks Stage's run's clone pins its
+	// agent config to (verify.Pinned), its head's rule 2 baseline, and ""
+	// for any other run, whose clone isn't pinned (SPEC §3.4).
+	Baseline string `json:"baseline,omitempty"`
 	// StoryTip is the story branch's tip an implementer run on a task in a
 	// story named when it started, as its start, its target, or the tip its
 	// head was judged against, and "" for any other run (SPEC §3.4, §7.5).
@@ -255,9 +259,14 @@ func (l Lease) settings() state.Settings {
 	return state.Settings{Model: l.Model, Effort: l.Effort, FallbackModels: l.FallbackModels}
 }
 
-// commits are the commits l names for the run's clone.
+// commits are the commits l names for the run's clone, pinned to its
+// baseline's agent config when it names one (verify.Pinned).
 func (l Lease) commits() workspace.Commits {
-	return workspace.Commits{Start: l.Start, Target: l.Target}
+	c := workspace.Commits{Start: l.Start, Target: l.Target, Baseline: l.Baseline}
+	if l.Baseline != "" {
+		c.Pin = verify.Pinned
+	}
+	return c
 }
 
 // kindAttempts is the state error for a stage that failed loop.max_attempts
@@ -778,7 +787,7 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 	}
 	l := Lease{Issue: n, Stage: is.Stage, RunID: in.RunID, Clone: r.Workspace.Dir(in.RunID),
 		Started: r.now(), Polled: r.Daemon.polled, Edits: map[int64]time.Time{}, BodyEdit: rd.S.BodyEdit.At, AttemptKey: errKey, Attempt: in.Attempt,
-		Model: set.Model, Effort: set.Effort, FallbackModels: set.FallbackModels, Start: commits.Start, Target: commits.Target, StoryTip: commits.StoryTip}
+		Model: set.Model, Effort: set.Effort, FallbackModels: set.FallbackModels, Start: commits.Start, Target: commits.Target, Baseline: commits.Baseline, StoryTip: commits.StoryTip}
 	for _, c := range rd.S.Comments {
 		l.Seen = max(l.Seen, c.ID)
 	}

@@ -28,7 +28,7 @@ func failureShort(sha string) string {
 // failureHumanTitle is the title of the human task filed for story's
 // branch's tip tip, which fails rule 2.
 func failureHumanTitle(story int, tip string) string {
-	return fmt.Sprintf("Revert the protected path change at %s on story #%d's branch", failureShort(tip), story)
+	return fmt.Sprintf("Revert the blocked-path change at %s on story #%d's branch", failureShort(tip), story)
 }
 
 // failureBugTitle is the title of the bug filed for story's branch's tip
@@ -65,9 +65,9 @@ func renderFailureHuman(owner, repo string, story int, pri, branch, tip string, 
 		return "", fmt.Errorf("its done when: %w", err)
 	}
 	h := planHumanTask{
-		Goal: fmt.Sprintf("Take the change to protected paths at `%s` off the story branch `%s`, so its tip passes rule 2 again.", tip, branch),
+		Goal: fmt.Sprintf("Take the change to blocked paths, GitHub Actions workflow files or paths in `verify.protected_paths`, at `%s` off the story branch `%s`, so its tip passes rule 2 again.", tip, branch),
 		Steps: []string{
-			"Read rule 2's finding above: it names each protected path the tip changes against the story's baseline.",
+			"Read rule 2's finding above: it names each blocked path, a workflow file or a path in `verify.protected_paths`, the tip changes against the story's baseline.",
 			fmt.Sprintf("Revert those changes on `%s` with a new commit, and push it to the branch.", branch),
 			"If the change is wanted, land it on `main` in a PR of its own.",
 		},
@@ -77,10 +77,10 @@ func renderFailureHuman(owner, repo string, story int, pri, branch, tip string, 
 		},
 		EstimatedTime: "15 minutes.",
 	}
-	why := humanWhyBlocks("its branch's tip passes its checks, and only a person can change a protected path", nil, story)
+	why := humanWhyBlocks("its branch's tip passes its checks, and only a person can change a blocked path", nil, story)
 	parts := []string{
 		failureHeader(story, pri),
-		fmt.Sprintf("Story #%d's branch %s fails rule 2 at `%s`: it changes a protected path against the story's baseline, which only a person can change. "+
+		fmt.Sprintf("Story #%d's branch %s fails rule 2 at `%s`: it changes a blocked path against the story's baseline, a GitHub Actions workflow file or a path in `verify.protected_paths`, which only a person may change. "+
 			"So no command ran on it, and the story's tasks wait until a later tip passes its checks.", story, checkCode(branch), tip),
 		findingSection(rule2),
 		humanFields(h, why, done),

@@ -196,11 +196,13 @@ func (d *Daemon) tipBackedOff(branch, tip string, now time.Time) (time.Time, boo
 // tipJudge checks tip, story's branch's tip, by SPEC §10.1's rules 1, 2, 3
 // and 7, in the bare repo, and posts its issuedog/tip check (tipPost). The
 // story's baseline is the one merge base of tip and main's commit main
-// (verify.BaseOf): rule 2's baseline, and the start of rule 3's diff. A
-// tip with no merge base with main, or more than one, fails rule 2, as it
-// has no baseline, as the checks at verifying judge such a head
-// (verifyChecks). Rule 2 runs first, and its failure stops the checks, so
-// no command runs on a tip that changes agent config. Otherwise the
+// (verify.BaseOf): rule 2's baseline, and the start of rule 3's diff, and
+// of the review-first and escalation paths the check lists
+// (verify.ReviewFirst, SPEC §9.5), which are logged at info. A tip with no
+// merge base with main, or more than one, fails rule 2, as it has no
+// baseline, as the checks at verifying judge such a head (verifyChecks).
+// Rule 2 runs first, and its failure stops the checks, so no command runs
+// on a tip that changes a blocked path. Otherwise the
 // commands run in a fresh checkout of tip, named by a new ID, every one
 // even after one fails, then rule 3 and rule 7, with main as its target. A
 // failure to read the bare repo, or to run the commands, is an error, and
@@ -215,15 +217,28 @@ func (r *Runs) tipJudge(ctx context.Context, story *github.Snapshot, branch, tip
 	var (
 		findings []verify.Finding
 		results  []verify.CommandResult
+		review   []verify.ReviewPath
 	)
 	base, err := verify.BaseOf(ctx, f)
 	switch {
 	case errors.Is(err, verify.ErrMergeBases):
-		findings = []verify.Finding{{Rule: 2, Name: "protected paths", Detail: tipMergeBasesDetail(main, err)}}
+		findings = []verify.Finding{{Rule: 2, Name: "blocked paths", Detail: tipMergeBasesDetail(main, err)}}
 	case err != nil:
 		return fmt.Errorf("read the story's baseline: %w", err)
 	default:
 		f.Baseline, f.Base = base, base
+		review, err = verify.ReviewFirst(ctx, r.Daemon.Clone, base, tip, cfg, r.Daemon.Config.Escalate)
+		if err != nil {
+			return fmt.Errorf("read its review-first and escalation paths: %w", err)
+		}
+		if len(review) > 0 {
+			names := make([]string, len(review))
+			for i, p := range review {
+				names[i] = p.Path
+			}
+			logr.Infof("%s/%s#%d: its branch %s's tip %s changes review-first or escalation paths since the story's baseline %s: %s",
+				a.Owner, a.Repo, n, branch, tip, base, strings.Join(names, ", "))
+		}
 		findings, results, err = r.tipRules(ctx, f)
 		if err != nil {
 			return fmt.Errorf("check the tip: %w", err)
@@ -240,7 +255,7 @@ func (r *Runs) tipJudge(ctx context.Context, story *github.Snapshot, branch, tip
 	} else {
 		logr.Infof("%s/%s#%d: its branch %s's tip %s passes its checks against main's %s", a.Owner, a.Repo, n, branch, tip, main)
 	}
-	if err := r.Daemon.tipPost(ctx, n, branch, tip, conclusion, renderTipCheck(n, branch, tip, base, findings, results)); err != nil {
+	if err := r.Daemon.tipPost(ctx, n, branch, tip, conclusion, renderTipCheck(n, branch, tip, base, review, findings, results)); err != nil {
 		return fmt.Errorf("post its check: %w", err)
 	}
 	return nil
@@ -257,7 +272,7 @@ func (r *Runs) tipRules(ctx context.Context, f verify.Facts) ([]verify.Finding, 
 	if protected != nil {
 		return []verify.Finding{*protected}, nil, nil
 	}
-	results, err := r.Commands.Run(ctx, r.newID(), f.Head, f.Config.Commands)
+	results, err := r.Commands.Run(ctx, r.newID(), f.Head, f.Baseline, f.Config.Commands)
 	if err != nil {
 		return nil, nil, fmt.Errorf("rule 1: %w", err)
 	}
@@ -365,21 +380,29 @@ func (d *Daemon) tipPost(ctx context.Context, n int, branch, tip, conclusion, su
 // branch's tip (SPEC §10.4), escaped (SPEC §5.1), and cut to
 // checkSummaryMax, ending in "…", as GitHub refuses a longer summary. It
 // names the tip, the branch, in a code span (checkCode), the story, and
-// base, the story's baseline, or says it has none, when base is "". A pass
-// then gives each command's result. A failure gives each failed check a
+// base, the story's baseline, or says it has none, when base is "". Then,
+// for pass and failure alike, review, the review-first and escalation
+// paths the tip changes since base, get their section (renderReviewFirst),
+// when there are any. A pass then gives each command's result. A failure
+// gives each failed check a
 // section, in the order checked, as findingsText does: rule 2's, then rule
 // 1's, from cmds, then rules 3 and 7, each detail and output cut to its
 // last findingChars characters and fenced, and at most findingCommands
 // failed commands.
-func renderTipCheck(story int, branch, tip, base string, fs []verify.Finding, cmds []verify.CommandResult) string {
+func renderTipCheck(story int, branch, tip, base string, review []verify.ReviewPath, fs []verify.Finding, cmds []verify.CommandResult) string {
 	intro := fmt.Sprintf("issuedog checked `%s`, the tip of %s for story #%d, against the story's baseline, `main` at `%s`.", tip, checkCode(branch), story, base)
 	if base == "" {
 		intro = fmt.Sprintf("issuedog checked `%s`, the tip of %s for story #%d, which has no one merge base with `main`, so no baseline.", tip, checkCode(branch), story)
 	}
-	if len(fs) == 0 && commandsFailed(cmds) == 0 {
-		return cutText(github.Escape(intro+" The checks passed.\n\n"+tipResults(cmds)), checkSummaryMax)
+	var section []string
+	if len(review) > 0 {
+		section = []string{renderReviewFirst(review)}
 	}
-	parts := []string{intro + " It fails its checks."}
+	if len(fs) == 0 && commandsFailed(cmds) == 0 {
+		parts := slices.Concat([]string{intro + " The checks passed."}, section, []string{tipResults(cmds)})
+		return cutText(github.Escape(strings.Join(parts, "\n\n")), checkSummaryMax)
+	}
+	parts := slices.Concat([]string{intro + " It fails its checks."}, section)
 	for _, f := range fs {
 		if f.Rule == 2 {
 			parts = append(parts, findingSection(f))

@@ -3,6 +3,7 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -177,6 +178,276 @@ func TestPrepareHoldsOnlyNamedCommits(t *testing.T) {
 	}
 }
 
+// pinPatterns are verify.Pinned's patterns, which workspace can't import.
+var pinPatterns = []string{".issuedog/**", ".claude/**", "**/CLAUDE.md", "**/CLAUDE.local.md", ".mcp.json"}
+
+// writeTree writes files into dir, deletes each name mapped to "", and
+// commits the lot, returning the commit's SHA.
+func writeTree(t *testing.T, dir string, files map[string]string) string {
+	t.Helper()
+	for name, content := range files {
+		path := filepath.Join(dir, name)
+		if content == "" {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(t, dir, "add", "--all")
+	git(t, dir, "commit", "--quiet", "-m", "change")
+	return git(t, dir, "rev-parse", "HEAD")
+}
+
+// TestPreparePins prepares a head that changes the agent config and the
+// daemon's config directory, with its baseline and the pinned paths: the
+// working tree and index hold the baseline's version of each pinned path,
+// none the baseline lacks, and the head's of every other path, while HEAD
+// is the head and the clone holds the baseline under BaselineRef, no
+// branch, and no remote. A head behind its baseline is pinned to the newer
+// baseline, which its history lacks. Pin with no baseline, or a baseline
+// that's no SHA, is refused.
+func TestPreparePins(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	git(t, root, "init", "--quiet", "--initial-branch=main", src)
+	old := writeTree(t, src, map[string]string{"CLAUDE.md": "old claude", "main.go": "old main", ".mcp.json": "old mcp",
+		".issuedog/config.yaml": "old config", "docs/CLAUDE.md": "old docs claude"})
+	baseline := writeTree(t, src, map[string]string{"CLAUDE.md": "baseline claude", ".issuedog/config.yaml": "baseline config",
+		".claude/agents/a.md": "baseline agent"})
+	head := writeTree(t, src, map[string]string{"CLAUDE.md": "head claude", ".issuedog/config.yaml": "head config", ".mcp.json": "",
+		".claude/settings.json": "head settings", "main.go": "head main", "a b/CLAUDE.local.md": "head local", ".claude/agents/a.md": ""})
+	bare := filepath.Join(root, "repo.git")
+	git(t, root, "clone", "--quiet", "--bare", src, bare)
+	w := &Workspace{Bare: bare, RunsDir: filepath.Join(root, "runs"), ContextDir: filepath.Join(root, "ctx")}
+	for _, d := range []string{w.RunsDir, w.ContextDir} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, start string
+		want        map[string]string // each path's content in the checkout, "" for absent
+	}{
+		{"head", head, map[string]string{"CLAUDE.md": "baseline claude", ".issuedog/config.yaml": "baseline config", ".mcp.json": "old mcp",
+			".claude/agents/a.md": "baseline agent", ".claude/settings.json": "", "a b/CLAUDE.local.md": "", "docs/CLAUDE.md": "old docs claude",
+			"main.go": "head main"}},
+		{"behind", old, map[string]string{"CLAUDE.md": "baseline claude", ".issuedog/config.yaml": "baseline config", ".mcp.json": "old mcp",
+			".claude/agents/a.md": "baseline agent", "main.go": "old main"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Commits{Start: tc.start, Baseline: baseline, Pin: pinPatterns}
+			if err := w.Prepare(ctx, tc.name, c, nil); err != nil {
+				t.Fatal(err)
+			}
+			dir := w.Dir(tc.name)
+			checkNamedClone(t, w, dir, c, nil)
+			for name, want := range tc.want {
+				got, err := os.ReadFile(filepath.Join(dir, name))
+				switch {
+				case want == "" && err == nil:
+					t.Errorf("%s is in the checkout, holding %q; want it absent, as the baseline lacks it", name, got)
+				case want == "" && !errors.Is(err, fs.ErrNotExist):
+					t.Errorf("reading %s: %v", name, err)
+				case want != "" && string(got) != want:
+					t.Errorf("%s in the checkout = %q, %v; want %q", name, got, err, want)
+				}
+			}
+			if got := git(t, dir, "rev-parse", BaselineRef); got != baseline {
+				t.Errorf("%s at %s, want the baseline %s", BaselineRef, got, baseline)
+			}
+			if got := git(t, dir, "for-each-ref", "refs/heads"); got != "" {
+				t.Errorf("the clone has branches %q, want none", got)
+			}
+			if _, err := tryGit(dir, nil, "diff", "--quiet"); err != nil {
+				t.Errorf("the working tree differs from the index: the pin must restore both")
+			}
+			if got := git(t, dir, "diff", "--cached", "--name-only", "--", "main.go"); got != "" {
+				t.Errorf("main.go is staged, %q; want only pinned paths changed", got)
+			}
+		})
+	}
+	for _, c := range []Commits{
+		{Start: head, Pin: pinPatterns},
+		{Start: head, Baseline: "main", Pin: pinPatterns},
+		{Start: head, Baseline: baseline[:12]},
+	} {
+		if err := w.Prepare(ctx, "refused", c, nil); err == nil {
+			t.Errorf("Prepare(%+v) succeeded", c)
+		}
+		if _, err := os.Stat(w.Dir("refused")); err == nil {
+			t.Fatalf("Prepare(%+v) left its checkout", c)
+		}
+	}
+}
+
+// gitlink is commitEntries' content for a gitlink, a submodule's entry.
+const gitlink = "\x00gitlink"
+
+// linkTo is commitEntries' content for a symlink to target.
+func linkTo(target string) string { return "\x00link:" + target }
+
+// commitEntries makes dir's tree hold entries alone, each a file of its
+// content, a symlink (linkTo) or a gitlink, and commits it, returning the
+// commit's SHA.
+func commitEntries(t *testing.T, dir string, entries map[string]string) string {
+	t.Helper()
+	git(t, dir, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ".")
+	all, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range all {
+		if e.Name() != ".git" {
+			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, content := range entries {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		switch target, link := strings.CutPrefix(content, "\x00link:"); {
+		case content == gitlink:
+			git(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+","+name)
+			continue
+		case link:
+			err = os.Symlink(target, path)
+		default:
+			err = os.WriteFile(path, []byte(content), 0o644)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		git(t, dir, "add", "--", name)
+	}
+	git(t, dir, "commit", "--quiet", "--allow-empty", "-m", "entries")
+	return git(t, dir, "rev-parse", "HEAD")
+}
+
+// TestPreparePinsAcrossTypeChanges prepares heads that change a pinned
+// path's type from the baseline's: a file to a dir, a dir to a file, a
+// symlink or a gitlink for a file or a dir, and a file in the head where
+// the baseline has a dir holding a pinned path. Each prepares, and the
+// working tree and index hold the baseline's version of each pinned path,
+// with the head's path in its way gone, and the head's of every other
+// path. Nothing is written through a symlink the head has, and a baseline
+// path no pattern matches isn't restored.
+func TestPreparePinsAcrossTypeChanges(t *testing.T) {
+	t.Parallel()
+	outside := t.TempDir()
+	for _, tc := range []struct {
+		name       string
+		base, head map[string]string // commitEntries' entries
+		want       map[string]string // each path in the checkout as commitEntries writes it, "" for absent
+	}{
+		{"file to dir", map[string]string{".mcp.json": "base mcp"}, map[string]string{".mcp.json/servers.json": "head"},
+			map[string]string{".mcp.json": "base mcp"}},
+		{"dir to file", map[string]string{".claude/settings.json": "base settings"}, map[string]string{".claude": "head"},
+			map[string]string{".claude/settings.json": "base settings"}},
+		{"pinned file to dir of a pinned file", map[string]string{"CLAUDE.md": "base claude"},
+			map[string]string{"CLAUDE.md/CLAUDE.md": "head"}, map[string]string{"CLAUDE.md": "base claude"}},
+		{"dir of a pinned file to file", map[string]string{"docs/CLAUDE.md": "base docs"}, map[string]string{"docs": "head"},
+			map[string]string{"docs/CLAUDE.md": "base docs"}},
+		{"file to symlink", map[string]string{".mcp.json": "base mcp"},
+			map[string]string{".mcp.json": linkTo(filepath.Join(outside, "mcp.json"))}, map[string]string{".mcp.json": "base mcp"}},
+		{"dir to symlink", map[string]string{".claude/settings.json": "base settings"}, map[string]string{".claude": linkTo(outside)},
+			map[string]string{".claude/settings.json": "base settings"}},
+		{"dir of a pinned file to symlink", map[string]string{"docs/CLAUDE.md": "base docs"}, map[string]string{"docs": linkTo(outside)},
+			map[string]string{"docs/CLAUDE.md": "base docs"}},
+		{"symlink to file", map[string]string{".mcp.json": linkTo("servers.json")}, map[string]string{".mcp.json": "head"},
+			map[string]string{".mcp.json": linkTo("servers.json")}},
+		{"file to gitlink", map[string]string{".mcp.json": "base mcp"}, map[string]string{".mcp.json": gitlink},
+			map[string]string{".mcp.json": "base mcp"}},
+		{"dir to gitlink", map[string]string{".claude/settings.json": "base settings"}, map[string]string{".claude": gitlink},
+			map[string]string{".claude/settings.json": "base settings"}},
+		{"unpinned dir to file", map[string]string{".mcp.json/servers.json": "base"}, map[string]string{".mcp.json": "head"},
+			map[string]string{".mcp.json": ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			src := filepath.Join(root, "src")
+			git(t, root, "init", "--quiet", "--initial-branch=main", src)
+			tc.base["main.go"], tc.head["main.go"], tc.want["main.go"] = "base main", "head main", "head main"
+			baseline := commitEntries(t, src, tc.base)
+			head := commitEntries(t, src, tc.head)
+			bare := filepath.Join(root, "repo.git")
+			git(t, root, "clone", "--quiet", "--bare", src, bare)
+			w := &Workspace{Bare: bare, RunsDir: filepath.Join(root, "runs"), ContextDir: filepath.Join(root, "ctx")}
+			for _, d := range []string{w.RunsDir, w.ContextDir} {
+				if err := os.Mkdir(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c := Commits{Start: head, Baseline: baseline, Pin: pinPatterns}
+			if err := w.Prepare(context.Background(), "run", c, nil); err != nil {
+				t.Fatal(err)
+			}
+			dir := w.Dir("run")
+			checkNamedClone(t, w, dir, c, nil)
+			for name, want := range tc.want {
+				path := filepath.Join(dir, name)
+				fi, err := os.Lstat(path)
+				if want == "" {
+					if err == nil {
+						t.Errorf("%s is in the checkout, a %v; want it absent", name, fi.Mode().Type())
+					}
+					continue
+				}
+				if err != nil {
+					t.Errorf("%s: %v; want %q", name, err, want)
+					continue
+				}
+				var got string
+				switch {
+				case fi.Mode().Type() == fs.ModeSymlink:
+					target, err := os.Readlink(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					got = linkTo(target)
+				case fi.Mode().IsRegular():
+					data, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					got = string(data)
+				default:
+					got = fi.Mode().Type().String()
+				}
+				if got != want {
+					t.Errorf("%s in the checkout = %q, want %q", name, got, want)
+				}
+			}
+			if _, err := tryGit(dir, nil, "diff", "--quiet"); err != nil {
+				t.Errorf("the working tree differs from the index: the pin must restore both")
+			}
+			if got := git(t, dir, "status", "--porcelain", "--untracked-files=all"); strings.Contains(got, "??") {
+				t.Errorf("the checkout has untracked paths the head left behind:\n%s", got)
+			}
+			if got := git(t, dir, "diff", "--cached", "--name-only", "--", "main.go"); got != "" {
+				t.Errorf("main.go is staged, %q; want only pinned paths and those in their way changed", got)
+			}
+		})
+	}
+	t.Cleanup(func() {
+		if left, err := os.ReadDir(outside); err != nil || len(left) > 0 {
+			t.Errorf("the dir a head's symlink names holds %v, %v; want nothing written through the symlink", left, err)
+		}
+	})
+}
+
 // checkNamedClone checks that dir is a clone of exactly c's commits from
 // w's bare repo, and lacks each of missing.
 func checkNamedClone(t *testing.T, w *Workspace, dir string, c Commits, missing []string) {
@@ -197,6 +468,9 @@ func checkNamedClone(t *testing.T, w *Workspace, dir string, c Commits, missing 
 	}
 	refs := strings.Fields(git(t, dir, "for-each-ref", "--format=%(refname)"))
 	want := []string{}
+	if c.Baseline != "" && c.Baseline != c.Start {
+		want = append(want, BaselineRef)
+	}
 	if c.Target != "" {
 		want = append(want, TargetRef)
 	}
@@ -209,6 +483,9 @@ func checkNamedClone(t *testing.T, w *Workspace, dir string, c Commits, missing 
 	named := []string{c.Start}
 	if c.Target != "" {
 		named = append(named, c.Target)
+	}
+	if c.Baseline != "" {
+		named = append(named, c.Baseline)
 	}
 	wantList := strings.Fields(git(t, w.Bare, append([]string{"rev-list"}, named...)...))
 	gotList := strings.Fields(git(t, dir, "rev-list", "--all"))

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/mertenvg/issuedog/internal/verify/glob"
 	"github.com/mertenvg/logr/v2"
 )
 
@@ -43,17 +44,27 @@ func (w *Workspace) Context(runID string) string { return filepath.Join(w.Contex
 // TargetRef is where a run's clone holds its named target (Commits.Target).
 const TargetRef = "refs/heads/target"
 
+// BaselineRef is where a run's clone holds its named baseline
+// (Commits.Baseline), when it isn't Start: a ref that's no branch.
+const BaselineRef = "refs/issuedog/baseline"
+
 // Commits are the commits the daemon names for a run (SPEC §3.4): the clone
-// holds them and their history, and nothing else.
+// holds them and their history, and nothing else. With Pin, the paths
+// matching it (glob.Match) are pinned to Baseline's: the working tree and
+// index hold Baseline's version of each, and none Baseline lacks, while
+// HEAD is still Start, so the run never loads agent config the head
+// changed (SPEC §3.4, §12).
 type Commits struct {
-	Start  string // required: the clone's HEAD, detached
-	Target string // optional: a commit to merge, at TargetRef
+	Start    string   // required: the clone's HEAD, detached
+	Target   string   // optional: a commit to merge, at TargetRef
+	Baseline string   // optional: the commit Pin's paths are pinned to, at BaselineRef
+	Pin      []string // optional, only with Baseline: the path patterns to pin
 }
 
 // Prepare writes the run's context files as the daemon (0755 dir, 0644 files:
 // agent can read, not change), then makes the run's clone of c as agent
-// (checkout). Start must be a full SHA, and Target one too if it's set. On
-// failure it removes whatever it created. With no files the context dir is
+// (checkout). Start must be a full SHA, and Target and Baseline too if
+// they're set; Pin needs Baseline. On failure it removes whatever it created. With no files the context dir is
 // empty, as for a verify checkout: a clone of the head alone (SPEC §10.1).
 func (w *Workspace) Prepare(ctx context.Context, runID string, c Commits, files map[string][]byte) (err error) {
 	if !validName(runID) {
@@ -69,6 +80,12 @@ func (w *Workspace) Prepare(ctx context.Context, runID string, c Commits, files 
 	}
 	if c.Target != "" && !shaPattern.MatchString(c.Target) {
 		return fmt.Errorf("prepare run %s: invalid target SHA %q", runID, c.Target)
+	}
+	if c.Baseline != "" && !shaPattern.MatchString(c.Baseline) {
+		return fmt.Errorf("prepare run %s: invalid baseline SHA %q", runID, c.Baseline)
+	}
+	if len(c.Pin) > 0 && c.Baseline == "" {
+		return fmt.Errorf("prepare run %s: paths to pin with no baseline", runID)
 	}
 	cdir := w.Context(runID)
 	if err := os.Mkdir(cdir, 0o755); err != nil {
@@ -236,8 +253,8 @@ func writeContext(dir string, files map[string][]byte) error {
 
 // checkout makes the run's clone as agent, holding only c's commits and
 // their history, with no remote (SPEC §3.2). It creates the dir, which
-// mustn't exist yet, then fills it (fetch). A failure after that removes
-// the dir.
+// mustn't exist yet, then fills it (fetch) and pins c.Pin's paths (pin).
+// A failure after that removes the dir.
 func (w *Workspace) checkout(ctx context.Context, runID string, c Commits) error {
 	dir := w.Dir(runID)
 	if err := w.asAgent(ctx, nil, "mkdir", "--", dir); err != nil {
@@ -246,13 +263,17 @@ func (w *Workspace) checkout(ctx context.Context, runID string, c Commits) error
 	if err := w.fetch(ctx, dir, c); err != nil {
 		return errors.Join(fmt.Errorf("clone %s: %w", c.Start, err), w.removeCheckout(ctx, runID))
 	}
+	if err := w.pin(ctx, dir, c); err != nil {
+		return errors.Join(fmt.Errorf("pin %s to %s: %w", c.Start, c.Baseline, err), w.removeCheckout(ctx, runID))
+	}
 	return nil
 }
 
 // fetch inits a repo in dir, of Start's object format, and fetches c into
 // it from the bare repo by SHA, with no tags and no FETCH_HEAD, so nothing
-// names the bare repo: Target to TargetRef, and Start to no ref, as the
-// detached HEAD it checks out holds it. The fetch copies the objects, so
+// names the bare repo: Target to TargetRef, Baseline, when it isn't Start,
+// to BaselineRef, and Start to no ref, as the detached HEAD it checks out
+// holds it. The fetch copies the objects, so
 // the clone shares no object files with the daemon's repo. Fetching a SHA
 // no ref of the bare repo advertises works under protocol v2, git's
 // default.
@@ -268,6 +289,9 @@ func (w *Workspace) fetch(ctx context.Context, dir string, c Commits) error {
 	if c.Target != "" {
 		args = append(args, c.Target+":"+TargetRef)
 	}
+	if c.Baseline != "" && c.Baseline != c.Start {
+		args = append(args, c.Baseline+":"+BaselineRef)
+	}
 	if err := w.git(ctx, args...); err != nil {
 		return fmt.Errorf("fetch from %s: %w", w.Bare, err)
 	}
@@ -275,6 +299,70 @@ func (w *Workspace) fetch(ctx context.Context, dir string, c Commits) error {
 		return fmt.Errorf("check out %s: %w", c.Start, err)
 	}
 	return nil
+}
+
+// literalPaths makes git read each pathspec as a path, not a pattern, so
+// a path such as "*" names only itself.
+var literalPaths = []string{"GIT_LITERAL_PATHSPECS=1"}
+
+// pin sets the paths of c.Baseline and c.Start that match c.Pin to
+// c.Baseline's, in dir's working tree and index, as agent, leaving HEAD at
+// c.Start and the restore uncommitted: it removes those Start has and
+// Baseline lacks, then checks out Baseline's. The checkout replaces any
+// path of Start's in the way of one of Baseline's, such as a dir or a
+// symlink where Baseline has a file, or a file where it has a dir, never
+// writing through a symlink, so a pinned path whose type Start changed is
+// restored too. With no Pin it does nothing.
+func (w *Workspace) pin(ctx context.Context, dir string, c Commits) error {
+	if len(c.Pin) == 0 {
+		return nil
+	}
+	base, err := w.pinned(ctx, dir, c.Baseline, c.Pin)
+	if err != nil {
+		return err
+	}
+	head, err := w.pinned(ctx, dir, c.Start, c.Pin)
+	if err != nil {
+		return err
+	}
+	var gone []string
+	for _, p := range head {
+		if !slices.Contains(base, p) {
+			gone = append(gone, p)
+		}
+	}
+	if len(gone) > 0 {
+		if err := w.gitIn(ctx, nulList(gone), literalPaths, "-C", dir, "rm", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+			return fmt.Errorf("remove the paths %s lacks: %w", c.Baseline, err)
+		}
+	}
+	if len(base) > 0 {
+		if err := w.gitIn(ctx, nulList(base), literalPaths, "-C", dir, "checkout", "--quiet", c.Baseline, "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+			return fmt.Errorf("check out %s's paths: %w", c.Baseline, err)
+		}
+	}
+	return nil
+}
+
+// pinned lists the paths of commit in dir's clone that match one of
+// patterns (glob.Match).
+func (w *Workspace) pinned(ctx context.Context, dir, commit string, patterns []string) ([]string, error) {
+	var out bytes.Buffer
+	if err := w.gitTo(ctx, &out, nil, "-C", dir, "ls-tree", "-r", "--name-only", "-z", commit, "--"); err != nil {
+		return nil, fmt.Errorf("list %s's paths: %w", commit, err)
+	}
+	var paths []string
+	for _, p := range strings.Split(out.String(), "\x00") {
+		if p != "" && slices.ContainsFunc(patterns, func(pat string) bool { return glob.Match(pat, p) }) {
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
+}
+
+// nulList is paths, each ended by a NUL, as --pathspec-file-nul reads them.
+func nulList(paths []string) io.Reader {
+	return strings.NewReader(strings.Join(paths, "\x00") + "\x00")
 }
 
 // removeCheckout deletes the checkout as agent, making read-only dirs
@@ -347,13 +435,24 @@ func (w *Workspace) git(ctx context.Context, args ...string) error {
 // gitTo is git, with git's stdout going to stdout and extra in its
 // environment; errors include its stderr.
 func (w *Workspace) gitTo(ctx context.Context, stdout io.Writer, extra []string, args ...string) error {
+	return w.gitIO(ctx, nil, stdout, extra, args...)
+}
+
+// gitIn is git, reading stdin, with extra in its environment.
+func (w *Workspace) gitIn(ctx context.Context, stdin io.Reader, extra []string, args ...string) error {
+	return w.gitIO(ctx, stdin, nil, extra, args...)
+}
+
+// gitIO is git, reading stdin, with git's stdout going to stdout and extra
+// in its environment; errors include its stderr.
+func (w *Workspace) gitIO(ctx context.Context, stdin io.Reader, stdout io.Writer, extra []string, args ...string) error {
 	env := append(append([]string{
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CONFIG_GLOBAL=" + w.gitConfig(),
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_ASKPASS=", // empty, so git doesn't fall back to core.askPass
 	}, extra...), w.testEnv...)
-	if err := w.asAgentTo(ctx, stdout, env, "git", args...); err != nil {
+	if err := w.asAgentTo(ctx, stdin, stdout, env, "git", args...); err != nil {
 		return fmt.Errorf("git %s: %w", args[0], err)
 	}
 	return nil
@@ -361,18 +460,19 @@ func (w *Workspace) gitTo(ctx context.Context, stdout io.Writer, extra []string,
 
 // asAgent runs a command as w.Credential from /, with only env; errors include its output.
 func (w *Workspace) asAgent(ctx context.Context, env []string, name string, args ...string) error {
-	return w.asAgentTo(ctx, nil, env, name, args...)
+	return w.asAgentTo(ctx, nil, nil, env, name, args...)
 }
 
-// asAgentTo is asAgent, with the command's stdout going to stdout, and only
-// its stderr in errors. A nil stdout keeps both in errors, as asAgent does.
-func (w *Workspace) asAgentTo(ctx context.Context, stdout io.Writer, env []string, name string, args ...string) error {
+// asAgentTo is asAgent, reading stdin, with the command's stdout going to
+// stdout, and only its stderr in errors. A nil stdout keeps both in errors,
+// as asAgent does, and a nil stdin reads nothing.
+func (w *Workspace) asAgentTo(ctx context.Context, stdin io.Reader, stdout io.Writer, env []string, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = "/"
 	cmd.Env = append([]string{}, env...) // never nil, so nothing is inherited
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: w.Credential}
 	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = stdout, &out
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, &out
 	if stdout == nil {
 		cmd.Stdout = &out // one buffer, so the output keeps its order, as CombinedOutput's does
 	}

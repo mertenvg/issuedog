@@ -161,9 +161,12 @@ func wantFinding(t *testing.T, got *Finding, n int, parts ...string) {
 	}
 }
 
-// Rule 2 fails a head whose own diff touches a protected path, a rename
-// into or out of one included, or whose protected paths differ from the
-// baseline, naming each path. A head that changes none passes.
+// Rule 2 fails a head whose own diff touches a blocked path, a GitHub
+// Actions workflow file or one in verify.protected_paths, a rename into or
+// out of one included, or whose blocked paths differ from the baseline,
+// naming each path. A head that changes none passes, though it changes
+// review-first paths: agent config, .issuedog/**, CODEOWNERS or the rest
+// of .github/**.
 func TestRule2(t *testing.T) {
 	t.Parallel()
 	rr := newRulesRepo(t)
@@ -174,9 +177,22 @@ func TestRule2(t *testing.T) {
 		return Facts{Repo: rr.bare, Baseline: base, Base: base, Head: head, Config: v}
 	}
 
-	clean := rr.commit(map[string]string{"main.go": "package main\n\nfunc f() {}\n", "main_test.go": "package main\n\n// test\n"})
-	if got := check(t, Rule2, facts(clean)); got != nil {
-		t.Errorf("Rule2 of a head with no protected path = %+v, want nil", got)
+	for name, tc := range map[string]struct {
+		files  map[string]string
+		remove []string
+	}{
+		"source and test": {files: map[string]string{"main.go": "package main\n\nfunc f() {}\n", "main_test.go": "package main\n\n// test\n"}},
+		"review-first": {files: map[string]string{"CLAUDE.md": "other rules\n", ".issuedog/config.yaml": "types: labels\n",
+			".github/CODEOWNERS": "* @x\n", ".github/dependabot.yml": "version: 2\n"}},
+		"agent config":    {files: map[string]string{"web/CLAUDE.md": "x\n", "CLAUDE.local.md": "x\n", ".mcp.json": "{}\n", ".claude/settings.json": "{}\n"}},
+		"root CODEOWNERS": {files: map[string]string{"CODEOWNERS": "* @x\n", "docs/CODEOWNERS": "* @x\n"}},
+		"deletion":        {remove: []string{".github/CODEOWNERS", "CLAUDE.md"}},
+	} {
+		rr.checkout(base)
+		head := rr.commit(tc.files, tc.remove...)
+		if got := check(t, Rule2, facts(head)); got != nil {
+			t.Errorf("%s: Rule2 of a head with no blocked path = %+v, want nil", name, got)
+		}
 	}
 
 	for name, tc := range map[string]struct {
@@ -185,58 +201,61 @@ func TestRule2(t *testing.T) {
 		want   []string
 		not    []string
 	}{
-		"workflow":          {files: map[string]string{".github/workflows/ci.yml": "on: pull_request\n"}, want: []string{"- .github/workflows/ci.yml"}},
-		"root CODEOWNERS":   {files: map[string]string{"CODEOWNERS": "* @x\n"}, want: []string{"- CODEOWNERS"}},
-		"nested CLAUDE.md":  {files: map[string]string{"web/CLAUDE.md": "x\n"}, want: []string{"- web/CLAUDE.md"}},
-		"root CLAUDE.md":    {files: map[string]string{"CLAUDE.md": "other rules\n"}, want: []string{"- CLAUDE.md"}},
-		"agent config":      {files: map[string]string{".mcp.json": "{}\n", ".claude/settings.json": "{}\n"}, want: []string{"- .claude/settings.json", "- .mcp.json"}},
-		"issuedog config":   {files: map[string]string{".issuedog/config.yaml": "types: labels\n"}, want: []string{"- .issuedog/config.yaml"}},
-		"protected_paths":   {files: map[string]string{"secrets/a/key.pem": "k\n"}, want: []string{"- secrets/a/key.pem"}},
-		"deletion":          {remove: []string{".github/CODEOWNERS"}, want: []string{"- .github/CODEOWNERS"}},
-		"rename out of":     {files: map[string]string{"ci/ci.yml": "on: push\n"}, remove: []string{".github/workflows/ci.yml"}, want: []string{"- .github/workflows/ci.yml"}, not: []string{"ci/ci.yml"}},
-		"rename into":       {files: map[string]string{".claude/guide.md": "guide\n"}, remove: []string{"docs/guide.md"}, want: []string{"- .claude/guide.md"}, not: []string{"docs/guide.md"}},
-		"with a clean file": {files: map[string]string{"main.go": "package main\n\n// x\n", ".github/x.yml": "x\n"}, want: []string{"- .github/x.yml"}, not: []string{"main.go"}},
+		"workflow":         {files: map[string]string{".github/workflows/ci.yml": "on: pull_request\n"}, want: []string{"- .github/workflows/ci.yml"}},
+		"new workflow":     {files: map[string]string{".github/workflows/nested/release.yml": "on: push\n"}, want: []string{"- .github/workflows/nested/release.yml"}},
+		"protected_paths":  {files: map[string]string{"secrets/a/key.pem": "k\n"}, want: []string{"- secrets/a/key.pem"}},
+		"deletion":         {remove: []string{".github/workflows/ci.yml"}, want: []string{"- .github/workflows/ci.yml"}},
+		"rename out of":    {files: map[string]string{"ci/ci.yml": "on: push\n"}, remove: []string{".github/workflows/ci.yml"}, want: []string{"- .github/workflows/ci.yml"}, not: []string{"ci/ci.yml"}},
+		"rename into":      {files: map[string]string{"secrets/guide.md": "guide\n"}, remove: []string{"docs/guide.md"}, want: []string{"- secrets/guide.md"}, not: []string{"docs/guide.md"}},
+		"with other files": {files: map[string]string{"main.go": "package main\n\n// x\n", "CLAUDE.md": "x\n", ".github/x.yml": "x\n", ".github/workflows/x.yml": "x\n"}, want: []string{"- .github/workflows/x.yml"}, not: []string{"main.go", "CLAUDE.md", ".github/x.yml"}},
 	} {
 		rr.checkout(base)
 		head := rr.commit(tc.files, tc.remove...)
 		got := check(t, Rule2, facts(head))
-		wantFinding(t, got, 2, append([]string{"The task's diff touches protected paths"}, tc.want...)...)
+		wantFinding(t, got, 2, append([]string{"The task's diff touches blocked paths (GitHub Actions workflow files and verify.protected_paths):"}, tc.want...)...)
 		if got == nil {
 			continue
+		}
+		if got.Name != "blocked paths" || strings.Contains(got.Detail, "rotected path") {
+			t.Errorf("%s: finding %q, detail =\n%s\nwant it named blocked paths, and no protected path", name, got.Name, got.Detail)
 		}
 		if strings.Contains(got.Detail, "differ from the baseline") {
 			t.Errorf("%s: detail =\n%s\nwant no baseline part, as the task's diff names them all", name, got.Detail)
 		}
 		for _, n := range tc.not {
-			if strings.Contains(got.Detail, n) {
-				t.Errorf("%s: detail =\n%s\nwant no %q, which isn't protected", name, got.Detail, n)
+			if strings.Contains(got.Detail, "- "+n+"\n") || strings.HasSuffix(got.Detail, "- "+n) {
+				t.Errorf("%s: detail =\n%s\nwant no %q, which isn't blocked", name, got.Detail, n)
 			}
 		}
 	}
 }
 
-// Rule 2 also fails a head behind a protected path main changed since the
+// Rule 2 also fails a head behind a blocked path main changed since the
 // task's merge base, though its own diff doesn't touch it. A head whose
-// base main moved past only in other files passes.
+// base main moved past only in review-first paths or other files passes.
 func TestRule2Baseline(t *testing.T) {
 	t.Parallel()
 	rr := newRulesRepo(t)
 	base := rr.commit(rulesBase)
 	head := rr.commit(map[string]string{"main.go": "package main\n\n// task\n", "main_test.go": "package main\n\n// task\n"})
 	rr.checkout(base)
-	moved := rr.commit(map[string]string{"CLAUDE.md": "newer rules\n", "docs/guide.md": "newer guide\n"})
+	moved := rr.commit(map[string]string{".github/workflows/ci.yml": "on: pull_request\n", "CLAUDE.md": "newer rules\n", "docs/guide.md": "newer guide\n"})
 	rr.checkout(base)
 	other := rr.commit(map[string]string{"docs/guide.md": "newer guide\n"})
+	rr.checkout(base)
+	agent := rr.commit(map[string]string{"CLAUDE.md": "newer rules\n"})
 	v := rulesConfig()
 
 	got := check(t, Rule2, Facts{Repo: rr.bare, Baseline: moved, Base: base, Head: head, Config: v})
-	wantFinding(t, got, 2, "Protected paths differ from the baseline "+moved, "- CLAUDE.md")
-	if got != nil && (strings.Contains(got.Detail, "task's diff touches") || strings.Contains(got.Detail, "guide.md")) {
-		t.Errorf("detail =\n%s\nwant only CLAUDE.md, against the baseline", got.Detail)
+	wantFinding(t, got, 2, "Blocked paths differ from the baseline "+moved+", which every blocked path must match:", "- .github/workflows/ci.yml")
+	if got != nil && (strings.Contains(got.Detail, "task's diff touches") || strings.Contains(got.Detail, "guide.md") || strings.Contains(got.Detail, "CLAUDE.md")) {
+		t.Errorf("detail =\n%s\nwant only .github/workflows/ci.yml, against the baseline", got.Detail)
 	}
 
-	if got := check(t, Rule2, Facts{Repo: rr.bare, Baseline: other, Base: base, Head: head, Config: v}); got != nil {
-		t.Errorf("Rule2 against a baseline that moved only outside protected paths = %+v, want nil", got)
+	for name, baseline := range map[string]string{"outside every listed path": other, "only in CLAUDE.md": agent} {
+		if got := check(t, Rule2, Facts{Repo: rr.bare, Baseline: baseline, Base: base, Head: head, Config: v}); got != nil {
+			t.Errorf("Rule2 against a baseline that moved %s = %+v, want nil", name, got)
+		}
 	}
 }
 
@@ -656,19 +675,33 @@ func TestRulesReadError(t *testing.T) {
 	}
 }
 
-// Protected is SPEC §6.3's list, CODEOWNERS's places root first, then
-// verify.protected_paths.
+// Protected is SPEC §6.3's review-first list, CODEOWNERS's places root
+// first, with Pinned at its end, and never verify.protected_paths.
+// Blocked is SPEC §6.3's blocked list: GitHub Actions workflow files, then
+// verify.protected_paths. Neither holds the other's own paths.
 func TestProtected(t *testing.T) {
 	t.Parallel()
 	v := config.Defaults().Verify
 	v.ProtectedPaths = []string{"secrets/**"}
-	want := []string{"CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS", ".github/**", ".issuedog/**",
-		".claude/**", "**/CLAUDE.md", "**/CLAUDE.local.md", ".mcp.json", "secrets/**"}
-	if got := Protected(v); !slices.Equal(got, want) {
-		t.Errorf("Protected = %q, want %q", got, want)
+	pinned := []string{".issuedog/**", ".claude/**", "**/CLAUDE.md", "**/CLAUDE.local.md", ".mcp.json"}
+	if !slices.Equal(Pinned, pinned) {
+		t.Errorf("Pinned = %q, want %q", Pinned, pinned)
 	}
-	if got := Protected(config.Defaults().Verify); !slices.Equal(got, want[:len(want)-1]) {
-		t.Errorf("Protected with no protected_paths = %q, want %q", got, want[:len(want)-1])
+	want := slices.Concat([]string{"CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS", ".github/**"}, pinned)
+	for _, c := range []config.Verify{v, config.Defaults().Verify} {
+		if got := Protected(c); !slices.Equal(got, want) {
+			t.Errorf("Protected with protected_paths %q = %q, want %q", c.ProtectedPaths, got, want)
+		}
+	}
+	if got, want := Blocked(v), []string{".github/workflows/**", "secrets/**"}; !slices.Equal(got, want) {
+		t.Errorf("Blocked = %q, want %q", got, want)
+	}
+	if got, want := Blocked(config.Defaults().Verify), []string{".github/workflows/**"}; !slices.Equal(got, want) {
+		t.Errorf("Blocked with no protected_paths = %q, want %q", got, want)
+	}
+	Protected(v)[0] = "x"
+	if Protected(v)[0] != "CODEOWNERS" {
+		t.Errorf("Protected's list changed when a caller's copy did")
 	}
 }
 
