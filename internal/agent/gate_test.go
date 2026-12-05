@@ -182,3 +182,19 @@ func TestGateStubLoop(t *testing.T) {
 		t.Errorf("steps 1 and 2 ran %d and %d times over %d passes, want every pass", step1, step2, stageRuns+closedPasses)
 	}
 }
+
+// Matched gives the line of the text the pattern matched, for the
+// usage-limit-text observation, and nothing when it doesn't match.
+func TestGateMatched(t *testing.T) {
+	g := newGate(t)
+	for text, want := range map[string]string{
+		"Claude AI usage limit reached|1760000000":                      "Claude AI usage limit reached|1760000000",
+		"API Error\n  You've hit your session limit · resets 3pm  \nok": "You've hit your session limit · resets 3pm",
+		"Session limit\nreached":                                        "Session limit",
+		"API Error: 500 Internal Server Error":                          "",
+	} {
+		if got := g.Matched(text); got != want {
+			t.Errorf("Matched(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
