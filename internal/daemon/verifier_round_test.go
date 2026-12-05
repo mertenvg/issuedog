@@ -120,7 +120,8 @@ func TestVerifierRoundRunThenVerdictThenChecks(t *testing.T) {
 	if got := pickStage(f, n); got != "stage:needs-human" {
 		t.Fatalf("after the failed checks, the task is at %s, want needs-human", got)
 	}
-	if body := verifierNewest(f, n); !strings.HasPrefix(body, "This task's 3 attempts in this round failed, so I've stopped running the implementer here.\n\nVerify failed on attempt 3 of 3,") {
+	if body := verifierNewest(f, n); !strings.HasPrefix(body, "This task's 3 attempts in this round failed, so I've stopped running the implementer here.\n\n"+replannedHistoryStart) ||
+		!strings.Contains(body, "\n\nVerify failed on attempt 3 of 3,") {
 		t.Errorf("the hand-off =\n%s\nwant the checks' findings of attempt 3", body)
 	}
 	if v.runs() != 4 {
@@ -170,10 +171,10 @@ func TestVerifierRoundChecksThenRunThenVerdict(t *testing.T) {
 	if got := pickStage(f, n); got != "stage:needs-human" {
 		t.Fatalf("after the verdict, the task is at %s, want needs-human", got)
 	}
-	want := "This task's 3 attempts in this round failed, so I've stopped running the implementer here.\n\n" +
-		"The verifier asked for changes on attempt 3 of 3, at `" + head + "`.\n\n### A quote past its expiry time can't be booked\n\n"
-	if body := verifierNewest(f, n); !strings.HasPrefix(body, want) {
-		t.Errorf("the hand-off =\n%s\nwant it to start\n%s", body, want)
+	opening, want := "This task's 3 attempts in this round failed, so I've stopped running the implementer here.\n\n"+replannedHistoryStart,
+		"\n\n"+"The verifier asked for changes on attempt 3 of 3, at `"+head+"`.\n\n### A quote past its expiry time can't be booked\n\n"
+	if body := verifierNewest(f, n); !strings.HasPrefix(body, opening) || !strings.Contains(body, want) {
+		t.Errorf("the hand-off =\n%s\nwant it to start\n%s\nthen hold\n%s", body, opening, want)
 	}
 	if m := verifierMoves(f, n); len(m) != 1 || m[0].Fields["to"] != "needs-human" {
 		t.Errorf("the verifier's moves = %+v; want the one to needs-human", m)

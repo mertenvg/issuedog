@@ -90,9 +90,10 @@ func handbackThrough(m github.Marker) bool {
 // needs-human with a hand-off (SPEC §9.3, Blocked work): in-progress, as
 // the implementer hands off, or its attempt cap does (capHandoff),
 // verifying, as the verify cap does (verifyFindings), or the verifier's
-// failed runs do (capHandoff), pr-open, for a closed PR, and needs-human
-// itself, for an untrusted merge.
-var handoffFrom = []state.Stage{state.InProgress, state.Verifying, state.PROpen, state.NeedsHuman}
+// failed runs do (capHandoff), planning, as the planner's failed runs on a
+// task re-planned at its cap do (capHandoff), pr-open, for a closed PR,
+// and needs-human itself, for an untrusted merge.
+var handoffFrom = []state.Stage{state.InProgress, state.Verifying, state.Planning, state.PROpen, state.NeedsHuman}
 
 // HandoffByReaction returns the reaction trigger for Step.Reactions that
 // does what /done does on a trusted 👍 on a task's latest hand-off comment

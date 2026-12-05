@@ -22,7 +22,7 @@ func TestWaitFindCapHandoffCause(t *testing.T) {
 		{"a cause in the log", publicCauseLogged, why},
 		{"no cause kept", "", "A hand-off waits for you: the task's `loop.max_attempts` attempts in its round failed."},
 	} {
-		body := renderCapHandoff(3, tt.failure, 1, []string{"owner"}) +
+		body := renderCapHandoff(3, tt.failure, "", 1, []string{"owner"}) +
 			"\n\n<!-- issuedog:transition from=in-progress to=needs-human event=ain-progress-101 seen=101 -->"
 		it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
 		want := []string{tt.line,

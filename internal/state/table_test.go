@@ -36,6 +36,7 @@ func TestLookupFindsEveryRow(t *testing.T) {
 		{Planning, PlanReview, ClassStory, TriggerPlanValid},
 		{Planning, Planned, ClassStory, TriggerPlanNoReview},
 		{Planning, Ready, ClassTask, TriggerReplanned},
+		{Planning, NeedsHuman, ClassBug, TriggerAttemptCap},
 		{PlanReview, Planning, ClassEpic, TriggerPlanRevise},
 		{PlanReview, Planned, ClassOwnerStory, TriggerPlanApproved},
 		{InProgress, Ready, ClassTask, TriggerParentChangedTask},
@@ -138,6 +139,8 @@ func TestLookupMissing(t *testing.T) {
 		{"re-planned story to ready", Planning, Ready, ClassStory, TriggerReplanned},
 		{"re-planned human task to ready", Planning, Ready, ClassHumanTask, TriggerReplanned},
 		{"re-planned task to anywhere but ready", Planning, InProgress, ClassTask, TriggerReplanned},
+		{"story's planner cap hands nothing off", Planning, NeedsHuman, ClassStory, TriggerAttemptCap},
+		{"human task's planner cap hands nothing off", Planning, NeedsHuman, ClassHumanTask, TriggerAttemptCap},
 	} {
 		if _, err := Lookup(c.from, c.to, c.class, c.trigger); !errors.Is(err, ErrNoTransition) {
 			t.Errorf("%s: got %v, want ErrNoTransition", c.name, err)

@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 )
@@ -72,3 +73,51 @@ func replannedVerifierRoundTask(f *githubtest.Fake) int {
 	f.AddLabel(n, wholeRunOwner, "stage:in-progress")
 	return n
 }
+
+// replannedHistory is the account a hand-off on a task re-planned before,
+// as these fixtures hold it, gives after its opening: no account of round
+// 1 and no reason, as the fixtures hold no notice and no re-planned move,
+// then round 2's, bullets, its attempts attempts, under its bold line.
+func replannedHistory(attempts int, bullets ...string) string {
+	noun := "attempts"
+	if attempts == 1 {
+		noun = "attempt"
+	}
+	return replannedHistoryStart + fmt.Sprintf(", %d %s:**\n\n", attempts, noun) + strings.Join(bullets, "\n\n") + "\n\n"
+}
+
+// maxTurnsBullet is round 2's account of attempt k, a run that failed on
+// its turns.
+func maxTurnsBullet(k int) string {
+	return fmt.Sprintf("- Attempt %d: the run failed before it committed:\n\n  ```text\n  run failed with subtype \"error_max_turns\"\n  ```", k)
+}
+
+// loggedBullet is round 2's account of attempt k, a run that failed with
+// no cause kept.
+func loggedBullet(k int) string {
+	return fmt.Sprintf("- Attempt %d: the run failed before it committed; see the daemon's log for why.", k)
+}
+
+// roundTitle is the PR title implementerOutput's commits give.
+const roundTitle = "feat: refuse booking an expired quote, with a link to a new one"
+
+// foundBullet is round 2's account of attempt k, whose head, titled
+// title, or with no PR title kept for "", failed verify with findings,
+// quoted in a fence of four backticks, indented under the bullet.
+func foundBullet(k int, title, findings string) string {
+	committed := "the implementer committed a head, with no PR title kept"
+	if title != "" {
+		committed = "the implementer committed a head titled " + title
+	}
+	lines := strings.Split("````text\n"+findings+"\n````", "\n")
+	for i, l := range lines {
+		if l != "" {
+			lines[i] = "  " + l
+		}
+	}
+	return fmt.Sprintf("- Attempt %d: %s, and verify found:\n\n", k, committed) + strings.Join(lines, "\n")
+}
+
+// replannedHistoryStart is replannedHistory up to round 2's bold line's
+// count of attempts.
+const replannedHistoryStart = "**Round 1:**\n\nI find no account of it on this task.\n\n**The re-plan:**\n\nI find no reason for it on this task.\n\n**Round 2"

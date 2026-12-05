@@ -65,9 +65,9 @@ func TestHandoffDoneBeforeHandoff(t *testing.T) {
 	}{
 		{"the implementer's hand-off", toProgress,
 			handbackComment + "\n\n<!-- issuedog:transition from=in-progress to=needs-human run=run1 seen=1001 -->"},
-		{"the attempt cap's hand-off", toProgress, restartCapComment("in-progress-1001", 1001)},
+		{"the attempt cap's hand-off", toProgress, restartCapComment("in-progress-1001", 1001, "")},
 		{"the verify cap's hand-off", "The implementer committed.\n\n<!-- issuedog:transition from=in-progress to=verifying attempt=2 run=r2 head=abc -->",
-			verifyCapText(2, 2, "abc", "def") + "\n\n" + verifyCapMarker(1001, 1001)},
+			verifyCapText(2, 2, "abc", "def", "") + "\n\n" + verifyCapMarker(1001, 1001)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -173,7 +173,7 @@ func TestVerifyCapDuringChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs := implementerComments(t, f, 1)
-	if got, want := cs[len(cs)-1].Body, verifyCapText(2, 2, head, main)+"\n\n"+verifyCapMarker(move, move); got != want || pickStage(f, 1) != "stage:needs-human" {
+	if got, want := cs[len(cs)-1].Body, verifyCapText(2, 2, head, main, replannedHistory(2, loggedBullet(1), foundBullet(2, "", falseFindings(2, 2, head, main, false))))+"\n\n"+verifyCapMarker(move, move); got != want || pickStage(f, 1) != "stage:needs-human" {
 		t.Fatalf("after the checks, the newest comment =\n%s\nwith the task at %s; want\n%s\nat needs-human", got, pickStage(f, 1), want)
 	}
 	if b := capRoundBound(t, f, 1); plain == 0 || b >= plain || b >= done {
@@ -225,7 +225,7 @@ func TestImplementerAttemptCapDuringRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs := implementerComments(t, f, n)
-	if want := restartCapComment(key, cs[0].ID); g.runs() != 3 || cs[len(cs)-1].Body != want || pickStage(f, n) != "stage:needs-human" {
+	if want := restartCapComment(key, cs[0].ID, replannedHistory(3, maxTurnsBullet(1), maxTurnsBullet(2), maxTurnsBullet(3))); g.runs() != 3 || cs[len(cs)-1].Body != want || pickStage(f, n) != "stage:needs-human" {
 		t.Fatalf("after %d runs, the newest comment =\n%s\nwith the task at %s; want 3, and\n%s\nat needs-human", g.runs(), cs[len(cs)-1].Body, pickStage(f, n), want)
 	}
 	if b := capRoundBound(t, f, n); plain == 0 || b >= plain || b >= done {
@@ -279,10 +279,10 @@ func TestVerifyCapLoweredLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs := implementerComments(t, f, 1)
-	want := "This task's 3 attempts in this round failed, so I've stopped running the implementer here.\n\n" +
-		"Verify failed on attempt 3 of 2, at `" + head + "`, checked against `main` at `" + main + "`.\n\n"
-	if got := cs[len(cs)-1].Body; !strings.HasPrefix(got, want) || pickStage(f, 1) != "stage:needs-human" {
-		t.Errorf("the newest comment =\n%s\nwith the task at %s; want the verify cap's hand-off, starting\n%s\nat needs-human", got, pickStage(f, 1), want)
+	want := "This task's 3 attempts in this round failed, so I've stopped running the implementer here.\n\n**Round 1:**"
+	findings := "Verify failed on attempt 3 of 2, at `" + head + "`, checked against `main` at `" + main + "`.\n\n"
+	if got := cs[len(cs)-1].Body; !strings.HasPrefix(got, want) || !strings.Contains(got, "  ````\n\n"+findings) || pickStage(f, 1) != "stage:needs-human" {
+		t.Errorf("the newest comment =\n%s\nwith the task at %s; want the verify cap's hand-off, starting\n%s\nthen the accounts, then the findings, at needs-human", got, pickStage(f, 1), want)
 	}
 }
 
@@ -323,8 +323,8 @@ func TestImplementerAttemptCapLoweredLimit(t *testing.T) {
 				t.Fatal(err)
 			}
 			cs = implementerComments(t, f, n)
-			want := fmt.Sprintf("This task's %d attempts in this round failed, so I've stopped running the implementer here.\n\n**Goal:**", tt.attempts)
-			if got := cs[len(cs)-1].Body; g.runs() != len(tt.outs) || !strings.HasPrefix(got, want) || pickStage(f, n) != "stage:needs-human" {
+			want := fmt.Sprintf("This task's %d attempts in this round failed, so I've stopped running the implementer here.\n\n**Round 1:**", tt.attempts)
+			if got := cs[len(cs)-1].Body; g.runs() != len(tt.outs) || !strings.HasPrefix(got, want) || strings.Contains(got, "The last attempt") || pickStage(f, n) != "stage:needs-human" {
 				t.Errorf("after %d runs, the newest comment =\n%s\nwith the task at %s; want %d, and the cap's hand-off starting\n%s\nat needs-human",
 					g.runs(), got, pickStage(f, n), len(tt.outs), want)
 			}

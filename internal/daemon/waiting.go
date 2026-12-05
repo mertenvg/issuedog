@@ -445,7 +445,7 @@ func waitFind(in waitInput) ([]waitItem, error) {
 		add(waitHuman, "", state.BodyID, waitHumanLines(in))
 		items[len(items)-1].Key = fmt.Sprintf("%s-%d", waitKeyPrefix[waitHuman], s.Number)
 	case handoffWaits:
-		add(waitHandoff, strconv.FormatInt(handoff, 10), handoff, waitHandoffLines(s, handoff))
+		add(waitHandoff, strconv.FormatInt(handoff, 10), handoff, waitHandoffLines(s, handoff, replannedBefore(is)))
 	case is.Stage == state.PROpen && in.PR != nil && in.PR.Open:
 		// A task in a story's PR is into its story branch, the App's to
 		// merge, so it waits on nobody: no item, and its PR is never
@@ -792,7 +792,13 @@ func waitFieldLines(goal, kind, done string) []waitLine {
 // fields, and may hold a line like a field's in a fence, so for that
 // hand-off the fields are read from its last Goal line on. Or it's the
 // verifier's runs on the task's head failing (verifierCapMove), whose
-// hand-off always says why. Or it's the verifier passing a head that
+// hand-off always says why. Or it's the planner's runs re-planning the
+// task failing (replanCapMove), whose hand-off always says why, then
+// gives round one's account before its fields, so they're read from its
+// last Goal line on. On a task re-planned before, replanned, the attempt
+// cap's hand-off and the verify cap's get a line after the first saying
+// so, and give each round's account before their fields, so those are
+// read from the last Goal line on too. Or it's the verifier passing a head that
 // changes nothing on main, or for a task in a story, on its story branch,
 // so it gets no PR (nothingHandoffMove), which verifyCapMove leaves out,
 // though both are keyed run=: such a head closes its task now
@@ -814,12 +820,17 @@ func waitFieldLines(goal, kind, done string) []waitLine {
 // out of habit isn't taken for a yes; for the PR's, that reopening it, or
 // closing and reopening it for an untrusted reopen, sends the task back to
 // pr-open, /done or a 👍 starts a new round, or the issue can be closed.
-func waitHandoffLines(s *github.Snapshot, id int64) []waitLine {
+func waitHandoffLines(s *github.Snapshot, id int64, replanned bool) []waitLine {
 	body := waitBody(s, id)
 	fields := body
 	why := "the implementer needs an action only you can do."
 	finish := "When it's done, reply `/done` on the issue or react 👍 to the hand-off."
 	switch markers := github.ParseMarkers(body); {
+	case slices.ContainsFunc(markers, replanCapMove):
+		why = "the task was re-planned after its round's attempts failed, but the planner's runs re-planning it failed, and the hand-off says why."
+		if i := strings.LastIndex(body, "\n**Goal:** "); i >= 0 {
+			fields = body[i+1:]
+		}
 	case slices.ContainsFunc(markers, capHandoffMove) && capHandoffSaysWhy(body):
 		why = "the task's `loop.max_attempts` attempts in its round failed, the last a failed implementer run, and the hand-off says why."
 	case slices.ContainsFunc(markers, capHandoffMove):
@@ -854,6 +865,12 @@ func waitHandoffLines(s *github.Snapshot, id int64) []waitLine {
 		finish = "Reopen the PR to send the task back to `pr-open`, or reply `/done` on the issue or react 👍 to the hand-off for a new round, or close the issue."
 	}
 	lines := []waitLine{{Text: "A hand-off waits for you: " + why}}
+	if replanned && slices.ContainsFunc(github.ParseMarkers(body), func(m github.Marker) bool { return capHandoffMove(m) || verifyCapMove(m) }) {
+		lines = append(lines, waitLine{Text: "The task was re-planned once before, after its first round's attempts failed, and the hand-off gives each round's account."})
+		if i := strings.LastIndex(body, "\n**Goal:** "); i >= 0 {
+			fields = body[i+1:]
+		}
+	}
 	if goal, kind, done := waitFields(fields); goal != "" && done != "" {
 		lines = append(lines, waitFieldLines(goal, kind, done)...)
 	} else {

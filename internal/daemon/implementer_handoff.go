@@ -13,8 +13,9 @@ import (
 // to needs-human with this comment, which /done or a trusted 👍 on it ends
 // (handback.go). The attempt cap's hand-off (capHandoff, SPEC §8.3) has
 // the same form, with its own opening and fields, and so have the verify
-// cap's (renderVerifyCapHandoff) and the verifier's failed runs'
-// (renderVerifierCapHandoff). The implementer's hand-off has a kind
+// cap's (renderVerifyCapHandoff), the verifier's failed runs'
+// (renderVerifierCapHandoff) and the planner's failed runs' on a task
+// re-planned at its cap (renderReplanCapHandoff). The implementer's hand-off has a kind
 // (humanKinds), which its comment shows on the Kind line after the Goal.
 // The daemon's own hand-offs, these and the ones for a person's head that
 // fails rule 2 and for a task's PR, have the kind settings, and their
@@ -124,14 +125,19 @@ var capHandoffFields = implementerHandoffFields{
 // it was kept, it says nothing of why, and the digest's item says nothing
 // of the last attempt either (capHandoffSaysWhy). It never quotes
 // findings: when the head of the round's last attempt fails verify, the
-// hand-off is renderVerifyCapHandoff's, at verifying.
-func renderCapHandoff(attempts int, failure string, n int, notify []string) string {
+// hand-off is renderVerifyCapHandoff's, at verifying. On a task re-planned
+// before, history, the account of each round and the re-plan
+// (renderReplanHistory), follows that opening; with none, it's "".
+func renderCapHandoff(attempts int, failure, history string, n int, notify []string) string {
 	intro := fmt.Sprintf("This task's %d attempts in this round failed, so I've stopped running the implementer here.", attempts)
 	if failure != "" {
 		if failure == publicCauseLogged {
 			failure = ""
 		}
 		intro += publicCauseText(capCauseWhat, failure)
+	}
+	if history != "" {
+		intro += "\n\n" + history
 	}
 	return renderHandoff(intro, capHandoffFields, n, notify)
 }
@@ -215,5 +221,58 @@ func capHandoffMove(m github.Marker) bool {
 // (verifyCapMove).
 func verifierCapMove(m github.Marker) bool {
 	return m.Kind == "transition" && state.Stage(m.Fields["from"]) == state.Verifying &&
+		state.Stage(m.Fields["to"]) == state.NeedsHuman && strings.HasPrefix(m.Fields["event"], "a")
+}
+
+// replanCapFields are the fields of the hand-off for the planner's failed
+// runs on a task re-planned at its attempt cap (SPEC §8.3, §9.3), in the
+// daemon's own words, as no run gave any: the kind settings, and what only
+// the owner holds that the runs need, the planner's settings and the
+// attempt cap in the config on main, and the Claude account's limits, or
+// the task's own description, to narrow by hand. It has no links: what to
+// change depends on why the runs failed, which its opening says
+// (renderReplanCapHandoff).
+var replanCapFields = implementerHandoffFields{
+	Kind: humanKindSettings,
+	Goal: "Set what only you hold that the planner's runs re-planning this task need: its model, effort, timeout and turns in `stages` and the attempt cap, " +
+		"`loop.max_attempts`, in `.issuedog/config.yaml` on `main`, and the Claude account's limits, or narrow this task by hand.",
+	WhyBlocks: "what made its planner runs fail is fixed, or it's narrowed by hand",
+	Steps: []string{
+		"Read why the last run failed, above, or in the daemon's log, and round 1's account.",
+		"If a setting made it fail, change it in `.issuedog/config.yaml` on `main`, or the prompt in `.issuedog/prompts/planner.md`. If the Claude account's limits did, raise them, or wait until they reset.",
+		"Or narrow this task by hand: rewrite its description with a narrower scope or a different approach.",
+		"Reply `/done` or react 👍 for a new round.",
+	},
+	DoneWhen:      "The planner's settings on `main` and the Claude account's limits are as you want them, or this task is narrowed by hand, for a new round.",
+	EstimatedTime: "It depends on why the runs failed.",
+}
+
+// renderReplanCapHandoff is the hand-off comment on task n when the
+// planner's runs re-planning it at its attempt cap failed (SPEC §8.3,
+// §9.3), escaped: renderHandoff with replanCapFields, of the kind settings
+// and naming what only the owner holds, opening with the attempts runs in
+// a row that failed, loop.max_attempts or more, then why the last failed,
+// failure, as the cap's state error quotes it (Lease.PublicFailure,
+// publicCauseText): fenced, or for publicCauseLogged or none, a pointer to
+// the daemon's log, then round1, round one's account (replanAccount),
+// under its bold line (renderRoundAccount), when found.
+func renderReplanCapHandoff(attempts int, failure, round1 string, n int, notify []string) string {
+	intro := fmt.Sprintf("This task's attempts in its round failed, so I re-planned it, but the planner's %d runs re-planning it failed, "+
+		"so I've stopped running the planner here.", attempts)
+	if failure == publicCauseLogged {
+		failure = ""
+	}
+	intro += publicCauseText("run", failure)
+	if round1 != "" {
+		intro += "\n\n" + renderRoundAccount(1, round1)
+	}
+	return renderHandoff(intro, replanCapFields, n, notify)
+}
+
+// replanCapMove reports whether m is the move of a re-planned task to
+// needs-human that the planner's failed runs make (capHandoff): planning
+// → needs-human, keyed by capHandoffKey.
+func replanCapMove(m github.Marker) bool {
+	return m.Kind == "transition" && state.Stage(m.Fields["from"]) == state.Planning &&
 		state.Stage(m.Fields["to"]) == state.NeedsHuman && strings.HasPrefix(m.Fields["event"], "a")
 }

@@ -36,12 +36,23 @@ const verifyCapFields = "**Goal:** Set what only you hold that this task's head 
 
 // verifyCapText is the verify cap's hand-off on task 1, without its
 // marker, for head failing roundConfig's one command on attempt of limit,
-// against main.
-func verifyCapText(limit, attempt int, head, main string) string {
-	return fmt.Sprintf("This task's %d attempts in this round failed, so I've stopped running the implementer here.\n\n"+
-		"Verify failed on attempt %d of %d, at `%s`, checked against `main` at `%s`.\n\n"+
-		"### Rule 1: verify.commands\n\nThis command failed, exit status 1:\n\n```text\nfalse\n```\n\nIt printed nothing.\n\n",
-		limit, attempt, limit, head, main) + verifyCapFields
+// against main, with history after its opening, a re-planned task's
+// (replannedHistory), or "" for none.
+func verifyCapText(limit, attempt int, head, main, history string) string {
+	return fmt.Sprintf("This task's %d attempts in this round failed, so I've stopped running the implementer here.\n\n", limit) +
+		history + falseFindings(attempt, limit, head, main, false) + "\n\n" + verifyCapFields
+}
+
+// falseFindings are the checks' findings on head failing roundConfig's one
+// command, false, on attempt of limit, against main, as the verify cap's
+// hand-off gives them, or with back, as the move back's comment does.
+func falseFindings(attempt, limit int, head, main string, back bool) string {
+	s := fmt.Sprintf("Verify failed on attempt %d of %d, at `%s`, checked against `main` at `%s`.\n\n"+
+		"### Rule 1: verify.commands\n\nThis command failed, exit status 1:\n\n```text\nfalse\n```\n\nIt printed nothing.", attempt, limit, head, main)
+	if back {
+		s += "\n\nSo the task is back at in-progress, for the implementer to fix."
+	}
+	return s
 }
 
 // verifyCapMarker is the verify cap's move's marker, keyed by move, the
@@ -93,7 +104,11 @@ func TestVerifyCapHandsOff(t *testing.T) {
 			}
 			head := g.trimmed("commit." + strconv.Itoa(limit))
 			cs := implementerComments(t, f, n)
-			if got, want := cs[len(cs)-1].Body, verifyCapText(limit, limit, head, main)+"\n\n"+verifyCapMarker(move, move); got != want || pickStage(f, n) != "stage:needs-human" {
+			var bullets []string
+			for k := 1; k <= limit; k++ {
+				bullets = append(bullets, foundBullet(k, roundTitle, falseFindings(k, limit, g.trimmed("commit."+strconv.Itoa(k)), main, k < limit)))
+			}
+			if got, want := cs[len(cs)-1].Body, verifyCapText(limit, limit, head, main, replannedHistory(limit, bullets...))+"\n\n"+verifyCapMarker(move, move); got != want || pickStage(f, n) != "stage:needs-human" {
 				t.Fatalf("after the last attempt's checks, the newest comment =\n%s\nwith the task at %s; want\n%s\nat needs-human", got, pickStage(f, n), want)
 			}
 			for _, c := range cs {
@@ -147,7 +162,7 @@ func TestVerifyCapAfterFailedRun(t *testing.T) {
 	head, main := g.trimmed("commit.2"), gitIn(t, g.d.Clone.Dir(), "rev-parse", "main")
 	cs = implementerComments(t, f, n)
 	got := cs[len(cs)-1].Body
-	if want := verifyCapText(2, 2, head, main) + "\n\n" + verifyCapMarker(move, move); got != want || pickStage(f, n) != "stage:needs-human" {
+	if want := verifyCapText(2, 2, head, main, replannedHistory(2, loggedBullet(1), foundBullet(2, roundTitle, falseFindings(2, 2, head, main, false)))) + "\n\n" + verifyCapMarker(move, move); got != want || pickStage(f, n) != "stage:needs-human" {
 		t.Errorf("the newest comment =\n%s\nwith the task at %s; want\n%s\nat needs-human", got, pickStage(f, n), want)
 	}
 	if strings.Contains(got, "error_max_turns") || strings.Contains(got, "a run, failed") {
@@ -181,7 +196,7 @@ func TestVerifyCapReplay(t *testing.T) {
 	})
 	for f, move := range moves {
 		cs := implementerComments(t, f, 1)
-		if got, want := cs[len(cs)-1].Body, verifyCapText(2, 2, head, main)+"\n\n"+verifyCapMarker(move, move); got != want || pickStage(f, 1) != "stage:needs-human" {
+		if got, want := cs[len(cs)-1].Body, verifyCapText(2, 2, head, main, replannedHistory(2, loggedBullet(1), foundBullet(2, "", falseFindings(2, 2, head, main, false))))+"\n\n"+verifyCapMarker(move, move); got != want || pickStage(f, 1) != "stage:needs-human" {
 			t.Errorf("after the replay, the newest comment =\n%s\nwith the task at %s; want\n%s\nat needs-human", got, pickStage(f, 1), want)
 		}
 	}
@@ -212,7 +227,7 @@ func verifyCapTask(marker func(move int64) string, more func(t testing.TB, f *gi
 		f.AddComment(1, app, "<!-- issuedog:transition from=needs-human to=ready cmd=r77 seen=1002 -->")
 		f.AddComment(1, app, "<!-- issuedog:transition from=ready to=in-progress event=p6 -->")
 		move := f.AddComment(1, app, "The implementer committed.\n\n<!-- issuedog:transition from=in-progress to=verifying attempt=2 run=r2 head=abc -->")
-		if id := f.AddComment(1, app, verifyCapText(2, 2, "abc", "def")+"\n\n"+marker(move)); id != 1006 {
+		if id := f.AddComment(1, app, verifyCapText(2, 2, "abc", "def", "")+"\n\n"+marker(move)); id != 1006 {
 			t.Fatalf("the verify cap's hand-off's comment ID = %d, want 1006", id)
 		}
 		more(t, f)

@@ -168,3 +168,89 @@ func plannerAttempts(s *github.Snapshot, is state.Issue) string {
 	}
 	return ivFile(title, plannerAttemptsIntro, sections, "")
 }
+
+// The re-plan notice's last paragraph (renderReplanNotice), and the start
+// of the Choice of the Decisions bullet a re-planned task's body gets
+// (planFacts.replanBody).
+const (
+	replanNoticeEnd    = "The rewritten task starts a new round at `ready`."
+	replanChoicePrefix = "Re-planned after the round's "
+)
+
+// replanAccount is what task is, from s, holds of its re-plan (SPEC §8.3):
+// round1, round one's account, read from the comment holding its latest
+// re-plan move (replanMove), the App's notice with its markers left out,
+// from its first attempt's bullet up to its last paragraph; and reason,
+// why it was re-planned, read from the comment of the planner's latest
+// move to ready (replannedMove), its "Why: " paragraph, or, when that
+// comment is gone, from the latest bullet of the body's Decisions section
+// that names the re-plan, made safe as inline makes it, as a person may
+// have edited the body. Either is "" when not found. It reads only s and
+// is, so it costs no request.
+func replanAccount(s *github.Snapshot, is state.Issue) (round1, reason string) {
+	var notice, replanned int64 = -1, -1
+	for i, m := range is.Markers {
+		id, ok := is.MarkerComment(i)
+		switch {
+		case ok && replanMove(m):
+			notice = id
+		case ok && replannedMove(m):
+			replanned = id
+		}
+	}
+	for _, c := range s.Comments {
+		body := strings.ReplaceAll(ivStripMarkers(c.Body), "\r\n", "\n")
+		switch c.ID {
+		case notice:
+			if i := strings.Index(body, "\n\n- Attempt "); i >= 0 {
+				round1 = strings.TrimSpace(strings.TrimSuffix(body[i+2:], replanNoticeEnd))
+			}
+		case replanned:
+			for part := range strings.SplitSeq(body, "\n\n") {
+				if why, ok := strings.CutPrefix(part, "Why: "); ok {
+					reason = why
+				}
+			}
+		}
+	}
+	if reason != "" {
+		return round1, reason
+	}
+	_, lines, _, _ := decisionsSection(s.Body)
+	for _, line := range lines {
+		choice, rest, ok := strings.Cut(decisionText(line), ": ")
+		if i := strings.LastIndex(rest, " ("); ok && i > 0 && strings.HasPrefix(choice, replanChoicePrefix) {
+			reason = inline(rest[:i])
+		}
+	}
+	return round1, reason
+}
+
+// renderReplanHistory is the account of a task re-planned on its attempt
+// cap that its second cap's hand-off gives after its opening (SPEC §8.3):
+// round1, round one's account (replanAccount), under a bold line naming
+// the round and its attempts (renderRoundAccount), then reason, why the
+// planner re-planned it, under a bold line for the re-plan, then round2,
+// round two's account (roundAccount), under its own. A part not found
+// says so. Each is the App's own text or escaped already, and the
+// hand-off escapes it again (renderHandoff).
+func renderReplanHistory(round1, reason, round2 string) string {
+	round := func(k int, account string) string {
+		if account == "" {
+			return fmt.Sprintf("**Round %d:**\n\nI find no account of it on this task.", k)
+		}
+		return renderRoundAccount(k, account)
+	}
+	why := "I find no reason for it on this task."
+	if reason != "" {
+		why = "Why: " + reason
+	}
+	return strings.Join([]string{round(1, round1), "**The re-plan:**\n\n" + why, round(2, round2)}, "\n\n")
+}
+
+// replanHistory is renderReplanHistory for task is, from s, with round
+// two's account, round2.
+func replanHistory(s *github.Snapshot, is state.Issue, round2 string) string {
+	round1, reason := replanAccount(s, is)
+	return renderReplanHistory(round1, reason, round2)
+}
