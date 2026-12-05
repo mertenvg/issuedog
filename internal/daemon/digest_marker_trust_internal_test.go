@@ -41,14 +41,26 @@ func TestDigestMarkedReposted(t *testing.T) {
 	}
 }
 
-// digestMarkedHistory takes the identity marker only from a version of the
-// body the App wrote (SPEC §5.1, #498): the body as listed with no edit,
+// digestMarkedHistory takes an identity marker, the digest's or the
+// evidence issue's, only from a version of the body the App wrote (SPEC
+// §5.1, #498): the body as listed with no edit,
 // else the original post, whoever GitHub names, or an edit of the App's.
 // Mallory's edit, a deleted original, and the App's dirty note, which
-// escapes the marker, give none.
+// escapes the marker, give none. Neither marker counts as the other.
 func TestDigestMarkedHistory(t *testing.T) {
 	t.Parallel()
-	const marked, plain = "Nothing is waiting on you.\n\n<!-- issuedog:digest -->", "A task."
+	for _, id := range []struct {
+		kind, other string
+		identity    func(github.Marker) bool
+	}{{"digest", "evidence-issue", digestIdentity}, {"evidence-issue", "digest", evidenceIdentity}} {
+		t.Run(id.kind, func(t *testing.T) {
+			t.Parallel()
+			testMarkedHistory(t, "Nothing is waiting on you.\n\n<!-- issuedog:"+id.kind+" -->", "A task.\n\n<!-- issuedog:"+id.other+" -->", id.identity)
+		})
+	}
+}
+
+func testMarkedHistory(t *testing.T, marked, plain string, identity func(github.Marker) bool) {
 	app := github.Author{Login: "issuedog[bot]", Type: "Bot"}
 	mallory := github.Author{Login: "mallory", Type: "User"}
 	ghost := github.Author{Login: "ghost", Type: "User"}
@@ -68,7 +80,7 @@ func TestDigestMarkedHistory(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := digestMarkedHistory(tt.h, tt.body, "issuedog"); got != tt.want {
+			if got := digestMarkedHistory(tt.h, tt.body, "issuedog", identity); got != tt.want {
 				t.Errorf("digestMarkedHistory = %t; want %t", got, tt.want)
 			}
 		})
