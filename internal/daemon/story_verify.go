@@ -4,9 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"hash/fnv"
 	"maps"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,8 +75,8 @@ func joinNumbers(ns []int) string {
 
 // storyKey is what a due story is judged by at no request: the commit
 // its commands run on, its record's children, and the issues the poll
-// last listed closed (storyClosedKey). While it's unchanged, the story's
-// sub-issue list read last stands (Daemon.storyStands, storyPass).
+// last listed closed below it (storyClosedKey). While it's unchanged, the
+// story's sub-issue list read last stands (Daemon.storyStands, storyPass).
 type storyKey struct {
 	Tip, Record, Closed string
 }
@@ -114,18 +114,40 @@ type storyVerifyTarget struct {
 	Key                   storyKey
 }
 
-// storyClosedKey is a hash of the issues the poll last listed closed
-// (Daemon.closedListed), for a due story's storyKey: an issue below the
-// story, one added by hand included, is among them once it closes, and
-// the daemon holds no snapshot of it then, so a change below the story
-// changes it, at no request.
-func (d *Daemon) storyClosedKey() string {
+// storyClosedKey is a hash of the issues the poll last listed closed below
+// story (Daemon.closedBelow), for its storyKey: an issue below the story,
+// one added by hand included, is among them once it closes, and the daemon
+// holds no snapshot of it then, so a change below the story changes it, at
+// no request, while a close anywhere else doesn't.
+func (d *Daemon) storyClosedKey(story int) string {
 	h := fnv.New64a()
-	for _, n := range slices.Sorted(maps.Keys(d.closedListed)) {
+	for _, n := range slices.Sorted(maps.Keys(d.closedBelow)) {
+		if d.closedBelow[n] != story {
+			continue
+		}
 		h.Write(strconv.AppendInt(nil, int64(n), 10))
 		h.Write([]byte{','})
 	}
 	return strconv.FormatUint(h.Sum64(), 16)
+}
+
+// closedBelowSet keeps, for issue n, just listed closed, the parent it's
+// below (Daemon.closedBelow): listed, the one the poll listed, or else the
+// one named by s, the snapshot held of it, which leave then drops. One
+// below no parent is forgotten.
+func (d *Daemon) closedBelowSet(n int, s *github.Snapshot, listed int) {
+	p := listed
+	if p == 0 && s != nil {
+		p = s.Parent
+	}
+	if p == 0 {
+		delete(d.closedBelow, n)
+		return
+	}
+	if d.closedBelow == nil {
+		d.closedBelow = map[int]int{}
+	}
+	d.closedBelow[n] = p
 }
 
 // storyVerifyDue reports whether s is due for story verification (SPEC
@@ -200,7 +222,7 @@ func (d *Daemon) storyVerifyDue(ctx context.Context, s *github.Snapshot) (storyV
 			return storyVerifyTarget{}, false, fmt.Errorf("read the story's baseline at %s: %w", tip, err)
 		}
 	}
-	t.Key = storyKey{Tip: t.Tip, Record: joinNumbers(children), Closed: d.storyClosedKey()}
+	t.Key = storyKey{Tip: t.Tip, Record: joinNumbers(children), Closed: d.storyClosedKey(n)}
 	if st, ok := d.storyStands[n]; ok && st.Key != t.Key {
 		delete(d.storyStands, n)
 	}
