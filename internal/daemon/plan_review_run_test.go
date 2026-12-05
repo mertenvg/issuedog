@@ -29,7 +29,9 @@ import (
 // of its own. Plan review is no longer a stage: the planner's plan moves
 // its issue straight to planned, and an issue left at plan-review from
 // before (legacyPlanMove) is moved on by PlanReviewEndedVisit, after step
-// 1, which still handles its commands and reactions there.
+// 1, which still handles /hold and /resume there, but approves no plan:
+// `/approve` applies only at spec-review, and a 👍 on a plan comment
+// approves nothing.
 
 // The run's people and text.
 const (
@@ -399,9 +401,10 @@ func planReviewRunData(t *testing.T, c github.Comment) any {
 // planning, keyed by the plan comment (#276), and the planner then asks
 // each its round 1, one a pass, which waits in the digest with mertenvg
 // assigned. An /approve on S1 during its hold waits, and its /resume
-// takes it back to plan-review, where the /approve approves its plan
-// revision 1 in step 1, in the same pass, before PlanReviewEndedVisit,
-// which then finds it at planned. A restart ends the run. The writes are
+// takes it back to plan-review, where the /approve is rejected in step 1,
+// in the same pass, as it applies only at spec-review, and
+// PlanReviewEndedVisit then moves S1 on to planned with its clean plan
+// revision 1. A restart ends the run. The writes are
 // checked at each step, and every unchanged pass costs no rate limit.
 func TestPlanReviewRun(t *testing.T) {
 	t.Parallel()
@@ -531,23 +534,29 @@ func TestPlanReviewRun(t *testing.T) {
 	l.labels("the /approve during the hold", s1, "stage:held", "type:story")
 	l.quiet("the /approve waits")
 
-	// 5. /resume takes S1 back to plan-review, and the /approve then
-	// approves its plan revision 1, in step 1 of the same pass, so
-	// PlanReviewEndedVisit finds it at planned, and writes nothing. That
-	// revision (planText) holds no plan data, so it files no children.
+	// 5. /resume takes S1 back to plan-review, where the /approve is
+	// rejected in step 1 of the same pass, as it applies only at
+	// spec-review: it approves nothing. Then PlanReviewEndedVisit moves S1
+	// on to planned with its clean plan revision 1, keyed by the move back
+	// to plan-review. That revision (planText) holds no plan data, so it
+	// files no children.
 	resume := f.AddComment(s1, planReviewRunOwner, "/resume")
 	l.step("the /resume", 4, "POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:held", discRunReact(resume),
-		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:plan-review", discRunReact(approve))
+		discRunReact(approve), "POST /issues/4/comments",
+		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:plan-review")
+	cs := l.comments(s1)
+	resumed := cs[len(cs)-3]
 	want := []string{
 		fmt.Sprintf("Resumed by `/resume`, back to `plan-review`.\n\n<!-- issuedog:transition from=held to=plan-review cmd=%d seen=%d -->", resume, plan1),
-		fmt.Sprintf("Revision 1 of the plan is approved, by %s's `/approve`.\n\n"+
-			"<!-- issuedog:transition from=plan-review to=planned rev=1 body=%s cmd=%d seen=%d -->", planReviewRunOwner, planHash(s1, 1), approve, approve),
+		rejected("/approve", "wrong stage: `/approve` applies only at `spec-review`, and this issue is at `plan-review`", strconv.FormatInt(approve, 10)),
+		fmt.Sprintf("Plan review is no longer a stage: revision 1 of the plan is being worked, so this issue moves to `planned`.\n\n"+
+			"<!-- issuedog:transition from=plan-review to=planned rev=1 body=%s event=o%d seen=%d -->", planHash(s1, 1), resumed.ID, resume),
 	}
 	if added := l.added(s1); !slices.Equal(added, want) {
 		t.Errorf("the /resume: added %q; want %q", added, want)
 	}
 	l.labels("the /resume", s1, "stage:planned", "type:story")
-	l.reactions("the /resume", s1, approve, app+" +1")
+	l.reactions("the /resume", s1, approve, app+" -1")
 	if got := l.digest(5); !slices.Equal(got, rounds) {
 		t.Errorf("the /resume: items %q; want %q", got, rounds)
 	}
@@ -705,23 +714,21 @@ func TestPlanReviewRunOldPlanAtSpecReview(t *testing.T) {
 	}
 }
 
-// An /approve rejected while several reasons hold names the first, in
-// state.PlanApproval's order (#268's verify, on #272): a hidden revision,
-// then a changed one, then a dirty body. mallory's edit of the body holds
-// the epic for discussion from plan-review, and, in one case, her edit of
-// the App's hold comment, after plan revision 1, hides that revision. The
-// App's comment of plan revision 1 changes, so it no longer matches its
-// hash, as no one else's edit can make it (a trusted user's edit of an
-// App comment makes it dirty). The epic is left at plan-review from
-// before plan review ended (planReviewRunLeft), and the hold comes in
-// the first pass's step 1, before PlanReviewEndedVisit, which leaves a
-// held epic alone. Then mertenvg's /resume takes the epic back to
-// plan-review, and his /approve, after it, is rejected there, in step 1,
-// naming the first reason, then the dirty body, with what clears it, a
-// move to `stage:clarifying`, in place of how to get a new plan, as that
-// gets one too (#525). In the same pass, PlanReviewEndedVisit moves the
-// epic on from plan-review, to planning, as it has no clean plan revision
-// to work, where the planner asks its round 1: the digest lists the round,
+// An epic left at plan-review from before plan review ended
+// (planReviewRunLeft) whose plan revision 1 isn't clean goes back to
+// planning, and an /approve there approves nothing (#268's verify, on
+// #272, now that plan review is no longer a stage). mallory's edit of the
+// body holds the epic for discussion from plan-review in the first pass's
+// step 1, before PlanReviewEndedVisit, which leaves a held epic alone.
+// In one case, her edit of the App's hold comment, after plan revision 1,
+// hides that revision. In both, the App's comment of plan revision 1
+// changes, so it no longer matches its hash, as no one else's edit can
+// make it (a trusted user's edit of an App comment makes it dirty). Then
+// mertenvg's /resume takes the epic back to plan-review, and his
+// /approve, after it, is rejected there, in step 1, as it applies only at
+// spec-review. In the same pass, PlanReviewEndedVisit moves the epic on
+// from plan-review, to planning, as it has no clean plan revision to
+// work, where the planner asks its round 1: the digest lists the round,
 // and no plan approval. A restart writes nothing.
 func TestPlanReviewRunApproveReasons(t *testing.T) {
 	t.Parallel()
@@ -729,14 +736,13 @@ func TestPlanReviewRunApproveReasons(t *testing.T) {
 		name string
 		hide bool
 	}{
-		{"hidden, changed and a dirty body", true},
-		{"changed and a dirty body", false},
+		{"hidden and changed", true},
+		{"changed", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			l, rev1, entry := planReviewRunLeft(t, plGolden(t, "questions"))
 			f := l.f
-			hash := state.BodyHash(rev1.Body[:strings.LastIndex(rev1.Body, "\n")])
 			f.EditBody(1, "mallory", planReviewRunBody+" Or never.")
 			l.step("mallory's edit of the body", 0, "PATCH /issues/1", "POST /issues/1/comments", "POST /issues/1/labels",
 				"DELETE /issues/1/labels/stage:plan-review", "POST /issues", "POST /graphql", "PATCH /issues/2", "POST /issues/1/assignees")
@@ -759,17 +765,11 @@ func TestPlanReviewRunApproveReasons(t *testing.T) {
 				discRunReact(resume), discRunReact(approve), "POST /issues/1/comments",
 				"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review", "PATCH /issues/2",
 				"POST /issues/1/comments")
-			reason := fmt.Sprintf("the comment of plan revision 1 was edited after I posted it, so it no longer matches that revision's hash, `%s`", hash)
-			if tt.hide {
-				reason = "a comment of mine after plan revision 1 was edited without approval or deleted, so it may hide a newer plan revision"
-			}
-			reason += ", and the issue description has an edit by `mallory` that wasn't approved. " + planDirtyEpic
-			a := strconv.FormatInt(approve, 10)
 			cs := l.comments(1)
 			resumed := cs[len(cs)-4]
 			want := []string{
 				fmt.Sprintf("Resumed by `/resume`, back to `plan-review`.\n\n<!-- issuedog:transition from=held to=plan-review cmd=%d seen=%d -->", resume, entry),
-				final("/approve", "I didn't apply this command", reason, a),
+				rejected("/approve", "wrong stage: `/approve` applies only at `spec-review`, and this issue is at `plan-review`", strconv.FormatInt(approve, 10)),
 				"Plan review is no longer a stage: there's no clean plan revision, so the planner writes a new plan.\n\n" +
 					fmt.Sprintf("<!-- issuedog:transition from=plan-review to=planning event=o%d -->", resumed.ID),
 			}
@@ -794,20 +794,39 @@ func TestPlanReviewRunApproveReasons(t *testing.T) {
 	}
 }
 
-// Another bot's 👍 on the latest plan revision of an epic left at
-// plan-review from before plan review ended (planReviewRunPlan) is ignored
-// because it's a bot, not only because it isn't trusted (#268's verify, on
-// #272): step 1 alone, with no PlanReviewEndedVisit after it, so the epic
-// waits at plan-review between the passes. With
-// the daemon built as startDaemon builds it, daemon.New, and a Trust that
-// trusts helper[bot] by name, its 👍, the earliest, approves nothing, and
-// mertenvg's after it approves. The loop's trust, loaded from main, never
-// trusts a bot, so this Trust is set on step 1 alone.
+// planReviewRunPlanned posts plan revision 1 (planText) on issue n, at
+// planning, with the planner's move straight to planned, keyed run=p1, and
+// returns its comment's ID.
+func planReviewRunPlanned(t testing.TB, f *githubtest.Fake, n int) int64 {
+	t.Helper()
+	c := f.Client(t)
+	s, err := c.Snapshot(context.Background(), "o", "r", n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: slug}
+	if err := a.Transition(context.Background(), s, clean, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid,
+		Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1, Text: planText(n, 1)}); err != nil {
+		t.Fatal(err)
+	}
+	return s.Comments[len(s.Comments)-1].ID
+}
+
+// At planned, where the planner's plan comment moved an epic, no 👍 on
+// that comment approves anything, nor does an /approve after it (#268's
+// verify, on #272, now that plan review is no longer a stage): step 1
+// alone, with the daemon built as startDaemon builds it, daemon.New, and
+// a Trust that trusts helper[bot] by name as well as mertenvg. The loop's
+// trust, loaded from main, never trusts a bot, so this Trust is set on
+// step 1 alone. helper[bot]'s 👍, the earliest, and mertenvg's after it
+// write nothing, and the epic stays at planned. mertenvg's /approve gets
+// a 👎 and the reply that it applies only at spec-review, and writes no
+// move either.
 func TestPlanReviewRunBotThumb(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
 	epic, _ := planReviewRunEpic(f)
-	plan := planReviewRunPlan(t, f, epic)
+	plan := planReviewRunPlanned(t, f, epic)
 	base := newDaemon(t, f, newOrigin(t), nil)
 	d := daemon.New(base.Step.Applier, base.Clone, base.Config, trusted{planReviewRunOwner: true, planReviewRunBot: true})
 	pass := func(step string) []string {
@@ -820,21 +839,34 @@ func TestPlanReviewRunBotThumb(t *testing.T) {
 		if _, err := d.Step.Run(context.Background(), s); err != nil {
 			t.Fatalf("%s: step 1: %v", step, err)
 		}
+		if l := ivLabels(f, epic); !slices.Equal(l, []string{"stage:planned", "type:epic"}) {
+			t.Errorf("%s: labels %q; want planned", step, l)
+		}
 		return digestWrites(f, from)
 	}
 	f.AddReaction(plan, planReviewRunBot, "+1")
 	if w := pass("helper[bot]'s 👍"); len(w) != 0 {
 		t.Errorf("helper[bot]'s 👍: writes %q; want none", w)
 	}
-	if l := ivLabels(f, epic); !slices.Equal(l, []string{"stage:plan-review", "type:epic"}) {
-		t.Errorf("helper[bot]'s 👍: labels %q; want plan-review", l)
+	f.AddReaction(plan, planReviewRunOwner, "+1")
+	if w := pass("mertenvg's 👍"); len(w) != 0 {
+		t.Errorf("mertenvg's 👍: writes %q; want none", w)
 	}
-	up := f.AddReaction(plan, planReviewRunOwner, "+1")
-	if w, want := pass("mertenvg's 👍"), []string{"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review"}; !slices.Equal(w, want) {
-		t.Errorf("mertenvg's 👍: writes %q; want %q", w, want)
+	approve := f.AddComment(epic, planReviewRunOwner, "/approve")
+	if w, want := pass("mertenvg's /approve"), []string{discRunReact(approve), "POST /issues/1/comments"}; !slices.Equal(w, want) {
+		t.Errorf("mertenvg's /approve: writes %q; want %q", w, want)
 	}
-	if got, want := newestComment(f, epic), fmt.Sprintf("Revision 1 of the plan is approved, by %s's 👍.\n\n"+
-		"<!-- issuedog:transition from=plan-review to=planned rev=1 body=%s cmd=r%d seen=%d -->", planReviewRunOwner, planHash(epic, 1), up, plan); got != want {
-		t.Errorf("mertenvg's 👍: the newest comment =\n%s\nwant\n%s", got, want)
+	if got, want := newestComment(f, epic), rejected("/approve", "wrong stage: `/approve` applies only at `spec-review`, and this issue is at `planned`",
+		strconv.FormatInt(approve, 10)); got != want {
+		t.Errorf("mertenvg's /approve: the newest comment =\n%s\nwant\n%s", got, want)
+	}
+	s, err := f.Client(t).Snapshot(context.Background(), "o", "r", epic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range s.Comments {
+		if strings.Contains(c.Body, " to=planned ") && c.ID != plan {
+			t.Errorf("a move into planned other than the plan comment's:\n%s", c.Body)
+		}
 	}
 }

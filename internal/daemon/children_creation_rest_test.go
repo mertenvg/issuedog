@@ -18,8 +18,8 @@ import (
 // revision's changed item that can't be written as an issue, a child
 // GitHub refuses to file, and a revision's plan comment that names no run
 // are each a failure no later pass gets past; a held child's first move
-// keeps its hold's seen, and stands for its first move once the plan is
-// approved again; and a stage a trusted user set by hand on a held child,
+// keeps its hold's seen, and stands for its first move once the parent
+// moves into planned again with the same plan; and a stage a trusted user set by hand on a held child,
 // back to intake, is an override, so the child gets no first move.
 
 // creationRestStuck fails t unless issue 1 of f has one state error, for
@@ -238,13 +238,41 @@ func TestChildrenHeldFirstMoveSeen(t *testing.T) {
 	}
 }
 
+// creationRestEndedOn is childrenCrashOn, with PlanReviewEndedVisit on
+// issue 1 right after its step 1, as Iterate's visit runs it: it reads
+// each of numbers in turn and runs step 1 on it, then ChildrenVisit on
+// issue 1.
+func creationRestEndedOn(t *testing.T, k childPlan, numbers ...int) func(*githubtest.Fake) error {
+	return func(f *githubtest.Fake) error {
+		st := childrenStep(t, f, k)
+		var parent *github.Snapshot
+		for _, n := range numbers {
+			s, err := st.Client.Snapshot(context.Background(), "o", "r", n)
+			if err != nil {
+				return err
+			}
+			if _, err := st.Run(context.Background(), s); err != nil {
+				return err
+			}
+			if n == 1 {
+				if err := st.PlanReviewEndedVisit(context.Background(), s); err != nil {
+					return err
+				}
+				parent = s
+			}
+		}
+		return st.ChildrenVisit(context.Background(), parent)
+	}
+}
+
 // A held child's first move, a held → held marker with no reason, stands
 // for its first move (SPEC §5.2, "Creating the children"), though it isn't
 // keyed by the parent's latest move: here a crash stopped the pass after
-// T1's held first move, and the owner sent the parent back and approved
-// the plan again before the next pass. T1 gets no second move, keyed by
-// the new approval, while T2 and T3 get theirs. A crash at any write of
-// the pass after the approval replays.
+// T1's held first move, and the owner sent the parent back to plan-review
+// by hand before the next pass, which moves it on to planned again with
+// the same clean plan revision (PlanReviewEndedVisit). T1 gets no second
+// move, keyed by the new move into planned, while T2 and T3 get theirs. A
+// crash at any write of the pass after the owner's replays.
 func TestChildrenHeldFirstMoveReapproved(t *testing.T) {
 	t.Parallel()
 	held := creationRestHeld(t)
@@ -254,31 +282,31 @@ func TestChildrenHeldFirstMoveReapproved(t *testing.T) {
 		f := childrenCrashStopped(tb, held, both, create)
 		f.RemoveLabel(1, "owner", "stage:planned")
 		f.AddLabel(1, "owner", "stage:plan-review")
-		f.AddComment(1, "owner", "/approve")
 		f.ForgetWrites()
 		return f
 	}
-	githubtest.Replay(t, setup, both)
+	ended := creationRestEndedOn(t, threeTasks, 1, 2)
+	githubtest.Replay(t, setup, ended)
 
-	f := run(t, setup, both)
+	f := run(t, setup, ended)
 	st := f.State()
 	if len(st.Issues) != 4 || !reflect.DeepEqual(st.Issues[0].SubIssues, []int{2, 3, 4}) {
 		t.Fatalf("%+v; want the parent and its three children, linked in plan order", st.Issues)
 	}
 	ids, _ := childrenCrashPlanMoves(t, f)
-	if len(ids) != 2 {
-		t.Fatalf("issue 1 has %d moves into planned with plan revision 1, want the approval and the one after the owner sent it back", len(ids))
+	if len(ids) != 2 || ids[0] != 1002 {
+		t.Fatalf("issue 1's moves into planned with plan revision 1 are %v, want the plan comment's, 1002, and the one after the owner sent it back", ids)
 	}
 	moves := childrenCrashMoves(st.Issues[1])
 	if len(moves) != 1 || !strings.HasSuffix(moves[0], "<!-- issuedog:transition from=held to=held at=ready origin=ready event=p"+strconv.FormatInt(ids[0], 10)+" -->") {
-		t.Errorf("T1's first moves are\n%q\nwant its one held → held move, keyed by the first approval", moves)
+		t.Errorf("T1's first moves are\n%q\nwant its one held → held move, keyed by the plan comment", moves)
 	}
 	if !slices.Contains(st.Issues[1].Labels, "stage:held") {
 		t.Errorf("T1 is labelled %v, want stage:held", st.Issues[1].Labels)
 	}
 	for i, w := range wantChildren(threeTasks)[1:] {
 		if got, want := childrenCrashMoves(st.Issues[i+2]), []string{firstMove(w, ids[1])}; !reflect.DeepEqual(got, want) {
-			t.Errorf("%s's first moves are\n%q\nwant one, keyed by the latest approval\n%q", w.item, got, want)
+			t.Errorf("%s's first moves are\n%q\nwant one, keyed by the latest move into planned\n%q", w.item, got, want)
 		}
 	}
 	if got, want := records(st.Issues[0]), []string{wantRecord(threeTasks)}; !reflect.DeepEqual(got, want) {
