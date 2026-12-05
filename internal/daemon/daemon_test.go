@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -67,8 +69,69 @@ func copyTemplate(t testing.TB, name, dir string) {
 }
 
 // repoTemplateDir is where repoTemplate built its repos, which TestMain
-// removes; "" until they're built.
-var repoTemplateDir string
+// removes; "" until they're built. repoTemplateLock holds its lock
+// (lockedTempDir) while the binary runs.
+var (
+	repoTemplateDir  string
+	repoTemplateLock *os.File
+)
+
+// repoTemplatePattern names the dirs repoTemplate builds in os.TempDir.
+const repoTemplatePattern = "issuedog-test-repos-"
+
+// lockedTempDir makes a dir in parent, as os.MkdirTemp does, and holds a
+// shared lock on it until the returned file closes, as it does when the
+// test binary exits, however it exits. A sweepTempDirs that takes the dir
+// before it's locked leaves it gone, so lockedTempDir makes another.
+func lockedTempDir(parent, pattern string) (string, *os.File, error) {
+	for {
+		dir, err := os.MkdirTemp(parent, pattern)
+		if err != nil {
+			return "", nil, err
+		}
+		f, err := os.Open(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return "", nil, err
+		}
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
+			_ = f.Close()
+			return "", nil, err
+		}
+		held, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return "", nil, err
+		}
+		fi, err := os.Stat(dir)
+		if err == nil && os.SameFile(fi, held) {
+			return dir, f, nil
+		}
+		_ = f.Close()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", nil, err
+		}
+	}
+}
+
+// sweepTempDirs removes each dir in parent named for pattern that no
+// running test binary holds locked (lockedTempDir): one whose binary died
+// before TestMain could remove it, killed by a signal or by go test's
+// timeout.
+func sweepTempDirs(parent, pattern string) {
+	dirs, _ := filepath.Glob(filepath.Join(parent, pattern+"*"))
+	for _, dir := range dirs {
+		f, err := os.Open(dir)
+		if err != nil {
+			continue
+		}
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			_ = os.RemoveAll(dir)
+		}
+		_ = f.Close()
+	}
+}
 
 // repoTemplate builds the repos newOrigin and newClone copy, once per test
 // binary, and returns their dir:
@@ -84,11 +147,11 @@ var repoTemplateDir string
 // repos' empty hooks directories, for a test's hook, and their objects in a
 // pack.
 var repoTemplate = sync.OnceValues(func() (string, error) {
-	dir, err := os.MkdirTemp("", "issuedog-repos-")
+	dir, lock, err := lockedTempDir(os.TempDir(), repoTemplatePattern)
 	if err != nil {
 		return "", err
 	}
-	repoTemplateDir = dir
+	repoTemplateDir, repoTemplateLock = dir, lock
 	url, work, clone := filepath.Join(dir, "origin.git"), filepath.Join(dir, "work"), filepath.Join(dir, "clone.git")
 	for _, args := range [][]string{
 		{"init", "--bare", "--quiet", "--template=", "--initial-branch=main", url},
@@ -127,7 +190,10 @@ var repoTemplate = sync.OnceValues(func() (string, error) {
 	return dir, nil
 })
 
+// TestMain removes the template dirs earlier test binaries left when they
+// died, runs the tests, then removes this binary's.
 func TestMain(m *testing.M) {
+	sweepTempDirs(os.TempDir(), repoTemplatePattern)
 	code := m.Run()
 	if repoTemplateDir != "" {
 		_ = os.RemoveAll(repoTemplateDir)
@@ -164,6 +230,81 @@ func TestRepoTemplate(t *testing.T) {
 	if got := gitIn(t, clone.Dir(), "config", "maintenance.auto"); got != "false" {
 		t.Errorf("the clone's maintenance.auto = %q, want false", got)
 	}
+}
+
+// A sweep removes the template dir a test binary left when it was killed,
+// and keeps a running binary's, this one's included, and dirs not named
+// for the template.
+func TestSweepTempDirs(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestLockedTempDirHelper$")
+	cmd.Env = append(os.Environ(), "ISSUEDOG_LOCKED_TEMP_DIR="+parent)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	killed := strings.TrimSuffix(line, "\n")
+	sweepTempDirs(parent, repoTemplatePattern)
+	if _, err := os.Stat(killed); err != nil {
+		t.Fatalf("a sweep removed a running binary's dir: %v", err)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+
+	running, lock, err := lockedTempDir(parent, repoTemplatePattern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	other := filepath.Join(parent, "other")
+	if err := os.Mkdir(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sweepTempDirs(parent, repoTemplatePattern)
+	if _, err := os.Stat(killed); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the killed binary's dir after a sweep: %v, want it gone", err)
+	}
+	for _, d := range []string{running, other} {
+		if _, err := os.Stat(d); err != nil {
+			t.Errorf("a sweep removed %s: %v", d, err)
+		}
+	}
+
+	tmpl, err := repoTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sweepTempDirs(os.TempDir(), repoTemplatePattern)
+	if _, err := os.Stat(tmpl); err != nil {
+		t.Errorf("a sweep removed this binary's template: %v", err)
+	}
+}
+
+// TestLockedTempDirHelper is TestSweepTempDirs' test binary to kill: it
+// locks a template dir in ISSUEDOG_LOCKED_TEMP_DIR, prints it, and waits.
+func TestLockedTempDirHelper(t *testing.T) {
+	parent := os.Getenv("ISSUEDOG_LOCKED_TEMP_DIR")
+	if parent == "" {
+		return
+	}
+	dir, lock, err := lockedTempDir(parent, repoTemplatePattern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	fmt.Println(dir)
+	time.Sleep(time.Minute)
 }
 
 // commit writes path on main and pushes it.
