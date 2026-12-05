@@ -12,16 +12,19 @@ import (
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 )
 
-// A follow-up waiting at intake for its approval in the digest and in
-// assignment against the fakes (SPEC §9.4, §9.6, §10.2), through the
-// digest's whole pass, with the follow-up's 👍 trigger wired as main wires
-// it. Each follow-up is filed as the App files it (approvalFiled,
-// storyApproval): its body ends in its cc line for owner, then its origin
+// A follow-up waiting at intake in the digest and in assignment against
+// the fakes (SPEC §9.4, §9.6, §10.2), through the digest's whole pass.
+// Its first move, which main wires, isn't wired till a test wires it
+// (FollowUpStart), so it waits at intake, as one filed before filing
+// wrote that move would if its visit failed. Each follow-up is filed as the App files it (followFiled,
+// storyFollowUp): its body ends in its cc line for owner, then its origin
 // marker, naming verify #7.
 
-// followUpDigestDaemon is approvalDaemon with the digest and assignment on.
+// followUpDigestDaemon is followDaemon with the digest and assignment on,
+// and no reaction trigger, so no first move.
 func followUpDigestDaemon(t testing.TB, f *githubtest.Fake, o *origin) *daemon.Daemon {
-	d := approvalDaemon(t, f, o)
+	d := followDaemon(t, f, o)
+	d.Step.Reactions = nil
 	d.Digest, d.Assign = true, true
 	return d
 }
@@ -49,9 +52,8 @@ const followUpDigestOnIssue = "React 👍 to the issue to approve it, and it goe
 // followUpDigestQuiet runs a pass of d, in which nothing changed, and
 // fails t unless it wrote nothing and sent want, every request counted,
 // whatever its answer, each a conditional GET answered 304: the poll, the
-// visit's read of the follow-up's timeline, as any visited issue's, and
-// the reads for a 👍 (FollowUpByReaction), but none for the digest or for
-// an issue's assignees.
+// visit's read of the follow-up's timeline, as any visited issue's, but
+// none for a 👍, the digest or an issue's assignees.
 func followUpDigestQuiet(t *testing.T, f *githubtest.Fake, d *daemon.Daemon, want ...string) {
 	t.Helper()
 	from, writes := len(f.Requests()), len(f.Writes())
@@ -76,11 +78,11 @@ func followUpDigestQuiet(t *testing.T, f *githubtest.Fake, d *daemon.Daemon, wan
 // closing drops it, and links the issue. It isn't announced, as its body's
 // cc line mentioned notify, and notify is assigned to it. A pass where
 // nothing changed sends only 304s, none for the item or its assignees, and
-// a restart writes nothing. Then owner's 👍 approves it, and the same pass
-// takes it off the digest and unassigns notify.
+// a restart writes nothing. Then its first move takes it to ready, and the
+// same pass takes it off the digest and unassigns notify.
 func TestFollowUpDigestItem(t *testing.T) {
 	t.Parallel()
-	f, o := approvalFiled(func(testing.TB, *githubtest.Fake) {})(t), digestNotifyOrigin(t)
+	f, o := followFiled(func(testing.TB, *githubtest.Fake) {})(t), digestNotifyOrigin(t)
 	d := followUpDigestDaemon(t, f, o)
 	iterate(t, d)
 	digestN := doneDigest(t, f)
@@ -97,36 +99,36 @@ func TestFollowUpDigestItem(t *testing.T) {
 		t.Errorf("the follow-up's assignees = %q; want owner", got)
 	}
 	assignStep(t, f, d, "the pass that reads the issues written to again")
-	followUpDigestQuiet(t, f, d, "GET /issues", "GET /issues/comments", "GET /issues/1/timeline", "GET /issues/1/reactions")
+	followUpDigestQuiet(t, f, d, "GET /issues", "GET /issues/comments", "GET /issues/1/timeline")
 	if w := digestPass(t, f, followUpDigestDaemon(t, f, o)); len(w) != 0 {
 		t.Errorf("a restart wrote %q; want nothing", w)
 	}
 
-	thumb := f.AddIssueReaction(1, "owner", "+1")
+	d.Step.Reactions = daemon.FollowUpStart(d.Step)
 	from := len(f.Writes())
 	iterate(t, d)
 	want := []string{"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:intake",
 		fmt.Sprintf("PATCH /issues/%d", digestN), "DELETE /issues/1/assignees"}
 	if got := writesOf(f)[from:]; !slices.Equal(got, want) {
-		t.Errorf("the approving pass wrote %q; want %q", got, want)
+		t.Errorf("the first move's pass wrote %q; want %q", got, want)
 	}
-	approvalState(t, f, []string{"priority:p3", "stage:ready"}, []string{approvalMove("owner", thumb, "")})
+	followState(t, f, []string{"priority:p3", "stage:ready"}, []string{startMove(7, "F1", "run3")})
 	if got := followUpDigestListed(f, digestN); len(got) != 0 {
-		t.Errorf("after the approval, the digest lists %q; want no follow-up", got)
+		t.Errorf("after the first move, the digest lists %q; want no follow-up", got)
 	}
 	if got := assignees(f, 1); len(got) != 0 {
-		t.Errorf("after the approval, the follow-up's assignees = %q; want none", got)
+		t.Errorf("after the first move, the follow-up's assignees = %q; want none", got)
 	}
 }
 
 // A follow-up in a story, #1 under story #2, links its clean addendum on
-// the story, and says a 👍 there or on the issue approves it. A pass where
-// nothing changed reads the addendum's reactions too, a 304, and nothing
-// for the item or its assignees. Owner's 👍 on the addendum approves it,
-// and the same pass takes it off the digest and unassigns notify.
+// the story. A pass where nothing changed reads no reactions, of the issue
+// or the addendum, and nothing for the item or its assignees. A trusted 👍
+// on the addendum writes nothing. Its first move takes it to ready, and
+// the same pass takes it off the digest and unassigns notify.
 func TestFollowUpDigestStory(t *testing.T) {
 	t.Parallel()
-	f, o := storyApproval(func(testing.TB, *githubtest.Fake) {})(t), digestNotifyOrigin(t)
+	f, o := storyFollowUp(func(testing.TB, *githubtest.Fake) {})(t), digestNotifyOrigin(t)
 	d := followUpDigestDaemon(t, f, o)
 	iterate(t, d)
 	digestN := doneDigest(t, f)
@@ -142,18 +144,19 @@ func TestFollowUpDigestStory(t *testing.T) {
 		t.Errorf("the digest has %d digest-new comments; want none", n)
 	}
 	assignStep(t, f, d, "the pass that reads the issues written to again")
-	followUpDigestQuiet(t, f, d, "GET /issues", "GET /issues/comments", "GET /issues/1/timeline", "GET /issues/1/reactions",
-		"GET /issues/comments/1001/reactions")
+	followUpDigestQuiet(t, f, d, "GET /issues", "GET /issues/comments", "GET /issues/1/timeline")
+	f.AddReaction(1001, "owner", "+1")
+	followUpDigestQuiet(t, f, d, "GET /issues", "GET /issues/comments", "GET /issues/1/timeline")
 
-	thumb := f.AddReaction(1001, "owner", "+1")
+	d.Step.Reactions = daemon.FollowUpStart(d.Step)
 	from := len(f.Writes())
 	iterate(t, d)
-	approvalState(t, f, []string{"priority:p3", "stage:ready"}, []string{storyApproved("owner", thumb)})
+	followState(t, f, []string{"priority:p3", "stage:ready"}, []string{startMove(7, "F1", "run3")})
 	if got, want := assignWrites(f, from), []string{assignRemove(1, "owner")}; !slices.Equal(got, want) {
-		t.Errorf("the approving pass's assignee writes %q; want %q", got, want)
+		t.Errorf("the first move's pass's assignee writes %q; want %q", got, want)
 	}
 	if got := followUpDigestListed(f, digestN); len(got) != 0 {
-		t.Errorf("after the approval, the digest lists %q; want no follow-up", got)
+		t.Errorf("after the first move, the digest lists %q; want no follow-up", got)
 	}
 }
 
@@ -161,7 +164,7 @@ func TestFollowUpDigestStory(t *testing.T) {
 // for nothing (SPEC §5.1), links the issue, and names only a 👍 there.
 func TestFollowUpDigestEditedAddendum(t *testing.T) {
 	t.Parallel()
-	f := storyApproval(func(t testing.TB, f *githubtest.Fake) {
+	f := storyFollowUp(func(t testing.TB, f *githubtest.Fake) {
 		f.EditComment(1001, "owner", "Edited.\n\n<!-- issuedog:addendum child=1 -->")
 	})(t)
 	iterate(t, followUpDigestDaemon(t, f, digestNotifyOrigin(t)))
@@ -175,7 +178,7 @@ func TestFollowUpDigestEditedAddendum(t *testing.T) {
 // §9.4, The order), whatever their priorities: each unblocks only itself.
 func TestFollowUpDigestRank(t *testing.T) {
 	t.Parallel()
-	f := approvalFiled(func(t testing.TB, f *githubtest.Fake) {
+	f := followFiled(func(t testing.TB, f *githubtest.Fake) {
 		f.AddLabel(digestRound(f), app, "priority:p0")
 		fileAt(f, "spec-review", "The spec.", "priority:p3")
 	})(t)
@@ -200,7 +203,7 @@ func TestFollowUpDigestClosed(t *testing.T) {
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
 			t.Parallel()
-			f := approvalFiled(func(testing.TB, *githubtest.Fake) {})(t)
+			f := followFiled(func(testing.TB, *githubtest.Fake) {})(t)
 			d := followUpDigestDaemon(t, f, digestNotifyOrigin(t))
 			iterate(t, d)
 			digestN := doneDigest(t, f)
@@ -235,7 +238,7 @@ func TestFollowUpDigestClosed(t *testing.T) {
 // assigned, with no assignee write.
 func TestFollowUpDigestUntrustedClose(t *testing.T) {
 	t.Parallel()
-	f := approvalFiled(func(testing.TB, *githubtest.Fake) {})(t)
+	f := followFiled(func(testing.TB, *githubtest.Fake) {})(t)
 	d := followUpDigestDaemon(t, f, digestNotifyOrigin(t))
 	iterate(t, d)
 	digestN := doneDigest(t, f)
@@ -248,7 +251,7 @@ func TestFollowUpDigestUntrustedClose(t *testing.T) {
 	if got := assignWrites(f, from); len(got) != 0 {
 		t.Errorf("after eve's close, the assignee writes %q; want none", got)
 	}
-	approvalState(t, f, []string{"priority:p3", "stage:intake"}, []string{closingReverted("`eve`", event)})
+	followState(t, f, []string{"priority:p3", "stage:intake"}, []string{closingReverted("`eve`", event)})
 	if got := assignees(f, 1); !slices.Equal(got, []string{"owner"}) {
 		t.Errorf("after eve's close, the follow-up's assignees = %q; want owner", got)
 	}
@@ -264,7 +267,7 @@ func followUpDigestReplayFake(assigned []string, more func(f *githubtest.Fake)) 
 	return func(t testing.TB) *githubtest.Fake {
 		t.Helper()
 		f := digestPinned(t)
-		n := f.AddIssue(app, "Refuse a quote that expires mid-booking", approvalBody)
+		n := f.AddIssue(app, "Refuse a quote that expires mid-booking", followBody)
 		f.SetType(n, "task")
 		f.AddLabel(n, app, "priority:p3")
 		f.AddLabel(n, app, "stage:intake")
@@ -275,8 +278,8 @@ func followUpDigestReplayFake(assigned []string, more func(f *githubtest.Fake)) 
 }
 
 // Replay passes for the digest's and the assignees' writes, whatever write
-// a crash comes at: a follow-up listed and assigned, one approved, which
-// leaves the digest and is unassigned, and one closed, which is unassigned
+// a crash comes at: a follow-up listed and assigned, one given its first
+// move, which leaves the digest and is unassigned, and one closed, which is unassigned
 // before its closed stage is set.
 func TestFollowUpDigestReplay(t *testing.T) {
 	t.Parallel()
@@ -286,17 +289,24 @@ func TestFollowUpDigestReplay(t *testing.T) {
 		setup    func(testing.TB) *githubtest.Fake
 		want     []string
 		assigned []string
+		start    bool
 	}{
 		{"listed", followUpDigestReplayFake(nil, func(*githubtest.Fake) {}),
-			[]string{"PATCH /issues/1", "POST /issues/2/assignees"}, []string{"owner"}},
-		{"approved", followUpDigestReplayFake([]string{"owner"}, func(f *githubtest.Fake) { f.AddIssueReaction(2, "owner", "+1") }),
-			[]string{"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:intake", "DELETE /issues/2/assignees"}, nil},
+			[]string{"PATCH /issues/1", "POST /issues/2/assignees"}, []string{"owner"}, false},
+		{"started", followUpDigestReplayFake([]string{"owner"}, func(*githubtest.Fake) {}),
+			[]string{"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:intake", "DELETE /issues/2/assignees"}, nil, true},
 		{"closed", followUpDigestReplayFake([]string{"owner"}, func(f *githubtest.Fake) { f.CloseAs(2, "owner", "not_planned") }),
-			[]string{"DELETE /issues/2/assignees", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:intake"}, nil},
+			[]string{"DELETE /issues/2/assignees", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:intake"}, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			pass := func(f *githubtest.Fake) error { return followUpDigestDaemon(t, f, o).Iterate(t.Context()) }
+			pass := func(f *githubtest.Fake) error {
+				d := followUpDigestDaemon(t, f, o)
+				if tc.start {
+					d.Step.Reactions = daemon.FollowUpStart(d.Step)
+				}
+				return d.Iterate(t.Context())
+			}
 			clean := tc.setup(t)
 			if err := pass(clean); err != nil {
 				t.Fatal(err)
@@ -313,20 +323,24 @@ func TestFollowUpDigestReplay(t *testing.T) {
 }
 
 // A story with an open follow-up below it isn't finished (SPEC §7.3,
-// §9.4), whether the follow-up waits for its approval or was approved: it
+// §9.4), whether the follow-up waits at intake or its first move took it
+// to ready: it
 // isn't listed or assigned while every child its record names is closed.
 // Once the owner closes the follow-up as not planned, which drops it, it
 // holds nothing: the pass that judges that close lists the story and
 // assigns notify to it.
 func TestFollowUpDigestHoldsStory(t *testing.T) {
 	t.Parallel()
-	for _, approved := range []bool{false, true} {
-		t.Run("approved "+strconv.FormatBool(approved), func(t *testing.T) {
+	for _, started := range []bool{false, true} {
+		t.Run("started "+strconv.FormatBool(started), func(t *testing.T) {
 			t.Parallel()
 			f, o := newFake(t), digestNotifyOrigin(t)
 			doneParent(t, f, "story", storyTasks)
 			d := doneStoryDaemon(t, f, o)
-			d.Step.Reactions = daemon.FollowUpByReaction(handbackTrust, d.Step.HeldSnap)
+			d.Step.Reactions = nil
+			if started {
+				d.Step.Reactions = daemon.FollowUpStart(d.Step)
+			}
 			doneStep(t, f, d, "the pass that creates the children")
 			digestN := doneDigest(t, f)
 			fu := f.AddIssue(app, "Refuse a quote that expires mid-booking",
@@ -335,9 +349,6 @@ func TestFollowUpDigestHoldsStory(t *testing.T) {
 			f.SetParent(fu, 1)
 			f.AddLabel(fu, app, "priority:p3")
 			f.AddLabel(fu, app, "stage:intake")
-			if approved {
-				f.AddIssueReaction(fu, "owner", "+1")
-			}
 			for _, c := range []int{2, 3, 4} {
 				f.CloseBy(c, "owner")
 			}
@@ -346,8 +357,8 @@ func TestFollowUpDigestHoldsStory(t *testing.T) {
 			if got := doneListed(f, digestN); len(got) != 0 {
 				t.Errorf("with the follow-up open, the digest lists %q; want no finished story", got)
 			}
-			if want, got := "stage:intake", pickStage(f, fu); approved && got != "stage:ready" || !approved && got != want {
-				t.Errorf("the follow-up is at %s; want ready if approved, and else intake", got)
+			if want, got := "stage:intake", pickStage(f, fu); started && got != "stage:ready" || !started && got != want {
+				t.Errorf("the follow-up is at %s; want ready if started, and else intake", got)
 			}
 			f.CloseAs(fu, "owner", "not_planned")
 			doneStep(t, f, d, "the follow-up closed as not planned", assignAdd(1, "owner"))
@@ -360,15 +371,15 @@ func TestFollowUpDigestHoldsStory(t *testing.T) {
 
 // A restart reads the follow-up's item back from the digest's body (SPEC
 // §9.4, Keeping the list): when the follow-up's read, or its step 1, at
-// the read of its reactions, fails on the restart's first pass, the
+// the read of its timeline, fails on the restart's first pass, the
 // digest is written as it was, with no write at all, and notify stays
 // assigned. The next pass, whose visit works, writes nothing either.
 func TestFollowUpDigestRestart(t *testing.T) {
 	t.Parallel()
-	for what, path := range map[string]string{"read": "/issues/1", "step 1": "/issues/1/reactions"} {
+	for what, path := range map[string]string{"read": "/issues/1", "step 1": "/issues/1/timeline"} {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
-			f, o := approvalFiled(func(testing.TB, *githubtest.Fake) {})(t), digestNotifyOrigin(t)
+			f, o := followFiled(func(testing.TB, *githubtest.Fake) {})(t), digestNotifyOrigin(t)
 			iterate(t, followUpDigestDaemon(t, f, o))
 			iterate(t, followUpDigestDaemon(t, f, o))
 			digestN := doneDigest(t, f)
@@ -405,7 +416,7 @@ func TestFollowUpDigestRestart(t *testing.T) {
 // unassign is assignment's.
 func TestFollowUpClosedAssignOff(t *testing.T) {
 	t.Parallel()
-	f := approvalFiled(func(testing.TB, *githubtest.Fake) {})(t)
+	f := followFiled(func(testing.TB, *githubtest.Fake) {})(t)
 	d := followUpDigestDaemon(t, f, digestNotifyOrigin(t))
 	d.Assign = false
 	iterate(t, d)

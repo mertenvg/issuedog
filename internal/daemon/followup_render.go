@@ -35,29 +35,30 @@ func followUpTitle(c verifierFollowUp) string {
 // addendumText is the addendum's text, without its marker (SPEC §10.2): it
 // names child, the follow-up of candidate item, titled title, of the pass on
 // task, whose comment is at link, says it belongs to the story, so it's
-// worked on the story's branch and the story waits for it, and how to
-// approve it or drop it. It has no cc line, as the follow-up's own body
-// mentions notify. The title is the verifier's text, so it's escaped
+// worked on the story's branch and the story waits for it, and that
+// closing the follow-up drops it. It has no cc line, as the follow-up's
+// own body mentions notify. The title is the verifier's text, so it's escaped
 // (inline), and so is the whole text (SPEC §5.1).
 func addendumText(child, task int, link, item, title string) string {
 	return github.Escape(fmt.Sprintf("**Addendum:** #%d, %s, is a follow-up the verifier found on #%d, a task in this story ([its pass](%s), %s). "+
 		"It belongs here, so it's worked on this story's branch, and the story waits for it. "+
-		"React 👍 to this comment or to #%d to approve it, or close #%d to drop it.", child, inline(title), task, link, item, child, child))
+		"Close #%d to drop it.", child, inline(title), task, link, item, child))
 }
 
 // followUpBody is the body of the follow-up for candidate item of task's
 // pass, c, whose comment is at link (SPEC §10.2): which verify found it and
-// where, its scope, scenario, likelihood and impact, that it waits at intake
-// for approval and how to give it, then the cc line for notify, and origin,
-// its origin marker as written, last. c's fields are the verifier's text, so
-// each is cleaned and defused (bullets), and the whole text is escaped (SPEC
-// §5.1), so origin is the body's only marker.
+// where, its scope, scenario, likelihood and impact, that it's being
+// worked, starting at ready, and that closing it drops it, then the cc
+// line for notify, and origin, its origin marker as written, last. c's
+// fields are the verifier's text, so each is cleaned and defused
+// (bullets), and the whole text is escaped (SPEC §5.1), so origin is the
+// body's only marker.
 func followUpBody(task int, link string, item string, c verifierFollowUp, notify []string, origin string) string {
 	parts := []string{
 		fmt.Sprintf("The verifier found this as it passed #%d: it's %s of [that pass](%s), rarer than the blocking bar, so it didn't hold #%d back.",
 			task, item, link, task),
 		bullets([]string{"Scope: " + c.Scope, "Scenario: " + c.Scenario, "Likelihood: " + c.Likelihood, "Impact: " + c.Impact}),
-		"It waits at `intake` for your approval. React 👍 to this issue to approve it, and it goes to `ready`, or close it to drop it.",
+		"It's being worked: it starts at `ready`. Close this issue to drop it.",
 	}
 	return github.Escape(strings.Join(append(parts, ccLines(notify)...), "\n\n")) + "\n\n" + origin
 }
@@ -65,8 +66,10 @@ func followUpBody(task int, link string, item string, c verifierFollowUp, notify
 // followUpLabels are the follow-up's labels for c (SPEC §10.2): type:task,
 // but on a repo that uses issue types, where typ is "Task" instead, then
 // scope:<scope> if scopes, config's, still lists c's scope, then
-// priority:p3 and stage:intake. A scope a reload has since dropped from the
-// list is left off, and leftOff is true, so the caller logs it.
+// priority:p3 and stage:intake, which its first move, as it's filed, sets
+// to stage:ready (firstMove), as a plan's child's does. A scope a reload
+// has since dropped from the list is left off, and leftOff is true, so
+// the caller logs it.
 func followUpLabels(c verifierFollowUp, issueTypes bool, scopes []string) (labels []string, typ string, leftOff bool) {
 	if issueTypes {
 		typ = "Task"
@@ -96,7 +99,7 @@ type filedChild struct {
 // pass's order, as "- F1 #812: title". A title is the verifier's text, so
 // it's escaped (inline), and so is the whole text (SPEC §5.1).
 func filedText(link string, filed []filedChild) string {
-	lines := []string{fmt.Sprintf("I've filed the follow-ups of [this pass](%s), each waiting at `intake` for its approval:", link)}
+	lines := []string{fmt.Sprintf("I've filed the follow-ups of [this pass](%s), each filed at `ready`:", link)}
 	for _, f := range filed {
 		lines = append(lines, fmt.Sprintf("- %s #%d: %s", f.Item, f.Number, inline(f.Title)))
 	}

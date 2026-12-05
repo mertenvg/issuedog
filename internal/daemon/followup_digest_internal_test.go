@@ -66,8 +66,8 @@ func TestWaitFindFollowUp(t *testing.T) {
 	}
 }
 
-// Only a follow-up a 👍 would approve is an item (followUpApprovable): not
-// one approved, at ready, one retyped as a bug, which the type check
+// Only a follow-up at intake is an item (followUpAtIntake): not
+// one at ready, by its first move, one retyped as a bug, which the type check
 // reports, a closed one, or a plan's task at intake, before its first move.
 func TestWaitFindFollowUpNone(t *testing.T) {
 	t.Parallel()

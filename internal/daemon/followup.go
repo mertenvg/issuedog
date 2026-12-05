@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strconv"
 
 	"github.com/mertenvg/logr/v2"
 
@@ -13,16 +12,17 @@ import (
 	"github.com/mertenvg/issuedog/internal/state"
 )
 
-// This file approves a follow-up (SPEC §6.2, §10.2): an issue the App
-// filed with an origin marker naming the verify that found it waits at
-// intake until a trusted 👍 on it moves it to ready (FollowUpByReaction).
+// This file starts a follow-up (SPEC §6.2, §10.2): an issue the App filed
+// with an origin marker naming the verify that found it, which its first
+// move takes intake → ready as it's filed (followUpsFile), or on its next
+// visit, for one filed before filing wrote that move, or left at intake by
+// a crash (FollowUpStart).
 
 // followUpWaits reports whether s may be a follow-up waiting at intake for
-// its approval: open, with stage:intake, in any case, and filed by the
+// its first move: open, with stage:intake, in any case, and filed by the
 // App. It reads only s, so it costs no request: Iterate visits such an
-// issue on every pass, as a 👍 on it, or on its addendum on its story,
-// changes no updated_at (SPEC §8.1).
-// Whether it is a follow-up is FollowUpByReaction's to judge, from its
+// issue on every pass (SPEC §8.1).
+// Whether it is a follow-up is followUpAtIntake's to judge, from its
 // origin marker, as only Derive reads that, with the issue's dirty content.
 func followUpWaits(s *github.Snapshot, appSlug string) bool {
 	return !s.Closed && state.IsApp(s.Author, appSlug) && slices.ContainsFunc(s.Labels, func(l string) bool {
@@ -31,13 +31,13 @@ func followUpWaits(s *github.Snapshot, appSlug string) bool {
 	})
 }
 
-// followUpApprovable reports whether s, whose state is is, is a follow-up
-// waiting at intake that a 👍 would approve (SPEC §10.2): open, at intake,
-// with a follow-up's origin marker (state.Item.FollowUp), and still a task.
-// One retyped is left to the type check (SPEC §5.3), which reports it.
-// FollowUpByReaction acts only on such an issue, and the digest lists it
-// as a follow-up (waitFind), so the two agree.
-func followUpApprovable(s *github.Snapshot, is state.Issue) bool {
+// followUpAtIntake reports whether s, whose state is is, is a follow-up
+// at intake (SPEC §10.2): open, at intake, with a follow-up's origin marker
+// (state.Item.FollowUp), and still a task. One retyped is left to the type
+// check (SPEC §5.3), which reports it. FollowUpStart acts only on such an
+// issue, and the digest lists it as a follow-up (waitFind), so the two
+// agree.
+func followUpAtIntake(s *github.Snapshot, is state.Issue) bool {
 	if s.Closed || is.Stage != state.Intake || !is.Item.FollowUp {
 		return false
 	}
@@ -51,11 +51,10 @@ func followUpApprovable(s *github.Snapshot, is state.Issue) bool {
 // nor any other bot counts, whatever trust says, and that named, if set,
 // doesn't name, as a 👍 a marker names already has been taken (SPEC §5.2).
 // Trust is asked about each 👍 in that order, until one is trusted, so
-// reactions may come in any order, as a follow-up's two lists do. A plan
-// or spec approval (ApproveByReaction), a hand-off's end
-// (HandoffByReaction), a follow-up's approval (FollowUpByReaction) and a
-// flag's answer (FlagByReaction) all take their 👍 by it, so the four
-// can't drift apart. A failed trust check is an error.
+// reactions may come in any order. A spec approval (ApproveByReaction), a
+// hand-off's end (HandoffByReaction) and a flag's answer (FlagByReaction)
+// all take their 👍 by it, so they can't drift apart. A failed trust check
+// is an error.
 func firstTrustedThumb(ctx context.Context, trust github.Trust, reactions []github.Reaction, named func(id int64) bool) (*github.Reaction, error) {
 	// Oldest first, so the first trusted one is the 👍 to take.
 	sorted := slices.SortedFunc(slices.Values(reactions), func(x, y github.Reaction) int { return cmp.Compare(x.ID, y.ID) })
@@ -80,7 +79,7 @@ func firstTrustedThumb(ctx context.Context, trust github.Trust, reactions []gith
 // child, never edited. It reads only story, the snapshot the daemon holds,
 // so it costs no request. The App never edits an addendum, so an edit is
 // someone else's, or the App's note on content someone else edited (SPEC
-// §5.1): that addendum counts for nothing, nor does a 👍 on it.
+// §5.1): that addendum counts for nothing.
 func followUpAddendumOf(story *github.Snapshot, child int, appSlug string) (int64, bool) {
 	for _, c := range story.Comments {
 		if !c.Edit.At.IsZero() {
@@ -95,83 +94,40 @@ func followUpAddendumOf(story *github.Snapshot, child int, appSlug string) (int6
 	return 0, false
 }
 
-// FollowUpByReaction returns the reaction trigger for Step.Reactions that
-// approves a follow-up by 👍 (SPEC §6.2, §10.2). It acts only on an open
-// task at intake that Derive reads as a follow-up (state.Item.FollowUp),
-// so a 👍 given while it's held waits until the hold ends back at intake,
-// and any other issue costs no read. It reads the issue's own reactions
-// (Client.IssueReactions), with a conditional request, so a pass where
-// nothing changed costs a 304. For a follow-up in a story, a parent in
-// this repo, it then reads the reactions of its clean addendum comment on
-// the story, with a conditional request too. The addendum is found in the
-// story's snapshot that held gives, the one the daemon holds, so at no
-// request (followUpAddendumOf). held may be nil, or give nil, as for a
-// story the daemon doesn't hold, and then only the issue's reactions are
-// read. It takes the earliest 👍 of the two lists, by reaction ID, that no
-// marker on the follow-up names (state.ReactionKey), by a user trust
-// trusts, not a bot (firstTrustedThumb), so neither the App nor any other
-// bot counts, and moves the follow-up intake → ready on
-// follow-up-approved, keyed cmd=r<reaction id>, with seen the newest
-// comment read (newestRead), and none when no comment was read. Its text
-// names the 👍's user, escaped and defused, and for a 👍 on the addendum,
-// links it. A read that fails is an error: the pass fails, and the next
-// pass tries again.
-func FollowUpByReaction(trust github.Trust, held func(n int) *github.Snapshot) func(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt) error {
+// FollowUpStart returns the trigger for Step.Reactions that gives st's
+// follow-up at intake its first move (SPEC §6.2, §10.2), as for one filed
+// before filing wrote that move, or one a crash left between its filing
+// and its move: intake → ready on TriggerCreated, keyed run=<run id> by
+// the verifier run its origin names, with the text filing writes
+// (followUpCreated). It acts only on an open task at intake that Derive
+// reads as a follow-up (followUpWaits, followUpAtIntake) with no move of
+// the App's that stands for its first (childMoved), as an owner's stage
+// change back to intake is, and moves s itself (firstMoveOn), so it costs
+// no read, and the rest of the visit, the digest's among it, sees the
+// move. A held one gets its move once a hold ends back at intake. No 👍 is
+// read: a 👍 on a follow-up, or on its addendum, writes nothing.
+func FollowUpStart(st *Step) func(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt) error {
 	return func(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt) error {
-		wrap := func(err error) error {
-			return fmt.Errorf("follow-up approval by 👍 on %s/%s#%d: %w", a.Owner, a.Repo, s.Number, err)
-		}
 		is := state.Derive(s, a.AppSlug, d.Has)
-		if !followUpApprovable(s, is) {
+		if !followUpWaits(s, a.AppSlug) || !followUpAtIntake(s, is) || childMoved(s, a.AppSlug, d.Has) {
 			return nil
 		}
-		reactions, err := a.Client.IssueReactions(ctx, a.Owner, a.Repo, s.Number)
-		if err != nil {
-			return wrap(fmt.Errorf("read its reactions: %w", err))
+		o := is.Origin
+		if err := st.firstMoveOn(ctx, s.Number, s, d.Has, state.Ready, followUpKey(o.Run), followUpCreated(o.Verify, o.Item, o.Run)); err != nil {
+			return fmt.Errorf("follow-up start of %s/%s#%d: %w", a.Owner, a.Repo, s.Number, err)
 		}
-		var addendum int64 // the addendum's comment ID, once its reactions are read
-		onAddendum := map[int64]bool{}
-		if s.Parent != 0 && s.ParentRepo == "" && held != nil {
-			if story := held(s.Parent); story != nil {
-				if id, ok := followUpAddendumOf(story, s.Number, a.AppSlug); ok {
-					more, err := a.Client.Reactions(ctx, a.Owner, a.Repo, id)
-					if err != nil {
-						return wrap(fmt.Errorf("read the reactions of its addendum on #%d: %w", s.Parent, err))
-					}
-					addendum = id
-					for _, r := range more {
-						onAddendum[r.ID] = true
-					}
-					reactions = append(slices.Clone(reactions), more...)
-				}
-			}
-		}
-		thumb, err := firstTrustedThumb(ctx, trust, reactions, func(id int64) bool { return is.Keys[state.ReactionKey(id)] })
-		if err != nil {
-			return wrap(err)
-		}
-		if thumb == nil {
-			return nil
-		}
-		// The login isn't the App's text: it's escaped, and defused.
-		who := "`" + defuse(login(thumb.User)) + "`"
-		text := fmt.Sprintf("%s's 👍 on this follow-up approves it, so it goes to `ready`.", who)
-		if onAddendum[thumb.ID] {
-			text = fmt.Sprintf("%s's 👍 on [its addendum](%s) on #%d approves this follow-up, so it goes to `ready`.",
-				who, waitLink(a.Owner, a.Repo, s.Parent, addendum), s.Parent)
-		}
-		m := Move{To: state.Ready, Trigger: state.TriggerFollowUpApproved, Key: state.ReactionKey(thumb.ID), Text: text}
-		if seen := newestRead(s, a.AppSlug, lastTransition(s, a.AppSlug, d.Has)); seen > 0 {
-			m.Fields = map[string]string{state.FieldSeen: strconv.FormatInt(seen, 10)}
-		}
-		if err := a.Transition(ctx, s, d.Has, m); err != nil {
-			return wrap(err)
-		}
-		where := "it"
-		if onAddendum[thumb.ID] {
-			where = fmt.Sprintf("its addendum on #%d", s.Parent)
-		}
-		logr.Infof("%s/%s#%d: %s's 👍 on %s approved the follow-up, so it went to %s", a.Owner, a.Repo, s.Number, login(thumb.User), where, state.Ready)
+		logr.Infof("%s/%s#%d: gave the follow-up of candidate %s of #%d's pass in run %s its first move",
+			a.Owner, a.Repo, s.Number, o.Item, o.Verify, o.Run)
 		return nil
 	}
+}
+
+// followUpKey is the key of the first move of a follow-up of run's pass:
+// run=<run>, the verifier run its origin names (SPEC §5).
+func followUpKey(run string) state.Key { return state.Key{Field: "run", ID: run} }
+
+// followUpCreated is what the first move's comment of the follow-up of
+// candidate item of run's pass on task opens with (firstMove).
+func followUpCreated(task int, item, run string) string {
+	return fmt.Sprintf("Filed from #%d's verification, as %s of run %s's pass.", task, item, run)
 }

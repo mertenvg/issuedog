@@ -1067,7 +1067,7 @@ func (d *Daemon) digestCacheSet(s *github.Snapshot, inputs []github.Comment, dir
 // digestCacheAddendum is the ID of the clean addendum comment that names
 // s, if s may be a follow-up waiting at intake (followUpWaits) in a story
 // in this repo, on that story's snapshot the daemon holds, as
-// FollowUpByReaction finds it, at no request (followUpAddendumOf), or 0
+// waitFollowUpLines links it, at no request (followUpAddendumOf), or 0
 // for none: for any other issue, a story the daemon doesn't hold, or one
 // with no clean addendum for s (waitInput.Addendum).
 func (d *Daemon) digestCacheAddendum(s *github.Snapshot) int64 {

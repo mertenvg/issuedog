@@ -80,7 +80,7 @@ func filingLink(id int64) string {
 func filingBody(id int64, run, item, scenario, notify string) string {
 	return "The verifier found this as it passed #1: it's " + item + " of [that pass](" + filingLink(id) + "), rarer than the blocking bar, so it didn't hold #1 back.\n\n" +
 		"- Scope: booking\n- Scenario: " + scenario + "\n- Likelihood: Rare\n- Impact: A refund\n\n" +
-		"It waits at `intake` for your approval. React 👍 to this issue to approve it, and it goes to `ready`, or close it to drop it.\n\n" +
+		"It's being worked: it starts at `ready`. Close this issue to drop it.\n\n" +
 		"cc @" + notify + "\n\n<!-- issuedog:origin verify=#1 run=" + run + " item=" + item + " -->"
 }
 
@@ -91,8 +91,14 @@ func filingRecord(id int64, run string, children []int, lines ...string) string 
 	for i, n := range children {
 		nums[i] = strconv.Itoa(n)
 	}
-	return "I've filed the follow-ups of [this pass](" + filingLink(id) + "), each waiting at `intake` for its approval:\n" +
+	return "I've filed the follow-ups of [this pass](" + filingLink(id) + "), each filed at `ready`:\n" +
 		strings.Join(lines, "\n") + "\n\n<!-- issuedog:filed run=" + run + " children=" + strings.Join(nums, ",") + " -->"
+}
+
+// filingStart is the comments of the follow-up of candidate item of run
+// v1's pass on task #1: its first move alone.
+func filingStart(item string) []githubtest.CommentState {
+	return []githubtest.CommentState{{Author: app, Body: startMove(1, item, "v1")}}
 }
 
 // filingComments are the bodies of task #1's comments that carry kind's
@@ -140,8 +146,9 @@ func filingListings(f *githubtest.Fake, from int) int {
 // A pass's candidates are each filed once, by the App, in the pass's order:
 // titled as the candidate, with type:task, or on an issue-types repo the
 // Task type, priority:p3, its scope and stage:intake, and a body that names
-// the pass and gives the candidate's fields, says how to approve it, ends in
-// the cc line and has its origin last. The candidate's text is escaped, so a
+// the pass and gives the candidate's fields, says it's being worked and
+// how to drop it, ends in the cc line and has its origin last. Each then
+// gets its first move to ready, keyed run=v1, before the next is filed. The candidate's text is escaped, so a
 // marker in it is never read, and a mention in it is defused. Last comes the
 // record on the task, naming each. A crash at any write replays to the same
 // state, the pass after writes nothing, and nothing goes to the search API.
@@ -166,13 +173,15 @@ func TestFollowUpsFiled(t *testing.T) {
 				t.Fatalf("%d issues; want the task and its two follow-ups", len(st.Issues))
 			}
 			escaped := "A race &lt;!-- issuedog:origin verify=#1 run=v1 item=F2 --> @\u200balice"
-			labels, typ := []string{"priority:p3", "scope:booking", "stage:intake", "type:task"}, ""
+			labels, typ := []string{"priority:p3", "scope:booking", "stage:ready", "type:task"}, ""
 			if issueTypes {
-				labels, typ = []string{"priority:p3", "scope:booking", "stage:intake"}, "Task"
+				labels, typ = []string{"priority:p3", "scope:booking", "stage:ready"}, "Task"
 			}
 			for i, want := range []githubtest.IssueState{
-				{Number: 2, Title: hostile, Body: filingBody(pass, "v1", "F1", "The scenario of "+escaped, "owner"), Author: app, Type: typ, Labels: labels},
-				{Number: 3, Title: "A second one", Body: filingBody(pass, "v1", "F2", "The scenario of A second one", "owner"), Author: app, Type: typ, Labels: labels},
+				{Number: 2, Title: hostile, Body: filingBody(pass, "v1", "F1", "The scenario of "+escaped, "owner"), Author: app, Type: typ, Labels: labels,
+					Comments: filingStart("F1")},
+				{Number: 3, Title: "A second one", Body: filingBody(pass, "v1", "F2", "The scenario of A second one", "owner"), Author: app, Type: typ, Labels: labels,
+					Comments: filingStart("F2")},
 			} {
 				if got := st.Issues[i+1]; !reflect.DeepEqual(got, want) {
 					t.Errorf("follow-up %d =\n%+v\nwant\n%+v", i+1, got, want)
@@ -186,20 +195,26 @@ func TestFollowUpsFiled(t *testing.T) {
 			if got := filingComments(f, "filed"); !slices.Equal(got, []string{want}) {
 				t.Errorf("the records =\n%q\nwant\n%q", got, []string{want})
 			}
+			order := []string{"POST /issues", "POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:intake",
+				"POST /issues", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:intake", "POST /issues/1/comments"}
+			if got := writesOf(f); !slices.Equal(got, order) {
+				t.Errorf("the writes = %q; want %q", got, order)
+			}
 			noSearch(t, f)
 		})
 	}
 }
 
-// A crash after each write, the first follow-up, the second, then the
-// record, and then a fresh daemon: the next pass files no follow-up twice,
-// and posts the record once. Each is found among the issues listed since
+// A crash after each write, the first follow-up, its first move's three,
+// the second and its three, then the record, and then a fresh daemon: the
+// next pass files no follow-up twice, writes each one first move, and
+// posts the record once. Each is found among the issues listed since
 // the pass comment, as the search API is never asked.
 func TestFollowUpsCrashThenFreshDaemon(t *testing.T) {
 	t.Parallel()
 	o := newOrigin(t)
 	o.commit(config.Path, "types: labels\nnotify: [owner]\nscopes: [booking]\n")
-	for n := 1; n <= 3; n++ {
+	for n := 1; n <= 9; n++ {
 		t.Run("after write "+strconv.Itoa(n), func(t *testing.T) {
 			t.Parallel()
 			var pass int64
@@ -220,6 +235,9 @@ func TestFollowUpsCrashThenFreshDaemon(t *testing.T) {
 			if len(st.Issues) != 3 || st.Issues[1].Title != "One" || st.Issues[2].Title != "Two" {
 				t.Fatalf("the issues = %+v; want the task and its two follow-ups, each once", st.Issues)
 			}
+			if !reflect.DeepEqual(st.Issues[1].Comments, filingStart("F1")) || !reflect.DeepEqual(st.Issues[2].Comments, filingStart("F2")) {
+				t.Errorf("the follow-ups' comments = %+v and %+v; want each one first move", st.Issues[1].Comments, st.Issues[2].Comments)
+			}
 			want := filingRecord(pass, "v1", []int{2, 3}, "- F1 #2: One", "- F2 #3: Two")
 			if got := filingComments(f, "filed"); !slices.Equal(got, []string{want}) {
 				t.Errorf("the records =\n%q\nwant one\n%q", got, want)
@@ -232,7 +250,7 @@ func TestFollowUpsCrashThenFreshDaemon(t *testing.T) {
 // A follow-up filed before, as by a pass that stopped before its record, is
 // found by the listing, open or closed, and reused: only the other
 // candidate is filed, and the record names both, the one found by its
-// number.
+// number. The one found closed, dropped, gets no first move.
 func TestFollowUpsFoundBefore(t *testing.T) {
 	t.Parallel()
 	var pass int64
@@ -247,6 +265,9 @@ func TestFollowUpsFoundBefore(t *testing.T) {
 	st := f.State()
 	if len(st.Issues) != 3 || st.Issues[2].Title != "One" {
 		t.Fatalf("the issues = %+v; want the task, the one found and F1's", st.Issues)
+	}
+	if !reflect.DeepEqual(st.Issues[1].Comments, []githubtest.CommentState(nil)) || !reflect.DeepEqual(st.Issues[2].Comments, filingStart("F1")) {
+		t.Errorf("the comments = %+v and %+v; want none on the closed one, and F1's first move", st.Issues[1].Comments, st.Issues[2].Comments)
 	}
 	want := filingRecord(pass, "v1", []int{3, 2}, "- F1 #3: One", "- F2 #2: Two")
 	if got := filingComments(f, "filed"); !slices.Equal(got, []string{want}) {
@@ -593,7 +614,7 @@ func TestFollowUpsScopeLeftOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := f.State().Issues[1].Labels, []string{"priority:p3", "stage:intake", "type:task"}; !slices.Equal(got, want) {
+	if got, want := f.State().Issues[1].Labels, []string{"priority:p3", "stage:ready", "type:task"}; !slices.Equal(got, want) {
 		t.Errorf("the follow-up's labels = %q, want %q", got, want)
 	}
 	want := `o/r#1: filed #2 for candidate F1 of run v1's pass without a scope label, as its scope "booking" isn't on config's list any more`

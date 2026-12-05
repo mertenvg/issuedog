@@ -21,7 +21,6 @@ func TestLookupFindsEveryRow(t *testing.T) {
 		{Intake, Clarifying, ClassUntyped, TriggerTrusted},
 		{Intake, Planning, ClassStory, TriggerCreated},
 		{Intake, Ready, ClassTask, TriggerCreated},
-		{Intake, Ready, ClassTask, TriggerFollowUpApproved},
 		{Intake, NeedsHuman, ClassHumanTask, TriggerCreated},
 		{Intake, Ready, ClassBug, TriggerCreated},
 		{Clarifying, Clarifying, ClassBug, TriggerMoreQuestions},
@@ -252,24 +251,17 @@ func TestLookupCreated(t *testing.T) {
 	}
 }
 
-// TestLookupFollowUpApproved: a follow-up's approval (SPEC §7.2, §10.2) is
-// its first move, intake → ready, for a task the daemon filed alone, and
-// from intake alone. No other class gets it, the owner's tasks and bugs
-// included, nor does it move a task to any other stage.
-func TestLookupFollowUpApproved(t *testing.T) {
+// TestLookupFollowUpFirstMove: a follow-up enters by its first move,
+// intake → ready on created, as a plan's task does (SPEC §7.2, §10.2), and
+// no row moves anything on a follow-up's approval, which is gone.
+func TestLookupFollowUpFirstMove(t *testing.T) {
 	t.Parallel()
-	for c := Class(1); c&All != 0; c <<= 1 {
-		for _, from := range append(slices.Clone(openStages), Closed) {
-			for _, to := range append(slices.Clone(openStages), Closed) {
-				r, err := Lookup(from, to, c, TriggerFollowUpApproved)
-				want := c == ClassTask && from == Intake && to == Ready
-				switch {
-				case want && (err != nil || r.Classes() != ClassTask || r.Trigger() != TriggerFollowUpApproved):
-					t.Errorf("%s: Lookup(%s, %s) = %+v, %v; want the follow-up's approval for a task alone", c, from, to, r, err)
-				case !want && !errors.Is(err, ErrNoTransition):
-					t.Errorf("%s: Lookup(%s, %s) = %v, want ErrNoTransition", c, from, to, err)
-				}
-			}
+	if r, err := Lookup(Intake, Ready, ClassTask, TriggerCreated); err != nil || r.Classes()&ClassTask == 0 {
+		t.Errorf("Lookup(intake, ready, task, created) = %+v, %v; want the first move's row", r, err)
+	}
+	for _, r := range table {
+		if r.Trigger() == "follow-up-approved" {
+			t.Errorf("the table has the row %+v; want no follow-up-approved row", r)
 		}
 	}
 }
