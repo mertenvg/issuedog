@@ -198,7 +198,9 @@ func connect(ctx context.Context, set settings, key []byte) (*github.Client, str
 // config from main, and the labels. It returns the daemon, as daemon.New
 // builds it, which the whole-run tests in internal/daemon build too, ready
 // to run, keeping the digest: its loop creates the digest, not this
-// startup (SPEC §3.5).
+// startup (SPEC §3.5). The config is main's alone: the loop's first pass
+// restores the installation overrides from the newest settings record,
+// before any stage work (SPEC §8.1).
 func startDaemon(ctx context.Context, set settings, key []byte) (*daemon.Daemon, error) {
 	client, slug, clone, tr, err := connect(ctx, set, key)
 	if err != nil {
