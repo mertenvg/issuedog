@@ -502,7 +502,7 @@ func TestVerifierCandidatesReplay(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return (&daemon.Verifier{Daemon: &daemon.Daemon{Config: cfg}}).Apply(ctx, a, daemon.Result{RunID: "applied", S: s, Dirt: d, Output: out, Start: head})
+		return (&daemon.Verifier{Daemon: &daemon.Daemon{Config: cfg, Step: &daemon.Step{Applier: a}}}).Apply(ctx, a, daemon.Result{RunID: "applied", S: s, Dirt: d, Output: out, Start: head})
 	})
 	st := last.State()
 	if len(st.Issues) != 1 {

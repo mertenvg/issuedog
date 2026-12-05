@@ -188,15 +188,16 @@ func TestRenderVerdictNoVerdict(t *testing.T) {
 	}
 }
 
-// A question's comment is the round alone, in the format of SPEC §9.1, for
-// the round the facts name, ending in the cc line.
+// A question's comment is the round on the task's story, in the format of
+// SPEC §9.1, at the story's next round, then the line naming the task and
+// the verifier, ending in the cc line, with none of the notes.
 func TestQuestionComment(t *testing.T) {
 	t.Parallel()
-	out := verifierOutput{Verdict: verdictQuestion, Notes: "MY-NOTES", Questions: []interviewQuestion{{Text: "Where?", Blocks: []int{7},
+	out := verifierOutput{Verdict: verdictQuestion, Notes: "MY-NOTES", Questions: []interviewQuestion{{Kind: kindDirection, Text: "Where?", Blocks: []int{7},
 		Recommended: interviewOption{Text: "Server", Why: "one place"}, Others: []string{"Client"}}}}
-	got := questionComment(out, verifierFacts{Issue: 7, Round: 3, Notify: []string{"owner"}})
-	want := "### Questions for #7 (round 3)\n\n**1. Where?** Blocks: #7\n   a. Server (recommended): one place\n   b. Client\n\n" +
-		"Reply in plain words, in one comment.\n\ncc @owner"
+	got := questionComment(out, verifierFacts{Issue: 7, Story: &github.Snapshot{Number: 5}, StoryRounds: []int{2, 1}, Notify: []string{"owner"}})
+	want := "### Questions for #5 (round 3)\n\n**1. Where?** Blocks: #7\n   a. Server (recommended): one place\n   b. Client\n\n" +
+		"Reply in plain words, in one comment.\n\nAsked by the verifier working on #7; only this story's tasks wait for the answer.\n\ncc @owner"
 	if got != want {
 		t.Errorf("questionComment =\n%s\nwant\n%s", got, want)
 	}

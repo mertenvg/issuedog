@@ -219,11 +219,18 @@ func TestNoVerdict(t *testing.T) {
 func TestCheckVerifier(t *testing.T) {
 	t.Parallel()
 	const hostile = "/work/run1 @alice"
-	f := verifierFacts{Head: "abc", Attempt: 1, Limit: 3, Issue: 7, Notify: []string{"owner"}, Scopes: []string{"booking", "tooling"}, MaxQuestions: 2, Round: 1}
+	f := verifierFacts{Head: "abc", Attempt: 1, Limit: 3, Issue: 7, Notify: []string{"owner"}, Scopes: []string{"booking", "tooling"}, MaxQuestions: 2,
+		Story: &github.Snapshot{Number: 5}}
 	cap := f
 	cap.Attempt = 3
+	// noStory is f on a task with no story, and round9 and round10 are f
+	// with a question round on the story as its round 9 and round 10.
+	noStory, round9, round10 := f, f, f
+	noStory.Story = nil
+	round9.StoryRounds = []int{1, 1, 1, 1, 1, 1, 1, 1}
+	round10.StoryRounds = []int{1, 1, 1, 1, 1, 1, 1, 1, 1}
 	finding := verifierFinding{Criterion: "c", Class: "criterion", Detail: "d"}
-	question := interviewQuestion{Text: hostile, Blocks: []int{7}, Recommended: interviewOption{Text: "a", Why: "w"}, Others: []string{"b"}}
+	question := interviewQuestion{Kind: kindDirection, Text: hostile, Blocks: []int{7}, Recommended: interviewOption{Text: "a", Why: "w"}, Others: []string{"b"}}
 	// asked is question with change made to it, as a round's only question.
 	asked := func(change func(q *interviewQuestion)) verifierOutput {
 		q := question
@@ -296,6 +303,17 @@ func TestCheckVerifier(t *testing.T) {
 		{"a question at the limit", asked(func(q *interviewQuestion) { q.Text = long(questionRoom(f)) }), f, nil},
 		{"a question past the limit", asked(func(q *interviewQuestion) { q.Text = long(questionRoom(f) + 1) }), f,
 			[]string{fmt.Sprintf("rule length: the comment is %d characters, over %d", maxText-textRoom+1, maxText-textRoom)}},
+		{"a question at the limit as the story's round 9", asked(func(q *interviewQuestion) { q.Text = long(questionRoom(round9)) }), round9, nil},
+		{"the same question as the story's round 10", asked(func(q *interviewQuestion) { q.Text = long(questionRoom(round9)) }), round10,
+			[]string{fmt.Sprintf("rule length: the comment is %d characters, over %d", maxText-textRoom+1, maxText-textRoom)}},
+		{"a question on a task with no story", verifierOutput{Verdict: verdictQuestion, Questions: []interviewQuestion{question}}, noStory,
+			[]string{"rule question-story: the task has no story, so the verifier asks no question"}},
+		{"an implementation question", verifierOutput{Verdict: verdictQuestion, Questions: []interviewQuestion{question, func() interviewQuestion {
+			q := question
+			q.Kind = kindImplementation
+			return q
+		}()}}, f, []string{"rule question-class: question 2 isn't marked direction"}},
+		{"a question with no kind", asked(func(q *interviewQuestion) { q.Kind = "" }), f, []string{"rule question-class: question 1 isn't marked direction"}},
 		{"an unknown verdict", verifierOutput{Verdict: hostile}, f, []string{"rule outcome: the verdict isn't one the schema names"}},
 		{"a stand-in", noVerdict(errors.New("no text")), f, nil},
 		{"two rules", verifierOutput{Verdict: verdictPass, Findings: []verifierFinding{finding}, Questions: []interviewQuestion{question}}, f,

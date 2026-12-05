@@ -13,9 +13,9 @@ import (
 )
 
 // This file posts a task's question round on its story (SPEC §9.1): the
-// implementer asks only direction questions, and only on a task with a
-// story, so its round is the story's, numbered with the story's rounds,
-// and only that story's tasks wait for the answer. The task's own move to
+// implementer and the verifier ask only direction questions, and only on a
+// task with a story, so its round is the story's, numbered with the story's
+// rounds, and only that story's tasks wait for the answer. The task's own move to
 // clarifying links the round and carries none of its own.
 
 // The marker fields of a task's round on its story (SPEC §5): the story's

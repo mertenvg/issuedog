@@ -221,20 +221,20 @@ func prHeadAbout(r githubtest.Request, pr int) bool {
 
 // A push while another task holds the worker at in-progress: the new head
 // is found, but its move waits, with no write, while the other task's
-// implementer commits, its checks run and its verifier asks a question,
-// and the passes that wait make no request about the task or its PR.
-// Once the other task is at clarifying, the worker is free, and the next
-// pass makes the move.
+// implementer commits, its checks run and its verifier finds a defect on
+// the round's last attempt, and the passes that wait make no request about
+// the task or its PR. Once the other task is handed off at needs-human,
+// the worker is free, and the next pass makes the move.
 func TestPRHeadWaitsForTheWorker(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
-	v := newVerdictRig(t, f, 3)
+	v := newVerdictRig(t, f, 1)
 	head := v.prHeadOpen()
 	pr := f.State().PRs[0].Number
 	other := f.AddIssue(wholeRunOwner, "Refuse a stale quote", "Booking a stale quote returns 410.", "type:task", "priority:p1", "scope:booking")
 	f.AddLabel(other, wholeRunOwner, "stage:in-progress")
 	v.out(1, ivResult(t, implementerOutput(t, "commits")))
-	v.out(2, ivResult(t, verifierOutput(t, "question")))
+	v.out(2, ivResult(t, verifierOutput(t, "request_changes")))
 	tip := prHeadPush(t, v.o, head, "person.txt")
 	seen := prHeadRound(t, f)
 
@@ -258,8 +258,8 @@ func TestPRHeadWaitsForTheWorker(t *testing.T) {
 		}
 		prHeadNone(t, f, v.d.Clone, step, "stage:pr-open", head)
 	}
-	if v.runs() != 2 || pickStage(f, other) != "stage:clarifying" {
-		t.Fatalf("after %d runs, the other task is at %s; want its verifier's run, and its question at clarifying", v.runs(), pickStage(f, other))
+	if v.runs() != 2 || pickStage(f, other) != "stage:needs-human" {
+		t.Fatalf("after %d runs, the other task is at %s; want its verifier's run, and its hand-off at needs-human", v.runs(), pickStage(f, other))
 	}
 
 	v.pass()
