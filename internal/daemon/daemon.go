@@ -515,10 +515,6 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 	// passes over it with no snapshot (#498).
 	d.Step.madeAboveDigest = d.digest.has
 	defer func() { d.Step.madeAboveDigest = nil }()
-	// A follow-up's 👍 trigger finds its addendum in its story's snapshot,
-	// as held, at no request (FollowUpByReaction).
-	d.Step.heldSnap = func(n int) *github.Snapshot { return d.snaps[n] }
-	defer func() { d.Step.heldSnap = nil }()
 	// A revision's drop holds a task whose PR the poll lists open or
 	// merged, in place of its close (droppedOne), at no request.
 	d.Step.PROpenOf = d.droppedPROpen

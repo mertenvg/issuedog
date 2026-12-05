@@ -21,10 +21,10 @@ import (
 )
 
 // A task in a story files its follow-ups under the story, with an addendum
-// on the story for each (SPEC §10.2), and a trusted 👍 on the clean
-// addendum approves the follow-up. The fake holds the task's clean pass
-// comment, as Verifier.Apply posts it, so no verifier run is needed, and
-// each pass is the task's visit
+// on the story for each (SPEC §10.2), each follow-up given its first move
+// to ready before its link and addendum, and no 👍 on an addendum counts.
+// The fake holds the task's clean pass comment, as Verifier.Apply posts
+// it, so no verifier run is needed, and each pass is the task's visit
 // (FollowUpsVisit), as Iterate's runs it, or a fresh daemon's Iterate.
 
 // storyTask is filingTask with task #1 under story #2, which the owner
@@ -45,8 +45,8 @@ func storyTask(more func(t testing.TB, f *githubtest.Fake)) func(testing.TB) *gi
 func storyAddendum(child, task int, link, item, title string) string {
 	return fmt.Sprintf("**Addendum:** #%d, %s, is a follow-up the verifier found on #%d, a task in this story ([its pass](%s), %s). "+
 		"It belongs here, so it's worked on this story's branch, and the story waits for it. "+
-		"React 👍 to this comment or to #%d to approve it, or close #%d to drop it.\n\n<!-- issuedog:addendum child=%d -->",
-		child, title, task, link, item, child, child, child)
+		"Close #%d to drop it.\n\n<!-- issuedog:addendum child=%d -->",
+		child, title, task, link, item, child, child)
 }
 
 // storyAddendumOf files story #2 as the owner, links follow-up child under
@@ -77,10 +77,11 @@ func storyOrigin(t testing.TB) *origin {
 // A task in a story files each candidate of its pass as a follow-up, as a
 // task with no parent does, then links it under the story and posts its
 // addendum on the story, before the next one, and last the record on the
-// task: the issue, its link, its addendum, then the record. The addendum
-// names the follow-up, the task and the pass, says why it belongs to the
-// story and how to approve or drop it, with no cc line, and quotes the
-// candidate's title escaped, so a marker in it is never read, and a
+// task: the issue, its first move to ready, keyed by the run, its link,
+// its addendum, then the record. The addendum names the follow-up, the
+// task and the pass, says why it belongs to the story and that closing the
+// follow-up drops it, with no 👍 and no cc line, and quotes the candidate's
+// title escaped, so a marker in it is never read, and a
 // mention in it is defused. A crash at any write replays to the same
 // state, the pass after writes nothing, and nothing goes to the search
 // API.
@@ -99,10 +100,12 @@ func TestFollowUpsStoryFiled(t *testing.T) {
 		t.Fatalf("%d issues; want the task, the story and the task's two follow-ups", len(st.Issues))
 	}
 	escaped := "A race &lt;!-- issuedog:addendum child=9 --> @\u200balice"
-	labels := []string{"priority:p3", "scope:booking", "stage:intake", "type:task"}
+	labels := []string{"priority:p3", "scope:booking", "stage:ready", "type:task"}
 	for i, want := range []githubtest.IssueState{
-		{Number: 3, Title: hostile, Body: filingBody(pass, "v1", "F1", "The scenario of "+escaped, "owner"), Author: app, Labels: labels, Parent: 2},
-		{Number: 4, Title: "A second one", Body: filingBody(pass, "v1", "F2", "The scenario of A second one", "owner"), Author: app, Labels: labels, Parent: 2},
+		{Number: 3, Title: hostile, Body: filingBody(pass, "v1", "F1", "The scenario of "+escaped, "owner"), Author: app, Labels: labels, Parent: 2,
+			Comments: filingStart("F1")},
+		{Number: 4, Title: "A second one", Body: filingBody(pass, "v1", "F2", "The scenario of A second one", "owner"), Author: app, Labels: labels, Parent: 2,
+			Comments: filingStart("F2")},
 	} {
 		if got := st.Issues[i+2]; !reflect.DeepEqual(got, want) {
 			t.Errorf("follow-up %d =\n%+v\nwant\n%+v", i+1, got, want)
@@ -121,21 +124,24 @@ func TestFollowUpsStoryFiled(t *testing.T) {
 	if got := filingComments(f, "filed"); !slices.Equal(got, []string{want}) {
 		t.Errorf("the records =\n%q\nwant\n%q", got, []string{want})
 	}
-	order := []string{"POST /issues", "POST /issues/2/sub_issues", "POST /issues/2/comments",
-		"POST /issues", "POST /issues/2/sub_issues", "POST /issues/2/comments", "POST /issues/1/comments"}
+	order := []string{"POST /issues", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:intake",
+		"POST /issues/2/sub_issues", "POST /issues/2/comments",
+		"POST /issues", "POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:intake",
+		"POST /issues/2/sub_issues", "POST /issues/2/comments", "POST /issues/1/comments"}
 	if got := writesOf(f); !slices.Equal(got, order) {
 		t.Errorf("the writes = %q; want %q", got, order)
 	}
 	noSearch(t, f)
 }
 
-// A crash after each write, each follow-up, its link and its addendum,
-// then the record, and then a fresh daemon: the next passes file no
-// follow-up, link or addendum twice, and post the record once.
+// A crash after each write, each follow-up, its first move's three, its
+// link and its addendum, then the record, and then a fresh daemon: the
+// next passes file no follow-up, move, link or addendum twice, and post
+// the record once.
 func TestFollowUpsStoryCrashThenFreshDaemon(t *testing.T) {
 	t.Parallel()
 	o := storyOrigin(t)
-	for n := 1; n <= 7; n++ {
+	for n := 1; n <= 13; n++ {
 		t.Run("after write "+strconv.Itoa(n), func(t *testing.T) {
 			t.Parallel()
 			var pass int64
@@ -156,6 +162,9 @@ func TestFollowUpsStoryCrashThenFreshDaemon(t *testing.T) {
 			if len(st.Issues) != 4 || st.Issues[2].Title != "One" || st.Issues[3].Title != "Two" || st.Issues[2].Parent != 2 || st.Issues[3].Parent != 2 {
 				t.Fatalf("the issues = %+v; want the task, the story and the two follow-ups under it, each once", st.Issues)
 			}
+			if !reflect.DeepEqual(st.Issues[2].Comments, filingStart("F1")) || !reflect.DeepEqual(st.Issues[3].Comments, filingStart("F2")) {
+				t.Errorf("the follow-ups' comments = %+v and %+v; want each one first move", st.Issues[2].Comments, st.Issues[3].Comments)
+			}
 			addenda := []string{storyAddendum(3, 1, filingLink(pass), "F1", "One"), storyAddendum(4, 1, filingLink(pass), "F2", "Two")}
 			if got := storyComments(f); !slices.Equal(got, addenda) {
 				t.Errorf("the story's comments =\n%q\nwant one addendum each\n%q", got, addenda)
@@ -171,9 +180,10 @@ func TestFollowUpsStoryCrashThenFreshDaemon(t *testing.T) {
 
 // What's written already isn't written again: F1's follow-up, filed
 // before the pass comment, as no listing since it holds it, is found among
-// the story's sub-issues, linked, with its addendum, so it gets no write.
-// F2's, filed but not linked, as by a pass that stopped there, is found
-// by the listing, linked, and gets its addendum. F3 gets all three. The
+// the story's sub-issues, linked, with its addendum, so it gets only its
+// first move, as one a crash left at intake does. F2's, filed but not
+// linked, as by a pass that stopped there, is found by the listing, and
+// gets its first move, its link and its addendum. F3 gets all four. The
 // record names the three, in the pass's order.
 func TestFollowUpsStoryFoundBefore(t *testing.T) {
 	t.Parallel()
@@ -192,8 +202,11 @@ func TestFollowUpsStoryFoundBefore(t *testing.T) {
 	if err := filingPass(t, false)(f); err != nil {
 		t.Fatal(err)
 	}
-	order := []string{"POST /issues/2/sub_issues", "POST /issues/2/comments",
-		"POST /issues", "POST /issues/2/sub_issues", "POST /issues/2/comments", "POST /issues/1/comments"}
+	start := func(n int) []string {
+		return []string{fmt.Sprintf("POST /issues/%d/comments", n), fmt.Sprintf("POST /issues/%d/labels", n), fmt.Sprintf("DELETE /issues/%d/labels/stage:intake", n)}
+	}
+	order := slices.Concat(start(3), start(4), []string{"POST /issues/2/sub_issues", "POST /issues/2/comments", "POST /issues"}, start(5),
+		[]string{"POST /issues/2/sub_issues", "POST /issues/2/comments", "POST /issues/1/comments"})
 	if got := writesOf(f)[writes:]; !slices.Equal(got, order) {
 		t.Errorf("the writes = %q; want %q", got, order)
 	}
@@ -475,199 +488,105 @@ func TestFollowUpsParentElsewhere(t *testing.T) {
 	}
 }
 
-// storyApproval is approvalFiled with follow-up #1 under story #2, whose
+// storyFollowUp is followFiled with follow-up #1 under story #2, whose
 // addendum for it, comment 1001, the App posted, then more.
-func storyApproval(more func(t testing.TB, f *githubtest.Fake)) func(testing.TB) *githubtest.Fake {
-	return approvalFiled(func(t testing.TB, f *githubtest.Fake) {
+func storyFollowUp(more func(t testing.TB, f *githubtest.Fake)) func(testing.TB) *githubtest.Fake {
+	return followFiled(func(t testing.TB, f *githubtest.Fake) {
 		storyAddendumOf(t, f, 1, 1001)
 		more(t, f)
 	})
 }
 
-// storyApproved is the App's comment approving follow-up #1 on who's 👍
-// r on its addendum, comment 1001 on story #2.
-func storyApproved(who string, r int64) string {
-	return fmt.Sprintf("`%s`'s 👍 on [its addendum](https://github.com/o/r/issues/2#issuecomment-1001) on #2 approves this follow-up, so it goes to `ready`.\n\n"+
-		"<!-- issuedog:transition from=intake to=ready cmd=r%d -->", who, r)
-}
-
-// The earliest trusted 👍 on a follow-up's clean addendum, not a bot's,
-// approves it as a 👍 on the issue does: it moves intake → ready, keyed by
-// the 👍, and its comment names the 👍's user and links the addendum.
-// eve's 👍, untrusted, the helper bot's and the App's, both trusted, and
-// owner's ❤️ count for nothing, nor does owner's later 👍. The App writes
-// nothing to the story, and the pass after writes nothing.
-func TestFollowUpApprovedByAddendum(t *testing.T) {
-	t.Parallel()
-	o := newOrigin(t)
-	var thumb int64
-	setup := storyApproval(func(t testing.TB, f *githubtest.Fake) {
-		for _, login := range []string{"eve", "helper[bot]", app} {
-			f.AddReaction(1001, login, "+1")
-		}
-		f.AddReaction(1001, "owner", "heart")
-		thumb = f.AddReaction(1001, "owner2", "+1")
-		f.AddReaction(1001, "owner", "+1")
-	})
-	githubtest.Replay(t, setup, approvalPass(t, o))
-
-	f := setup(t)
-	d := approvalDaemon(t, f, o)
-	iterate(t, d)
-	approvalState(t, f, []string{"priority:p3", "stage:ready"}, []string{storyApproved("owner2", thumb)})
-	if got, want := writesOf(f), []string{"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:intake"}; !slices.Equal(got, want) {
-		t.Errorf("writes %q, want %q", got, want)
-	}
-	writes := len(f.Writes())
-	iterate(t, d)
-	if got := f.Writes()[writes:]; len(got) != 0 {
-		t.Errorf("the pass after wrote %+v, want nothing", got)
-	}
-}
-
-// Of a 👍 on the issue and one on its addendum, both trusted, the earlier
-// approves the follow-up, by reaction ID, though the issue's reactions are
-// read first, and so come first, whichever is earlier.
-func TestFollowUpEarlierThumb(t *testing.T) {
-	t.Parallel()
-	for _, addendumFirst := range []bool{true, false} {
-		t.Run("the addendum's first "+strconv.FormatBool(addendumFirst), func(t *testing.T) {
-			t.Parallel()
-			var first int64
-			f := storyApproval(func(t testing.TB, f *githubtest.Fake) {
-				if addendumFirst {
-					first = f.AddReaction(1001, "owner2", "+1")
-					f.AddIssueReaction(1, "owner", "+1")
-				} else {
-					first = f.AddIssueReaction(1, "owner", "+1")
-					f.AddReaction(1001, "owner2", "+1")
-				}
-			})(t)
-			iterate(t, approvalDaemon(t, f, newOrigin(t)))
-			want := approvalMove("owner", first, "")
-			if addendumFirst {
-				want = storyApproved("owner2", first)
-			}
-			approvalState(t, f, []string{"priority:p3", "stage:ready"}, []string{want})
-		})
-	}
-}
-
-// An addendum someone else edited counts for nothing, as dirty content
-// (SPEC §5.1): owner's 👍 on it approves nothing, and its reactions aren't
-// read. A clean addendum posted after it, as the next filing posts one,
-// counts: owner's 👍 there approves the follow-up.
-func TestFollowUpEditedAddendumThumb(t *testing.T) {
-	t.Parallel()
-	f := storyApproval(func(t testing.TB, f *githubtest.Fake) {
-		f.EditComment(1001, "owner", "Edited.\n\n<!-- issuedog:addendum child=1 -->")
-		f.AddReaction(1001, "owner", "+1")
-	})(t)
-	d := approvalDaemon(t, f, newOrigin(t))
-	iterate(t, d)
-	iterate(t, d)
-	approvalState(t, f, []string{"priority:p3", "stage:intake"}, nil)
-	for _, r := range f.Requests() {
-		if r.Path == "/issues/comments/1001/reactions" {
-			t.Errorf("read the edited addendum's reactions: %+v", r)
-		}
-	}
-	clean := f.AddComment(2, app, storyAddendum(1, 7, "https://github.com/o/r/issues/7#issuecomment-1", "F1", "Refuse a quote that expires mid-booking"))
-	r := f.AddReaction(clean, "owner", "+1")
-	iterate(t, d)
-	approvalState(t, f, []string{"priority:p3", "stage:ready"}, []string{
-		fmt.Sprintf("`owner`'s 👍 on [its addendum](https://github.com/o/r/issues/2#issuecomment-%d) on #2 approves this follow-up, so it goes to `ready`.\n\n"+
-			"<!-- issuedog:transition from=intake to=ready cmd=r%d -->", clean, r)})
-}
-
 // /track on a follow-up in a story is rejected, with the App's 👎 and one
-// reply saying a 👍 on it or on its addendum approves it.
+// reply saying how to drop it, as for one with no parent, and its first
+// move then takes it to ready.
 func TestFollowUpStoryTrack(t *testing.T) {
 	t.Parallel()
 	o := newOrigin(t)
-	setup := storyApproval(func(t testing.TB, f *githubtest.Fake) {
+	setup := storyFollowUp(func(t testing.TB, f *githubtest.Fake) {
 		if id := f.AddComment(1, "owner", "/track"); id != 1002 {
 			t.Fatalf("/track's comment ID = %d, want 1002", id)
 		}
 	})
-	githubtest.Replay(t, setup, approvalPass(t, o))
+	githubtest.Replay(t, setup, followPass(t, o))
 
-	f := run(t, setup, approvalPass(t, o))
-	approvalState(t, f, []string{"priority:p3", "stage:intake"}, []string{"/track",
-		"> /track\n\nI didn't apply this command: this is a follow-up, which `/track` doesn't admit. " +
-			"React 👍 to it or to its addendum on its story to approve it, or close it to drop it.\n\n<!-- issuedog:reply reason=rejected cmd=1002 -->"})
+	f := run(t, setup, followPass(t, o))
+	followState(t, f, []string{"priority:p3", "stage:ready"}, []string{"/track",
+		"> /track\n\nI didn't apply this command: this is a follow-up, which `/track` doesn't admit: its first move puts it at `ready`. " +
+			"Close it to drop it.\n\n<!-- issuedog:reply reason=rejected cmd=1002 -->", startMove(7, "F1", "run3")})
+}
+
+// A trusted 👍 on a follow-up's addendum, or on the follow-up, writes
+// nothing and is never read: a follow-up in a story at intake gets its
+// first move, keyed by its run, not by any 👍, and once at ready, a 👍
+// on either changes nothing.
+func TestFollowUpAddendumThumbIgnored(t *testing.T) {
+	t.Parallel()
+	f := storyFollowUp(func(t testing.TB, f *githubtest.Fake) { f.AddReaction(1001, "owner", "+1") })(t)
+	d := newStepDaemon(t, f)
+	iterate(t, d)
+	followState(t, f, []string{"priority:p3", "stage:ready"}, []string{startMove(7, "F1", "run3")})
+	writes := len(f.Writes())
+	f.AddReaction(1001, "owner2", "+1")
+	f.AddIssueReaction(1, "owner", "+1")
+	iterate(t, d)
+	if got := f.Writes()[writes:]; len(got) != 0 {
+		t.Errorf("the 👍s wrote %+v, want nothing", got)
+	}
+	for _, r := range f.Requests() {
+		if strings.HasSuffix(r.Path, "/reactions") && (r.Path == "/issues/1/reactions" || strings.HasPrefix(r.Path, "/issues/comments/1001/")) {
+			t.Errorf("read %s, a follow-up's or its addendum's reactions; want none", r.Path)
+		}
+	}
 }
 
 // A whole run on the daemon main builds (rig.wireAsMain), with triage as
-// its Unlabeled stage and every stage registered: a follow-up waiting in a
-// story, at planned, starts no run of any stage, triage's included. A pass
-// where nothing changed sends only conditional GETs answered 304, each
-// counted whatever its answer: the poll, the visit's read of the
-// follow-up's timeline, as any visited issue's, and two reads for a 👍,
-// its reactions and its addendum's. Then owner's 👍 on the addendum
-// approves it, and at ready it waits, unpicked, as the branch the pick
-// cuts for its story gets no tip check, with no checks wired here: no run
-// starts, and it stays at ready.
+// its Unlabeled stage and every stage registered: a follow-up in a story,
+// at planned, filed at intake before its first move was written, gets it
+// on its first visit. At ready it waits for the pick as a task in the
+// story does, unpicked, as the branch the pick cuts for its story gets no
+// tip check, with no checks wired here: no run starts, of triage or any
+// stage, and it stays at ready. A pass where nothing changed sends only
+// conditional GETs answered 304, and no read of a 👍 on it or on its
+// addendum.
 func TestFollowUpStoryWaitsRun(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
 	story := fileAt(f, "planned", "A story.")
 	f.SetType(story, "Story")
-	fu := f.AddIssue(app, "Refuse a quote that expires mid-booking", approvalBody)
+	fu := f.AddIssue(app, "Refuse a quote that expires mid-booking", followBody)
 	f.SetType(fu, "task")
 	f.AddLabel(fu, app, "priority:p3")
 	f.AddLabel(fu, app, "stage:intake")
 	f.SetParent(fu, story)
 	addendum := f.AddComment(story, app, storyAddendum(fu, 7, "https://github.com/o/r/issues/7#issuecomment-1", "F1", "Refuse a quote that expires mid-booking"))
+	f.AddReaction(addendum, "owner", "+1")
 	g := newRig(t, f, newOrigin(t), t.TempDir())
 	if err := os.WriteFile(g.path("claude", "claude"), []byte(wholeRunClaude), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	g.wireAsMain(g.d.Config)
-	for range 2 {
-		iterate(t, g.d)
-	}
-	if n := g.runs(); n != 0 {
-		t.Errorf("%d claude runs; want none, of triage or any stage", n)
-	}
-	from := len(f.Requests())
-	iterate(t, g.d)
-	var sent []string
-	for _, r := range f.Requests()[from:] {
-		if r.Method != http.MethodGet || !r.Conditional || r.Status != http.StatusNotModified {
-			t.Errorf("a pass where nothing changed sent %+v; want only conditional GETs answered 304", r)
-		}
-		sent = append(sent, r.Method+" "+r.Path)
-	}
-	want := []string{"GET /issues", "GET /issues/comments", "GET /issues/2/timeline", "GET /issues/2/reactions",
-		"GET /issues/comments/" + strconv.FormatInt(addendum, 10) + "/reactions"}
-	if !slices.Equal(sent, want) {
-		t.Errorf("a pass where nothing changed sent %q; want %q", sent, want)
-	}
-	f.AddReaction(addendum, "owner", "+1")
 	for range 3 {
 		iterate(t, g.d)
 	}
 	if got := pickStage(f, fu); got != "stage:ready" {
-		t.Errorf("the follow-up is at %s after owner's 👍 on its addendum; want stage:ready", got)
+		t.Errorf("the follow-up is at %s; want stage:ready, by its first move", got)
+	}
+	if got := closingComments(f, fu, 0); !slices.Equal(got, []string{startMove(7, "F1", "run3")}) {
+		t.Errorf("the follow-up's comments = %q; want its first move alone", got)
 	}
 	if n := g.runs(); n != 0 {
-		t.Errorf("%d claude runs with the approved follow-up at ready; want none, as it's in a story", n)
+		t.Errorf("%d claude runs with the follow-up at ready; want none, as it's in a story", n)
 	}
 	if l := g.lease(); l.RunID != "" {
 		t.Errorf("the lease = %+v; want none", l)
 	}
-}
-
-// With step 1 as NewStep builds it, every 👍 trigger wired, a trusted 👍
-// on a follow-up's addendum approves it: the daemon's snapshot of the
-// story gives the addendum.
-func TestFollowUpAddendumNewStep(t *testing.T) {
-	t.Parallel()
-	f := storyApproval(func(t testing.TB, f *githubtest.Fake) { f.AddReaction(1001, "owner", "+1") })(t)
-	iterate(t, newStepDaemon(t, f))
-	if l := f.State().Issues[0].Labels; !slices.Equal(l, []string{"priority:p3", "stage:ready"}) {
-		t.Errorf("the follow-up's labels are %q after a 👍 on its addendum; want ready", l)
+	from := len(f.Requests())
+	iterate(t, g.d)
+	for _, r := range f.Requests()[from:] {
+		if r.Method != http.MethodGet || !r.Conditional || r.Status != http.StatusNotModified || strings.HasSuffix(r.Path, "/reactions") {
+			t.Errorf("a pass where nothing changed sent %+v; want only conditional GETs answered 304, none for reactions", r)
+		}
 	}
 }
 
@@ -729,91 +648,6 @@ func TestFollowUpsStoryTouched(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// Outside Iterate's visits, the daemon holds no snapshot to give.
-func TestHeldSnapOutsideIterate(t *testing.T) {
-	t.Parallel()
-	f := storyApproval(func(testing.TB, *githubtest.Fake) {})(t)
-	d := newStepDaemon(t, f)
-	iterate(t, d)
-	if s := d.Step.HeldSnap(2); s != nil {
-		t.Errorf("HeldSnap(2) after the pass = #%d; want nil", s.Number)
-	}
-	var st daemon.Step
-	if s := st.HeldSnap(2); s != nil {
-		t.Errorf("a Step's HeldSnap(2) = #%d; want nil", s.Number)
-	}
-}
-
-// With two follow-ups under one story, each with its addendum, a 👍 on the
-// second's addendum approves the second alone: an addendum approves only
-// the follow-up its marker names. The first stays at intake, and nothing
-// is written to it.
-func TestFollowUpAddendumNamesItsChild(t *testing.T) {
-	t.Parallel()
-	var thumb int64
-	f := storyApproval(func(t testing.TB, f *githubtest.Fake) {
-		second := f.AddIssue(app, "A second follow-up", approvalBody)
-		f.SetType(second, "task")
-		f.AddLabel(second, app, "priority:p3")
-		f.AddLabel(second, app, "stage:intake")
-		f.SetParent(second, 2)
-		c := f.AddComment(2, app, storyAddendum(second, 7, "https://github.com/o/r/issues/7#issuecomment-1", "F2", "A second follow-up"))
-		thumb = f.AddReaction(c, "owner", "+1")
-	})(t)
-	iterate(t, approvalDaemon(t, f, newOrigin(t)))
-	approvalState(t, f, []string{"priority:p3", "stage:intake"}, nil)
-	for _, w := range f.Writes() {
-		if w.Path == "/issues/1" || strings.HasPrefix(w.Path, "/issues/1/") {
-			t.Errorf("a write to the first follow-up, %s %s; want none", w.Method, w.Path)
-		}
-	}
-	second := f.State().Issues[2]
-	if !slices.Equal(second.Labels, []string{"priority:p3", "stage:ready"}) {
-		t.Errorf("the second follow-up's labels = %q; want it at ready", second.Labels)
-	}
-	if len(second.Comments) != 1 || !strings.Contains(second.Comments[0].Body, fmt.Sprintf("from=intake to=ready cmd=r%d -->", thumb)) {
-		t.Errorf("the second follow-up's comments = %+v; want its move to ready on owner's 👍", second.Comments)
-	}
-}
-
-// A comment someone else posts on the story with an addendum marker is no
-// addendum (SPEC §5.1): owner's 👍 on it approves nothing, though owner is
-// trusted and wrote it.
-func TestFollowUpForgedAddendumThumb(t *testing.T) {
-	t.Parallel()
-	f := approvalFiled(func(t testing.TB, f *githubtest.Fake) {
-		story := f.AddIssue("owner", "A story", "The story.")
-		f.SetParent(1, story)
-		c := f.AddComment(story, "owner", "Mine.\n\n<!-- issuedog:addendum child=1 -->")
-		f.AddReaction(c, "owner", "+1")
-	})(t)
-	d := approvalDaemon(t, f, newOrigin(t))
-	iterate(t, d)
-	iterate(t, d)
-	approvalState(t, f, []string{"priority:p3", "stage:intake"}, nil)
-	if w := f.Writes(); len(w) != 0 {
-		t.Errorf("writes %+v, want none", w)
-	}
-}
-
-// A 👍 on the addendum that a marker on the follow-up names counts for
-// nothing, as one on the follow-up itself doesn't.
-func TestFollowUpNamedAddendumThumb(t *testing.T) {
-	t.Parallel()
-	f := storyApproval(func(t testing.TB, f *githubtest.Fake) {
-		named := f.AddReaction(1001, "owner", "+1")
-		f.AddComment(1, app, fmt.Sprintf("<!-- issuedog:reply reason=rejected cmd=r%d -->", named))
-	})(t)
-	d := approvalDaemon(t, f, newOrigin(t))
-	iterate(t, d)
-	if is := f.State().Issues[0]; !slices.Equal(is.Labels, []string{"priority:p3", "stage:intake"}) {
-		t.Errorf("labels %q; want the follow-up still at intake", is.Labels)
-	}
-	if w := f.Writes(); len(w) != 0 {
-		t.Errorf("writes %+v, want none", w)
 	}
 }
 

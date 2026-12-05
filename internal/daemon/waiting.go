@@ -346,9 +346,9 @@ type waitInput struct {
 //     plan revision's children stands (waitDoneChildren), whether or not
 //     they're closed: the digest and assignment judge that on each pass
 //     (Daemon.digestDoneStands). It links the issue;
-//   - at intake, a follow-up waiting for its approval (SPEC §10.2), when
-//     a 👍 would approve it (followUpApprovable). It links its addendum on
-//     its story, in.Addendum, or with none the issue (waitFollowUpLines);
+//   - at intake, a follow-up its first move hasn't moved on yet (SPEC
+//     §10.2, followUpAtIntake). It links its addendum on its story,
+//     in.Addendum, or with none the issue (waitFollowUpLines);
 //   - at intake with no stage label, a flag: when the latest triage
 //     marker has verdict=ask, as FlagByReaction answers it.
 //
@@ -465,7 +465,7 @@ func waitFind(in waitInput) ([]waitItem, error) {
 		add(waitDone, "", state.BodyID, waitDoneLines(children))
 		items[len(items)-1].Key = fmt.Sprintf("%s-%d", waitKeyPrefix[waitDone], s.Number)
 		items[len(items)-1].Children = children
-	case followUpApprovable(s, is):
+	case followUpAtIntake(s, is):
 		// An issue is one follow-up at most: its key is followup-<n>. It
 		// links its clean addendum, on its story, if there is one.
 		add(waitFollowUp, "", state.BodyID, waitFollowUpLines(in, is))
@@ -994,7 +994,7 @@ func waitDroppedLines(s *github.Snapshot, is state.Issue, p listedPR) []waitLine
 // its approval (SPEC §9.4, §10.2), whose state is is: that it waits, naming
 // the issue whose verify found it, from its origin marker, then how to
 // approve it, and that closing it drops it. A 👍 on its addendum approves
-// it only on a clean one on its story (FollowUpByReaction), in.Addendum,
+// it only on a clean one on its story (followUpAddendumOf), in.Addendum,
 // which the item then links. With none, the lines name only a 👍 on the
 // issue, which the item links. Every line is this file's own words, with
 // only numbers in them.

@@ -45,9 +45,9 @@ const (
 	// planned (SPEC §5). It's also the first move of an issue the daemon
 	// files for a failure on a story branch (SPEC §7.5): needs-human for
 	// the human task a rule 2 failure files, and ready for a bug, keyed
-	// event=t<SHA> by the failing tip.
+	// event=t<SHA> by the failing tip, and of a follow-up, ready, keyed
+	// run=<run id> by the verifier run its origin names (SPEC §10.2).
 	TriggerCreated                Trigger = "created"
-	TriggerFollowUpApproved       Trigger = "follow-up-approved"
 	TriggerMoreQuestions          Trigger = "more-questions"
 	TriggerRoundAnswered          Trigger = "round-answered"
 	TriggerSpecWritten            Trigger = "spec-written"
@@ -136,7 +136,6 @@ var table = []Row{
 	{Intake, Clarifying, All, TriggerTrusted},
 	{Intake, Planning, ClassStory, TriggerCreated},
 	{Intake, Ready, ClassTask, TriggerCreated},
-	{Intake, Ready, ClassTask, TriggerFollowUpApproved},
 	{Intake, NeedsHuman, ClassHumanTask, TriggerCreated},
 	{Intake, Ready, ClassBug, TriggerCreated},
 	{Clarifying, Clarifying, All, TriggerMoreQuestions},
