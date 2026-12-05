@@ -169,3 +169,26 @@ func TestFailureClass(t *testing.T) {
 		}
 	}
 }
+
+// A settings request is ClassSettings whatever its type, the untyped and an
+// unknown one included, and whatever else the item holds; without Settings
+// each type keeps its class.
+func TestClassOfSettings(t *testing.T) {
+	t.Parallel()
+	for _, typ := range []string{"", "epic", "Story", "task", "bug", "feature"} {
+		for _, it := range []Item{
+			{Type: typ, Settings: true},
+			{Type: typ, Settings: true, HasParent: true, FromPlan: true, Human: true, ReachedReady: true},
+			{Type: typ, Settings: true, FollowUp: true, FromFailure: true},
+		} {
+			if got, err := ClassOf(it); err != nil || got != ClassSettings {
+				t.Errorf("ClassOf(%+v) = %s, %v; want settings", it, got, err)
+			}
+		}
+	}
+	for typ, want := range map[string]Class{"": ClassUntyped, "epic": ClassEpic, "story": ClassOwnerStory, "task": ClassNewOwnerTask, "bug": ClassNewBug} {
+		if got, err := ClassOf(Item{Type: typ}); err != nil || got != want {
+			t.Errorf("ClassOf(%q) without Settings = %s, %v; want %s", typ, got, err, want)
+		}
+	}
+}

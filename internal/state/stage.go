@@ -131,7 +131,8 @@ const (
 	// daemon filed for a failure on a story branch (SPEC §7.5).
 	ClassBug
 	// ClassUntyped is an issue with no type yet. It follows only the rows
-	// for all, so it can't leave clarifying (SPEC §4).
+	// for all, and a settings request's first moves, which make it one, so
+	// it can't otherwise leave clarifying (SPEC §4).
 	ClassUntyped
 	// ClassNewBug is a bug that hasn't reached ready yet, other than one
 	// the daemon filed for a failure on a story branch, which is a ClassBug
@@ -141,6 +142,10 @@ const (
 	// ClassNewOwnerTask is a task filed by the owner that hasn't reached
 	// ready yet.
 	ClassNewOwnerTask
+	// ClassSettings is a settings request: an issue that asks for
+	// installation overrides (SPEC §4, section 13), known by the App's
+	// transition marker with kind=settings, whatever its type.
+	ClassSettings
 )
 
 // Class sets for the "Applies to" column.
@@ -155,7 +160,7 @@ const (
 	// NewBugOrOwnerTask is "bug, or task filed by the owner" before ready.
 	NewBugOrOwnerTask = ClassNewBug | ClassNewOwnerTask
 	// All is every class.
-	All = ClassEpic | AnyStory | AnyTask | ClassHumanTask | ClassUntyped | NewBugOrOwnerTask
+	All = ClassEpic | AnyStory | AnyTask | ClassHumanTask | ClassUntyped | NewBugOrOwnerTask | ClassSettings
 )
 
 // Item is what decides an issue's class.
@@ -188,11 +193,18 @@ type Item struct {
 	// one ignored marker (SPEC §5.1) can't send a task back to the pre-ready
 	// class. A bug or owner task before that has its own class.
 	ReachedReady bool
+	// Settings is true for a settings request: a counted transition
+	// marker has kind=settings, as the draft's move writes and later moves
+	// copy (SPEC §4, §5). Derive sets it.
+	Settings bool
 }
 
-// ClassOf returns the class of it. An unknown type is an error wrapping
-// ErrUnknownType.
+// ClassOf returns the class of it. A settings request is ClassSettings,
+// whatever its type. An unknown type is an error wrapping ErrUnknownType.
 func ClassOf(it Item) (Class, error) {
+	if it.Settings {
+		return ClassSettings, nil
+	}
 	switch strings.ToLower(it.Type) {
 	case "":
 		return ClassUntyped, nil

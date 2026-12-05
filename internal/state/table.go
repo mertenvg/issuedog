@@ -102,6 +102,19 @@ const (
 	// conflict merged by hand), keyed event=t<SHA> by that tip.
 	TriggerConflictMoot Trigger = "conflict-moot"
 	TriggerReopened     Trigger = "reopened"
+	// TriggerSettingsDrafted is the interviewer's draft of a settings
+	// request's overrides, clarifying → spec-review, whose marker carries
+	// kind=settings (SPEC §4, §7.2).
+	TriggerSettingsDrafted Trigger = "settings-drafted"
+	// TriggerSettingsRefused closes a settings request at clarifying, as it
+	// asks for nothing an override may set.
+	TriggerSettingsRefused Trigger = "settings-refused"
+	// TriggerSettingsInvalid sends an approved draft back to clarifying, as
+	// it no longer applies over main's config.
+	TriggerSettingsInvalid Trigger = "settings-invalid"
+	// TriggerSettingsApplied closes a settings request on its draft's
+	// approval, once the overrides are recorded.
+	TriggerSettingsApplied Trigger = "settings-applied"
 )
 
 // Row is one row of the §7.2 transition table. Its fields are unexported, so
@@ -133,6 +146,11 @@ var ErrNoTransition = errors.New("no such transition")
 // epicOrOwnerStory is "epic, or story with no parent".
 const epicOrOwnerStory = ClassEpic | ClassOwnerStory
 
+// settingsOrNew is a settings request, or an issue that may become one: the
+// moves out of clarifying are made before the class is known, as the
+// draft's move is what gives it kind=settings.
+const settingsOrNew = ClassSettings | ClassUntyped | epicOrOwnerStory
+
 // table is every §7.2 row, phases 2 and 3 included, in SPEC order.
 var table = []Row{
 	{Intake, Clarifying, All, TriggerTrusted},
@@ -146,8 +164,12 @@ var table = []Row{
 	{Clarifying, SpecReview, epicOrOwnerStory, TriggerSpecWritten},
 	{Clarifying, Ready, NewBugOrOwnerTask, TriggerTaskWritten},
 	{Clarifying, Ready, AnyTask, TriggerAnswered},
-	{SpecReview, Clarifying, epicOrOwnerStory, TriggerSpecRevise},
+	{Clarifying, SpecReview, settingsOrNew, TriggerSettingsDrafted},
+	{Clarifying, Closed, settingsOrNew, TriggerSettingsRefused},
+	{SpecReview, Clarifying, epicOrOwnerStory | ClassSettings, TriggerSpecRevise},
 	{SpecReview, Planning, epicOrOwnerStory, TriggerSpecApproved},
+	{SpecReview, Clarifying, ClassSettings, TriggerSettingsInvalid},
+	{SpecReview, Closed, ClassSettings, TriggerSettingsApplied},
 	{Planning, Planning, ClassEpic | AnyStory, TriggerPlanQuestions},
 	{Planning, Planning, ClassEpic | AnyStory, TriggerRoundAnswered},
 	{Planning, PlanReview, ClassEpic | AnyStory, TriggerPlanValid},
@@ -244,7 +266,8 @@ func (r Row) matchTo(s Stage, class Class) bool {
 //   - Intake, clarifying and held fit every other type, untyped included:
 //     any issue can be at them, and the interviewer types it at clarifying.
 //   - Any other stage, closed included, fits the issue's class when a §7.2
-//     row for that class has the stage as its from or to. The rows from
+//     row for that class has the stage as its from or to, a settings
+//     request's draft's to only for a settings request. The rows from
 //     "any open" don't count, as their from would let their classes be
 //     at every stage. Their to doesn't count either, and needn't: other rows
 //     have each of their classes at that stage.
@@ -266,14 +289,24 @@ func Fits(s Stage, it Item) bool {
 		return true
 	}
 	for _, r := range table {
-		if r.from != AnyOpen && r.classes&c != 0 && (r.from == s || r.to == s) {
+		if r.from != AnyOpen && (r.classes&c != 0 && r.from == s || r.toClasses()&c != 0 && r.to == s) {
 			return true
 		}
 	}
 	return false
 }
 
-var classNames = []string{"epic", "story", "owner-story", "task", "owner-task", "human-task", "bug", "untyped", "new-bug", "new-owner-task"}
+// toClasses are the classes an issue can have once r moves it: r's own,
+// but for a settings request's draft, whose move is what makes the issue
+// one, so only a settings request is at its to.
+func (r Row) toClasses() Class {
+	if r.trigger == TriggerSettingsDrafted {
+		return r.classes & ClassSettings
+	}
+	return r.classes
+}
+
+var classNames = []string{"epic", "story", "owner-story", "task", "owner-task", "human-task", "bug", "untyped", "new-bug", "new-owner-task", "settings"}
 
 // String names the classes in c, joined by "|".
 func (c Class) String() string {

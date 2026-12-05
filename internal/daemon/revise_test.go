@@ -201,7 +201,7 @@ func TestReviseAndEdits(t *testing.T) {
 				f.SetParent(1, f.AddIssue("owner", "Epic", "epic"))
 				post(t, f, 1002, "owner", "too long")
 			}), owners,
-			outcome{comments: []string{final("too long", "I didn't send the spec back for revision", "only an epic, or a story with no parent, goes from `spec-review` "+
+			outcome{comments: []string{final("too long", "I didn't send the spec back for revision", "only an epic, a story with no parent, or a settings request, goes from `spec-review` "+
 				"to `clarifying` on a revision request, and this is a story issue", "1002")}, labels: atReview, downs: []string{"too long"}}, nil},
 		{"a 👎'd request whose reply was lost gets it again, worded the same",
 			review(func(t testing.TB, f *githubtest.Fake) {
@@ -209,7 +209,7 @@ func TestReviseAndEdits(t *testing.T) {
 				post(t, f, 1002, "owner", "too long")
 				f.AddReaction(1002, app, "-1")
 			}), owners,
-			outcome{comments: []string{final("too long", "I didn't send the spec back for revision", "only an epic, or a story with no parent, goes from `spec-review` "+
+			outcome{comments: []string{final("too long", "I didn't send the spec back for revision", "only an epic, a story with no parent, or a settings request, goes from `spec-review` "+
 				"to `clarifying` on a revision request, and this is a story issue", "1002")}, labels: atReview, downs: []string{"too long"}}, nil},
 		{"a 👎'd request whose reply was lost gets it after a stage change, worded for the stage now",
 			lostReply(state.Clarifying), owners,
@@ -294,7 +294,7 @@ func TestReviseAndEdits(t *testing.T) {
 				f.AddReaction(1002, app, "-1")
 				f.EditBody(1, "owner", "body 2")
 			}), owners,
-			outcome{comments: []string{final("too long", "I didn't send the spec back for revision", "only an epic, or a story with no parent, goes from `spec-review` "+
+			outcome{comments: []string{final("too long", "I didn't send the spec back for revision", "only an epic, a story with no parent, or a settings request, goes from `spec-review` "+
 				"to `clarifying` on a revision request, and this is a story issue", "1002"), posted(2, "body 2", "", "", "1002")},
 				labels: atReview, downs: []string{"too long"}}, nil},
 		{"nor a remark from before requests were handled, left before an /approve",
@@ -801,7 +801,7 @@ func TestRevisePlan(t *testing.T) {
 			}),
 			outcome{comments: []string{overridden(state.SpecReview, "from=plan-review to=spec-review by=owner event=9007"),
 				final("too long", "I didn't send the plan back for revision", movedOnReason(state.PlanReview, state.SpecReview)+
-					". Nor would a new comment here: only an epic, or a story with no parent, goes from `spec-review` to `clarifying` "+
+					". Nor would a new comment here: only an epic, a story with no parent, or a settings request, goes from `spec-review` to `clarifying` "+
 					"on a revision request, and this is a story issue", "1005")},
 				labels: []string{"stage:spec-review"}, downs: []string{"too long"}}, nil},
 	} {

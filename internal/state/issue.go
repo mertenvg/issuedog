@@ -484,6 +484,9 @@ func Derive(s *github.Snapshot, appSlug string, dirty func(id int64) bool) Issue
 		if to := Stage(m.Fields["to"]); m.Kind == "transition" && (to.Open() || to == Closed) {
 			is.Stage = to
 		}
+		if m.Kind == "transition" && m.Fields["kind"] == SettingsKind {
+			is.Item.Settings = true
+		}
 	}
 	return is
 }

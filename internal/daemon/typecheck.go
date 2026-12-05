@@ -33,18 +33,23 @@ const typeErrKind = "type"
 // (typeErrStands).
 func typeErrKey(s *github.Snapshot) string { return strconv.FormatInt(s.TypeEvent, 10) }
 
-// typeErrCause reports whether an issue of type typ can't be at stage, so
-// its type is the cause of a type error there: an unknown type, which the
+// typeErrCause reports whether an issue like it can't be at stage, so its
+// type is the cause of a type error there: an unknown type, which the
 // pipeline never takes past intake, anywhere; any other type, the untyped
 // included, where no issue of it fits (state.Fits), whatever its parent,
-// origin marker or past.
+// origin marker or past. A settings request's type is never the cause, as
+// its class ignores the type (SPEC §5.3).
 //
 // So only the type counts, not the rest of what Fits reads: an owner's
 // story at spec-review that gains a parent no longer fits, but no type
 // change is behind that, and the table's "any open" rows move it on (SPEC
 // §5.3, The cause; #153's note). A move the table lacks there is a
 // transition error, as before.
-func typeErrCause(stage state.Stage, typ string) bool {
+func typeErrCause(stage state.Stage, item state.Item) bool {
+	if item.Settings {
+		return false
+	}
+	typ := item.Type
 	if _, err := state.ClassOf(state.Item{Type: typ}); err != nil {
 		return true // ClassOf's only error is an unknown type
 	}
@@ -65,7 +70,7 @@ func typeErrCause(stage state.Stage, typ string) bool {
 // where it is, and nothing keys the error: a move the table lacks is a
 // transition error, keyed by what triggered it, as before.
 func typeErrStands(s *github.Snapshot, is state.Issue) bool {
-	return s.TypeEvent != 0 && typeErrCause(is.Stage, is.Item.Type)
+	return s.TypeEvent != 0 && typeErrCause(is.Stage, is.Item)
 }
 
 // typeCheck is step 1's check of the type (SPEC §5.3, When): on an open

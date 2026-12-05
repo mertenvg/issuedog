@@ -29,8 +29,12 @@ func TestLookupFindsEveryRow(t *testing.T) {
 		{Clarifying, SpecReview, ClassOwnerStory, TriggerSpecWritten},
 		{Clarifying, Ready, ClassNewOwnerTask, TriggerTaskWritten},
 		{Clarifying, Ready, ClassTask, TriggerAnswered},
+		{Clarifying, SpecReview, ClassUntyped, TriggerSettingsDrafted},
+		{Clarifying, Closed, ClassSettings, TriggerSettingsRefused},
 		{SpecReview, Clarifying, ClassEpic, TriggerSpecRevise},
 		{SpecReview, Planning, ClassEpic, TriggerSpecApproved},
+		{SpecReview, Clarifying, ClassSettings, TriggerSettingsInvalid},
+		{SpecReview, Closed, ClassSettings, TriggerSettingsApplied},
 		{Planning, Planning, ClassOwnerStory, TriggerPlanQuestions},
 		{Planning, Planning, ClassStory, TriggerRoundAnswered},
 		{Planning, PlanReview, ClassStory, TriggerPlanValid},
@@ -188,7 +192,7 @@ func TestLookupCreated(t *testing.T) {
 	t.Parallel()
 	first := map[Class]Stage{ClassStory: Planning, ClassTask: Ready, ClassHumanTask: NeedsHuman, ClassBug: Ready}
 	classes := []Class{ClassEpic, ClassStory, ClassOwnerStory, ClassTask, ClassOwnerTask, ClassHumanTask,
-		ClassBug, ClassUntyped, ClassNewBug, ClassNewOwnerTask}
+		ClassBug, ClassUntyped, ClassNewBug, ClassNewOwnerTask, ClassSettings}
 	if len(classes) != len(classNames) {
 		t.Fatalf("%d classes for %d class names", len(classes), len(classNames))
 	}
@@ -292,6 +296,9 @@ func TestTableMatchesSpec(t *testing.T) {
 		"task":                              AnyTask | ClassHumanTask,
 		"task, bug":                         AnyTask | ClassHumanTask | NewBugOrOwnerTask,
 		"bug":                               ClassBug | ClassNewBug,
+		"settings request":                  ClassSettings,
+		"epic, story with no parent, or settings request":          epicOrOwnerStory | ClassSettings,
+		"settings request, untyped, epic, or story with no parent": settingsOrNew,
 	}
 	stage := func(s string) Stage {
 		switch s {
@@ -367,6 +374,7 @@ var fitsItems = map[string]Item{
 	"untyped":        {},
 	"new-bug":        {Type: "bug"},
 	"new-owner-task": {Type: "task"},
+	"settings":       {Type: "task", Settings: true},
 	"feature":        {Type: "feature"},
 }
 
@@ -382,6 +390,8 @@ func TestFits(t *testing.T) {
 		{"a task at spec-review", SpecReview, fitsItems["task"], false},
 		{"an owner's task at spec-review", SpecReview, fitsItems["new-owner-task"], false},
 		{"an untyped issue at spec-review", SpecReview, fitsItems["untyped"], false},
+		{"a settings request with no type at spec-review", SpecReview, Item{Settings: true}, true},
+		{"a settings request at planning", Planning, fitsItems["settings"], false},
 		{"a story with a parent at spec-review", SpecReview, fitsItems["story"], false},
 		{"an owner's story at planning", Planning, fitsItems["owner-story"], true},
 		{"an epic at spec-review, its type in capitals", SpecReview, Item{Type: "Epic"}, true},
@@ -422,6 +432,7 @@ func TestFitsEveryClass(t *testing.T) {
 		"untyped":        {Closed},
 		"new-bug":        {Ready, Closed},
 		"new-owner-task": {Ready, Closed},
+		"settings":       {SpecReview, Closed},
 	}
 	if len(want)+1 != len(fitsItems) {
 		t.Fatalf("%d classes for %d items", len(want), len(fitsItems))
@@ -548,6 +559,52 @@ func TestFitsUnchangedByCreatedRows(t *testing.T) {
 		for _, s := range stages {
 			if got, want := Fits(s, it), with[name+" at "+string(s)]; got != want {
 				t.Errorf("Fits(%s, %s) = %v without the created rows, %v with them", s, name, got, want)
+			}
+		}
+	}
+}
+
+// TestLookupSettings: a settings request moves clarifying → spec-review on
+// its draft and clarifying → closed on a refusal, as an untyped issue, an
+// epic or an owner's story may before the draft makes it one, and
+// spec-review → clarifying on a send-back or an invalid draft, and
+// spec-review → closed on an applied approval, as a settings request
+// alone. No other class gets these moves, and nothing moves a settings
+// request to planning but a hold's or a discussion's return to the stage
+// it came from. The rows the other classes had stay as they were.
+func TestLookupSettings(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		from, to Stage
+		trigger  Trigger
+		classes  Class
+	}{
+		{Clarifying, SpecReview, TriggerSettingsDrafted, settingsOrNew},
+		{Clarifying, Closed, TriggerSettingsRefused, settingsOrNew},
+		{SpecReview, Clarifying, TriggerSpecRevise, epicOrOwnerStory | ClassSettings},
+		{SpecReview, Clarifying, TriggerSettingsInvalid, ClassSettings},
+		{SpecReview, Closed, TriggerSettingsApplied, ClassSettings},
+		{SpecReview, Planning, TriggerSpecApproved, epicOrOwnerStory},
+		{Clarifying, SpecReview, TriggerSpecWritten, epicOrOwnerStory},
+	} {
+		for k := Class(1); k&All != 0; k <<= 1 {
+			r, err := Lookup(c.from, c.to, k, c.trigger)
+			switch want := c.classes&k != 0; {
+			case want && (err != nil || r.From() != c.from || r.To() != c.to || r.Classes() != c.classes):
+				t.Errorf("%s: Lookup(%s, %s, %s) = %+v, %v; want the row for %s", k, c.from, c.to, c.trigger, r, err, c.classes)
+			case !want && !errors.Is(err, ErrNoTransition):
+				t.Errorf("%s: Lookup(%s, %s, %s) = %v, want ErrNoTransition", k, c.from, c.to, c.trigger, err)
+			}
+		}
+	}
+	for _, r := range table {
+		for _, from := range append(slices.Clone(openStages), Closed) {
+			got, err := Lookup(from, Planning, ClassSettings, r.Trigger())
+			if err == nil && got.To() != PreviousAt && got.To() != PreviousOrigin {
+				t.Errorf("Lookup(%s, planning, settings, %s) = %s → %s, want no move to planning", from, r.Trigger(), got.From(), got.To())
+			}
+			if from == SpecReview && err == nil {
+				t.Errorf("Lookup(spec-review, planning, settings, %s) = %+v, want ErrNoTransition", r.Trigger(), got)
 			}
 		}
 	}
