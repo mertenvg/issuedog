@@ -603,7 +603,7 @@ func TestRenderRevisionGolden(t *testing.T) {
 		"Validation (11.3): 2 open and new tasks, within `plan.max_tasks` of 10, each with one scope from the list; " +
 			"every child listed once, kept, changed or dropped, and each closed one kept; no dependency cycles; " +
 			"4 sub-issues in all, within 100; at most 2 dependency links of one type per issue, within 50.",
-		"cc @mertenvg", planApproveLine,
+		"cc @mertenvg", planWorkedLine(124),
 	} {
 		if !strings.Contains(got, "\n"+w+"\n") && !strings.HasPrefix(got, w+"\n") && !strings.HasSuffix(got, "\n"+w) {
 			t.Errorf("no line %q in\n%s", w, got)
@@ -663,8 +663,9 @@ func TestPlanDataFirstPlanNoStatus(t *testing.T) {
 }
 
 // The preamble says a first plan has no statuses, and for a revision the
-// approved revision, the revision's rules, the new items still free and
-// that it always waits for review.
+// approved revision, the revision's rules and the new items still free. It
+// no longer says a revision waits for review: plan review is no longer a
+// stage.
 func TestPlannerPreambleRevision(t *testing.T) {
 	t.Parallel()
 	s := &github.Snapshot{Number: 124, Type: "story", Parent: 9}
@@ -685,11 +686,13 @@ func TestPlannerPreambleRevision(t *testing.T) {
 		"- `depends_on` may name `kept`, `changed` and `new` items, never a `dropped` one.",
 		"- `plan.max_tasks` counts the open and new tasks: the `changed` and `new` ones, and the `kept` ones whose child is open. " +
 			"A closed child's `kept` task doesn't count.",
-		"A revision always waits for the owner's review, whatever `plan.review` says.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the revision's preamble lacks\n%s\nin\n%s", want, got)
 		}
+	}
+	if strings.Contains(got, "waits for the owner's review") || strings.Contains(got, "plan.review") {
+		t.Errorf("the revision's preamble says a revision waits for review:\n%s", got)
 	}
 	if strings.Contains(got, "first plan") || !strings.HasSuffix(got, "so keep each task body to what its task needs.") {
 		t.Errorf("the revision's preamble says it's a first plan, or doesn't end with the length rule:\n%s", got)

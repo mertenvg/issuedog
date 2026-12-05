@@ -62,7 +62,7 @@ func TestRowClasses(t *testing.T) {
 	}{
 		{state.SpecReview, state.Planning, state.TriggerSpecApproved, "only an epic, or a story with no parent,"},
 		{state.PlanReview, state.Planned, state.TriggerPlanApproved, "only an epic, or a story,"},
-		{state.Planning, state.Planned, state.TriggerPlanNoReview, "only a story"},
+		{state.Planning, state.Planned, state.TriggerPlanValid, "only an epic, or a story,"},
 		{state.NeedsHuman, state.Closed, state.TriggerHumanTaskDone, "only a human task"},
 		{state.Clarifying, state.Ready, state.TriggerTaskRewritten, "only a task from a plan, a task filed by the owner, a bug, " +
 			"a bug before `ready`, or a task filed by the owner before `ready`,"},

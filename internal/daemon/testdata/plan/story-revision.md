@@ -14,7 +14,7 @@ This revision:
 
 The discussion settled on a default lifetime, so production needs no setting, and the expired error names the time it expired.
 
-**Assumptions to confirm with your 👍:**
+**Assumptions:**
 - A default of 24 hours is right for every environment that sets none.
 
 **T1. Record when each quote expires** · kept
@@ -43,4 +43,4 @@ Validation (11.3): 2 open and new tasks, within `plan.max_tasks` of 10, each wit
 
 cc @mertenvg
 
-**To approve this plan, react 👍 to this comment.** Any other comment sends it back for revision.
+This plan is being worked: #124 moves to `planned`, and its items are created in the next pass. To overrule a decision in it, comment on this issue naming the decision. To pause the work, post `/hold`.

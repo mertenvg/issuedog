@@ -33,8 +33,9 @@ func TestLookupFindsEveryRow(t *testing.T) {
 		{SpecReview, Planning, ClassEpic, TriggerSpecApproved},
 		{Planning, Planning, ClassOwnerStory, TriggerPlanQuestions},
 		{Planning, Planning, ClassStory, TriggerRoundAnswered},
-		{Planning, PlanReview, ClassStory, TriggerPlanValid},
-		{Planning, Planned, ClassStory, TriggerPlanNoReview},
+		{Planning, Planned, ClassStory, TriggerPlanValid},
+		{PlanReview, Planned, ClassEpic, TriggerPlanReviewEnded},
+		{PlanReview, Planning, ClassOwnerStory, TriggerPlanReviewEnded},
 		{PlanReview, Planning, ClassEpic, TriggerPlanRevise},
 		{PlanReview, Planned, ClassOwnerStory, TriggerPlanApproved},
 		{InProgress, Ready, ClassTask, TriggerParentChangedTask},
@@ -97,6 +98,37 @@ func TestLookupFindsEveryRow(t *testing.T) {
 	}
 	if len(found) != len(table) {
 		t.Errorf("found %d distinct rows of %d", len(found), len(table))
+	}
+}
+
+// Every valid plan moves planning → planned, for an epic and either story,
+// and no row leads any class into plan-review: an issue there is one left
+// from before, which plan-review-ended moves on to planned or planning. A
+// task, a bug and a story with a parent still never enter spec-review.
+func TestPlanReviewIsNoStage(t *testing.T) {
+	for _, c := range []Class{ClassEpic, ClassStory, ClassOwnerStory} {
+		if _, err := Lookup(Planning, Planned, c, TriggerPlanValid); err != nil {
+			t.Errorf("Lookup(planning, planned, %s, plan-valid): %v", c, err)
+		}
+		if _, err := Lookup(Planning, PlanReview, c, TriggerPlanValid); !errors.Is(err, ErrNoTransition) {
+			t.Errorf("Lookup(planning, plan-review, %s, plan-valid) = %v, want no transition", c, err)
+		}
+		for _, to := range []Stage{Planned, Planning} {
+			if _, err := Lookup(PlanReview, to, c, TriggerPlanReviewEnded); err != nil {
+				t.Errorf("Lookup(plan-review, %s, %s, plan-review-ended): %v", to, c, err)
+			}
+		}
+	}
+	for _, r := range table {
+		if r.to == PlanReview {
+			t.Errorf("row %+v leads into plan-review", r)
+		}
+		if r.to == SpecReview && r.classes&(AnyTask|ClassStory|NewBugOrOwnerTask|ClassHumanTask) != 0 {
+			t.Errorf("row %+v leads a task, a bug or a story with a parent into spec-review", r)
+		}
+	}
+	if !Fits(PlanReview, fitsItems["epic"]) || !Fits(PlanReview, fitsItems["story"]) {
+		t.Error("an epic or a story left at plan-review doesn't fit it")
 	}
 }
 

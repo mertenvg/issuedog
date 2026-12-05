@@ -213,22 +213,38 @@ func assignPlanApproved(hash string) string {
 	return "<!-- issuedog:transition from=plan-review to=planned rev=1 body=" + hash + " cmd=r9 -->"
 }
 
-// An epic at plan-review assigns notify while its plan waits, and a pass
-// where nothing changed makes no request: no read of the issue, no
-// assignee write (#270). An approval, the move to planned, ends the item,
-// and so does a revision request, the move back to planning, so each
-// issue is unassigned the same pass, and a restart writes nothing. The
-// approval and the revision request aren't built yet (#268, #269), so
-// their moves are hand-built markers.
+// Plan review is no longer a stage, so nothing waits on the owner there.
+// Two epics left at plan-review from before, each assigned to notify as
+// its plan waited, are moved on in the first pass (PlanReviewEndedVisit),
+// and each is unassigned the same pass: the one with a clean plan revision
+// to planned, the other, with none, to planning, where no round waits
+// either (#270). Neither is assigned again: a pass after, a pass where
+// nothing changed, which makes no request of assignment's, no read of an
+// issue, no assignee write, and a restart, write nothing.
 func TestAssignPlanReview(t *testing.T) {
 	t.Parallel()
 	f, o := newFake(t), digestRunOrigin(t)
 	f.SetPermission(digestRunOwner, "admin")
-	approved, hash := assignPlanReview(f, digestRunOwner, digestRunOwner)
-	sentBack, _ := assignPlanReview(f, digestRunOwner, digestRunOwner)
+	planned, hash := assignPlanReview(f, digestRunOwner, digestRunOwner)
+	replanned := f.AddIssue(digestRunOwner, "Quote expiry", "Quotes should expire.", "type:epic")
+	f.AddLabel(replanned, app, "stage:plan-review")
+	f.AddComment(replanned, app, "<!-- issuedog:transition from=spec-review to=planning cmd=r7 rev=1 body=abcd1234 -->")
+	f.AddComment(replanned, app, "<!-- issuedog:transition from=planning to=plan-review run=p1 -->")
+	f.SetAssignees(planned, digestRunOwner)
+	f.SetAssignees(replanned, digestRunOwner)
 	d := assignDaemon(t, f, o, nil)
-	assignStep(t, f, d, "the first pass", assignAdd(approved, digestRunOwner), assignAdd(sentBack, digestRunOwner))
-	assignWant(t, f, "the first pass", map[int][]string{approved: {digestRunOwner}, sentBack: {digestRunOwner}})
+	assignStep(t, f, d, "the first pass", assignRemove(planned, digestRunOwner), assignRemove(replanned, digestRunOwner))
+	assignWant(t, f, "the first pass", nil)
+	for n, want := range map[int]string{
+		planned: "Plan review is no longer a stage: revision 1 of the plan is being worked, so this issue moves to `planned`.\n\n" +
+			"<!-- issuedog:transition from=plan-review to=planned rev=1 body=" + hash + " event=o",
+		replanned: "Plan review is no longer a stage: there's no clean plan revision, so the planner writes a new plan.\n\n" +
+			"<!-- issuedog:transition from=plan-review to=planning event=o",
+	} {
+		if got := commentBodies(f, n); !strings.HasPrefix(got[len(got)-1], want) {
+			t.Errorf("the first pass: #%d's newest comment =\n%s\nwant the move on from plan-review\n%s", n, got[len(got)-1], want)
+		}
+	}
 	assignStep(t, f, d, "a pass that reads the issues written to again")
 	from := len(f.Requests())
 	assignStep(t, f, d, "a pass where nothing changed")
@@ -238,18 +254,13 @@ func TestAssignPlanReview(t *testing.T) {
 		}
 	}
 	assignStep(t, f, assignDaemon(t, f, o, nil), "a restart")
-	f.AddComment(approved, app, assignPlanApproved(hash))
-	assignStep(t, f, d, "the approval", assignRemove(approved, digestRunOwner))
-	f.AddComment(sentBack, app, "<!-- issuedog:transition from=plan-review to=planning cmd=99 seen=99 -->")
-	assignStep(t, f, d, "the revision request", assignRemove(sentBack, digestRunOwner))
-	assignWant(t, f, "after both", nil)
-	assignStep(t, f, d, "a pass after both")
-	assignStep(t, f, assignDaemon(t, f, o, nil), "a restart after both")
+	assignWant(t, f, "a restart", nil)
 }
 
 // assignPlanReplayFake returns a setup for Replay: o/r with owner's epic
-// 1 at plan-review, assigned to waiting, and epic 2 approved to planned
-// from plan-review, assigned to approved.
+// 1 left at plan-review from before plan review ended, assigned to
+// waiting, and epic 2 approved to planned from plan-review, assigned to
+// approved.
 func assignPlanReplayFake(waiting, approved []string) func(testing.TB) *githubtest.Fake {
 	return func(t testing.TB) *githubtest.Fake {
 		t.Helper()
@@ -263,9 +274,10 @@ func assignPlanReplayFake(waiting, approved []string) func(testing.TB) *githubte
 	}
 }
 
-// Replay passes for the assign of a plan waiting at plan-review and the
-// unassign of one approved, alone and together, whatever write a crash
-// comes at (#270).
+// Replay passes for the move on of an epic left at plan-review, which
+// assigns nobody, as plan review is no longer a stage, with its unassign,
+// and the unassign of one approved from there, alone and together,
+// whatever write a crash comes at (#270).
 func TestAssignPlanReviewReplay(t *testing.T) {
 	t.Parallel()
 	o := digestNotifyOrigin(t)
@@ -274,9 +286,9 @@ func TestAssignPlanReviewReplay(t *testing.T) {
 		waiting, approved []string
 		want              []string
 	}{
-		{"an assign", nil, nil, []string{assignAdd(1, "owner")}},
-		{"an unassign", []string{"owner"}, []string{"owner"}, []string{assignRemove(2, "owner")}},
-		{"both", nil, []string{"owner"}, []string{assignAdd(1, "owner"), assignRemove(2, "owner")}},
+		{"a move on", nil, nil, nil},
+		{"an unassign", nil, []string{"owner"}, []string{assignRemove(2, "owner")}},
+		{"both", []string{"owner"}, []string{"owner"}, []string{assignRemove(1, "owner"), assignRemove(2, "owner")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setup := assignPlanReplayFake(tc.waiting, tc.approved)

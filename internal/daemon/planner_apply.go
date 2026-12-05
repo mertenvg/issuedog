@@ -14,7 +14,8 @@ import (
 
 // This file checks and applies the planner's results (#247, SPEC §9.1): a
 // question round, or a plan, posted as a plan revision that keeps the
-// plan's data in its plan-data marker (SPEC §5, §11.4).
+// plan's data in its plan-data marker (SPEC §5, §11.4), in the comment
+// that moves the issue to planned: plan review is no longer a stage.
 
 // planChecked is the sub-issue count Check read for run, and for a
 // revision the children it read, so Apply, which follows it on the same
@@ -57,7 +58,7 @@ func (p *Planner) Check(ctx context.Context, r Result) error {
 	if err != nil {
 		return &checkReadError{fmt.Errorf("the planner's facts on #%d: %w", r.S.Number, err)}
 	}
-	return checkPlan(out, p.facts(r, is, class, read))
+	return checkPlan(out, p.facts(r, class, read))
 }
 
 // planPriorCause is Check's error for issue n, planned before, whose
@@ -112,9 +113,8 @@ func (p *Planner) read(ctx context.Context, r Result, is state.Issue, cached boo
 	return read, nil
 }
 
-// facts are what checkPlan holds r's output to on an issue in state is, of
-// class class, with the sub-issues and, for a revision, the children read
-// read:
+// facts are what checkPlan holds r's output to on an issue of class
+// class, with the sub-issues and, for a revision, the children read read:
 //   - the config's scopes, plan.max_tasks, models.allowed,
 //     loop.max_questions_per_round and notify;
 //   - the round a question round is asked as, the next of every stage's
@@ -122,11 +122,11 @@ func (p *Planner) read(ctx context.Context, r Result, is state.Issue, cached boo
 //   - the issue's priority, p2 with none, as the preamble gives it;
 //   - the plan revision a plan is posted as, one more than the latest
 //     (state.LatestRevision of plans, which number on their own), and
-//     whether it skips review (planSkipsReview), and the move's marker
-//     fields (Result.Move): they change the comment, so the length rule
-//     counts it as it's posted, but for the run's ID (planCommentBody);
+//     the move's marker fields (Result.Move), to planned: they change
+//     the comment, so the length rule counts it as it's posted, but for
+//     the run's ID (planCommentBody);
 //   - for a revision, the approved plan and its children (planPrior).
-func (p *Planner) facts(r Result, is state.Issue, class state.Class, read planChecked) planFacts {
+func (p *Planner) facts(r Result, class state.Class, read planChecked) planFacts {
 	c, a := p.Daemon.Config, p.Daemon.Step.Applier
 	latest, _ := state.LatestRevision(r.S, a.AppSlug, state.PlanRevision, r.Dirt.Has)
 	return planFacts{
@@ -141,23 +141,9 @@ func (p *Planner) facts(r Result, is state.Issue, class state.Class, read planCh
 		Priority:     "p" + strconv.Itoa(priority(r.S)),
 		Notify:       c.Notify,
 		Rev:          latest.Rev + 1,
-		NoReview:     planSkipsReview(c.Plan.Review, class, is),
-		Fields:       r.Move(state.PlanReview, state.TriggerPlanValid).Fields,
+		Fields:       r.Move(state.Planned, state.TriggerPlanValid).Fields,
 		Prior:        read.prior,
 	}
-}
-
-// planSkipsReview reports whether a plan on an issue in state is, of class
-// class, skips review and goes straight to planned (SPEC §11.3, §7.2):
-// only a story's, only when review, plan.review, is false, only
-// when the move that put the issue at planning (planEntry) carries no
-// origin, so the planning doesn't follow a discussion hold (SPEC §6.4),
-// and only for a first plan, of an issue never planned before. After a
-// discussion hold, and for any revision, however the issue came back to
-// planning (SPEC §7.2), the owner reviews the plan, whatever plan.review
-// says: a revision can close issues.
-func planSkipsReview(review bool, class state.Class, is state.Issue) bool {
-	return !review && class&state.AnyStory != 0 && planEntry(is).Fields["origin"] == "" && !plannedBefore(is)
 }
 
 // planEntry returns the move that put is at planning: its latest
@@ -201,13 +187,15 @@ func planEntry(is state.Issue) github.Marker {
 //     line (renderQuestions), with the direction questions alone, which
 //     questions= counts, once each implementation question is recorded
 //     under the body's Decisions heading (recordImplementation).
-//   - A plan's move is planning → plan-review on plan-valid, or, when it
-//     skips review (planSkipsReview), which a revision never does,
-//     planning → planned on plan-no-review. It is one comment: the plan (renderPlan), the move's
-//     transition marker, with rev=, the plan-data marker (planDataMarker),
-//     with a revision's kept items in full (planPrior.keptData),
-//     then the plan revision marker, rev= one more than the latest plan
-//     revision, with the hash of everything above it (Move.PlanRev).
+//   - A plan's move is planning → planned on plan-valid, for a first plan
+//     or a revision, whatever plan.review says, after a discussion hold or
+//     not (SPEC §7.2): the next pass creates its children or applies the
+//     revision from it (ChildrenVisit). It is one comment: the plan
+//     (renderPlan), the move's transition marker, with rev=, the
+//     plan-data marker (planDataMarker), with a revision's kept items in
+//     full (planPrior.keptData), then the plan revision marker, rev= one
+//     more than the latest plan revision, with the hash of everything
+//     above it (Move.PlanRev).
 //
 // Each move is r.Move's, keyed by the run, with seen= and the run's
 // model= and effort=.
@@ -235,7 +223,7 @@ func (p *Planner) Apply(ctx context.Context, a *Applier, r Result) error {
 	if err != nil {
 		return wrap(err)
 	}
-	f := p.facts(r, is, class, read)
+	f := p.facts(r, class, read)
 	// Nothing is rendered from output that fails: the comment's text
 	// states what checkPlan checked.
 	if err := checkPlan(out, f); err != nil {
@@ -262,13 +250,9 @@ func (p *Planner) Apply(ctx context.Context, a *Applier, r Result) error {
 	if err != nil {
 		return wrap(err)
 	}
-	to, trigger := state.PlanReview, state.TriggerPlanValid
-	if f.NoReview {
-		to, trigger = state.Planned, state.TriggerPlanNoReview
-	}
-	m := r.Move(to, trigger)
+	m := r.Move(state.Planned, state.TriggerPlanValid)
 	m.Text, m.PlanRev, m.Markers = renderPlan(*out.Plan, f.view()), f.Rev, []github.Marker{data}
-	logr.Infof("%s/%s#%d: posting plan revision %d, moving to %s", a.Owner, a.Repo, r.S.Number, f.Rev, to)
+	logr.Infof("%s/%s#%d: posting plan revision %d, moving to %s", a.Owner, a.Repo, r.S.Number, f.Rev, state.Planned)
 	if err := a.Transition(ctx, r.S, r.Dirt.Has, m); err != nil {
 		return wrap(err)
 	}

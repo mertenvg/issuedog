@@ -57,13 +57,12 @@ func TestHoldOriginResolveHeldAfterHold(t *testing.T) {
 	}
 }
 
-// planSkipsReview reads a /resume to planning, of a story held from the
+// planEntry reads a /resume to planning, of a story held from the
 // clarifying after a hold whose hold's at a parent's revision changed, as
-// the move that put it at planning (planEntry): with no origin, as resume
-// now writes it (TestHoldOriginChangedResume), its first plan skips review when plan.review is false;
-// with the old origin, which it carried before #417, it waits for review,
-// which SPEC §7.2's Skipping plan review doesn't ask for.
-func TestHoldOriginChangedSkipsReview(t *testing.T) {
+// the move that put it at planning: with no origin, as resume now writes
+// it (TestHoldOriginChangedResume), or with the old origin, which it
+// carried before #417.
+func TestHoldOriginChangedPlanEntry(t *testing.T) {
 	t.Parallel()
 	app := github.Author{Login: "issuedog[bot]", Type: "Bot"}
 	at := func(markers ...string) state.Issue {
@@ -85,8 +84,8 @@ func TestHoldOriginChangedSkipsReview(t *testing.T) {
 		{"with no origin", "from=held to=planning cmd=6 seen=7", true},
 		{"with the old origin", "from=held to=planning origin=planning cmd=6 seen=7", false},
 	} {
-		if got := planSkipsReview(false, state.ClassStory, at(after, hold, changed, tt.resume)); got != tt.want {
-			t.Errorf("%s: planSkipsReview is %t; want %t", tt.name, got, tt.want)
+		if got := planEntry(at(after, hold, changed, tt.resume)).Fields["origin"] == ""; got != tt.want {
+			t.Errorf("%s: planEntry has no origin %t; want %t", tt.name, got, tt.want)
 		}
 	}
 }
