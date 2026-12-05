@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -86,11 +85,7 @@ func (a *Applier) PostRevision(ctx context.Context, s *github.Snapshot, dirty fu
 // revision while the body still has its hash and isn't dirty (SPEC §7.4):
 // Apply moves the issue to planning with cmd=<comment id>, rev, body and
 // seen=<comment id>, so a comment posted after the /approve is planning's
-// input (state.Inputs), then the 👍. At plan-review, one posted after the
-// latest plan revision comment approves that plan revision while
-// state.PlanApproval gives no reason it can't be (SPEC §7.4, A plan that
-// nothing approves, and The body is edited at plan-review): Apply moves
-// the issue to planned the same way, with the plan's hash as body. Check
+// input (state.Inputs), then the 👍. Check
 // rejects it otherwise, with the reason, and when the table has no such
 // move for the issue's class (SPEC §7.2). At spec-review, a rejection for
 // a dirty body or a stale revision says whether a revision follows, and
@@ -104,20 +99,6 @@ func ApproveCommand() Handler {
 			// Once Apply's marker exists, the stage is planning or planned,
 			// so Step rejects or finishes the command before it asks Check.
 			is := state.Derive(c.S, a.AppSlug, c.Dirt.Has)
-			if is.Stage == state.PlanReview {
-				latest, why := state.PlanApproval(c.S, a.AppSlug, c.Dirt.Has)
-				switch {
-				case len(why) > 0:
-					return planRejection(latest, why, dirtyEditor(c.Dirt[state.BodyID], c.S.BodyEdit, a.AppSlug), planDirtyParent(c.S, is.Item))
-				case c.Comment.ID < latest.Comment && inTable(is, state.Planned, state.TriggerPlanApproved, "on approval") == nil:
-					// Dated only while a new /approve, or a 👍, could
-					// apply: else the table's reason holds for it too,
-					// and is returned below.
-					return Rejection{Reason: fmt.Sprintf("it was posted before plan revision %d, the latest. "+
-						"To approve that, react 👍 to it, or post `/approve` again", latest.Rev), Final: true, Dated: true}
-				}
-				return inTable(is, state.Planned, state.TriggerPlanApproved, "on approval")
-			}
 			latest, ok := state.LatestRevision(c.S, a.AppSlug, state.SpecRevision, c.Dirt.Has)
 			if c.Dirt.Has(state.BodyID) {
 				return Rejection{Reason: fmt.Sprintf("the issue description has an edit by %s that wasn't approved, so I can't approve it, "+
@@ -140,14 +121,13 @@ func ApproveCommand() Handler {
 				return stale()
 			case c.Comment.ID < latest.Comment && inTable(is, state.Planning, state.TriggerSpecApproved, "on approval") == nil:
 				// Dated only while a new /approve, or a 👍, could apply,
-				// as at plan-review.
+				// else the table's reason, below, holds for it too.
 				return Rejection{Reason: fmt.Sprintf("it was posted before revision %d, the latest. To approve that, react 👍 to it, or post `/approve` again", latest.Rev), Final: true, Dated: true}
 			}
 			return inTable(is, state.Planning, state.TriggerSpecApproved, "on approval")
 		},
 		Apply: func(ctx context.Context, a *Applier, c Cmd) error {
-			stage := state.Derive(c.S, a.AppSlug, c.Dirt.Has).Stage
-			return a.approve(ctx, c.S, c.Dirt, stage, state.CmdKey(c.Comment.ID), c.Comment.Author.Login+"'s `/approve`")
+			return a.approve(ctx, c.S, c.Dirt, state.CmdKey(c.Comment.ID), c.Comment.Author.Login+"'s `/approve`")
 		},
 	}
 }
@@ -187,100 +167,6 @@ func ivWordingStale(latest state.Revision, ok bool, by github.Author, follows bo
 		"To get one, edit the description yourself, or post `/revise <notes>`, or any other comment, for a new spec", why, login(by)), Final: true}
 }
 
-// planRejection is /approve's Rejection at plan-review for why, the
-// reasons state.PlanApproval gives that latest can't be approved, worded
-// like the spec's: the first of them, and the dirty body too when it's
-// among them. The daemon posts no plan revision of its own (SPEC §7.4), so
-// where only a new plan helps, the reason says how to get one, and is Final.
-// PlanNoRevision may mean the only plan comment was made dirty or deleted,
-// not that no plan was ever posted, so it doesn't say "yet". A dirty body
-// stays dirty through a new plan, so its reason is Final too, and says
-// that a new plan won't help (#229), and what does (planDirtyClears),
-// which also gets the new plan any other reason needs, so then that's what
-// the reply says to do, as the digest's item does (#525). editor is
-// dirtyEditor's, for the body, and parent is planDirtyParent's.
-func planRejection(latest state.Revision, why []state.PlanReason, editor string, parent planParent) Rejection {
-	const replan = "To get a new plan, post `/revise`, or any other comment"
-	if len(why) == 0 {
-		// Callers ask only once there's a reason, so this is a bug's.
-		return Rejection{Reason: fmt.Sprintf("plan revision %d can't be approved, for no reason given", latest.Rev)}
-	}
-	dirty := fmt.Sprintf("the issue description has an edit by %s that wasn't approved", editor)
-	var first string
-	switch why[0] {
-	case state.PlanNoRevision:
-		first = "there's no clean plan revision to approve"
-	case state.PlanHidden:
-		first = fmt.Sprintf("a comment of mine after plan revision %d was edited without approval or deleted, "+
-			"so it may hide a newer plan revision", latest.Rev)
-	case state.PlanChanged:
-		first = fmt.Sprintf("the comment of plan revision %d was edited after I posted it, "+
-			"so it no longer matches that revision's hash, `%s`", latest.Rev, latest.Hash)
-	case state.PlanBodyDirty:
-		first = dirty + ", so I can't approve the plan"
-	default:
-		return Rejection{Reason: fmt.Sprintf("plan revision %d can't be approved (reason %d)", latest.Rev, why[0])}
-	}
-	switch {
-	case !slices.Contains(why, state.PlanBodyDirty):
-		return Rejection{Reason: first + ". " + replan, Final: true}
-	case why[0] != state.PlanBodyDirty:
-		first += ", and " + dirty
-	}
-	return Rejection{Reason: first + ". " + planDirtyClears(parent), Final: true}
-}
-
-// planDirtyClears is what /approve's rejection at plan-review says of a
-// dirty body: nothing at planning or plan-review rewrites the body (SPEC
-// §7.4), so a new comment, or a new plan, wouldn't help (#229), and what
-// does, the App's full rewrite of the body (SPEC §5.1). For an epic or a
-// story with no parent, parent the zero planParent, that's the
-// interviewer's next spec, so it names the stage that gets one (#331). The
-// interviewer never rewrites a story with a parent, whose body is its item
-// of its parent's plan (SPEC §9.1), so for one, parent its parent as
-// planDirtyParent names it, it's the rewrite that an approved revision of
-// that plan which changes the story makes (SPEC §6.4, childRewrite), which
-// also sends the story back to planning (#525). A parent in another repo
-// isn't planned from here, as the App plans only this repo's issues, so
-// for one it says that plan can't be revised from here, instead of
-// pointing at it (#638).
-func planDirtyClears(parent planParent) string {
-	const nothing = "Nothing at `planning` or `plan-review` rewrites the description, so sending the plan back won't clear the edit. "
-	switch {
-	case parent.ref == "":
-		return nothing + "To clear it, move the issue to `stage:clarifying`: that gets a new spec from the interviewer, " +
-			"which replaces the edit, and then a new plan"
-	case parent.elsewhere:
-		return nothing + fmt.Sprintf("Nor does the interviewer, as this story's description is its item of %s's plan, "+
-			"which I can't revise from here, as it's in another repo", parent.ref)
-	}
-	return nothing + fmt.Sprintf("Nor does the interviewer, as this story's description is its item of %s's plan. "+
-		"To clear it, get a revision of %s's plan that changes this story, as by moving %s to `stage:planning`: "+
-		"once that's approved, I rewrite the description from it, which replaces the edit, and this story gets a new plan",
-		parent.ref, parent.ref, parent.ref)
-}
-
-// planParent is a story's parent as planDirtyParent names it, for
-// planDirtyClears and the digest's item: ref is "#P", or "owner/name#P"
-// for a parent in another repo, elsewhere. The zero planParent is no
-// parent.
-type planParent struct {
-	ref       string
-	elsewhere bool
-}
-
-// planDirtyParent is s's parent when it, s's class, is a story with a
-// parent (ivParentStory), and the zero planParent for any other issue:
-// "#P", or "owner/name#P" for a parent in another repo, which "#P" would
-// link wrongly, its repo as its repository_url names it
-// (github.Snapshot.ParentRepo), escaped (SPEC §5.1).
-func planDirtyParent(s *github.Snapshot, it state.Item) planParent {
-	if !ivParentStory(it) {
-		return planParent{}
-	}
-	return planParent{ref: github.Escape(s.ParentRepo) + "#" + strconv.Itoa(s.Parent), elsewhere: s.ParentRepo != ""}
-}
-
 // dirtyEditor names by, the login Dirt gives an editor who made the body
 // dirty, in /approve's rejections: as code and defused, as the hold and
 // the spec's rewrite comment name them, only when dirtyNamed confirms
@@ -308,16 +194,13 @@ func dirtyNamed(by string, last github.Edit, appSlug string) bool {
 }
 
 // ApproveByReaction returns the reaction trigger for Step.Reactions that
-// approves a spec or a plan by 👍 (SPEC §7.4). At spec-review, the earliest
+// approves a spec by 👍 (SPEC §7.4). At spec-review, the earliest
 // 👍 on the latest spec revision comment from a user trust trusts, not a
 // bot (firstTrustedThumb, as a hand-off's end and a follow-up's approval
 // take theirs), approves it while the body still has its hash: the issue
-// moves to planning with cmd=r<reaction id>, rev and body. At plan-review,
-// the same on the latest plan revision comment approves it while
-// state.PlanApproval gives no reason it can't be: the issue moves to
-// planned, with the plan's hash as body. Until then, its reactions aren't
-// read. Other 👍s, the App's, those on an earlier revision and those on a
-// revision of the other kind included, are ignored. At any other stage it
+// moves to planning with cmd=r<reaction id>, rev and body. Other 👍s,
+// the App's, those on an earlier revision and those on a plan comment
+// included, are ignored. At any other stage it
 // reads nothing, so removing the 👍 once the approval is applied changes
 // nothing. A 👍 the table can't apply is reported once by Transition (SPEC
 // §5.3), then only logged. An issue of a type ClassOf doesn't know is only
@@ -330,13 +213,6 @@ func ApproveByReaction(trust github.Trust) func(ctx context.Context, a *Applier,
 		case state.SpecReview:
 			var ok bool
 			if latest, ok = state.LatestRevision(s, a.AppSlug, state.SpecRevision, d.Has); !ok {
-				return nil
-			}
-		case state.PlanReview:
-			var why []state.PlanReason
-			if latest, why = state.PlanApproval(s, a.AppSlug, d.Has); len(why) > 0 {
-				r := planRejection(latest, why, dirtyEditor(d[state.BodyID], s.BodyEdit, a.AppSlug), planDirtyParent(s, is.Item))
-				logr.Debugf("%s/%s#%d: no approval of the plan by 👍: %s", a.Owner, a.Repo, s.Number, r.Reason)
 				return nil
 			}
 		default:
@@ -360,7 +236,7 @@ func ApproveByReaction(trust github.Trust) func(ctx context.Context, a *Applier,
 		if first == nil {
 			return nil
 		}
-		err = a.approve(ctx, s, d, is.Stage, state.ReactionKey(first.ID), first.User.Login+"'s 👍")
+		err = a.approve(ctx, s, d, state.ReactionKey(first.ID), first.User.Login+"'s 👍")
 		if errors.Is(err, state.ErrNoTransition) {
 			logr.Debugf("%s/%s#%d: ignoring the 👍 on %s revision %d: %v", a.Owner, a.Repo, s.Number, is.Stage, latest.Rev, err)
 			return nil
@@ -369,50 +245,32 @@ func ApproveByReaction(trust github.Trust) func(ctx context.Context, a *Applier,
 	}
 }
 
-// approve moves s on key from stage, spec-review or plan-review, approving
-// the latest revision of the stage's kind. by says whose approval it is.
-//   - From spec-review, to planning, if the body isn't dirty and still has
-//     the revision's hash, and the revision isn't Hidden.
-//   - From plan-review, to planned, if state.PlanApproval gives no reason
-//     it can't be.
+// approve moves s on key from spec-review to planning, approving the
+// latest spec revision, if the body isn't dirty and still has the
+// revision's hash, and the revision isn't Hidden. by says whose approval it is.
 //
-// The move's rev and body are the revision's number and hash, which
-// state.ApprovedPlan reads back for a plan. Its seen is a comment key's ID,
+// The move's rev and body are the revision's number and hash. Its seen is a comment key's ID,
 // else, for a 👍, the newest comment read (newestRead), so a comment posted
 // after s was read is the next stage's input. That swallows no revision
 // request: Step handled every comment in s first, and one it rejected for
 // the table or the type would make the approval fail the same way.
-func (a *Applier) approve(ctx context.Context, s *github.Snapshot, d Dirt, stage state.Stage, key state.Key, by string) error {
-	var latest state.Revision
-	var m Move
-	if stage == state.PlanReview {
-		var why []state.PlanReason
-		if latest, why = state.PlanApproval(s, a.AppSlug, d.Has); len(why) > 0 {
-			r := planRejection(latest, why, dirtyEditor(d[state.BodyID], s.BodyEdit, a.AppSlug), planDirtyParent(s, state.Derive(s, a.AppSlug, d.Has).Item))
-			logr.Debugf("%s/%s#%d: not approving the plan by %s: %s", a.Owner, a.Repo, s.Number, by, r.Reason)
-			return nil
-		}
-		m = Move{To: state.Planned, Trigger: state.TriggerPlanApproved, Key: key,
-			Fields: map[string]string{"rev": strconv.Itoa(latest.Rev), "body": latest.Hash},
-			Text:   fmt.Sprintf("Revision %d of the plan is approved, by %s.", latest.Rev, by)}
-	} else {
-		if d.Has(state.BodyID) {
-			logr.Debugf("%s/%s#%d: not approving by %s: the body has an edit by %s that wasn't approved", a.Owner, a.Repo, s.Number, by, d[state.BodyID])
-			return nil
-		}
-		latest, _ = state.LatestRevision(s, a.AppSlug, state.SpecRevision, d.Has)
-		if latest.Hidden {
-			logr.Debugf("%s/%s#%d: not approving revision %d by %s: a dirty or deleted comment of the App's after it may hide a newer one", a.Owner, a.Repo, s.Number, latest.Rev, by)
-			return nil
-		}
-		if hash := state.BodyHash(s.Body); hash != latest.Hash {
-			logr.Debugf("%s/%s#%d: not approving revision %d by %s: the body's hash is %s, not %s", a.Owner, a.Repo, s.Number, latest.Rev, by, hash, latest.Hash)
-			return nil
-		}
-		m = Move{To: state.Planning, Trigger: state.TriggerSpecApproved, Key: key,
-			Fields: map[string]string{"rev": strconv.Itoa(latest.Rev), "body": latest.Hash},
-			Text:   fmt.Sprintf("Revision %d of the spec is approved, by %s.", latest.Rev, by)}
+func (a *Applier) approve(ctx context.Context, s *github.Snapshot, d Dirt, key state.Key, by string) error {
+	if d.Has(state.BodyID) {
+		logr.Debugf("%s/%s#%d: not approving by %s: the body has an edit by %s that wasn't approved", a.Owner, a.Repo, s.Number, by, d[state.BodyID])
+		return nil
 	}
+	latest, _ := state.LatestRevision(s, a.AppSlug, state.SpecRevision, d.Has)
+	if latest.Hidden {
+		logr.Debugf("%s/%s#%d: not approving revision %d by %s: a dirty or deleted comment of the App's after it may hide a newer one", a.Owner, a.Repo, s.Number, latest.Rev, by)
+		return nil
+	}
+	if hash := state.BodyHash(s.Body); hash != latest.Hash {
+		logr.Debugf("%s/%s#%d: not approving revision %d by %s: the body's hash is %s, not %s", a.Owner, a.Repo, s.Number, latest.Rev, by, hash, latest.Hash)
+		return nil
+	}
+	m := Move{To: state.Planning, Trigger: state.TriggerSpecApproved, Key: key,
+		Fields: map[string]string{"rev": strconv.Itoa(latest.Rev), "body": latest.Hash},
+		Text:   fmt.Sprintf("Revision %d of the spec is approved, by %s.", latest.Rev, by)}
 	m.Fields[state.FieldSeen] = key.ID
 	if _, ok := key.Comment(); !ok {
 		m.Fields[state.FieldSeen] = strconv.FormatInt(newestRead(s, a.AppSlug, latest.Comment), 10)
@@ -490,9 +348,6 @@ func inTable(is state.Issue, to state.Stage, trigger state.Trigger, on string) e
 //   - At spec-review, it sends the spec back, to clarifying. The comment is
 //     the notes in state.Inputs, and a comment posted after it is the next
 //     round's answer.
-//   - At plan-review, it sends the plan back, to planning (SPEC §7.4).
-//     The comment is the next planner run's notes in state.Inputs, and a
-//     comment posted after it is planning's input too.
 //
 // Check rejects it when the table has no such move for the issue's class
 // (SPEC §7.2).
@@ -500,13 +355,10 @@ func ReviseCommand() Handler {
 	return Handler{
 		Check: func(_ context.Context, a *Applier, c Cmd) error {
 			// Once Apply's marker exists, the stage is clarifying or
-			// planning, so Step rejects or finishes the command before it
+			// later, so Step rejects or finishes the command before it
 			// asks Check.
 			is := state.Derive(c.S, a.AppSlug, c.Dirt.Has)
-			if is.Stage != state.PlanReview {
-				return inTable(is, state.Clarifying, state.TriggerSpecRevise, "on a revision request")
-			}
-			return inTable(is, state.Planning, state.TriggerPlanRevise, "on a revision request")
+			return inTable(is, state.Clarifying, state.TriggerSpecRevise, "on a revision request")
 		},
 		Apply: func(ctx context.Context, a *Applier, c Cmd) error {
 			// Apply runs only until its marker exists, so the stage is
@@ -514,10 +366,6 @@ func ReviseCommand() Handler {
 			m := Move{To: state.Clarifying, Trigger: state.TriggerSpecRevise, Key: state.CmdKey(c.Comment.ID),
 				Fields: map[string]string{state.FieldSeen: strconv.FormatInt(c.Comment.ID, 10)},
 				Text:   fmt.Sprintf("The spec is sent back for revision, with %s's comment as the notes.", c.Comment.Author.Login)}
-			if state.Derive(c.S, a.AppSlug, c.Dirt.Has).Stage == state.PlanReview {
-				m.To, m.Trigger = state.Planning, state.TriggerPlanRevise
-				m.Text = fmt.Sprintf("The plan is sent back for revision, with %s's comment as the notes.", c.Comment.Author.Login)
-			}
 			if err := a.Transition(ctx, c.S, c.Dirt.Has, m); err != nil {
 				return fmt.Errorf("revise: %w", err)
 			}
@@ -529,13 +377,12 @@ func ReviseCommand() Handler {
 // requested returns the /revise that comment c, trusted input, stands for
 // if it is a revision request (SPEC §7.4), and the review stage it was
 // posted at: a comment that isn't a command and that no marker names,
-// posted at spec-review after the latest spec revision, or at plan-review
-// after the latest plan revision, whatever the stage is now. The stage c
+// posted at spec-review after the latest spec revision,
+// whatever the stage is now. The stage c
 // was posted at is its round's (postedAt), so a remark left at another
 // stage never counts. After the revision is after its Seen, if it has one,
 // as a comment posted after the App read the issue may come before the
-// revision comment; else after its comment. A plan revision's Seen is that
-// of the move in its comment.
+// revision comment; else after its comment.
 //
 // So a request rejected at a review stage whose reply was lost still gets
 // it after the stage moves on (Step.handle). The latest revision is then
@@ -551,15 +398,11 @@ func requested(s *github.Snapshot, appSlug string, d Dirt, is state.Issue, c git
 	if _, cmd := state.ParseCommand(c.Body); cmd || is.Keys[state.CmdKey(c.ID)] {
 		return state.Command{}, "", false
 	}
-	posted, kind := postedAt(s, appSlug, d, c.ID), state.SpecRevision
-	switch posted {
-	case state.SpecReview:
-	case state.PlanReview:
-		kind = state.PlanRevision
-	default:
+	posted := postedAt(s, appSlug, d, c.ID)
+	if posted != state.SpecReview {
 		return state.Command{}, "", false
 	}
-	latest, _ := state.LatestRevision(s, appSlug, kind, d.Has)
+	latest, _ := state.LatestRevision(s, appSlug, state.SpecRevision, d.Has)
 	if c.ID <= cmp.Or(latest.Seen, latest.Comment) {
 		return state.Command{}, "", false
 	}

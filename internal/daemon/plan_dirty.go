@@ -25,13 +25,6 @@ const planDirtyText = "A comment of mine was edited without approval, and it hel
 const specDirtyText = "A comment of mine was edited without approval, and it held this issue's move to `spec-review`, so I've recorded the move again here. " +
 	"It's no revision of the spec: to approve the spec, approve the next revision I post. To send it back, post `/revise <notes>`, or any other comment."
 
-// planResumeDirtyText is the App's line above the /resume move back to
-// plan-review from held that it records again (reviewDirtyRestore). The
-// dirty comment is an App comment after the latest plan revision, so that
-// revision is hidden (state.PlanHidden), as /approve's reply says.
-const planResumeDirtyText = "A comment of mine was edited without approval, and it held this issue's move back to `plan-review` from `held`, so I've recorded the move again here. " +
-	"That comment may have hidden a newer plan revision, so I can't approve the plan. To get a new plan, post `/revise <notes>`, or any other comment."
-
 // planDirtyKeyPrefix and specDirtyKeyPrefix start the event key of a move
 // reviewDirtyRestore records again, before the ID of the dirty comment
 // that hid it. No label event's ID, which an override's event= names,
@@ -54,13 +47,12 @@ type reviewDirtyMove struct {
 
 // reviewDirtyMoves are the moves reviewDirtyRestore records again: the
 // interviewer's spec, posted with its spec revision (SPEC §7.4), the
-// planner's plan comment, a plan revision (SPEC §11.4), and /resume's
-// move back to plan-review from held, in the App's comment applying it
-// (SPEC §6.4). No two have the same from and to.
+// planner's plan comment, a plan revision (SPEC §11.4). No two have the
+// same from and to. A /resume's move back to plan-review from held isn't
+// one: plan review ended, and PlanReviewEndedVisit moves the issue on.
 var reviewDirtyMoves = []reviewDirtyMove{
 	{state.Clarifying, state.SpecReview, state.TriggerSpecWritten, specDirtyKeyPrefix, specDirtyText},
 	{state.Planning, state.Planned, state.TriggerPlanValid, planDirtyKeyPrefix, planDirtyText},
-	{state.Held, state.PlanReview, state.TriggerResume, planDirtyKeyPrefix, planResumeDirtyText},
 }
 
 // reviewDirtyRestore records again, in an App comment of its own, the

@@ -142,7 +142,7 @@ func planOfK(t testing.TB, f *githubtest.Fake, k childPlan, to state.Stage) {
 // then more.
 func planAtReview(k childPlan, more func(t testing.TB, f *githubtest.Fake)) func(testing.TB) *githubtest.Fake {
 	return atPlanning(k, func(t testing.TB, f *githubtest.Fake) {
-		planOfK(t, f, k, state.PlanReview)
+		planOfK(t, f, k, state.Planned)
 		more(t, f)
 	})
 }

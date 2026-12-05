@@ -1021,8 +1021,10 @@ func isRoundStage(label string) bool {
 	return ok && (stage == state.Clarifying || stage == state.Planning)
 }
 
-// isReview reports whether label is the stage label of spec-review or
-// plan-review, where a 👍 on a revision approves it (ApproveByReaction).
+// isReview reports whether label is the stage label of spec-review, where
+// a 👍 on a revision approves it (ApproveByReaction), or plan-review. No
+// 👍 approves anything there, but PlanReviewEndedVisit must visit an issue
+// left at plan-review to move it on, so it stays here.
 func isReview(label string) bool {
 	stage, ok := state.ParseLabel(label)
 	return ok && (stage == state.SpecReview || stage == state.PlanReview)

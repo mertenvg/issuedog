@@ -115,7 +115,7 @@ func postPlan(t testing.TB, f *githubtest.Fake, n, rev int, want int64) {
 // revision rev, comment back+1.
 func replan(t testing.TB, f *githubtest.Fake, rev int, back int64) {
 	t.Helper()
-	moveOn(t, f, 1, daemon.Move{To: state.Planning, Trigger: state.TriggerPlanRevise, Key: state.Key{Field: "run", ID: fmt.Sprintf("b%d", rev)}}, back)
+	moveOn(t, f, 1, daemon.Move{To: state.Planning, Trigger: state.TriggerPlanReviewEnded, Key: state.Key{Field: "run", ID: fmt.Sprintf("b%d", rev)}}, back)
 	postPlan(t, f, 1, rev, back+1)
 }
 

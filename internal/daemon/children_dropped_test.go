@@ -229,9 +229,8 @@ func droppedEpic(revision func(testing.TB) map[string]any) func(testing.TB) *git
 		f.AddComment(n, app, "Moved.\n\n<!-- issuedog:transition "+revByOwner+" -->")
 		f.RemoveLabel(n, app, "stage:plan-review")
 		f.AddLabel(n, app, "stage:planning")
-		c := revMove(t, f, n, daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
+		revMove(t, f, n, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
 			PlanRev: 2, Text: planText(n, 2), Markers: []github.Marker{changedPlanData(t, revision(t))}})
-		f.AddReaction(c, "owner", "+1")
 		f.ForgetWrites()
 		return f
 	}

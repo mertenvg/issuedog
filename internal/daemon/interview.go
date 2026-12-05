@@ -819,7 +819,7 @@ func renderSpecNote(out interviewOutput) string {
 // task held at in-progress, whose run the hold dropped, to ready
 // (resumeTo, SPEC §6.4), then standing, the App's line on a revision that
 // still stands, if any, then out's message, then the cc line for notify
-// when the issue waits on the owner there, at a review stage or at
+// when the issue waits on the owner there, at spec-review or at
 // needs-human.
 func renderUnchanged(out interviewOutput, origin state.Stage, standing string, notify []string) string {
 	parts := []string{fmt.Sprintf("Nothing in the discussion during the hold changes this issue, so it goes back to `%s`.", origin)}
@@ -833,7 +833,7 @@ func renderUnchanged(out interviewOutput, origin state.Stage, standing string, n
 	if strings.TrimSpace(out.Message) != "" {
 		parts = append(parts, block(out.Message))
 	}
-	if origin == state.SpecReview || origin == state.PlanReview || origin == state.NeedsHuman {
+	if origin == state.SpecReview || origin == state.NeedsHuman {
 		parts = append(parts, ccLines(notify)...)
 	}
 	return github.Escape(strings.Join(parts, "\n\n"))

@@ -679,9 +679,8 @@ func revApproved(t testing.TB) *githubtest.Fake {
 func revApprovedWith(t testing.TB, data github.Marker) *githubtest.Fake {
 	f := newFake(t)
 	r := revStory(t, f, revByOwner)
-	c := revMove(t, f, r.n, daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
+	revMove(t, f, r.n, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
 		PlanRev: 2, Text: planText(r.n, 2), Markers: []github.Marker{data}})
-	f.AddReaction(c, "owner", "+1")
 	f.ForgetWrites()
 	return f
 }

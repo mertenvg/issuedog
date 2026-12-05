@@ -231,23 +231,23 @@ func ivHoldSection(s *github.Snapshot, origin state.Stage, sp ivHoldSpan, in ivH
 }
 
 // ivHoldRevises reports whether the interviewer handles a /revise that
-// waited through a hold from origin (ivHoldRevise): one from a review
-// stage, spec-review (SPEC §6.4) or plan-review (#294), where a
-// /revise applies.
+// waited through a hold from origin (ivHoldRevise): one from spec-review
+// (SPEC §6.4), the only stage where a /revise applies.
 func ivHoldRevises(origin state.Stage) bool {
-	return origin == state.SpecReview || origin == state.PlanReview
+	return origin == state.SpecReview
 }
 
 // ivPlanOrigin reports whether the interviewer may return plan at the
 // clarifying after a hold from origin (#294): planning, plan-review or
-// planned, the stages of an issue's plan.
+// planned, the stages of an issue's plan. Plan-review is no longer a
+// stage, but a hold from before plan review ended may still name it.
 func ivPlanOrigin(origin state.Stage) bool {
 	return origin == state.Planning || origin == state.PlanReview || origin == state.Planned
 }
 
 // ivHoldRevise returns the /revise the interviewer handles at the
-// clarifying after a hold from a review stage (ivHoldRevises, #294,
-// SPEC §6.4), or nil: the oldest clean comment above
+// clarifying after a hold from spec-review (ivHoldRevises, SPEC §6.4), or
+// nil: the oldest clean comment above
 // from, the bound before the after-hold period's first hold (ivHoldSpan),
 // and not above seen, if seen is set, by a trusted user, whose /revise
 // passes its own check at the stage the issue came from, that no marker
@@ -255,11 +255,9 @@ func ivPlanOrigin(origin state.Stage) bool {
 // (state.Command.Waits), so nothing else handles it. The interviewer's
 // move names it with cmd= (Move.check), so it's processed, and isn't
 // applied again: it's the interviewer's revision notes, whatever the
-// outcome. After a hold from plan-review, one that a spec move names is
-// used up there too, answered in the spec's message, and one that a plan
-// move names is the planner's (plannerHoldOf). Only one is handled at a
-// time, as a marker names one cmd: another one waits for the next run, or
-// applies once the issue is at the review stage again.
+// outcome. Only one is handled at a time, as a marker names one cmd:
+// another one waits for the next run, or applies once the issue is at
+// spec-review again.
 func ivHoldRevise(ctx context.Context, a *Applier, tc trustCache, s *github.Snapshot, d Dirt, is state.Issue, from, seen int64) (*github.Comment, error) {
 	origin := ivHoldOrigin(is)
 	if !ivHoldRevises(origin) {
@@ -322,15 +320,12 @@ func ivHoldMove(outcome string, origin state.Stage) (state.Stage, state.Trigger)
 // ivHoldFields is what Apply adds to the interviewer's move at the
 // clarifying after a hold (#189), and what it does after the move.
 //
-// It names a /revise that waited through the hold after a hold from either
-// review stage, spec-review or plan-review (ivHoldRevises): the /revise is
-// the interviewer's revision notes, whatever it returns (#294, which
-// replaced #271's interim rule that left one from plan-review to apply
-// back there). After unchanged, it's used up, and the revision that stood
-// still stands; after plan, the planner gets it (plannerHoldOf). After a
-// hold from planning, or any other stage, where no /revise applies, it
-// names none, and the /revise waits until the issue is at a stage where it
-// is applied or rejected as usual.
+// It names a /revise that waited through the hold after a hold from
+// spec-review (ivHoldRevises): the /revise is the interviewer's revision
+// notes, whatever it returns (#294). After unchanged, it's used up, and
+// the revision that stood still stands. After a hold from any other stage,
+// where no /revise applies, it names none, and the /revise waits until the
+// issue is at a stage where it is applied or rejected as usual.
 type ivHoldFields struct {
 	origin state.Stage // the stage the issue came from (ivHoldOrigin), or ""
 	revise int64       // the /revise the move names (ivHoldRevise), or 0
@@ -405,10 +400,6 @@ func (h ivHoldFields) ack(ctx context.Context, a *Applier, wrap func(error) erro
 //     it, as only then does a 👍 or /approve on it approve it (SPEC §7.4).
 //     Otherwise ReviewVisit posts a new revision once the issue is at
 //     spec-review;
-//   - at plan-review, the latest plan revision, while state.PlanApproval
-//     gives no reason it can't be approved (#271). Otherwise nothing
-//     approves it until a new plan, which /revise or any comment gets
-//     there (SPEC §7.4);
 //   - at needs-human, that the hand-off from before the hold still stands,
 //     as latestHandoff reads it once the task is back there (SPEC §9.3), or
 //     for a human task, how to say it's done.
@@ -422,12 +413,6 @@ func ivHoldStanding(s *github.Snapshot, appSlug string, d Dirt, to state.Stage) 
 			return ""
 		}
 		return fmt.Sprintf("Revision %d of the spec, `%s`, still stands: to approve it, react 👍 to it, or post `/approve`.", latest.Rev, latest.Hash)
-	case state.PlanReview:
-		latest, why := state.PlanApproval(s, appSlug, d.Has)
-		if len(why) > 0 {
-			return ""
-		}
-		return fmt.Sprintf("Revision %d of the plan, `%s`, still stands: to approve it, react 👍 to it, or post `/approve`.", latest.Rev, latest.Hash)
 	case state.NeedsHuman:
 		if state.Derive(s, appSlug, d.Has).Item.Human {
 			return "When it's done, reply `/done` or react 👍 to this issue."

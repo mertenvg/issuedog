@@ -638,13 +638,13 @@ func waitTypeWhy(s *github.Snapshot, is state.Issue, next state.Stage, trigger s
 // says that sending it back gets one. A dirty body stays dirty through a
 // new plan, as nothing at planning or plan-review rewrites it (SPEC
 // §7.4), so then the last line says instead what clears it, as /approve's
-// rejection does (planDirtyClears, #331): moving the issue to clarifying,
+// rejection did (#331): moving the issue to clarifying,
 // where the interviewer's new spec replaces the edit, and then a new plan,
 // which also stands in for the new plan the other reasons need. For a
 // story with a parent, which the interviewer never rewrites (SPEC §9.1),
 // it's an approved revision of the parent's plan that changes the story,
 // which rewrites its body and sends it back to planning (SPEC §6.4, #525),
-// named as planDirtyParent names it, with its repo if that isn't this one.
+// named "#P", or "owner/name#P", escaped, for a parent in another repo.
 // The App plans only this repo's issues, so for a parent in another repo
 // it says that plan can't be revised from here instead (#638).
 func waitPlanApprovalLines(in waitInput, is state.Issue) (int, int64, []waitLine) {
@@ -677,7 +677,7 @@ func waitPlanApprovalLines(in waitInput, is state.Issue) (int, int64, []waitLine
 			dirty = true
 		}
 	}
-	why = append(why, waitTypeWhy(s, is, state.Planned, state.TriggerPlanApproved)...)
+	why = append(why, waitTypeWhy(s, is, state.Planned, state.TriggerPlanReviewEnded)...)
 	for _, w := range why {
 		lines = append(lines, waitLine{Text: "It can't be approved yet: " + w + "."})
 	}
@@ -685,14 +685,15 @@ func waitPlanApprovalLines(in waitInput, is state.Issue) (int, int64, []waitLine
 		lines = append(lines, waitLine{Text: "React 👍 to the plan comment, or post `/approve`, to approve it."})
 	}
 	back := "Post `/revise <notes>`, or any other comment, to send it back."
-	switch p := planDirtyParent(s, is.Item); {
-	case dirty && p.elsewhere:
+	ref := github.Escape(s.ParentRepo) + "#" + strconv.Itoa(s.Parent)
+	switch p := ivParentStory(is.Item); {
+	case dirty && p && s.ParentRepo != "":
 		back = fmt.Sprintf("The description is its item of %s's plan, which can't be revised from here, as it's in another repo. "+
-			"Sending the plan back won't clear the edit.", p.ref)
-	case dirty && p.ref != "":
+			"Sending the plan back won't clear the edit.", ref)
+	case dirty && p:
 		back = fmt.Sprintf("Get a revision of %s's plan that changes the issue to clear the edit, as by moving %s to `stage:planning`: "+
 			"once that's approved, it rewrites the description, which replaces the edit, and then the issue gets a new plan. "+
-			"Sending the plan back won't clear it.", p.ref, p.ref)
+			"Sending the plan back won't clear it.", ref, ref)
 	case dirty:
 		back = "Move the issue to `stage:clarifying` to clear the edit: that gets a new spec from the interviewer, " +
 			"which replaces it, and then a new plan. Sending the plan back won't clear it."

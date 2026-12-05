@@ -133,9 +133,8 @@ func TestChildrenChangedNoRun(t *testing.T) {
 	setup := func(tb testing.TB) *githubtest.Fake {
 		f := newFake(tb)
 		r := revStory(tb, f, revByOwner)
-		c := revMove(tb, f, r.n, daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "event", ID: "77"},
+		revMove(tb, f, r.n, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "event", ID: "77"},
 			PlanRev: 2, Text: planText(r.n, 2), Markers: []github.Marker{planData(tb, revisionPlan)}})
-		f.AddReaction(c, "owner", "+1")
 		f.ForgetWrites()
 		return f
 	}

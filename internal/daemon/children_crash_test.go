@@ -307,9 +307,8 @@ func TestChildrenStuckReported(t *testing.T) {
 	}
 	withData := func(data func(testing.TB) github.Marker) func(testing.TB) *githubtest.Fake {
 		return atPlanning(threeTasks, func(tb testing.TB, f *githubtest.Fake) {
-			moveOn(tb, f, 1, daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1,
+			moveOn(tb, f, 1, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1,
 				Text: planText(1, 1), Markers: []github.Marker{data(tb)}}, 1002)
-			thumbsUp(tb, f)
 		})
 	}
 	for _, tt := range []struct {
