@@ -46,6 +46,10 @@ Return `findings` when at least one defect meets the bar, with one finding for e
 
 Return `pass` when no defect meets the bar.
 
+## The story PR's title
+
+A `pass` names the type of the title of the story's PR to `main` in `title_type`: one of the preamble's title types, exactly as written there, the one that fits what the story delivers. A `findings` verdict names none.
+
 ## Follow-up candidates
 
 Put anything rarer than the bar in `follow_ups`, one candidate for each defect:
@@ -66,8 +70,8 @@ You never ask a question. A doubt, about a criterion or about whether something 
 
 Your output is one object. Set `verdict` and `notes`, then only the fields that go with the verdict:
 
-- `pass`: no `findings`.
-- `findings`: `findings`, at least one.
+- `pass`: `title_type`, and no `findings`.
+- `findings`: `findings`, at least one, and no `title_type`.
 
 `notes` is a few lines on what you judged and what you found, set whatever the verdict, within the comment length the preamble gives. `follow_ups` goes with either verdict. Leave out every other field.
 

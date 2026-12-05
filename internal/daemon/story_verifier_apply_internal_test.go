@@ -58,6 +58,7 @@ func TestCheckStoryVerifier(t *testing.T) {
 	t.Parallel()
 	tip := strings.Repeat("a", 40)
 	scopes := []string{"booking"}
+	types := []string{"feat", "fix", "chore"}
 	// Notes that don't compress, so their marker is nearly as long as
 	// they are: 60% of the limit fits once, but not twice.
 	rnd := rand.New(rand.NewPCG(1, 2))
@@ -72,27 +73,30 @@ func TestCheckStoryVerifier(t *testing.T) {
 		results []verify.CommandResult
 		rules   []string
 	}{
-		"a pass":                           {out: storyVerifierOutput{Verdict: "pass", Notes: "n", FollowUps: []verifierFollowUp{storyTestCandidate("booking")}}, scopes: scopes},
+		"a pass":                           {out: storyVerifierOutput{Verdict: "pass", TitleType: "feat", Notes: "n", FollowUps: []verifierFollowUp{storyTestCandidate("booking")}}, scopes: scopes},
 		"findings":                         {out: storyVerifierOutput{Verdict: "findings", Notes: "n", Findings: []storyFinding{storyTestFinding("booking")}}, scopes: scopes},
-		"a pass with findings":             {out: storyVerifierOutput{Verdict: "pass", Notes: "n", Findings: []storyFinding{storyTestFinding("booking")}}, scopes: scopes, rules: []string{ruleOutcome}},
+		"a pass with findings":             {out: storyVerifierOutput{Verdict: "pass", TitleType: "feat", Notes: "n", Findings: []storyFinding{storyTestFinding("booking")}}, scopes: scopes, rules: []string{ruleOutcome}},
 		"findings with none":               {out: storyVerifierOutput{Verdict: "findings", Notes: "n"}, scopes: scopes, rules: []string{ruleOutcome}},
 		"another verdict":                  {out: storyVerifierOutput{Verdict: "question", Notes: "n"}, scopes: scopes, rules: []string{ruleOutcome}},
 		"a finding's scope off the list":   {out: storyVerifierOutput{Verdict: "findings", Notes: "n", Findings: []storyFinding{storyTestFinding("api")}}, scopes: scopes, rules: []string{ruleScope}},
-		"a candidate's scope off the list": {out: storyVerifierOutput{Verdict: "pass", Notes: "n", FollowUps: []verifierFollowUp{storyTestCandidate("api")}}, scopes: scopes, rules: []string{ruleScope}},
+		"a candidate's scope off the list": {out: storyVerifierOutput{Verdict: "pass", TitleType: "feat", Notes: "n", FollowUps: []verifierFollowUp{storyTestCandidate("api")}}, scopes: scopes, rules: []string{ruleScope}},
 		"none, with no scopes":             {out: storyVerifierOutput{Verdict: "findings", Notes: "n", Findings: []storyFinding{storyTestFinding("none")}}},
 		"booking, with no scopes":          {out: storyVerifierOutput{Verdict: "findings", Notes: "n", Findings: []storyFinding{storyTestFinding("booking")}}, rules: []string{ruleScope}},
 		"a title on two lines": {out: storyVerifierOutput{Verdict: "findings", Notes: "n",
 			Findings: []storyFinding{{Title: "a\nb", Criterion: "c", Class: "criterion", Scope: "booking", Detail: "d"}}}, scopes: scopes, rules: []string{ruleOneLine}},
 		"findings' candidates are dropped": {out: storyVerifierOutput{Verdict: "findings", Notes: "n", Findings: []storyFinding{storyTestFinding("booking")},
 			FollowUps: []verifierFollowUp{storyTestCandidate("api")}}, scopes: scopes},
-		"a failed command drops a pass's candidates": {out: storyVerifierOutput{Verdict: "pass", Notes: "n", FollowUps: []verifierFollowUp{storyTestCandidate("api")}},
+		"a failed command drops a pass's candidates": {out: storyVerifierOutput{Verdict: "pass", TitleType: "feat", Notes: "n", FollowUps: []verifierFollowUp{storyTestCandidate("api")}},
 			scopes: scopes, results: []verify.CommandResult{storyFailed("e2e", "broke")}},
-		"notes too long": {out: storyVerifierOutput{Verdict: "pass", Notes: long + long}, scopes: scopes, rules: []string{ruleLength}},
-		"notes long enough to fit once, but counted twice": {out: storyVerifierOutput{Verdict: "pass", Notes: long}, scopes: scopes, rules: []string{ruleLength}},
+		"a pass with no title type":                        {out: storyVerifierOutput{Verdict: "pass", Notes: "n"}, scopes: scopes, rules: []string{ruleTitleType}},
+		"a title type off the list":                        {out: storyVerifierOutput{Verdict: "pass", TitleType: "Feat", Notes: "n"}, scopes: scopes, rules: []string{ruleTitleType}},
+		"findings with a title type":                       {out: storyVerifierOutput{Verdict: "findings", TitleType: "fix", Notes: "n", Findings: []storyFinding{storyTestFinding("booking")}}, scopes: scopes, rules: []string{ruleOutcome}},
+		"notes too long":                                   {out: storyVerifierOutput{Verdict: "pass", TitleType: "feat", Notes: long + long}, scopes: scopes, rules: []string{ruleLength}},
+		"notes long enough to fit once, but counted twice": {out: storyVerifierOutput{Verdict: "pass", TitleType: "feat", Notes: long}, scopes: scopes, rules: []string{ruleLength}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			err := checkStoryVerifier(c.out, storyPass{Tip: tip, Branch: "issuedog/1-quotes", Results: c.results}, c.scopes)
+			err := checkStoryVerifier(c.out, storyPass{Tip: tip, Branch: "issuedog/1-quotes", Results: c.results}, c.scopes, types)
 			if got := ruleNames(err); !slices.Equal(got, c.rules) || (err == nil) != (len(c.rules) == 0) {
 				t.Errorf("checkStoryVerifier = %v, rules %q; want %q", err, got, c.rules)
 			}
@@ -134,8 +138,11 @@ func TestStoryCommandFindings(t *testing.T) {
 	if out.Verdict != "findings" || len(out.Findings) != 2 || out.Findings[0].Class != "regression" || out.Findings[1].Title != "Expired quotes book" {
 		t.Errorf("storyVerdict = %+v; want the command's finding first", out)
 	}
-	if out := storyVerdict(storyVerifierOutput{Verdict: "pass", Notes: "n"}, nil); out.Verdict != "pass" {
+	if out := storyVerdict(storyVerifierOutput{Verdict: "pass", Notes: "n", TitleType: "feat"}, nil); out.Verdict != "pass" || out.TitleType != "feat" {
 		t.Errorf("storyVerdict with no failed command = %+v; want the pass", out)
+	}
+	if out := storyVerdict(storyVerifierOutput{Verdict: "pass", Notes: "n", TitleType: "feat"}, []verify.CommandResult{storyFailed("e2e", "")}); out.Verdict != "findings" || out.TitleType != "" {
+		t.Errorf("storyVerdict with a failed command = %+v; want findings with no title type", out)
 	}
 }
 
@@ -311,7 +318,7 @@ func TestDecodeStoryVerifier(t *testing.T) {
 		if err != nil || out.Verdict != want || out.Notes == "" {
 			t.Errorf("the golden %s decodes as %+v, %v", name, out, err)
 		}
-		if err := checkStoryVerifier(out, storyPass{Tip: strings.Repeat("e", 40)}, []string{"api", "booking", "quotes"}); err != nil {
+		if err := checkStoryVerifier(out, storyPass{Tip: strings.Repeat("e", 40)}, []string{"api", "booking", "quotes"}, []string{"feat"}); err != nil {
 			t.Errorf("the golden %s fails its check: %v", name, err)
 		}
 	}

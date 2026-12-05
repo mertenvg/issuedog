@@ -154,9 +154,10 @@ func storyVerifierTask(number int, dir string) string {
 // checkout of head, branch's tip or with no branch main's commit, in which
 // the run commits nothing; the output contract, with no question; and
 // every value the prompt defers to it, with c's values: the scopes a
-// finding or a candidate may name (config.Scopes), or none, and the
-// comment's length (maxText less textRoom), which what it posts counts
-// towards twice.
+// finding or a candidate may name (config.Scopes), or none, the types a
+// pass may give the story PR's title (pr.title_types), and the comment's
+// length (maxText less textRoom), which what it posts counts towards
+// twice.
 func storyVerifierPreamble(c *config.Config, head, branch string) string {
 	scopes := "- This repo lists no scopes, so a finding's and a follow-up candidate's `scope` is `none`."
 	if len(c.Scopes) > 0 {
@@ -165,6 +166,10 @@ func storyVerifierPreamble(c *config.Config, head, branch string) string {
 			each[i] = "`" + github.Escape(sc) + "`"
 		}
 		scopes = "- A finding's and a follow-up candidate's `scope` is one of: " + strings.Join(each, ", ") + ", exactly as written."
+	}
+	types := make([]string, len(c.PR.TitleTypes))
+	for i, t := range c.PR.TitleTypes {
+		types[i] = "`" + github.Escape(t) + "`"
 	}
 	checkout := "the tip of the story branch " + checkCode(branch)
 	if branch == "" {
@@ -184,11 +189,12 @@ func storyVerifierPreamble(c *config.Config, head, branch string) string {
 			"Commit nothing and never push: any commit you make goes nowhere. You can't write to GitHub: issuedog checks your output and posts it.",
 		"## Output",
 		"- Return one object that matches the output schema, as the prompt below says: `verdict`, `notes`, and only the fields that go with the verdict. " +
-			"`pass` goes with no `findings`, `findings` with at least one, and `follow_ups` with either.",
+			"`pass` goes with `title_type` and no `findings`, `findings` with at least one and no `title_type`, and `follow_ups` with either.",
 		"- This run never asks: there's no question verdict and no `questions` field. Settle a doubt by the blocking bar, and say how in `notes`.",
 		"- issuedog also checks it against the limits below. Output that breaks one fails the run, and nothing is posted.",
 		"## Limits",
 		scopes,
+		"- A `pass`'s `title_type`, the type of the story PR's title, is one of: " + strings.Join(types, ", ") + " (`pr.title_types`), exactly as written.",
 		fmt.Sprintf("- The comment issuedog posts from your output is at most %d characters. "+
 			"It posts your notes and your findings, and a `pass` its follow-up candidates. "+
 			"Notes, findings and candidates count twice: once as shown, and once as kept, compressed, in a marker.", maxText-textRoom),
