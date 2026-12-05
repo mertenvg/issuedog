@@ -159,8 +159,8 @@ func TestLookupMissing(t *testing.T) {
 		{"placeholder as input", Held, PreviousAt, ClassTask, TriggerResume},
 		{"closed is not open", Closed, Held, ClassTask, TriggerHold},
 		{"nothing to merge hands off no more", Verifying, NeedsHuman, ClassTask, TriggerNothingToMerge},
-		{"plan sent back from plan-review", PlanReview, Planning, ClassEpic, TriggerPlanRevise},
-		{"plan approved at plan-review", PlanReview, Planned, ClassOwnerStory, TriggerPlanApproved},
+		{"plan sent back from plan-review", PlanReview, Planning, ClassEpic, Trigger("plan-revise")},
+		{"plan approved at plan-review", PlanReview, Planned, ClassOwnerStory, Trigger("plan-approved")},
 	} {
 		if _, err := Lookup(c.from, c.to, c.class, c.trigger); !errors.Is(err, ErrNoTransition) {
 			t.Errorf("%s: got %v, want ErrNoTransition", c.name, err)
@@ -589,7 +589,7 @@ func TestFitsUnchangedByCreatedRows(t *testing.T) {
 // trigger: nothing sends a plan back or approves it.
 func TestNoPlanReviseOrApprovedRow(t *testing.T) {
 	for _, r := range table {
-		if r.trigger == TriggerPlanRevise || r.trigger == TriggerPlanApproved {
+		if r.trigger == "plan-revise" || r.trigger == "plan-approved" {
 			t.Errorf("row %+v has an obsolete plan review trigger", r)
 		}
 	}

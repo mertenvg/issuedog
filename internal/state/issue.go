@@ -80,8 +80,6 @@ type Issue struct {
 // story and its failing tip, as origin story=#N tip=<SHA> (SPEC §5, Story
 // branch failures; §7.5). It's the one place the marker is read, and what
 // every later reader builds on (SPEC §5):
-//   - the digest's plan order (SPEC §9.4), which lists the stories one plan
-//     filed together, in the plan's item order (waitRank);
 //   - matching created children to their plan items (SPEC §5.2), and
 //     Item.Human, from a human task's human=1 (SPEC §9.3, Human);
 //   - the class: Item.FromPlan is true exactly when it names a plan
@@ -112,7 +110,7 @@ type Issue struct {
 // Plan is above 0 for a plan's item, Verify for a follow-up, and Story for
 // a story branch's failure: the zero Origin is none, so callers check Any,
 // or Plan for a plan's item alone. A follow-up's Plan is 0, and so is a
-// failure's, so the plan order and the matching of a plan's children leave
+// failure's, so the matching of a plan's children leaves
 // them alone. Fields the marker has besides plan, rev, item, human and a
 // human task's check fields, a follow-up's verify, run and item, or a
 // failure's story, tip, main and human, aren't kept here, and don't stop

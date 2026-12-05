@@ -100,9 +100,6 @@ func TestWaitFindHuman(t *testing.T) {
 		t.Errorf("got #%d %s %s %s comment %d p%d %q %v; want #30 human human-30, the issue's link, the body, p2, the raw title and %v",
 			got.Issue, got.Kind, got.Key, got.Link, got.Comment, got.Priority, got.Title, got.Created, s.CreatedAt)
 	}
-	if got.Plan != 0 || got.Index != 0 {
-		t.Errorf("got plan %d, index %d; want 0 and 0: only a plan's approval ranks in its plan's order", got.Plan, got.Index)
-	}
 	if !slices.Equal(got.Lines, waitHumanLinesWant) {
 		t.Errorf("lines:\n got %+v\nwant %+v", got.Lines, waitHumanLinesWant)
 	}
@@ -212,8 +209,9 @@ func TestWaitHumanLines(t *testing.T) {
 
 // SPEC §9.4's order of kinds: a follow-up comes after an approval and
 // before a question, a human task after a question and before a flag, a
-// plan's approval with an approval, a finished story after flags, and a
-// kind not mapped after that (#287, #270, #278).
+// pull request's with an approval, a finished story after flags, and a
+// kind not mapped after that (#287, #278). No kind is a plan's approval:
+// the kinds end at waitDropped, and every one has a name of its own.
 func TestWaitKindRank(t *testing.T) {
 	t.Parallel()
 	order := []waitKind{waitError, waitHold, waitApproval, waitFollowUp, waitQuestion, waitHuman, waitFlag, waitDone, waitKind(13)}
@@ -222,8 +220,14 @@ func TestWaitKindRank(t *testing.T) {
 			t.Errorf("%s ranks %d, %s ranks %d; want %s first", a, a.rank(), b, b.rank(), a)
 		}
 	}
-	if waitPlanApproval.rank() != waitApproval.rank() {
-		t.Errorf("a plan's approval ranks %d, an approval %d; want the same", waitPlanApproval.rank(), waitApproval.rank())
+	if waitPR.rank() != waitApproval.rank() {
+		t.Errorf("a pull request ranks %d, an approval %d; want the same", waitPR.rank(), waitApproval.rank())
+	}
+	for k := waitError; k <= waitDropped; k++ {
+		if name := k.String(); strings.Contains(name, "plan") || strings.HasPrefix(name, "kind") || strings.Contains(waitKeyPrefix[k], "plan") ||
+			strings.Contains(digestRenderKindName(k), "Plan") {
+			t.Errorf("kind %d is %q, keyed %q, named %q; want no plan kind and every kind named", k, name, waitKeyPrefix[k], digestRenderKindName(k))
+		}
 	}
 }
 
@@ -237,7 +241,7 @@ func waitHumanRankItems() []waitItem {
 		{Issue: 63, Kind: waitHuman, Key: "human-63", Priority: 3, Created: waitT0},
 		{Issue: 64, Kind: waitHuman, Key: "human-64", Priority: 1, Created: waitT0},
 		{Issue: 65, Kind: waitQuestion, Key: "q-65-1", Priority: 3, Created: waitT0, Comment: 1},
-		{Issue: 66, Kind: waitPlanApproval, Key: "plan-66-1", Priority: 3, Created: waitT0, Comment: 1},
+		{Issue: 66, Kind: waitPR, Key: "pr-66-1", Priority: 3, Created: waitT0, Comment: 1},
 		{Issue: 67, Kind: waitApproval, Key: "rev-67-1", Priority: 3, Created: waitT0, Comment: 1},
 		{Issue: 68, Kind: waitHold, Key: "hold-68-c1", Priority: 3, Created: waitT0},
 		{Issue: 69, Kind: waitError, Key: "err-69-labels-0", Priority: 3, Created: waitT0, Comment: 1},

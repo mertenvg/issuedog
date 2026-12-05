@@ -235,8 +235,6 @@ func digestRenderKindName(k waitKind) string {
 		return "Discussion hold"
 	case waitApproval:
 		return "Approval"
-	case waitPlanApproval:
-		return "Plan approval"
 	case waitQuestion:
 		return "Question round"
 	case waitFlag:
@@ -261,8 +259,8 @@ func digestRenderKindName(k waitKind) string {
 
 // digestRenderMentions reports whether new item it gets the digest's
 // mention (SPEC §9.4, "Announcing new items"): only one whose own comment
-// doesn't mention notify already. A question round, a spec's revision, a
-// plan's revision (the plan comment ends in one, #270) and a triage flag end
+// doesn't mention notify already. A question round, a spec's revision and
+// a triage flag end
 // in a cc line, and so do a human task's body (#287, SPEC §9.4), a
 // hand-off comment (renderHandoff) and a follow-up's body (followUpBody,
 // SPEC §10.2), so that
@@ -280,7 +278,7 @@ func digestRenderKindName(k waitKind) string {
 // the mention unless it's listed here.
 func digestRenderMentions(it waitItem) bool {
 	switch it.Kind {
-	case waitApproval, waitPlanApproval, waitQuestion, waitFlag, waitHuman, waitHandoff, waitFollowUp:
+	case waitApproval, waitQuestion, waitFlag, waitHuman, waitHandoff, waitFollowUp:
 		return false
 	case waitHold:
 		return len(it.news()) > 0

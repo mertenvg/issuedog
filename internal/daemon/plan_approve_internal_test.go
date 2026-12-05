@@ -45,14 +45,14 @@ func TestRowClasses(t *testing.T) {
 		want     string
 	}{
 		{state.SpecReview, state.Planning, state.TriggerSpecApproved, "only an epic, or a story with no parent,"},
-		{state.PlanReview, state.Planned, state.TriggerPlanApproved, "no issue"},
+		{state.PlanReview, state.Planned, state.Trigger("plan-approved"), "no issue"},
 		{state.Planning, state.Planned, state.TriggerPlanValid, "only an epic, or a story,"},
 		{state.NeedsHuman, state.Closed, state.TriggerHumanTaskDone, "only a human task"},
 		{state.Clarifying, state.Ready, state.TriggerTaskRewritten, "only a task from a plan, a task filed by the owner, a bug, " +
 			"a bug before `ready`, or a task filed by the owner before `ready`,"},
 		{state.Intake, state.Clarifying, state.TriggerTrusted, "only an epic, a story, a task from a plan, a task filed by the owner, " +
 			"a human task, a bug, an issue with no type, a bug before `ready`, or a task filed by the owner before `ready`,"},
-		{state.PlanReview, state.Closed, state.TriggerPlanApproved, "no issue"},
+		{state.PlanReview, state.Closed, state.Trigger("plan-approved"), "no issue"},
 	} {
 		if got := rowClasses(tt.from, tt.to, tt.trigger); got != tt.want {
 			t.Errorf("rowClasses(%s, %s, %s) = %q, want %q", tt.from, tt.to, tt.trigger, got, tt.want)

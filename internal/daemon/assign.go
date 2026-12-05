@@ -353,7 +353,7 @@ func (d *Daemon) assignApplied(s *github.Snapshot, dirt Dirt, moved bool) {
 		return
 	}
 	if slices.ContainsFunc(items, func(it waitItem) bool {
-		return it.Kind == waitApproval || it.Kind == waitPlanApproval || it.Kind == waitQuestion
+		return it.Kind == waitApproval || it.Kind == waitQuestion
 	}) {
 		d.assignWorked(s.Number)
 	}
