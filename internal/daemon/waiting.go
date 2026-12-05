@@ -39,7 +39,9 @@ import (
 // each other is the App's, either this file's own words or copied from the
 // App's own clean comment (waitLine.Copied). A hold's trigger line
 // (waitLine.Hold) has no Text: its trigger's logins and title are raw, and
-// digestRenderHold escapes them.
+// digestRenderHold escapes them. Nor has a story round's line naming its
+// asking task (waitLine.Asked), whose task title is raw, and which
+// digestRenderAsked escapes.
 
 // waitKind is a kind of item. The order's tie-break after the unblock
 // count (SPEC §9.4, The order) goes by waitKind.rank: state errors, then
@@ -243,6 +245,22 @@ type waitLine struct {
 	// with write access may have written it, so the digest's renderer
 	// escapes it as an item's Title (digestRenderTitle).
 	PR int
+	// Asked is a story's question item's first line, naming the task that
+	// asked, or nil for any other line. Its Text is "": digestRenderAsked
+	// renders it, and escapes the task's title (waitAsked).
+	Asked *waitAsked
+}
+
+// waitAsked is the first line of a story's question item (waitStoryRound):
+// round Round, which the Asker's run on task Task asked. Asker is the App
+// marker's asker=, and Title is the task's title, which is raw: anyone may
+// have written it, so digestRenderAsked escapes it as an item's Title. It's
+// "" when the daemon holds no snapshot of the task.
+type waitAsked struct {
+	Round int
+	Asker string
+	Task  int
+	Title string
 }
 
 // waitInput is what waitFind reads of one issue.
@@ -291,6 +309,9 @@ type waitInput struct {
 	// item read back from the digest's body (Daemon.prStalled,
 	// Daemon.prStallKept), or nil.
 	Stall *prStall
+	// Snaps are the snapshots the daemon holds, by number, which name the
+	// task a story's open round was asked for (waitStoryRound), or nil.
+	Snaps map[int]*github.Snapshot
 }
 
 // waitFind returns what on in.S waits on the owner (SPEC §9.4), in no
@@ -358,6 +379,11 @@ type waitInput struct {
 //     stalledTip). It holds the worker too. After a restart, the item read
 //     back from the digest's body stands for it till the PR step judges
 //     the task again (Daemon.prStallKept);
+//   - at planned, a question round a task asked on its story
+//     (waitStoryRound), while it's open (storyRoundOpen). Its key and rank
+//     are an interviewer round's, as the story's rounds share one
+//     numbering. The asking task, at clarifying, has no item of its own:
+//     its move carries no questions=;
 //   - at planned, a finished story (#278), when the record of its approved
 //     plan revision's children stands (waitDoneChildren), whether or not
 //     they're closed: the digest and assignment judge that on each pass
@@ -397,6 +423,7 @@ func waitFind(in waitInput) ([]waitItem, error) {
 		it.Key, it.Link = fmt.Sprintf("%s-%d", waitKeyPrefix[waitDropped], s.Number), prLink(in.Owner, in.Repo, in.PR.Number)
 	}
 	handoff, handoffWaits := latestHandoff(s, in.AppSlug, in.Dirt.Has)
+	storyRound, storyComment, storyLines, storyWaits := waitStoryRound(in, is)
 	switch {
 	case is.Stage == state.Held && len(in.Holds) > 0:
 		id, lines := holdItemOf(in, is)
@@ -473,6 +500,8 @@ func waitFind(in waitInput) ([]waitItem, error) {
 		if in.Stall != nil {
 			items = append(items, prStallItem(in.Owner, in.Repo, s, *in.Stall))
 		}
+	case storyWaits:
+		add(waitQuestion, strconv.Itoa(storyRound), storyComment, storyLines)
 	case is.Stage == state.Planned:
 		children, err := waitDoneChildren(in, is)
 		if err != nil {
@@ -504,6 +533,44 @@ func waitFind(in waitInput) ([]waitItem, error) {
 	}
 	return items, nil
 }
+
+// waitStoryRound returns the open question round a task asked on in.S, a
+// story at planned (SPEC §9.4): while its latest transition, through a
+// hold it went back from, is the round's move (storyRoundOpen), with
+// round=, questions= and task= that read, its round, the round comment,
+// the item's lines, and true. The lines name the round, the stage that
+// asked and the task, with its title from in.Snaps (waitAsked), copy the
+// questions (waitQuestions), and say a plain reply or a 👍 answers it, as
+// StoryAnswerVisit reads either. Once the answer's move is written, it's
+// the latest, and there's no item.
+func waitStoryRound(in waitInput, is state.Issue) (int, int64, []waitLine, bool) {
+	s := in.S
+	m, open := storyRoundOpen(is)
+	round, rerr := strconv.Atoi(m.Fields["round"])
+	n, nerr := strconv.Atoi(m.Fields["questions"])
+	task, tok := storyRoundTask(m)
+	if is.Stage != state.Planned || !open || rerr != nil || nerr != nil || round < 1 || n < 1 || !tok {
+		return 0, 0, nil, false
+	}
+	comment := is.TransitionComment
+	for _, r := range questionRounds(s, in.AppSlug, in.Dirt.Has, storyRoundMove) {
+		if r.Number == round {
+			comment = r.Comment
+		}
+	}
+	asked := &waitAsked{Round: round, Asker: m.Fields[fieldAsker], Task: task}
+	if t := in.Snaps[task]; t != nil {
+		asked.Title = t.Title
+	}
+	lines := []waitLine{{Asked: asked}}
+	heading := fmt.Sprintf("### Questions for #%d (round %d)", s.Number, round)
+	lines = append(lines, waitQuestions(waitBody(s, comment), heading, n,
+		"I couldn't read them back from the round comment, so see it there.")...)
+	return round, comment, append(lines, waitLine{Text: waitReplyStory}), true
+}
+
+// waitReplyStory ends a story's question item (waitStoryRound).
+const waitReplyStory = "Reply here in plain words, or react 👍 to the round to take the recommended options."
 
 // waitItemOf is the item of kind on s, keyed <prefix>-<n>-key
 // (waitKeyPrefix), linking comment id on s (waitLink), with lines.

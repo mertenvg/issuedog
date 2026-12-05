@@ -120,7 +120,8 @@ func verifierStoryRig(t *testing.T, out map[string]any) (*githubtest.Fake, *verd
 // comment when the run started, its comment linking the round. There's no
 // verify marker, as it's no pass. The run's preamble named the story and
 // its rounds. That ends the run and releases the worker, so a ready task is
-// picked, and the pass after writes nothing to the task or its story.
+// picked, and the pass after writes nothing to the task, and to its story
+// only notify's assignment, as the story's round waits on them (SPEC §9.6).
 func TestVerifierQuestionRound(t *testing.T) {
 	t.Parallel()
 	out := verifierOutput(t, "question")
@@ -169,10 +170,17 @@ func TestVerifierQuestionRound(t *testing.T) {
 	if l := v.leaseOf("3"); v.runs() != 3 || l.Issue != ready || l.Stage != state.InProgress {
 		t.Errorf("after the question: %d runs, the last with lease %+v; want three, the implementer's on #%d, the worker being free", v.runs(), l, ready)
 	}
+	assigned := 0
 	for _, w := range f.Writes()[writes:] {
-		if strings.HasPrefix(w.Path, "/issues/1/") || strings.HasPrefix(w.Path, "/issues/2/") {
-			t.Errorf("the pass after wrote %s %s; want nothing to the task or its story", w.Method, w.Path)
+		switch {
+		case w.Method == "POST" && w.Path == "/issues/1/assignees":
+			assigned++
+		case strings.HasPrefix(w.Path, "/issues/1/") || strings.HasPrefix(w.Path, "/issues/2/"):
+			t.Errorf("the pass after wrote %s %s; want nothing to the task, and only the story's assignees", w.Method, w.Path)
 		}
+	}
+	if assigned != 1 {
+		t.Errorf("the pass after assigned the story %d times; want once, for its open round", assigned)
 	}
 }
 

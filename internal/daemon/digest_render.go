@@ -41,6 +41,8 @@ import (
 //   - a pull request's title (waitLine.PR) isn't the App's either, as
 //     anyone with write access may edit it, so it's escaped as an item's
 //     Title is (digestRenderPR);
+//   - a story round's asking task's title (waitLine.Asked) isn't the App's
+//     either, so it's escaped as an item's Title is (digestRenderAsked);
 //   - waiting.go's own lines, the pin note and the link are the App's.
 //
 // The body mentions nobody: titles and copied lines are defused, and the
@@ -146,6 +148,8 @@ func digestRenderItem(rank int, it waitItem) string {
 			lines = append(lines, "- "+digestRenderHold(*l.Hold))
 		case l.PR > 0:
 			lines = append(lines, digestRenderPR(l.PR, l.Text))
+		case l.Asked != nil:
+			lines = append(lines, "- "+digestRenderAsked(*l.Asked))
 		case l.Question > 0:
 			lines = append(lines, fmt.Sprintf("- **Question %d:** %s", l.Question, t))
 		case l.Option != "" && l.Recommended:
@@ -412,4 +416,16 @@ func digestRenderNews(items []waitItem, notify []string) (string, error) {
 		return "", fmt.Errorf("announce %s on the digest: the first, %s, doesn't fit in a comment", waitCount(len(mention), "new item"), mention[0].Key)
 	}
 	return text, nil
+}
+
+// digestRenderAsked renders a, the first line of a story's question item:
+// the round, the stage that asked it and the task it asked for, with the
+// task's raw title escaped as an item's Title is (digestRenderTitle), so it
+// makes no link, image, mention or marker, or no title when there's none.
+func digestRenderAsked(a waitAsked) string {
+	task := fmt.Sprintf("#%d", a.Task)
+	if t := digestRenderTitle(a.Title); t != "" {
+		task += ": " + t
+	}
+	return fmt.Sprintf("Round %d, asked by the %s working on %s, waits for an answer.", a.Round, digestRenderText(a.Asker), task)
 }
