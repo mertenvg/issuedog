@@ -225,7 +225,7 @@ func TestTaskContext(t *testing.T) {
 		"a bug":                 {"bug", nil, taskLines, []string{"so you may change it", "The owner set"}},
 		"a bug issuedog typed":  {"bug", appTyped("bug"), taskLines, []string{"so you may change it", "The owner set", "`typed`,"}},
 		"a task issuedog typed": {"task", appTyped("task"), taskLines, []string{"so you may change it", "The owner set", "`typed`,"}},
-		"an untyped issue": {"", nil, []string{"- The outcomes you may return here: `questions`, `spec` and `typed`. Any other outcome fails the run."},
+		"an untyped issue": {"", nil, []string{"- The outcomes you may return here: `questions`, `spec`, `typed` and `settings`. Any other outcome fails the run."},
 			[]string{"A task's scope", "`task`"}},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -319,6 +319,13 @@ func (d *Daemon) CurrentModels() config.Models {
 	return d.Config.Models
 }
 
+// Overrides returns the installation overrides in force over main's config
+// (SPEC §13), in key order, as the interviewer's preamble lists them. None
+// are read from the settings records yet, so there are none.
+func (d *Daemon) Overrides() []config.Override {
+	return nil
+}
+
 // Ready is an issue whose step 1 succeeded on S, with its Inputs.
 type Ready struct {
 	S      *github.Snapshot

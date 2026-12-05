@@ -91,7 +91,7 @@ func TestIvPreambleTask(t *testing.T) {
 		{"the owner's task, with no scopes", state.ClassNewOwnerTask, nil,
 			[]string{bug, "- This repo lists no scopes, so no task has a scope it may use: ask the owner which scope to add, as a question."}, nil},
 		{"an epic", state.ClassEpic, []string{"booking"}, nil, []string{"A task's scope", "gets no spec", "`task`"}},
-		{"an untyped issue", state.ClassUntyped, []string{"booking"}, []string{"`questions`, `spec` and `typed`"}, []string{"A task's scope", "`task`"}},
+		{"an untyped issue", state.ClassUntyped, []string{"booking"}, []string{"`questions`, `spec`, `typed` and `settings`"}, []string{"A task's scope", "`task`"}},
 	} {
 		o := ivOutcomes("", c.class, true)
 		o.scopes = c.scopes
@@ -110,7 +110,8 @@ func TestIvPreambleTask(t *testing.T) {
 }
 
 // prompt.md asks for the task's body where task is an outcome, for the
-// human task's body where human is, and for the spec anywhere else.
+// human task's body where human is, for the settings draft on a settings
+// request, and for the spec, or a settings draft, anywhere else.
 func TestInterviewerTaskPrompt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -122,7 +123,9 @@ func TestInterviewerTaskPrompt(t *testing.T) {
 		{"a bug", "", state.ClassNewBug, "or the task's body once nothing that blocks it is open"},
 		{"a task from a plan after a hold", state.Ready, state.ClassTask, "or the task's body once nothing that blocks it is open"},
 		{"a human task after a hold", state.NeedsHuman, state.ClassHumanTask, "or the human task's body once nothing that blocks it is open"},
-		{"an epic", "", state.ClassEpic, "or the spec once nothing that blocks it is open"},
+		{"an epic", "", state.ClassEpic, "or the spec, or a settings draft for a settings request once nothing that blocks it is open"},
+		{"a settings request", "", state.ClassSettings, "or the settings draft once nothing that blocks it is open"},
+		{"a settings request after a hold", state.SpecReview, state.ClassSettings, "or the settings draft once nothing that blocks it is open"},
 	} {
 		if got := interviewerTask(1, "/run/x", false, ivWrites(ivOutcomes(c.origin, c.class, false))); !strings.Contains(got, c.want) {
 			t.Errorf("prompt.md on %s = %q, want %q", c.name, got, c.want)

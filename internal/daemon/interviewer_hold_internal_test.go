@@ -715,16 +715,26 @@ func TestIvOutcomes(t *testing.T) {
 		want   []string
 		line   string // in the preamble's hold line
 	}{
-		{"", state.ClassEpic, false, []string{"questions", "spec"}, "never return `unchanged` or `plan`"},
-		{"", state.ClassUntyped, true, []string{"questions", "spec", "typed"}, "never return `unchanged` or `plan`"},
-		{state.Clarifying, state.ClassEpic, false, []string{"questions", "spec"}, "so never return `unchanged` or `plan`"},
-		{state.SpecReview, state.ClassEpic, false, []string{"questions", "spec", "unchanged"}, "Never return `plan`"},
-		{state.PlanReview, state.ClassEpic, false, []string{"questions", "spec", "unchanged", "plan"},
+		{"", state.ClassEpic, false, []string{"questions", "spec", "settings"}, "never return `unchanged` or `plan`"},
+		{"", state.ClassUntyped, true, []string{"questions", "spec", "typed", "settings"}, "never return `unchanged` or `plan`"},
+		{state.Clarifying, state.ClassEpic, false, []string{"questions", "spec", "settings"}, "so never return `unchanged` or `plan`"},
+		{state.SpecReview, state.ClassEpic, false, []string{"questions", "spec", "settings", "unchanged"}, "Never return `plan`"},
+		{state.PlanReview, state.ClassEpic, false, []string{"questions", "spec", "settings", "unchanged", "plan"},
 			"If the spec stands but its plan changes, its stories or tasks, return `plan`"},
-		{state.Planned, state.ClassOwnerStory, false, []string{"questions", "spec", "unchanged", "plan"}, "return `plan`"},
+		{state.Planned, state.ClassOwnerStory, false, []string{"questions", "spec", "settings", "unchanged", "plan"}, "return `plan`"},
 		{state.Planning, state.ClassStory, false, []string{"questions", "unchanged", "plan"},
 			"It's a story with a parent, and its body is its item of the parent's plan, so never write the spec and never set a type."},
-		{state.PlanReview, state.ClassUntyped, true, []string{"questions", "spec", "typed", "unchanged"}, "Never return `plan`"},
+		{state.PlanReview, state.ClassUntyped, true, []string{"questions", "spec", "typed", "settings", "unchanged"}, "Never return `plan`"},
+		{"", state.ClassOwnerStory, true, []string{"questions", "spec", "typed", "settings"}, "never return `unchanged` or `plan`"},
+		// A settings request (SPEC §4) gets settings, never a spec or typed,
+		// back at clarifying after a send-back, and after a hold, unchanged
+		// unless it was at clarifying.
+		{"", state.ClassSettings, true, []string{"questions", "settings"}, "never return `unchanged` or `plan`"},
+		{state.Clarifying, state.ClassSettings, false, []string{"questions", "settings"}, "ask a round or return `settings`, as usual."},
+		{state.SpecReview, state.ClassSettings, false, []string{"questions", "settings", "unchanged"},
+			"Before the hold it was at `spec-review`. If nothing in the discussion changes the request, return `unchanged`, and it goes back there. " +
+				"If the discussion changes the settings, return `settings`, every change the owner asks for, as a new draft. " +
+				"If you need answers first, ask a round. Never return `spec` or `plan`."},
 		{"", state.ClassNewBug, true, []string{"questions", "task"}, "never return `unchanged` or `plan`"},
 		{"", state.ClassNewOwnerTask, false, []string{"questions", "task"}, "never return `unchanged` or `plan`"},
 		{state.Clarifying, state.ClassNewBug, false, []string{"questions", "task"}, "ask a round or write the task, as usual."},

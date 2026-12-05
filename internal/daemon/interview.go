@@ -13,6 +13,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/state"
 )
@@ -44,6 +45,12 @@ const (
 	// the owner's action (SPEC §6.4, §9.1): the App rewrites the body, and
 	// it goes back to needs-human.
 	outcomeHuman = "human"
+	// outcomeSettings is a settings request's changes (SPEC §4, §9.1): a key and
+	// its new value, or a reset to main's value, each, and a message at
+	// most. It's for an issue that may get a spec, or a settings request
+	// back at clarifying, and it gets no spec: its draft is rendered
+	// (renderSettingsDraft) for the owner's approval.
+	outcomeSettings = "settings"
 )
 
 // interviewOutput is the interviewer's structured output, as
@@ -60,6 +67,16 @@ type interviewOutput struct {
 	// its "Done when" one line of text, which handoffTask converts to a
 	// human task's, as for a hand-off.
 	Human *implementerHandoffFields `json:"human,omitempty"`
+	// Settings is a settings outcome's changes, in order (outcomeSettings).
+	Settings []interviewSetting `json:"settings,omitempty"`
+}
+
+// interviewSetting is one change of a settings outcome: Key, a dotted key,
+// set to Value, one line of YAML, or with Reset back to main's value.
+type interviewSetting struct {
+	Key   string `json:"key"`
+	Value string `json:"value,omitempty"`
+	Reset bool   `json:"reset,omitempty"`
 }
 
 // interviewType is the type the interviewer sets, and why.
@@ -253,6 +270,7 @@ const (
 	ruleHuman              = "human"
 	ruleKind               = "kind"
 	ruleDirection          = "direction"
+	ruleSettings           = "settings"
 )
 
 // ruleError is an output that breaks a rule.
@@ -325,8 +343,13 @@ func checkInterview(out interviewOutput, f interviewFacts) error {
 		}
 	case outcomeHuman:
 		checkHuman(out, f, fail)
+	case outcomeSettings:
+		checkSettings(out, f, fail)
 	default:
 		fail(ruleOutcome, "unknown outcome %q", out.Outcome)
+	}
+	if out.Outcome != outcomeSettings && out.Settings != nil {
+		fail(ruleOutcome, "only a settings outcome has settings")
 	}
 	if f.Class == state.ClassStory && (out.Outcome == outcomeSpec || out.Outcome == outcomeTyped) {
 		fail(ruleParentStory, "a story with a parent gets only questions, unchanged or plan, never %s", out.Outcome)
@@ -413,6 +436,46 @@ func checkHuman(out interviewOutput, f interviewFacts, fail func(string, string,
 	}
 	if out.Human != nil {
 		checkHumanTask("the human task", handoffTask(*out.Human), false, fail)
+	}
+}
+
+// checkSettings is checkInterview's rules for a settings outcome (SPEC
+// §9.1's Checks): it has settings, and a message at most (rule outcome);
+// only an issue that may get a spec, or a settings request, gets one, never
+// a bug, a task, a human task or a story with a parent (ivOutcomes); and it
+// has at least one entry, each with its own key, a dotted key
+// (config.ValidKey), and either a value on one line or a reset, never both
+// (rule settings), as the draft's marker holds them
+// (state.SettingsDraftMarker). A key no override may set passes: the
+// request is listed as the owner made it, and issuedog refuses it. The
+// draft's length is renderedTexts'.
+func checkSettings(out interviewOutput, f interviewFacts, fail func(string, string, ...any)) {
+	if out.Type != nil || out.Spec != nil || out.Task != nil || out.Human != nil || len(out.Questions) > 0 {
+		fail(ruleOutcome, "settings has settings, and a message at most")
+	}
+	if f.Class&(ivTaskClasses|state.ClassStory) != 0 {
+		fail(ruleSettings, "settings is only for an issue that may get a spec, or a settings request")
+	}
+	if len(out.Settings) == 0 {
+		fail(ruleSettings, "settings has at least one entry")
+	}
+	seen := map[string]bool{}
+	for i, s := range out.Settings {
+		at := "entry " + strconv.Itoa(i+1)
+		if err := config.ValidKey(s.Key); err != nil {
+			fail(ruleSettings, "%s: %v", at, err)
+		}
+		if seen[s.Key] {
+			fail(ruleSettings, "%s: key %q is listed already", at, s.Key)
+		}
+		seen[s.Key] = true
+		switch {
+		case s.Reset && s.Value != "":
+			fail(ruleSettings, "%s: %s has both a value and a reset", at, s.Key)
+		case s.Reset:
+		case !oneLine(s.Value):
+			fail(ruleSettings, "%s: %s's value isn't one line of YAML, nor is it a reset", at, s.Key)
+		}
 	}
 }
 
@@ -583,6 +646,17 @@ func renderedTexts(out interviewOutput, f interviewFacts) ([]rendered, error) {
 			return nil, fmt.Errorf("render the human task: %w", err)
 		}
 		return []rendered{{"body", body}}, nil
+	}
+	if out.Outcome == outcomeSettings {
+		texts := []rendered{{"revision comment", discCC(renderSettingsNote(out), f.Notify)}}
+		// Main's values aren't known here, so a reset's line is counted
+		// without one, which a few characters of textRoom cover. A draft
+		// whose marker an entry breaks renders no body: checkSettings
+		// fails it already.
+		if body, err := renderSettingsDraft(out.Settings, nil); err == nil {
+			texts = append(texts, rendered{"body", body})
+		}
+		return texts, nil
 	}
 	if out.Outcome != outcomeSpec {
 		posted := out

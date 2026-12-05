@@ -335,7 +335,7 @@ func TestIvHoldContextNoHold(t *testing.T) {
 	files := ivContext(t, ivDaemon(t, f, newOrigin(t)), n)
 	for _, w := range []string{
 		"- This issue isn't back from a discussion hold, so never return `unchanged` or `plan`.",
-		"- The outcomes you may return here: `questions` and `spec`. Any other outcome fails the run.",
+		"- The outcomes you may return here: `questions`, `spec` and `settings`. Any other outcome fails the run.",
 	} {
 		if !strings.Contains(files["system.md"], w) {
 			t.Errorf("system.md lacks %q", w)
