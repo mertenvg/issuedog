@@ -15,5 +15,15 @@
     "tests_updated": [
       "TestBook: its quotes get an expiry time in the future"
     ]
-  }
+  },
+  "decisions": [
+    {
+      "choice": "A quote booked at its exact expiry time is refused",
+      "reason": "The task says a quote is valid until its expiry time, which reads as up to it, not at it."
+    },
+    {
+      "choice": "The new-quote link goes in the 410 body, not a Location header",
+      "reason": "The API puts every other link in the body, and 410 has no Location semantics."
+    }
+  ]
 }

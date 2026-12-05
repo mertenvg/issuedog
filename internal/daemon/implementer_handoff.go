@@ -48,7 +48,7 @@ func checkHandoff(out implementerOutput, f implementerFacts, fail func(string, s
 		return
 	}
 	checkHumanTask("the hand-off", handoffTask(*out.Handoff), fail)
-	if n := textLen(renderHandoff(handoffIntro, *out.Handoff, f.Issue, f.Notify)); n > maxText-textRoom {
+	if n := textLen(renderHandoff(handoffIntro, *out.Handoff, f.Issue, f.Notify)) + decisionsLen(out.Decisions); n > maxText-textRoom {
 		fail(ruleLength, "the comment is %d characters, over %d", n, maxText-textRoom)
 	}
 }

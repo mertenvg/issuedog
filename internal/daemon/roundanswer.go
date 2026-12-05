@@ -183,9 +183,9 @@ func AnswerByReaction(trust github.Trust) func(ctx context.Context, a *Applier, 
 			case l.Question > 0:
 				q = l.Question
 			case l.Recommended && q > 0:
-				option, _, _ := strings.Cut(l.Text, recommendedSep)
+				option, why, _ := strings.Cut(l.Text, recommendedSep)
 				id := questionID{round, q}
-				lines = append(lines, thumbLine(id, 'a', option, first.User.Login, round))
+				lines = append(lines, thumbLine(id, 'a', option, why, first.User.Login, round))
 				taken = append(taken, fmt.Sprintf("%s → a. %s", id, option))
 			}
 		}

@@ -111,8 +111,8 @@ func TestVerifierSchemaShape(t *testing.T) {
 }
 
 // The schema has what SPEC §12 says it holds: verdict and notes always, the
-// three verdicts, a finding's three fields and a candidate's five, each
-// required, and nothing else at any of those levels.
+// three verdicts, a finding's three fields, a candidate's five and a
+// decision's two, each required, and nothing else at any of those levels.
 func TestVerifierSchemaFields(t *testing.T) {
 	t.Parallel()
 	doc := verifierSchemaDoc(t)
@@ -123,12 +123,13 @@ func TestVerifierSchemaFields(t *testing.T) {
 		t.Errorf("verdict is one of %q, want %q", got, verifierVerdicts)
 	}
 	props, ok := valueAt(t, doc, "properties").(map[string]any)
-	if want := []string{"verdict", "notes", "findings", "follow_ups", "questions"}; !ok || len(props) != len(want) {
+	if want := []string{"verdict", "notes", "findings", "follow_ups", "questions", "decisions"}; !ok || len(props) != len(want) {
 		t.Errorf("the top level has properties %v, want exactly %q", props, want)
 	}
 	for name, want := range map[string][]string{
 		"findings":   {"criterion", "class", "detail"},
 		"follow_ups": {"title", "scope", "scenario", "likelihood", "impact"},
+		"decisions":  {"choice", "reason"},
 	} {
 		if got := verifierStringList(t, doc, "properties", name, "items", "required"); !slices.Equal(got, want) {
 			t.Errorf("%s requires %q, want %q", name, got, want)
@@ -245,6 +246,15 @@ func TestVerifierBadOutputs(t *testing.T) {
 	})
 }
 
+// The decisions go with any verdict, and each is a one-line choice and a
+// one-line reason, at most ten of them.
+func TestVerifierDecisions(t *testing.T) {
+	t.Parallel()
+	for _, name := range verifierVerdicts {
+		checkDecisions(t, "verifier", name)
+	}
+}
+
 func TestVerifierPrompt(t *testing.T) {
 	t.Parallel()
 	p := string(shippedPrompt(t, "verifier"))
@@ -262,6 +272,12 @@ func TestVerifierPrompt(t *testing.T) {
 		"a `pass` moves no task past one",
 		// It changes nothing: any commit goes nowhere.
 		"fix nothing and commit nothing",
+		// The decisions it records in judging the head, with their reasons,
+		// which the owner can overrule, and a question drops.
+		"Record each choice you make for the owner in judging the head in `decisions`: how you read a criterion, the spec or the task, a question you settled yourself, or a trade-off.",
+		"Each entry is one `choice` and one `reason`, one line each.",
+		"The owner sees them under the issue's Decisions heading, and can overrule one by comment.",
+		"A `pass` and a `request_changes` record them, and a `question` drops them.",
 		"Never push, and add no remote",
 		// A finding names its criterion, its class and what's wrong.
 		"- `criterion`: the acceptance criterion it's tied to",
@@ -285,7 +301,7 @@ func TestVerifierPrompt(t *testing.T) {
 		"- `pass`: neither `findings` nor `questions`.",
 		"- `request_changes`: `findings`, at least one.",
 		"- `question`: `questions`.",
-		"`follow_ups` goes with any verdict.",
+		"`follow_ups` and `decisions` go with any verdict.",
 		"Output that breaks any of these rules counts as `request_changes`",
 	} {
 		if !strings.Contains(p, want) {

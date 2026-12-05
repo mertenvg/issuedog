@@ -421,13 +421,14 @@ func TestChildrenRun(t *testing.T) {
 	// linked under S1 and moved, keyed by the approval: T1 at ready, with
 	// its item's model:* and effort:* labels, and the human task T2 at
 	// needs-human, with its §9.3 body and cc line. Then T2 is blocked by
-	// T1, and the record goes on S1, last. Then S1's plan leaves the
-	// digest, and S1 is unassigned. T2, blocked, isn't listed.
+	// T1, and the record goes on S1, last. Then S1's plan's assumptions go
+	// under its Decisions (#896), and its plan leaves the digest. S1,
+	// written to, is unassigned on the next pass. T2, blocked, isn't listed.
 	approve := f.AddComment(3, childrenRunOwner, "/approve")
 	from = len(f.Requests())
 	l.step("S1's /approve", 3, slices.Concat(
 		[]string{"POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:plan-review", discRunReact(approve)},
-		childWrites(3, 5, 6), blockWrites(6), []string{recordWrite(3), "PATCH /issues/2", "DELETE /issues/3/assignees"})...)
+		childWrites(3, 5, 6), blockWrites(6), []string{recordWrite(3), "PATCH /issues/3", "PATCH /issues/2"})...)
 	tasks := []wantChild{
 		{"T1", "Record when each quote expires", "", []string{"effort:medium", "model:sonnet", "priority:p1", "scope:booking", "stage:ready", "type:task"}, state.Ready},
 		{"T2", "Set the quote lifetime in production", "", []string{"priority:p1", "scope:infra", "stage:needs-human", "type:task"}, state.NeedsHuman},
@@ -457,7 +458,13 @@ func TestChildrenRun(t *testing.T) {
 		t.Errorf("S1's /approve: T2's body =\n%s\nwant\n%s", got, t2Body)
 	}
 	l.labels("S1's /approve", 3, false, "effort:high", "model:opus", "priority:p1", "stage:planned", "type:story")
-	l.digest("S1's /approve", 2, plans[1:], 4)
+	l.digest("S1's /approve", 2, plans[1:], 3, 4)
+	if body := f.State().Issues[2].Body; !strings.Contains(body, "\n## Decisions\n\n- D1. The lifetime has no default, so the service refuses "+
+		"to start without it and production can't run without expiry by mistake. (issuedog, plan rev 1)\n") {
+		t.Errorf("S1's /approve: S1's body =\n%s\nwant its plan's assumptions under its Decisions", body)
+	}
+	l.step("S1's unassign", 3, "DELETE /issues/3/assignees")
+	l.digest("S1's unassign", 2, plans[1:], 4)
 	l.quiet("the tasks")
 
 	// 7. mertenvg closes T1 and T2. The pass that judges the closes, the

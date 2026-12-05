@@ -1159,7 +1159,7 @@ func (r *Runs) apply(ctx context.Context, l Lease, st Stage, raw []byte, out jso
 		if id := runMovedSince(s, a.AppSlug, d.Has, l.Seen); id != 0 {
 			return drop("comment %d moved the issue since the run started, so the stage runs again", id)
 		}
-		id, err := r.newInput(ctx, s, d, l.Seen, read)
+		id, err := r.newInput(ctx, s, d, is.Stage, decisionCount(s, is, a.AppSlug, d.Has), l.Seen, read)
 		if err != nil {
 			return fmt.Errorf("apply run %s: %w", l.RunID, err)
 		}
@@ -1322,7 +1322,11 @@ func runMovedSince(s *github.Snapshot, appSlug string, dirty func(int64) bool, s
 // of the move couldn't tell it from one the run read (reviewDirtyRead).
 // Whether such a comment is dirty isn't known, so it counts as input: at
 // worst, the stage runs again.
-func (r *Runs) newInput(ctx context.Context, s *github.Snapshot, d Dirt, seen int64, read *github.Snapshot) (int64, error) {
+// An overrule of one of the listed decisions (overruleOf) is input only
+// at stage clarifying, planning, spec-review or plan-review, where it
+// answers or asks for a revision as any trusted comment does: elsewhere
+// it's recorded (DecisionsVisit), and the next run's context lists it.
+func (r *Runs) newInput(ctx context.Context, s *github.Snapshot, d Dirt, stage state.Stage, listed int, seen int64, read *github.Snapshot) (int64, error) {
 	ok := map[string]bool{}
 	comments := slices.Clone(s.Comments)
 	if read != nil {
@@ -1334,6 +1338,9 @@ func (r *Runs) newInput(ctx context.Context, s *github.Snapshot, d Dirt, seen in
 	}
 	for _, c := range comments {
 		if _, cmd := state.ParseCommand(c.Body); c.ID <= seen || cmd || c.Author.Type == "Bot" || d.Has(c.ID) {
+			continue
+		}
+		if _, over := overruleOf(c, listed); over && !overruleInput(stage) {
 			continue
 		}
 		t, checked := ok[c.Author.Login]
@@ -2300,4 +2307,11 @@ func stageOf(s *github.Snapshot) state.Stage {
 		}
 	}
 	return ""
+}
+
+// overruleInput reports whether an overrule posted at stage is new input
+// to a run (newInput): at clarifying and planning it's an answer, and at
+// spec-review and plan-review a revision request (SPEC §8.2).
+func overruleInput(stage state.Stage) bool {
+	return roundStage(stage) || stage == state.SpecReview || stage == state.PlanReview
 }

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"maps"
 	"strings"
 	"testing"
@@ -189,7 +190,7 @@ func TestPRSummaryPersonHead(t *testing.T) {
 	s.Type = "task"
 	is := state.Derive(s, waitSlug, func(int64) bool { return false })
 	d := &Daemon{Step: &Step{Applier: &Applier{Owner: "o", Repo: "r", AppSlug: waitSlug}}}
-	src := d.prSummary(s, is, func(format string, args ...any) string {
+	src := d.prSummary(context.Background(), s, is, func(int64) bool { return false }, func(format string, args ...any) string {
 		t.Errorf("warned: "+format, args...)
 		return ""
 	})
@@ -206,7 +207,7 @@ func TestRenderPRBodyFailed(t *testing.T) {
 	t.Parallel()
 	title, sum := implementerTitle{Type: "feat", Sentence: "refuse an expired quote"}, implementerSummary{WhatChanged: "It refuses #12.", Why: "It's expired."}
 	got := renderPRBody(prSource{Task: 1, Title: &title, Summary: &sum, Head: "abc", Main: "def", Notes: "Unread.", Failed: true})
-	want := "Closes #1\n\n## What changed\n\nIt refuses #" + zeroWidthSpace + "12.\n\n## Why\n\nIt's expired.\n\n## Tests\n\nNone.\n\n" +
+	want := "Closes #1\n\n## What changed\n\nIt refuses #" + zeroWidthSpace + "12.\n\n## Why\n\nIt's expired.\n\n## Tests\n\nNone.\n\n## Decisions\n\nNone.\n\n" +
 		"## Results\n\n`abc`, a head the daemon didn't push, fails verify, so it isn't verified: its `issuedog/verify` check has the findings.\n\n" +
 		"## Verifier notes\n\nNone, as the head didn't pass."
 	if got != want {

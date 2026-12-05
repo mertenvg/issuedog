@@ -159,9 +159,11 @@ func oneDataMarker(c github.Comment, appSlug, kind, version string) (github.Mark
 // verified, and Main, the SHA its checks ran against, main's, or for a
 // task in a story, its story branch's tip, with Base, that branch, and
 // Story, the story's number, which are empty for a task with no parent;
-// and the checks' results on them, each of verify.commands. Failed is set
+// the checks' results on them, each of verify.commands; and Decisions,
+// the decisions recorded on the task, each rendered and numbered as its
+// body's Decisions section lists it, "D<n>. ...". Failed is set
 // for a head someone else pushed that fails verify (personBack): Head is
-// that head, and nothing but the summary and Story is read.
+// that head, and nothing but the summary, Decisions and Story is read.
 type prSource struct {
 	Task         int
 	Story        int
@@ -173,6 +175,7 @@ type prSource struct {
 	Head, Main   string
 	Results      []verify.CommandResult
 	VerifierLink string
+	Decisions    []string
 	Failed       bool
 }
 
@@ -198,17 +201,19 @@ func renderPRTitle(src prSource, titleTypes []string, taskTitle string) string {
 
 // The lines that stand in for text the PR's body doesn't hold.
 const (
-	prNoSummary  = "The implementer's summary isn't on #%d: the task's move to `verifying` keeps no `pr-text` data, as a move made by hand doesn't."
-	prCutSummary = "The implementer's summary is too long for this description, so it's left out. It's in [its comment](%s)."
-	prCutNotes   = "The verifier's notes are too long for this description, so they're left out. They're in [its comment](%s)."
-	prFailed     = "`%s`, a head the daemon didn't push, fails verify, so it isn't verified: its `issuedog/verify` check has the findings."
-	prNoNotes    = "None, as the head didn't pass."
+	prNoSummary    = "The implementer's summary isn't on #%d: the task's move to `verifying` keeps no `pr-text` data, as a move made by hand doesn't."
+	prCutSummary   = "The implementer's summary is too long for this description, so it's left out. It's in [its comment](%s)."
+	prCutNotes     = "The verifier's notes are too long for this description, so they're left out. They're in [its comment](%s)."
+	prCutDecisions = "The task's decisions are too long for this description, so they're left out. They're under the Decisions heading of #%d's body."
+	prFailed       = "`%s`, a head the daemon didn't push, fails verify, so it isn't verified: its `issuedog/verify` check has the findings."
+	prNoNotes      = "None, as the head didn't pass."
 )
 
 // renderPRBody is the PR's body, in the SPEC §11.5 format: "Closes #N",
 // or for a task in a story, "Task #N, in story #S", with no closing
 // keyword, as the PR merges into the story branch (SPEC §7.5), then What
-// changed, Why and Tests from the implementer's summary, Results, a table
+// changed, Why and Tests from the implementer's summary, Decisions, a
+// bullet for each decision recorded on the task, or "None.", Results, a table
 // of each of verify.commands and its result, then a row saying rules 2 to
 // 7 passed, then the verifier's notes, and last a line naming the head
 // verified and main's SHA, or for a task in a story its story branch and
@@ -225,21 +230,25 @@ const (
 // branch's name, which an admin may have chosen, is a code span with its
 // markers escaped (VerifyTarget.label). A command
 // is the repo's config, but it's text the App didn't write, so it's
-// defused and escaped too. A body over maxText, GitHub's limit, has the
-// notes left out, or if that's not enough, the summary, or else both, each
-// for a line saying so and linking its comment, so the PR always opens.
+// defused and escaped too, and so are the decisions. A body over maxText,
+// GitHub's limit, has the notes left out, or if that's not enough, the
+// summary, or both, each for a line saying so and linking its comment, or
+// else the decisions too, for a line pointing to the task's Decisions
+// heading, so the PR always opens.
 func renderPRBody(src prSource) string {
-	for _, cut := range []struct{ summary, notes bool }{{false, false}, {false, true}, {true, false}} {
-		if body := prBody(src, cut.summary, cut.notes); textLen(body) <= maxText {
+	for _, cut := range []struct{ summary, notes bool }{{false, false}, {false, true}, {true, false}, {true, true}} {
+		if body := prBody(src, cut.summary, cut.notes, false); textLen(body) <= maxText {
 			return body
 		}
 	}
-	return prBody(src, true, true)
+	return prBody(src, true, true, true)
 }
 
 // prBody is renderPRBody's body, with the summary left out when cutSummary,
-// and the notes when cutNotes, each for a line saying so.
-func prBody(src prSource, cutSummary, cutNotes bool) string {
+// the notes when cutNotes, and the decisions when cutDecisions, each for a
+// line saying so. A decision is made one line and defused again, as the
+// body's own Decisions section may hold lines the App didn't render.
+func prBody(src prSource, cutSummary, cutNotes, cutDecisions bool) string {
 	parts := []string{fmt.Sprintf("Closes #%d", src.Task)}
 	if src.Story != 0 {
 		parts[0] = fmt.Sprintf("Task #%d, in story #%d", src.Task, src.Story)
@@ -263,6 +272,15 @@ func prBody(src prSource, cutSummary, cutNotes bool) string {
 			"## Why\n\n"+defuseRefs(block(sum.Why)),
 			"## Tests\n\n"+orNone(strings.Join(tests, "\n")))
 	}
+	var decisions []string
+	for _, d := range src.Decisions {
+		decisions = append(decisions, "- "+defuseRefs(inline(d)))
+	}
+	section := orNone(strings.Join(decisions, "\n"))
+	if cutDecisions {
+		section = defuseRefs(fmt.Sprintf(prCutDecisions, src.Task))
+	}
+	parts = append(parts, decisionsHeading+"\n\n"+section)
 	if src.Failed {
 		parts = append(parts, "## Results\n\n"+fmt.Sprintf(prFailed, src.Head), "## Verifier notes\n\n"+prNoNotes)
 		return github.Escape(strings.Join(parts, "\n\n"))

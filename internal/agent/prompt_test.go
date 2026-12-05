@@ -622,6 +622,46 @@ func TestTriageGolden(t *testing.T) {
 	})
 }
 
+// decisionEntries is n valid decisions, as a run's output gives them.
+func decisionEntries(n int) []any {
+	var ds []any
+	for i := range n {
+		ds = append(ds, map[string]any{"choice": fmt.Sprintf("Choice %d", i+1), "reason": "It reads that way."})
+	}
+	return ds
+}
+
+// checkDecisions checks stage's decisions on its golden sample name: two
+// entries, or ten, or none, validate, and too many, an entry with another
+// field, a line break, or an empty choice or reason fail on decisions.
+func checkDecisions(t *testing.T, stage, name string) {
+	t.Helper()
+	for _, ds := range []any{decisionEntries(2), decisionEntries(10), remove} {
+		out := golden(t, stage, name)
+		set(t, out, ds, "decisions")
+		if err := validateOutput(t, stage, out); err != nil {
+			t.Errorf("%s with decisions %v: %v", name, ds, err)
+		}
+	}
+	for what, c := range map[string]badOutput{
+		"11 decisions":              {name, decisionEntries(11), []any{"decisions"}, "at '/decisions': maxItems"},
+		"a decision with a note":    {name, "x", []any{"decisions", 0, "note"}, "additional properties 'note' not allowed"},
+		"a multi-line reason":       {name, "One.\n### Injected", []any{"decisions", 0, "reason"}, "at '/decisions/0/reason'"},
+		"a multi-line choice":       {name, "One.\rTwo.", []any{"decisions", 0, "choice"}, "at '/decisions/0/choice'"},
+		"an empty choice":           {name, "", []any{"decisions", 0, "choice"}, "at '/decisions/0/choice'"},
+		"an empty reason":           {name, " ", []any{"decisions", 0, "reason"}, "at '/decisions/0/reason'"},
+		"a decision with no reason": {name, remove, []any{"decisions", 0, "reason"}, "at '/decisions/0': missing property 'reason'"},
+		"a decision as a string":    {name, "Use a map", []any{"decisions", 0}, "at '/decisions/0': got string, want object"},
+	} {
+		out := golden(t, stage, c.golden)
+		set(t, out, decisionEntries(2), "decisions")
+		set(t, out, c.value, c.path...)
+		if err := validateOutput(t, stage, out); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s, %s: err = %v, want one containing %q", name, what, err, c.want)
+		}
+	}
+}
+
 // The interviewer's and the planner's prompts class each question, say the
 // daemon records implementation questions, and take plain words or a 👍
 // as answers, with no fixed reply syntax left in any prompt (SPEC §9.1). The
@@ -658,8 +698,9 @@ func TestQuestionKindPrompts(t *testing.T) {
 			t.Errorf("%s.md doesn't contain %q", name, want)
 		}
 	}
-	carry := "Decisions recorded under the body's Decisions heading, decided-not-asked lines and 👍 answers, are the owner's record: " +
-		"carry each into `decisions`, a decided-not-asked line as a decision made without asking."
+	carry := "Decisions issuedog recorded under the body's Decisions heading, numbered `- D<n>. `, are the owner's record: carry each into `decisions`. " +
+		"A decided-not-asked line, `<question> → <option>: <why> (<app>, <stage> round <n>, not asked)`, where `<app>` is the App's login, is a decision made without asking. " +
+		"A 👍 answer, `Q<r>.<k> → a. <option>: <why> (<login>, 👍 on round <r>)`, answers question `Q<r>.<k>` with `a`, by that login, in round `<r>`."
 	if !strings.Contains(string(shippedPrompt(t, "interviewer")), carry) {
 		t.Errorf("interviewer.md doesn't contain %q", carry)
 	}

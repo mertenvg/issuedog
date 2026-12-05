@@ -579,16 +579,21 @@ func TestPlannerWholeRunEpic(t *testing.T) {
 	// to #5, in plan order, each created, linked under the epic and moved
 	// to planning, keyed by the approval (#276). Then S2 and S3, which
 	// depend on S1, are blocked by it, and the record of the stories is
-	// posted on the epic, last (#277). Then the plan leaves the digest and
-	// you're unassigned.
+	// posted on the epic, last (#277). Then the plan's assumptions go under
+	// the epic's Decisions, after the spec's (#896), and the plan leaves the
+	// digest. The epic, written to, is unassigned on the next pass.
 	thumbFrom := len(f.Requests())
 	thumb := f.AddReaction(planned.ID, wholeRunOwner, "+1")
 	p.iterate("a 👍 on the plan", 5, slices.Concat(
 		[]string{"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review"},
 		childWrites(p.n, 3, 4, 5), blockWrites(4, 5), []string{recordWrite(p.n)},
-		[]string{digestEdit, unassign})...)
+		[]string{"PATCH /issues/1", digestEdit})...)
 	p.labels("a 👍 on the plan", labels("planned")...)
-	p.waiting("a 👍 on the plan", nil)
+	p.waiting("a 👍 on the plan", nil, wholeRunOwner)
+	if body := p.f.State().Issues[0].Body; !strings.Contains(body, "\n## Decisions\n\n- D1. ") ||
+		!strings.Contains(body, "- D5. A quote's lifetime is 24 hours for every customer, as the spec says. (issuedog, plan rev 1)\n") {
+		t.Errorf("a 👍 on the plan: the epic's body =\n%s\nwant the plan's assumptions under its Decisions, after the spec's", body)
+	}
 	cs = p.comments()
 	planHash, ok := state.PlanHash(planned.Body)
 	if !ok {
@@ -620,7 +625,7 @@ func TestPlannerWholeRunEpic(t *testing.T) {
 	ask := plGolden(t, "questions")
 	p.outputs(ask, ask, ask)
 	from := len(f.Requests())
-	p.iterate("S1's round", 6, "POST /issues/3/comments")
+	p.iterate("S1's round", 6, unassign, "POST /issues/3/comments")
 	recordStands(t, f, "S1's round", from, p.n, approvedBy.CreatedAt, []int{4, 5}, true)
 	p.storyRound("S1's round", 3, 6, "opus", "high")
 	p.iterate("S2's round", 7, digestEdit, "POST /issues/3/assignees", "POST /issues/4/comments")
@@ -642,9 +647,12 @@ func TestPlannerWholeRunEpic(t *testing.T) {
 	recordStands(t, f, "the restart", from, p.n, approvedBy.CreatedAt, []int{4, 5}, true)
 	p.labels("the end", labels("planned")...)
 	s := p.snapshot(p.n)
+	// The body no longer has the spec's hash: the Decisions written into it
+	// after spec-review change it, which only an approval at spec-review
+	// reads (#896).
 	got, ok := state.LatestRevision(s, slug, state.SpecRevision, func(int64) bool { return false })
-	if !ok || got != specRev || !got.Matches(s) {
-		t.Errorf("the end: the latest spec revision = %+v (found %t, matches %t); want it as it was, %+v", got, ok, got.Matches(s), specRev)
+	if !ok || got != specRev {
+		t.Errorf("the end: the latest spec revision = %+v (found %t); want it as it was, %+v", got, ok, specRev)
 	}
 	if approved, c, ok := state.ApprovedPlan(s, slug, func(int64) bool { return false }); !ok || approved.Rev != 1 || c.ID != planned.ID {
 		t.Errorf("the end: the approved plan = %+v in comment %d (found %t); want plan revision 1, in comment %d", approved, c.ID, ok, planned.ID)

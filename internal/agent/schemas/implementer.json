@@ -146,6 +146,28 @@
           "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
         }
       }
+    },
+    "decisions": {
+      "description": "With any outcome: each choice you made for the owner, such as a question you settled yourself, a trade-off or a reading of the spec or the task, with its reason. Never a question, never a routine coding choice. The owner sees them under the issue's Decisions heading and can overrule one by comment.",
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": ["choice", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "choice": {
+            "description": "The choice, in one line.",
+            "type": "string",
+            "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
+          },
+          "reason": {
+            "description": "Why you made it, in one line.",
+            "type": "string",
+            "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
+          }
+        }
+      }
     }
   }
 }

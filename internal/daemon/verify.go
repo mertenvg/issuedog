@@ -137,7 +137,7 @@ func (r *Runs) verifyTask(ctx context.Context, ready []Ready, skip int) (bool, e
 				if person {
 					wrote, err = r.personPass(ctx, rd, is, head, t)
 				} else {
-					wrote, err = r.openPR(ctx, rd, is, head, t)
+					wrote, err = r.openPR(ctx, rd, is, d.Has, head, t)
 				}
 				switch {
 				case err != nil:

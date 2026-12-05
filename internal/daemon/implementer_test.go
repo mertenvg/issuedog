@@ -20,7 +20,7 @@ import (
 )
 
 // implementerOutput is internal/agent's golden implementer output name,
-// decoded, for the fake claude to print.
+// decoded, without its decisions, for the fake claude to print.
 func implementerOutput(t testing.TB, name string) map[string]any {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "agent", "testdata", "outputs", "implementer", name+".json"))
@@ -31,6 +31,10 @@ func implementerOutput(t testing.TB, name string) map[string]any {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatal(err)
 	}
+	// The golden output's decisions are left out, so a comment the tests
+	// expect is the one an output with none posts. The tests of decisions
+	// add their own.
+	delete(out, "decisions")
 	return out
 }
 
