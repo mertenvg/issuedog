@@ -150,7 +150,9 @@ func (v *Verifier) facts(r Result, is state.Issue, appSlug string) verifierFacts
 	return verifierFacts{Head: r.Start, Attempt: verifyAttempt(is), Limit: int(c.Loop.MaxAttempts), Issue: r.S.Number, Notify: c.Notify, Scopes: c.Scopes,
 		MaxQuestions: int(c.Loop.MaxQuestionsPerRound), Round: nextRound(allRounds(r.S, appSlug, r.Dirt.Has)),
 		Replanned: replannedBefore(is), Replan: func(attempts int, last string) string { return replanText(r.S, is, attempts, last) },
-		History: func(last string) string { return replanHistory(r.S, is, roundAccount(r.S, is, taskRoundBound(is), nil, last)) }}
+		History: func(last string) string {
+			return replanHistory(r.S, is, roundAccount(r.S, is, taskRoundBound(is), nil, last))
+		}}
 }
 
 // replans reports whether a request_changes re-plans the task in place of

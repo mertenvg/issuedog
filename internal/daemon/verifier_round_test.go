@@ -172,7 +172,7 @@ func TestVerifierRoundChecksThenRunThenVerdict(t *testing.T) {
 		t.Fatalf("after the verdict, the task is at %s, want needs-human", got)
 	}
 	opening, want := "This task's 3 attempts in this round failed, so I've stopped running the implementer here.\n\n"+replannedHistoryStart,
-		"\n\n"+"The verifier asked for changes on attempt 3 of 3, at `" + head + "`.\n\n### A quote past its expiry time can't be booked\n\n"
+		"\n\n"+"The verifier asked for changes on attempt 3 of 3, at `"+head+"`.\n\n### A quote past its expiry time can't be booked\n\n"
 	if body := verifierNewest(f, n); !strings.HasPrefix(body, opening) || !strings.Contains(body, want) {
 		t.Errorf("the hand-off =\n%s\nwant it to start\n%s\nthen hold\n%s", body, opening, want)
 	}

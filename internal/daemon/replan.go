@@ -218,8 +218,8 @@ func replanAccount(s *github.Snapshot, is state.Issue) (round1, reason string) {
 	}
 	_, lines, _, _ := decisionsSection(s.Body)
 	for _, line := range lines {
-		_, rest, ok := strings.Cut(decisionText(line), ": ")
-		if i := strings.LastIndex(rest, " ("); ok && i > 0 && strings.HasPrefix(decisionText(line), replanChoicePrefix) {
+		choice, rest, ok := strings.Cut(decisionText(line), ": ")
+		if i := strings.LastIndex(rest, " ("); ok && i > 0 && strings.HasPrefix(choice, replanChoicePrefix) {
 			reason = inline(rest[:i])
 		}
 	}
