@@ -126,10 +126,11 @@ func TestTipFailureRule2(t *testing.T) {
 		"**Parent:** #1   **Scope:** none   **Priority:** p1",
 		"Story #1's branch `"+tipBranch+"` fails rule 2 at `"+tip+"`",
 		"### Rule 2: protected paths", "secrets/key.txt",
-		"**Goal:** Take the change to protected paths at `"+tip+"` off the story branch `"+tipBranch+"`",
+		"**Goal:** Take the change to protected paths at `"+tip+"` off the story branch `"+tipBranch+"`, as only you hold the protected paths, "+
+			"`verify.protected_paths` in `.issuedog/config.yaml` on `main` and the built-in list, and the right to land a change to them on `main`.\n**Kind:** settings\n",
 		"**Why it blocks:** #1 can't proceed until its branch's tip passes its checks",
 		"2. Revert those changes on `"+tipBranch+"` with a new commit, and push it to the branch.",
-		"3. If the change is wanted, land it on `main` in a PR of its own.",
+		"3. If the change is wanted, land it on `main` yourself, in a PR of its own. If a path in `verify.protected_paths` shouldn't be protected, take it out of `.issuedog/config.yaml` on `main`.",
 		"- https://github.com/o/r/commit/"+tip,
 		"**Done when:** The story branch's tip is no longer `"+tip+"`. I check this when you reply `/done` or react 👍 to this issue.",
 		"cc @"+wholeRunOwner)

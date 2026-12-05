@@ -53,10 +53,17 @@ Write plain Markdown with no headings, HTML comments, `@` mentions or checkboxes
 
 ## Human tasks
 
-A human task is work only the owner can do, such as creating a GitHub App, changing a ruleset, or editing a path agents can't change. Never make a human task of work an agent could do in a PR.
+A human task is work only the owner can do, and it exists only for one of three kinds:
 
-Set `human` to true and fill every field of `human_task`. If you can't fill one, such as an exact value you don't know, ask a question instead.
+- `credentials`: a secret, token or key only the owner can add, such as a repo secret a test needs.
+- `settings`: a GitHub or account setting the App cannot change, such as creating a GitHub App, changing a ruleset, or editing a path agents can't change.
+- `spending`: spending money, under a ceiling, such as raising a plan's limit up to a set amount.
 
+Testing, confirming or checking something is never a human task, since the daemon verifies: a goal that leads with test, try, confirm, check, verify, validate, ensure, make sure, see, review, inspect or observe, in any form, such as testing or confirmed, fails the run. Never make a human task of work an agent could do in a PR.
+
+Set `human` to true and fill every field of `human_task`, `kind` included. If you can't fill one, such as an exact value you don't know, ask a question instead.
+
+- `kind`: `credentials`, `settings` or `spending`, as above. It's required.
 - `goal`: one sentence.
 - `why_blocks`: what the items that list the human task in `depends_on` wait for, and why, in one line that reads on after "can't proceed until", such as "production has a quote lifetime, because the service won't start without one". Don't name the items: the daemon puts the issue numbers of those items first, or the parent issue's when none depends on it.
 - `steps`: exact actions, with exact values, commands or settings, one line each, in order.

@@ -317,13 +317,13 @@ func restartCapComment(key string, seen int64) string {
 	return "This task's 3 attempts in this round failed, so I've stopped running the implementer here.\n\n" +
 		"The last attempt, a run, failed:\n\n" +
 		"```text\nrun failed with subtype \"error_max_turns\"\n```\n\n" +
-		"**Goal:** Find out why the implementer's runs on this task fail, and fix that, so it can go on with the task.\n" +
+		"**Goal:** Set what only you hold that the implementer's runs on this task need: its model, effort, timeout and turns in `stages` and the attempt cap, `loop.max_attempts`, in `.issuedog/config.yaml` on `main`, and the Claude account's limits.\n**Kind:** settings\n" +
 		"**Why it blocks:** #1 can't proceed until what made its implementer runs fail is fixed\n" +
 		"**Steps:**\n" +
 		"1. Read why the last run failed, above, or in the daemon's log.\n" +
-		"2. Fix what made it fail, such as an unclear criterion in this task's body, a failure on `main`, or a setting in `.issuedog/config.yaml`.\n\n" +
+		"2. If a setting made it fail, change it in `.issuedog/config.yaml` on `main`. If the Claude account's limits did, raise them, or wait until they reset.\n3. Reply `/done` or react 👍 for a new round.\n\n" +
 		"**Links:**\nNone.\n\n" +
-		"**Done when:** What made the implementer's runs fail is fixed.\n" +
+		"**Done when:** The implementer's settings on `main` and the Claude account's limits are as you want them for a new round.\n" +
 		"**Estimated time:** It depends on why the runs failed.\n\n" +
 		"When it's done, reply `/done` on this issue or react 👍 to this comment, and the task goes back to `ready`.\n\n" +
 		"cc @owner\n\n" +

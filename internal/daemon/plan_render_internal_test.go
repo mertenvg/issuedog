@@ -108,7 +108,7 @@ func TestRenderPlanGolden(t *testing.T) {
 			"### Plan for #124 (rev 1)",
 			"**T1. Record when each quote expires** · scope:booking · p2 · model:sonnet · effort:medium",
 			"**T2. Refuse an expired quote at booking** · scope:booking · p1",
-			"**T3. Set the quote lifetime in production** · scope:infra · p2 · human",
+			"**T3. Set the quote lifetime in production** · scope:infra · p2 · human: settings",
 			"Done when: Production's settings on `main` set `QUOTE_TTL=24h`. (checked automatically: file)",
 			"Depends on: T1, T3",
 			"Validation (11.3): 3 tasks, within `plan.max_tasks` of 10, each with one scope from the list; no dependency cycles; 3 sub-issues in all, within 100; at most 2 dependency links of one type per issue, within 50.",
@@ -629,6 +629,25 @@ func TestDecodePlan(t *testing.T) {
 	} {
 		if got, err := decodePlan(json.RawMessage(raw)); err == nil {
 			t.Errorf("decodePlan(%s) = %+v, want an error", raw, got)
+		}
+	}
+}
+
+// A human task's attribute names its kind, "human: <kind>", and is plain
+// "human" for one with no kind, as plan data written before kinds has.
+func TestRenderPlanItemHumanKind(t *testing.T) {
+	t.Parallel()
+	for kind, want := range map[string]string{
+		humanKindCredentials: " · p2 · human: credentials",
+		humanKindSettings:    " · p2 · human: settings",
+		humanKindSpending:    " · p2 · human: spending",
+		"":                   " · p2 · human",
+	} {
+		it := goldenPlan(t, "story-plan").Items[2]
+		it.HumanTask.Kind = kind
+		head, _, _ := strings.Cut(renderPlanItem(it, true, "p2", false), "\n")
+		if !strings.HasSuffix(head, want) {
+			t.Errorf("kind %q: the item's first line is %q; want it to end %q", kind, head, want)
 		}
 	}
 }

@@ -698,6 +698,8 @@ func plannerPreamble(c *config.Config, s *github.Snapshot, children int, prior *
 		"- " + asked + fmt.Sprintf(" At most %d questions in a round, each with 2 to 4 options.", c.Loop.MaxQuestionsPerRound),
 		"- " + questionKinds,
 		"- Each item's `id` is its own: `S1`, `S2` and so on in a plan of `stories`, `T1`, `T2` and so on in a plan of `tasks`, with no leading zero.",
+		"- A human task's `kind` is required, and is one of: `" + strings.Join(humanKinds, "`, `") + "`. " +
+			"Testing, confirming or checking something is never a human task: a goal that tests, confirms or checks something fails the run.",
 		"- A human task's `done_when.check`, if set, is one of five kinds, with exactly that kind's fields: " +
 			fmt.Sprintf("`label`, with `label`, a label's name of at most %d characters; ", planMaxLabel) +
 			"`issue-type`, with `issue_type`, an issue type's name; " +

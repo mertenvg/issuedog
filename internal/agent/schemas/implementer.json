@@ -110,9 +110,13 @@
     "handoff": {
       "description": "With outcome handoff: the hand-off for the owner, every field filled. If you can't fill one, ask a question instead.",
       "type": "object",
-      "required": ["goal", "why_blocks", "steps", "links", "done_when", "estimated_time"],
+      "required": ["kind", "goal", "why_blocks", "steps", "links", "done_when", "estimated_time"],
       "additionalProperties": false,
       "properties": {
+        "kind": {
+          "description": "What only the owner can do. credentials: add a secret, token or key only the owner can add. settings: change a GitHub or account setting the App cannot change. spending: spend money, under a ceiling. Testing, confirming or checking something is never a hand-off: the daemon verifies.",
+          "enum": ["credentials", "settings", "spending"]
+        },
         "goal": {
           "description": "One sentence: what the owner's action achieves.",
           "type": "string",

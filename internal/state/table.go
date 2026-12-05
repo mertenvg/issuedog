@@ -170,7 +170,7 @@ var table = []Row{
 	{Verifying, Clarifying, AnyTask, TriggerVerifierQuestion},
 	{Verifying, PROpen, AnyTask, TriggerVerified},
 	{Verifying, PROpen, AnyTask, TriggerPersonPushed},
-	{Verifying, NeedsHuman, AnyTask, TriggerNothingToMerge},
+	{Verifying, Closed, AnyTask, TriggerNothingToMerge},
 	{PROpen, InProgress, AnyTask, TriggerReviewChanges},
 	{PROpen, Verifying, AnyTask, TriggerNewHead},
 	{PROpen, PROpen, AnyTask, TriggerMainMoved},

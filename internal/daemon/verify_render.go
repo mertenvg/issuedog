@@ -136,24 +136,31 @@ func findingsText(head, against string, attempt, limit int, fs []verify.Finding,
 
 // verifyCapFields are the fields of the verify cap's hand-off (SPEC §8.3,
 // §9.3), in the daemon's own words, as no run gave any, as
-// capHandoffFields are for the failed runs'. It has no links: what to fix
-// depends on the findings, which the hand-off gives above them
+// capHandoffFields are for the failed runs': the kind settings, and what
+// only the owner holds that verify judges by, the attempt cap, the verify
+// commands and the stage's effort limit in the config on main, the task's
+// criteria, and the Claude account's limits. It has no links: what to
+// change depends on the findings, which the hand-off gives above them
 // (renderVerifyCapHandoff).
 var verifyCapFields = implementerHandoffFields{
-	Goal:      "Find out why this task fails verify, and change what makes it fail.",
+	Kind: humanKindSettings,
+	Goal: "Set what only you hold that this task's head is verified by: the attempt cap, `loop.max_attempts`, the verify commands, `verify.commands`, " +
+		"and the effort limit, `stages.max_effort`, in `.issuedog/config.yaml` on `main`, this task's criteria, and the Claude account's limits.",
 	WhyBlocks: "what makes its head fail verify is fixed",
 	Steps: []string{
 		"Read the findings above.",
-		"Fix their cause, such as an unclear criterion in this task's body, a failure on `main`, or a setting in `.issuedog/config.yaml`.",
+		"If a setting made the head fail, change it in `.issuedog/config.yaml` on `main`. If an unclear criterion did, change it in this task's body.",
+		"Reply `/done` or react 👍 for a new round.",
 	},
-	DoneWhen:      "What made the task's head fail verify is fixed.",
+	DoneWhen:      "The settings on `main`, this task's criteria and the Claude account's limits are as you want them for a new round.",
 	EstimatedTime: "It depends on the findings.",
 }
 
 // renderVerifyCapHandoff is the verify cap's hand-off comment on task n
 // (SPEC §8.3, §9.3), for its move verifying → needs-human when the head of
 // its round's last attempt fails verify, escaped: renderHandoff with
-// verifyCapFields, opening with the task's attempts attempts in its round
+// verifyCapFields, of the kind settings and naming what only the owner
+// holds, opening with the task's attempts attempts in its round
 // failing, so the implementer runs no more, then findings, the last
 // attempt's findings as findingsText or, for the verifier's, verdictText
 // gives them. attempts is the last

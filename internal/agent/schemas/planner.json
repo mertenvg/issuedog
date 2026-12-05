@@ -194,9 +194,13 @@
               "human_task": {
                 "description": "A human task: its issue body, every field filled. Its steps, links and check may name files. Its done_when text is also shown in the plan comment, so it names none.",
                 "type": "object",
-                "required": ["goal", "why_blocks", "steps", "links", "estimated_time", "done_when"],
+                "required": ["kind", "goal", "why_blocks", "steps", "links", "estimated_time", "done_when"],
                 "additionalProperties": false,
                 "properties": {
+                  "kind": {
+                    "description": "What only the owner can do. credentials: add a secret, token or key only the owner can add. settings: change a GitHub or account setting the App cannot change. spending: spend money, under a ceiling. Testing, confirming or checking something is never a human task: the daemon verifies.",
+                    "enum": ["credentials", "settings", "spending"]
+                  },
                   "goal": {
                     "description": "One sentence.",
                     "type": "string",

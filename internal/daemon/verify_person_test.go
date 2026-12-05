@@ -385,7 +385,7 @@ func TestPersonHeadFailsRule2(t *testing.T) {
 
 			v.pass()
 			why := "A hand-off waits for you: a head someone else pushed to the task's branch changes a protected path, so it fails rule 2, and the hand-off names the paths."
-			if d := prMoveDigest(f); !strings.Contains(d, why) || !strings.Contains(d, "Goal: Decide what to do about the head someone pushed") {
+			if d := prMoveDigest(f); !strings.Contains(d, why) || !strings.Contains(d, "Goal: Set what only you hold that the head someone pushed") {
 				t.Errorf("the digest =\n%s\nwant the hand-off's item saying\n%s", d, why)
 			}
 

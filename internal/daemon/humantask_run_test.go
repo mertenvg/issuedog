@@ -63,21 +63,21 @@ const humanRunPlan = `{
     "items": [
       {"id": "T1", "title": "Set the quote lifetime in production", "outcome": "Production runs with a quote lifetime of 24 hours.",
        "criteria": ["Production's settings on main set the quote lifetime to 24 hours."], "depends_on": [], "scope": "infra", "human": true,
-       "human_task": {"goal": "Set the quote lifetime to 24 hours in production's settings.",
+       "human_task": {"kind": "settings", "goal": "Set the quote lifetime to 24 hours in production's settings.",
          "why_blocks": "production has a quote lifetime, since the booking service won't start without one.",
          "steps": ["Add the line QUOTE_TTL=24h to production's settings file on main."],
          "links": ["https://github.com/o/r/blob/main/deploy/production.env"], "estimated_time": "5 min",
          "done_when": {"text": "Production's settings on main set the quote lifetime.", "check": {"kind": "file", "path": "deploy/production.env", "contains": "QUOTE_TTL=24h"}}}},
       {"id": "T2", "title": "Add the label for expired quotes", "outcome": "Support can label reports of expired quotes.",
        "criteria": ["The repo has the label quote-expired."], "depends_on": [], "scope": "infra", "human": true,
-       "human_task": {"goal": "Add the label quote-expired to the repo.",
+       "human_task": {"kind": "settings", "goal": "Add the label quote-expired to the repo.",
          "why_blocks": "support can label the reports of expired quotes.",
          "steps": ["Open the repo's labels.", "Add the label quote-expired."],
          "links": ["https://github.com/o/r/labels"], "estimated_time": "1 min",
          "done_when": {"text": "The repo has the label quote-expired.", "check": {"kind": "label", "label": "quote-expired"}}}},
       {"id": "T3", "title": "Explain quote expiry in the FAQ", "outcome": "Customers read why a quote expired.",
        "criteria": ["The FAQ explains quote expiry."], "depends_on": ["T4"], "scope": "docs", "human": true,
-       "human_task": {"goal": "Add a FAQ entry on why quotes expire.",
+       "human_task": {"kind": "settings", "goal": "Add a FAQ entry on why quotes expire.",
          "why_blocks": "customers can read why a quote expired.",
          "steps": ["Open the FAQ page in the CMS.", "Add an entry on quote expiry, and publish it."],
          "links": ["https://example.com/cms/faq"], "estimated_time": "15 min",
@@ -528,8 +528,8 @@ func (l *humanRunLoop) comments(n int) []github.Comment {
 }
 
 // humanRunTask is a human task's body as humanBody writes it under the
-// story, at p2, with mertenvg in its cc line, and origin, its origin
-// marker's fields after item=.
+// story, at p2, of the kind settings, with mertenvg in its cc line, and
+// origin, its origin marker's fields after item=.
 func humanRunTask(scope, goal, why string, steps []string, link, done, estimate, item, origin string) string {
 	numbered := make([]string, len(steps))
 	for i, s := range steps {
@@ -539,6 +539,7 @@ func humanRunTask(scope, goal, why string, steps []string, link, done, estimate,
 		"**Parent:** #1   **Scope:** scope:" + scope + "   **Priority:** p2",
 		"",
 		"**Goal:** " + goal,
+		"**Kind:** settings",
 		"**Why it blocks:** #1 can't proceed until " + why,
 		"**Steps:**",
 		strings.Join(numbered, "\n"),

@@ -449,6 +449,7 @@ func TestChildrenRun(t *testing.T) {
 	}
 	t2Body := "**Parent:** #3   **Scope:** scope:infra   **Priority:** p1\n\n" +
 		"**Goal:** Set the quote lifetime to 24 hours in production's settings.\n" +
+		"**Kind:** settings\n" +
 		"**Why it blocks:** #3 can't proceed until production has a quote lifetime, because the booking service won't start without one, and the deploy settings are a path only the owner can change.\n" +
 		"**Steps:**\n1. On a new branch, open `deploy/production.env`.\n2. Add the line `QUOTE_TTL=24h`.\n3. Open a PR, check its diff is only that line, and merge it into `main`.\n\n" +
 		"**Links:**\n- https://github.com/acme/booking/blob/main/deploy/production.env\n\n" +

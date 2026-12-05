@@ -28,8 +28,8 @@ func TestRenderMergedMerger(t *testing.T) {
 	retargeted := renderUntrustedMergeHandoff(1, 5, "https://github.com/o/r/pull/5", "eve@x", true, []string{"owner"})
 	for _, text := range []string{
 		"PR #5 for this task was retargeted from the story branch to `main` and merged there by `eve@\u200bx`, who isn't trusted, and only the App's or a trusted user's merge closes the task, so it waits on you.\n\n",
-		"**Goal:** Decide what becomes of this task, whose PR was retargeted from the story branch to `main` and merged there by someone who isn't trusted.\n",
-		"Check the merged work on `main`.",
+		"**Goal:** Set what only you hold for this task: the state of its PR on GitHub, which only a trusted user may set, and which was retargeted from the story branch to `main` and merged there by someone who isn't trusted.\n**Kind:** settings\n",
+		"Read the merged work on `main`.",
 	} {
 		if !strings.Contains(retargeted, text) {
 			t.Errorf("the hand-off for a merge into main =\n%s\nwant it to hold\n%s", retargeted, text)
@@ -48,6 +48,37 @@ func TestRenderMergedMerger(t *testing.T) {
 		if got := renderMergedClose(5, tt.commit, tt.by, tt.main); got != tt.want {
 			t.Errorf("renderMergedClose(5, %q, %q, %t) = %q; want %q", tt.commit, tt.by, tt.main, got, tt.want)
 		}
+	}
+}
+
+// The hand-off for an untrusted merge has the kind settings on the line
+// after its Goal, which names what only the owner holds, the PR's state on
+// GitHub, which only a trusted user may set, and still ends with closing
+// the issue to accept the merge, or /done or a 👍 for a new round. The
+// digest's item reads its Goal and "Done when" from it (SPEC §9.3, §9.4).
+func TestRenderUntrustedMergeHandoffFields(t *testing.T) {
+	t.Parallel()
+	body := renderUntrustedMergeHandoff(1, 2, prReconcileLink, "mallory", false, nil)
+	goal := "Set what only you hold for this task: the state of its PR on GitHub, which only a trusted user may set, and which someone who isn't trusted merged into the story branch."
+	done := "The PR's merge is accepted, with the issue closed, or a new round is asked for."
+	for _, part := range []string{
+		"\n\n**Goal:** " + goal + "\n**Kind:** settings\n**Why it blocks:** ",
+		"**Done when:** " + done + "\n",
+	} {
+		if !strings.Contains(body, part) {
+			t.Errorf("the hand-off =\n%s\nwant it to hold\n%s", body, part)
+		}
+	}
+	if finish := "\n\nClosing this issue accepts the merge. Replying `/done` on this issue or reacting 👍 to this comment sends it back to `ready` for a new round."; !strings.HasSuffix(body, finish) {
+		t.Errorf("the hand-off =\n%s\nwant it to end\n%s", body, finish)
+	}
+	body += "\n\n<!-- issuedog:transition from=pr-open to=needs-human event=" + mergedKey(2).ID + " -->"
+	it := waitFindOne(t, waitIn(handbackSnap(false, "<!-- issuedog:transition from=verifying to=pr-open run=rv head=abc pr=2 -->", body), Dirt{}))
+	want := []string{"A hand-off waits for you: the task's PR was merged into its story branch by someone who isn't trusted.",
+		"Kind: settings", "Goal: " + goal, "Done when: " + done,
+		"Close the issue to accept the merge, or reply `/done` on the issue or react 👍 to the hand-off for a new round."}
+	if got := waitTexts(it.Lines); it.Kind != waitHandoff || strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("the item is a %s, its lines %q; want a handoff, its lines %q", it.Kind, got, want)
 	}
 }
 
