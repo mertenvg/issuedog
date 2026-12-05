@@ -325,6 +325,19 @@ func TestInterviewerPrompt(t *testing.T) {
 	}
 }
 
+// After a hold, a plan outcome sends the issue to the planner, whose new
+// plan is worked at once, with no approval (#907).
+func TestInterviewerPromptPlanWorkedAtOnce(t *testing.T) {
+	t.Parallel()
+	p := string(shippedPrompt(t, "interviewer"))
+	if want := "the planner reads your notes and the discussion's owner input, and writes a new plan that is worked at once."; !strings.Contains(p, want) {
+		t.Errorf("interviewer.md doesn't contain %q", want)
+	}
+	if old := "approves its new plan"; strings.Contains(p, old) {
+		t.Errorf("interviewer.md still contains %q", old)
+	}
+}
+
 // runClone is what the interviewer's and the planner's prompts say of the
 // run's clone (SPEC §3.2): HEAD is detached at main's commit, and the
 // clone has no main branch, no other branch and no remote.
