@@ -285,15 +285,16 @@ func verifierFollowUps(ctx context.Context, a *Applier, s *github.Snapshot, is s
 	if err != nil {
 		return nil, fmt.Errorf("read the follow-ups: %w", err)
 	}
-	return followUpsIn(a, listed, s.Parent != 0, func(verified int) bool { return s.Parent != 0 || verified == s.Number }), nil
+	return followUpsIn(a, listed, s.Parent != 0, func(verified int, _ string) bool { return s.Parent != 0 || verified == s.Number }), nil
 }
 
 // followUpsIn are the follow-ups among listed whose origin the App wrote
 // (github.TrustedMarkers) and names a verify of an issue that of reports
-// true for. A pull request is skipped, as a listing has those too, and with
-// subIssues, for a listing of sub-issues, so is one in another repo, whose
-// number isn't this repo's.
-func followUpsIn(a *Applier, listed []*gogithub.Issue, subIssues bool, of func(verified int) bool) []followUp {
+// true for, given the origin's tip=, which only a story finding's task has
+// (SPEC §5), or "". A pull request is skipped, as a listing has those too,
+// and with subIssues, for a listing of sub-issues, so is one in another
+// repo, whose number isn't this repo's.
+func followUpsIn(a *Applier, listed []*gogithub.Issue, subIssues bool, of func(verified int, tip string) bool) []followUp {
 	var found []followUp
 	for _, l := range listed {
 		if l.IsPullRequest() || subIssues && !a.inRepo(l.GetRepositoryURL()) {
@@ -302,7 +303,7 @@ func followUpsIn(a *Applier, listed []*gogithub.Issue, subIssues bool, of func(v
 		author := github.Author{Login: l.GetUser().GetLogin(), Type: l.GetUser().GetType()}
 		for _, m := range github.TrustedMarkers(author, l.GetBody(), a.AppSlug) {
 			verified, run, item, ok := state.FollowUpOf(m)
-			if ok && of(verified) {
+			if ok && of(verified, m.Fields["tip"]) {
 				found = append(found, followUp{Number: l.GetNumber(), Title: l.GetTitle(), State: l.GetState(), Reason: l.GetStateReason(), Run: run, Item: item})
 				break
 			}

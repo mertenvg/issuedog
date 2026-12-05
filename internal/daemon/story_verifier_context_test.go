@@ -84,3 +84,44 @@ func TestStoryVerifierContextFiles(t *testing.T) {
 		t.Errorf("system.md isn't the preamble, then the shipped prompt:\n%s", system)
 	}
 }
+
+// A story verification's finding's task, closed, and a follow-up a pass
+// filed, both under story #1 (SPEC §10.3, §12): followups.md lists the
+// follow-up, but not the finding's task, whose origin names a tip, so the
+// verifier isn't told to return its defect no more; children.md lists it.
+func TestStoryVerifierContextLeavesOutFindingTasks(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	v := newVerdictRig(t, f, 3)
+	v.d.Step.Trust = ivTrust
+	ctx := context.Background()
+	if err := v.d.Clone.Sync(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	story := f.AddIssue("owner", "Quotes expire", "## Acceptance criteria\n- A quote expires after a day.", "type:story", "priority:p1")
+	tip := strings.Repeat("a", 40)
+	finding := f.AddIssue(app, "Write the ledger entry", "A finding's task.\n\n<!-- issuedog:origin verify=#1 run=sv1 item=F1 tip="+tip+" -->")
+	filed := f.AddIssue(app, "Log the expiry", "A follow-up.\n\n<!-- issuedog:origin verify=#1 run=sv2 item=F1 -->")
+	for _, n := range []int{finding, filed} {
+		f.SetParent(n, story)
+	}
+	f.CloseAs(finding, "owner", "completed")
+
+	files, err := daemon.StoryVerifierContext(ctx, v.d, ivInput(t, v.d, story), nil, "issuedog/1-quotes-expire", strings.Repeat("d", 40))
+	if err != nil {
+		t.Fatalf("StoryVerifierContext: %v", err)
+	}
+	followUps := string(files["followups.md"])
+	if !strings.Contains(followUps, "## Follow-up #3") || !strings.Contains(followUps, "Title: Log the expiry") {
+		t.Errorf("followups.md lacks the follow-up #3:\n%s", followUps)
+	}
+	if strings.Contains(followUps, "#2") || strings.Contains(followUps, "Write the ledger entry") {
+		t.Errorf("followups.md lists the finding's task #2:\n%s", followUps)
+	}
+	if !strings.Contains(followUps, "children.md lists it") {
+		t.Errorf("followups.md doesn't say where a finding's task is:\n%s", followUps)
+	}
+	if !strings.Contains(string(files["children.md"]), "## Sub-issue #2") {
+		t.Errorf("children.md lacks the finding's task #2:\n%s", files["children.md"])
+	}
+}
