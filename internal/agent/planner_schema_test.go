@@ -190,6 +190,9 @@ func TestPlannerPrompt(t *testing.T) {
 		// A revision's statuses, and their rules.
 		"`children.md`", "## Revised plans", "- `kept`:", "- `changed`:", "- `new`:", "- `dropped`:",
 		"List every child exactly once, never as `new`", "A closed child can only be `kept`", "On a first plan, leave `status` out of every item.",
+		// A human task's three kinds, and what is never one.
+		"- `credentials`:", "- `settings`:", "- `spending`:", "`kind` included", "It's required.",
+		"Testing, confirming or checking something is never a human task, since the daemon verifies",
 		// Each assumption is a choice and its reason, as it.s recorded as a
 		// decision on the planned issue.
 		"Each states the choice and its reason in one line", "as it is recorded as a decision on the planned issue",
@@ -491,13 +494,15 @@ func TestPlannerBadOutputs(t *testing.T) {
 		"no done_when text":            {"story-plan", remove, []any{"plan", "items", 2, "human_task", "done_when", "text"}, "missing property 'text'"},
 
 		// Every 9.3 field is filled.
-		"no goal":           {"story-plan", remove, []any{"plan", "items", 2, "human_task", "goal"}, "missing property 'goal'"},
-		"no why_blocks":     {"story-plan", remove, []any{"plan", "items", 2, "human_task", "why_blocks"}, "missing property 'why_blocks'"},
-		"no steps":          {"story-plan", []any{}, []any{"plan", "items", 2, "human_task", "steps"}, "at '/plan/items/2/human_task/steps': minItems"},
-		"no links":          {"story-plan", []any{}, []any{"plan", "items", 2, "human_task", "links"}, "at '/plan/items/2/human_task/links': minItems"},
-		"no estimated_time": {"story-plan", remove, []any{"plan", "items", 2, "human_task", "estimated_time"}, "missing property 'estimated_time'"},
-		"no done_when":      {"story-plan", remove, []any{"plan", "items", 2, "human_task", "done_when"}, "missing property 'done_when'"},
-		"multi-line step":   {"story-plan", "Open it.\nEdit it.", []any{"plan", "items", 2, "human_task", "steps", 0}, "at '/plan/items/2/human_task/steps/0'"},
+		"human task, no kind": {"story-plan", remove, []any{"plan", "items", 2, "human_task", "kind"}, "missing property 'kind'"},
+		"human kind approval": {"story-plan", "approval", []any{"plan", "items", 2, "human_task", "kind"}, "at '/plan/items/2/human_task/kind': value must be one of"},
+		"no goal":             {"story-plan", remove, []any{"plan", "items", 2, "human_task", "goal"}, "missing property 'goal'"},
+		"no why_blocks":       {"story-plan", remove, []any{"plan", "items", 2, "human_task", "why_blocks"}, "missing property 'why_blocks'"},
+		"no steps":            {"story-plan", []any{}, []any{"plan", "items", 2, "human_task", "steps"}, "at '/plan/items/2/human_task/steps': minItems"},
+		"no links":            {"story-plan", []any{}, []any{"plan", "items", 2, "human_task", "links"}, "at '/plan/items/2/human_task/links': minItems"},
+		"no estimated_time":   {"story-plan", remove, []any{"plan", "items", 2, "human_task", "estimated_time"}, "missing property 'estimated_time'"},
+		"no done_when":        {"story-plan", remove, []any{"plan", "items", 2, "human_task", "done_when"}, "missing property 'done_when'"},
+		"multi-line step":     {"story-plan", "Open it.\nEdit it.", []any{"plan", "items", 2, "human_task", "steps", 0}, "at '/plan/items/2/human_task/steps/0'"},
 
 		// The 11.2 body.
 		"no context":           {"story-plan", remove, []any{"plan", "items", 0, "task", "context"}, "missing property 'context'"},
@@ -575,6 +580,33 @@ func TestPlannerBadOutputs(t *testing.T) {
 		"multi-line text":    {"questions", "Which?\n### Injected", []any{"questions", 0, "text"}, "at '/questions/0/text'"},
 		"no recommended why": {"questions", remove, []any{"questions", 0, "recommended", "why"}, "missing property 'why'"},
 	})
+}
+
+// A human task's kind is one of three, each accepted (SPEC §11.3).
+func TestPlannerHumanTaskKinds(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"credentials", "settings", "spending"} {
+		out := golden(t, "planner", "story-plan")
+		valueAt(t, out, "plan", "items", 2, "human_task").(map[string]any)["kind"] = kind
+		if err := validateOutput(t, "planner", out); err != nil {
+			t.Errorf("kind %s: %v", kind, err)
+		}
+	}
+	raw, err := StageSchema("planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	kind := valueAt(t, doc, "properties", "plan", "properties", "items", "items", "properties", "human_task", "properties", "kind")
+	desc, _ := kind.(map[string]any)["description"].(string)
+	for _, want := range []string{"credentials:", "settings:", "spending:", "Testing, confirming or checking something is never a human task"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("human_task.kind's description doesn't say %q: %q", want, desc)
+		}
+	}
 }
 
 func TestPlannerQuestionKind(t *testing.T) {

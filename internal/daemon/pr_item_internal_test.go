@@ -89,9 +89,11 @@ func TestWaitFindPR(t *testing.T) {
 // out once, is stalled: its item, stalled-<n>-<run>, ranks as a hand-off,
 // says the pass moves it no more and it holds the worker, and what the
 // owner can do for the stage that pass moved it to, never a pushed head,
-// and links the issue. A task at verifying whose pass hasn't moved it, or
-// whose latest move into verifying that names a head names another, has
-// none, even when a later move, as out of a hold, names no head.
+// and links the issue: closed, as a head that changes nothing closes its
+// task, is as needs-human, where its hand-off took it before that. A task
+// at verifying whose pass hasn't moved it, or whose latest move into
+// verifying that names a head names another, has none, even when a later
+// move, as out of a hold, names no head.
 func TestWaitFindStalled(t *testing.T) {
 	t.Parallel()
 	back := "<!-- issuedog:transition from=pr-open to=verifying event=l900 -->"
@@ -101,6 +103,8 @@ func TestWaitFindStalled(t *testing.T) {
 		"from pr-open": {prItemMoved("pr-open", " pr=7"), "pr-open",
 			"Set `stage:pr-open` back to wait on its PR, or set `stage:ready` for a new round."},
 		"from needs-human": {prItemMoved("needs-human", ""), "needs-human",
+			"Close this issue if nothing needs to change, or set `stage:ready` for a new round."},
+		"from closed": {prItemMoved("closed", " reason=completed"), "closed",
 			"Close this issue if nothing needs to change, or set `stage:ready` for a new round."},
 	} {
 		it := waitFindOne(t, waitIn(prItemSnap("verifying", c.moved, back), Dirt{}))

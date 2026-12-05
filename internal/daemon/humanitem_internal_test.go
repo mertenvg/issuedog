@@ -53,6 +53,17 @@ func waitHumanPlainText(t *testing.T) planItem {
 	return it
 }
 
+// waitHumanKind is the story plan's T3 with kind, or with none for "", as
+// a human task filed before kinds has.
+func waitHumanKind(t *testing.T, kind string) planItem {
+	t.Helper()
+	it := childItem(t, "story-plan", "T3")
+	h := *it.HumanTask
+	h.Kind = kind
+	it.HumanTask = &h
+	return it
+}
+
 // waitHumanHostile is the story plan's T3 with a goal and a plain-text
 // "Done when" that try a mention, HTML, a marker, a link and an image.
 func waitHumanHostile(t *testing.T) planItem {
@@ -66,10 +77,12 @@ func waitHumanHostile(t *testing.T) planItem {
 }
 
 // waitHumanLinesWant is the lines of the story plan's T3, copied from its
-// clean body: its "Done when" is the daemon's sentence for its file check,
-// without humanDoneTail, as the last line says how to finish.
+// clean body: its kind, settings, after the first line, and its "Done
+// when", the daemon's sentence for its file check, without humanDoneTail,
+// as the last line says how to finish.
 var waitHumanLinesWant = []waitLine{
 	{Text: "A human task waits for you."},
+	{Text: "Kind: settings", Copied: true},
 	{Text: "Goal: Set the quote lifetime to 24 hours in production's settings.", Copied: true},
 	{Text: "Done when: The file `deploy/production.env` on `main` contains `QUOTE_TTL=24h`.", Copied: true},
 	{Text: "When it's done, reply `/done` or react 👍 to the issue."},
@@ -140,9 +153,11 @@ func TestWaitFindHumanNothing(t *testing.T) {
 // the last edit of, or nobody did, and only with both fields found.
 // Otherwise a line says to see the issue. A human task's body is always
 // that clean body today, but #195 reads the origin marker from a comment.
+// The body's kind is a Kind line after the first, before the goal, and a
+// body with no Kind line has no Kind line, the rest as before.
 func TestWaitHumanLines(t *testing.T) {
 	t.Parallel()
-	fallback := []waitLine{waitHumanLinesWant[0], {Text: "See the issue for what to do."}, waitHumanLinesWant[3]}
+	fallback := []waitLine{waitHumanLinesWant[0], {Text: "See the issue for what to do."}, waitHumanLinesWant[4]}
 	appEdit := waitHumanSnap(t, 40)
 	appEdit.BodyEdit = github.Edit{By: waitApp, At: waitT0}
 	crlf := waitHumanSnap(t, 41)
@@ -156,14 +171,19 @@ func TestWaitHumanLines(t *testing.T) {
 	noDone := waitHumanSnap(t, 45)
 	noDone.Body = strings.Replace(noDone.Body, "**Done when:** ", "**Done:** ", 1)
 	twice := waitHumanSnap(t, 48)
-	twice.Body = strings.Replace(twice.Body, "\n\ncc @", "\n**Goal:** a later one\n**Done when:** a later one\n\ncc @", 1)
+	twice.Body = strings.Replace(twice.Body, "\n\ncc @", "\n**Goal:** a later one\n**Kind:** spending\n**Done when:** a later one\n\ncc @", 1)
 	plain := waitHumanSnap(t, 49, waitHumanPlainText(t))
 	plainWant := slices.Clone(waitHumanLinesWant)
-	plainWant[2].Text = "Done when: Production's settings on `main` set `QUOTE_TTL=24h`."
+	plainWant[3].Text = "Done when: Production's settings on `main` set `QUOTE_TTL=24h`."
 	spaces := waitHumanSnap(t, 51)
 	spaces.Body = strings.Replace(spaces.Body, humanDoneTail+"\n", humanDoneTail+"  \n", 1)
 	tailOnly := waitHumanSnap(t, 50)
 	tailOnly.Body = regexp.MustCompile(`(?m)^\*\*Done when:\*\* .*$`).ReplaceAllLiteralString(tailOnly.Body, "**Done when:** "+humanDoneTail)
+	credentials := waitHumanSnap(t, 52, waitHumanKind(t, humanKindCredentials))
+	credentialsWant := slices.Clone(waitHumanLinesWant)
+	credentialsWant[1].Text = "Kind: credentials"
+	noKind := waitHumanSnap(t, 53, waitHumanKind(t, ""))
+	noKindWant := slices.Delete(slices.Clone(waitHumanLinesWant), 1, 2)
 	for _, c := range []struct {
 		name string
 		in   waitInput
@@ -181,6 +201,8 @@ func TestWaitHumanLines(t *testing.T) {
 		{"plain text", waitIn(plain, Dirt{}), plainWant},
 		{"spaces after the tail", waitIn(spaces, Dirt{}), waitHumanLinesWant},
 		{"done when the tail alone", waitIn(tailOnly, Dirt{}), fallback},
+		{"a kind of credentials", waitIn(credentials, Dirt{}), credentialsWant},
+		{"no kind, as before kinds", waitIn(noKind, Dirt{}), noKindWant},
 	} {
 		if got := waitHumanLines(c.in); !slices.Equal(got, c.want) {
 			t.Errorf("%s:\n got %+v\nwant %+v", c.name, got, c.want)

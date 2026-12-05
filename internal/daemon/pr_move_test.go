@@ -19,7 +19,7 @@ import (
 
 // The PR step's last writes (SPEC §7.2, §10.2, §10.4): the issuedog/verify
 // check on the verified head, then the move verifying → pr-open, or for a
-// head that changes nothing on main, the hand-off at needs-human, on a
+// head that changes nothing on main, the close as completed, on a
 // verdictRig wired as main's.
 
 // prMoveCheck is the issuedog/verify check the App posted, as the POST
@@ -349,97 +349,72 @@ func (v *verdictRig) prMoveEmptyTask() (string, int64) {
 }
 
 // A head whose own diff is empty gets no push, no PR and no check: the
-// task moves verifying → needs-human on nothing-to-merge, keyed by the
-// pass's run, with head= and seen=, in the SPEC §9.3 hand-off, ending in
-// the cc line, which the digest lists. A trusted /done, or a trusted 👍
-// on the hand-off, sends it back to ready, a new round (SPEC §9.3).
+// task moves verifying → closed as completed on nothing-to-merge, keyed by
+// the pass's run, with head= and seen=, its comment naming the head and
+// main, and saying nothing is needed from the owner, with no cc line and
+// no hand-off, so the digest lists nothing for it. The close judge then
+// sets stage:completed, and each pass after is quiet (SPEC §10.2).
 func TestPRMoveNothingToMerge(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct {
-		name string
-		end  func(f *githubtest.Fake, handoff int64) string // ends the hand-off, and returns the key of the move it makes
-	}{
-		{"/done", func(f *githubtest.Fake, _ int64) string {
-			return "cmd=" + strconv.FormatInt(f.AddComment(1, "owner", "/done"), 10)
-		}},
-		{"👍", func(f *githubtest.Fake, handoff int64) string {
-			return "cmd=r" + strconv.FormatInt(f.AddReaction(handoff, "owner", "+1"), 10)
-		}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			f := newFake(t)
-			v := newVerdictRig(t, f, 3)
-			v.out(1, ivResult(t, implementerOutput(t, "question")))
-			head, pass := v.prMoveEmptyTask()
-			from := len(f.Requests())
-			v.passes(2)
-			reads, _ := prRequests(f, from)
-			if v.originTip(prBranch) != "" || len(f.State().PRs) != 0 || len(prMoveCheckRuns(f)) != 0 || reads != 0 {
-				t.Errorf("the branch at %q, PRs %+v, checks %+v, %d reads of /pulls; want no push, no PR, no check and no read",
-					v.originTip(prBranch), f.State().PRs, prMoveCheckRuns(f), reads)
-			}
-			moves := prMoveComments(f, "needs-human")
-			if len(moves) != 1 || pickStage(f, 1) != "stage:needs-human" {
-				t.Fatalf("the hand-offs = %q, at %s; want one, at needs-human", moves, pickStage(f, 1))
-			}
-			text := "The verifier passed `" + head + "`, but it changes nothing on `main`: its own diff from its merge base with `main` is empty, so it gets no PR.\n\n"
-			if !strings.HasPrefix(moves[0], text) || !strings.Contains(moves[0], "\n\ncc @"+wholeRunOwner+"\n\n<!-- issuedog:transition ") {
-				t.Errorf("the hand-off =\n%s\nwant it to start\n%s\nand end in the cc line", moves[0], text)
-			}
-			want := map[string]string{"from": "verifying", "to": "needs-human", "run": "rv", "head": head, "seen": strconv.FormatInt(pass, 10)}
-			if got := prMoveFields(t, moves[0]); !maps.Equal(got, want) {
-				t.Errorf("the hand-off's marker has %v; want %v", got, want)
-			}
-			s, err := f.Client(t).Snapshot(context.Background(), "o", "r", 1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var handoff int64
-			for _, c := range s.Comments {
-				if c.Body == moves[0] {
-					handoff = c.ID
-				}
-			}
-			v.passes(2)
-			if !slices.ContainsFunc(f.State().Issues, func(is githubtest.IssueState) bool {
-				return strings.Contains(is.Body, "A hand-off waits for you: the verifier passed a head that changes nothing on `main`, so it gets no PR.") &&
-					strings.Contains(is.Body, "- If something needs to change, reply `/done` on the issue or react 👍 to the hand-off, and the task goes back to `ready`. If not, close the issue.\n")
-			}) {
-				t.Errorf("no digest lists the hand-off for a head that changes nothing, ending with /done or a 👍 for a change, and a close for none")
-			}
-			if !strings.Contains(moves[0], "\n\nIf something needs to change, reply `/done` on this issue or react 👍 to this comment, and the task goes back to `ready`. If not, close this issue.\n\ncc @") {
-				t.Errorf("the hand-off =\n%s\nwant it to end with /done or a 👍 for a change, and a close for none, before the cc line", moves[0])
-			}
-			v.prMoveQuiet("at the hand-off", false)
-
-			key := tt.end(f, handoff)
-			v.pass()
-			back := "<!-- issuedog:transition from=needs-human to=ready " + key + " "
-			if !slices.ContainsFunc(f.State().Issues[0].Comments, func(c githubtest.CommentState) bool {
-				return c.Author == app && strings.Contains(c.Body, back)
-			}) {
-				t.Errorf("the task's comments = %+v; want a move back to ready starting %s", f.State().Issues[0].Comments, back)
-			}
-		})
+	f := newFake(t)
+	v := newVerdictRig(t, f, 3)
+	v.out(1, ivResult(t, implementerOutput(t, "question")))
+	head, pass := v.prMoveEmptyTask()
+	from := len(f.Requests())
+	v.passes(2)
+	reads, _ := prRequests(f, from)
+	if v.originTip(prBranch) != "" || len(f.State().PRs) != 0 || len(prMoveCheckRuns(f)) != 0 || reads != 0 {
+		t.Errorf("the branch at %q, PRs %+v, checks %+v, %d reads of /pulls; want no push, no PR, no check and no read",
+			v.originTip(prBranch), f.State().PRs, prMoveCheckRuns(f), reads)
 	}
+	if handoffs := prMoveComments(f, "needs-human"); len(handoffs) != 0 {
+		t.Errorf("the hand-offs = %q; want none", handoffs)
+	}
+	moves := prMoveComments(f, "closed")
+	if len(moves) != 1 || !f.State().Issues[0].Closed {
+		t.Fatalf("the closes = %q, the task closed %t; want one, and closed", moves, f.State().Issues[0].Closed)
+	}
+	text := "The verifier passed `" + head + "`, and it changes nothing on `main`: its own diff from its merge base with `main` is empty. " +
+		"Nothing is needed from you, so this task is closed as completed, with no PR.\n\n<!-- issuedog:transition "
+	if !strings.HasPrefix(moves[0], text) || strings.Contains(moves[0], "cc @") {
+		t.Errorf("the close =\n%s\nwant it to start\n%s\nwith no cc line", moves[0], text)
+	}
+	want := map[string]string{"from": "verifying", "to": "closed", "reason": "completed", "run": "rv", "head": head, "seen": strconv.FormatInt(pass, 10)}
+	if got := prMoveFields(t, moves[0]); !maps.Equal(got, want) {
+		t.Errorf("the close's marker has %v; want %v", got, want)
+	}
+	is, _, err := f.Client(t).Issues.Get(context.Background(), "o", "r", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if is.GetStateReason() != "completed" {
+		t.Errorf("the task's state_reason = %q; want completed", is.GetStateReason())
+	}
+	v.passes(2)
+	if got := pickStage(f, 1); got != "stage:completed" || !f.State().Issues[0].Closed {
+		t.Errorf("the task is at %s, closed %t; want stage:completed, and closed", got, f.State().Issues[0].Closed)
+	}
+	if digest := prMoveDigest(f); strings.Contains(digest, "#1") {
+		t.Errorf("the digest =\n%s\nwant nothing listed for the closed task", digest)
+	}
+	v.prMoveQuiet("after the close", false)
 }
 
 // The PR step's last writes, a crash at each, then a restart: the replay
 // ends with the same check and move to pr-open, or, for a head that
-// changes nothing, the same hand-off, and nothing else (SPEC §5.2). Each
-// pass is a fresh daemon on the fake's own bare clone, so it runs the
-// checks again before the PR step, and its third iteration reads what the
-// step wrote, so the digest lists a hand-off and notify is assigned to it.
+// changes nothing, the same close as completed, and nothing else (SPEC
+// §5.2). Each pass is a fresh daemon on the fake's own bare clone, so it
+// runs the checks again before the PR step, and its third iteration reads
+// what the step wrote.
 func TestPRMoveReplay(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name  string
-		empty bool // the head changes nothing on main
-		stage string
+		name      string
+		empty     bool // the head changes nothing on main
+		to, stage string
 	}{
-		{"pr-open", false, "stage:pr-open"},
-		{"nothing to merge", true, "stage:needs-human"},
+		{"pr-open", false, "pr-open", "stage:pr-open"},
+		{"nothing to merge", true, "closed", "stage:completed"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -485,9 +460,9 @@ func TestPRMoveReplay(t *testing.T) {
 				if got := prMoveCheckRuns(f); !slices.Equal(got, want) {
 					t.Errorf("after the replay, the check runs = %+v; want %+v", got, want)
 				}
-				to := strings.TrimPrefix(tt.stage, "stage:")
-				if moves := prMoveComments(f, to); len(moves) != 1 || pickStage(f, 1) != tt.stage {
-					t.Errorf("after the replay, the moves to %s = %q, at %s; want one, at %s", to, moves, pickStage(f, 1), tt.stage)
+				if moves := prMoveComments(f, tt.to); len(moves) != 1 || pickStage(f, 1) != tt.stage || f.State().Issues[0].Closed != tt.empty {
+					t.Errorf("after the replay, the moves to %s = %q, at %s, closed %t; want one, at %s, closed %t",
+						tt.to, moves, pickStage(f, 1), f.State().Issues[0].Closed, tt.stage, tt.empty)
 				}
 			}
 		})

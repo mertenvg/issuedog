@@ -32,7 +32,7 @@ Outcome: Booking an expired quote returns an expired error with a link to a new 
 
 Depends on: T1, T3
 
-**T3. Set the quote lifetime in production** · scope:infra · p2 · human
+**T3. Set the quote lifetime in production** · scope:infra · p2 · human: settings
 Outcome: Production runs with a quote lifetime of 24 hours.
 - Production's settings on main set the quote lifetime to 24 hours.
 

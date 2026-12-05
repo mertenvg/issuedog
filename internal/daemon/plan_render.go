@@ -93,11 +93,11 @@ func renderPlan(p planBody, f planView) string {
 // renderPlanItem renders one item: its ID and title, then priority, which
 // is the issue's priority unless the item has its own, and model and effort
 // when set. A task, when task is set, also shows its scope first, and
-// "human" after the priority for a human task. Then the outcome, the
-// criteria as plain bullets, a human task's "Done when", and what it
-// depends on. In a revision, when revised is set, the item's status comes
-// first after the title (SPEC §11.4), and a kept or dropped item, which
-// has its ID and title only, is that one line.
+// "human" after the priority for a human task, "human: <kind>" with its
+// kind. Then the outcome, the criteria as plain bullets, a human task's
+// "Done when", and what it depends on. In a revision, when revised is
+// set, the item's status comes first after the title (SPEC §11.4), and a
+// kept or dropped item, which has its ID and title only, is that one line.
 func renderPlanItem(it planItem, task bool, priority string, revised bool) string {
 	head := "**" + inline(it.ID) + ". " + inline(it.Title) + "**"
 	if revised {
@@ -114,7 +114,11 @@ func renderPlanItem(it planItem, task bool, priority string, revised bool) strin
 		attrs = append(attrs, inline(p))
 	}
 	if task && it.Human {
-		attrs = append(attrs, "human")
+		human := "human"
+		if h := it.HumanTask; h != nil && h.Kind != "" {
+			human += ": " + inline(h.Kind)
+		}
+		attrs = append(attrs, human)
 	}
 	if it.Model != "" {
 		attrs = append(attrs, "model:"+inline(it.Model))

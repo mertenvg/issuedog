@@ -112,12 +112,12 @@ func TestImplementerHandoffListsAreThePlanners(t *testing.T) {
 	}
 }
 
-// The hand-off has every field of SPEC §9.3's template, one each, and
-// nothing else.
+// The hand-off has every field of SPEC §9.3's template, its kind first,
+// one each, and nothing else.
 func TestImplementerHandoffFields(t *testing.T) {
 	t.Parallel()
 	handoff := valueAt(t, implementerSchemaDoc(t), "properties", "handoff")
-	want := []string{"goal", "why_blocks", "steps", "links", "done_when", "estimated_time"}
+	want := []string{"kind", "goal", "why_blocks", "steps", "links", "done_when", "estimated_time"}
 	required, ok := valueAt(t, handoff, "required").([]any)
 	if !ok {
 		t.Fatal("handoff.required isn't a list")
@@ -172,6 +172,8 @@ func TestImplementerBadOutputs(t *testing.T) {
 		"options in place of others": {"question", []any{"Accepted"}, []any{"questions", 0, "options"}, "additional properties 'options' not allowed"},
 
 		// handoff: every 9.3 field, filled, and nothing else.
+		"no kind":                     {"handoff", remove, []any{"handoff", "kind"}, "at '/handoff': missing property 'kind'"},
+		"kind review":                 {"handoff", "review", []any{"handoff", "kind"}, "at '/handoff/kind': value must be one of"},
 		"no goal":                     {"handoff", remove, []any{"handoff", "goal"}, "at '/handoff': missing property 'goal'"},
 		"no why_blocks":               {"handoff", remove, []any{"handoff", "why_blocks"}, "at '/handoff': missing property 'why_blocks'"},
 		"no steps":                    {"handoff", remove, []any{"handoff", "steps"}, "at '/handoff': missing property 'steps'"},
@@ -254,7 +256,15 @@ func TestImplementerPrompt(t *testing.T) {
 		// owner action, every field filled.
 		"Ask when an acceptance criterion is ambiguous",
 		"Hand off only for an action only the owner can do",
-		"Fill every field of `handoff`. If you can't fill one, such as an exact value you don't know, ask a question instead.",
+		"Fill every field of `handoff`, `kind` included. If you can't fill one, such as an exact value you don't know, ask a question instead.",
+		// A hand-off is only for one of three kinds, each described, and
+		// the kind is required; testing or confirming is never one (SPEC
+		// §9.3, §12).
+		"only for one of three kinds",
+		"- `credentials`: ", "- `settings`: ", "- `spending`: ",
+		"Never hand off testing, confirming or checking something: the daemon's verification does that.",
+		"- `kind`: `credentials`, `settings` or `spending`, as above. It's required.",
+		"never a choice: a choice is a question",
 		// The steps and links are one line each, which the daemon numbers
 		// and lists itself.
 		"one line each, in order. The daemon numbers them", "one link each",
@@ -307,6 +317,32 @@ func TestImplementerStatesNoConfigValues(t *testing.T) {
 		}
 		if m := implementerPlanLabel.FindAllString(text, -1); len(m) > 0 {
 			t.Errorf("%s names plan labels %q", name, m)
+		}
+	}
+}
+
+// A hand-off's kind is one of the planner's human task kinds, and each
+// passes the schema; its description says what each covers, and that
+// testing, confirming or checking something is never a hand-off (SPEC
+// §9.3, §12).
+func TestImplementerHandoffKinds(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"credentials", "settings", "spending"} {
+		out := golden(t, "implementer", "handoff")
+		valueAt(t, out, "handoff").(map[string]any)["kind"] = kind
+		if err := validateOutput(t, "implementer", out); err != nil {
+			t.Errorf("kind %s: %v", kind, err)
+		}
+	}
+	kind := valueAt(t, implementerSchemaDoc(t), "properties", "handoff", "properties", "kind").(map[string]any)
+	planner := valueAt(t, stageSchemaDoc(t, "planner"), "properties", "plan", "properties", "items", "items", "properties", "human_task", "properties", "kind")
+	if want := valueAt(t, planner, "enum"); !reflect.DeepEqual(kind["enum"], want) {
+		t.Errorf("handoff.kind's enum is %v, want the planner's %v", kind["enum"], want)
+	}
+	desc, _ := kind["description"].(string)
+	for _, want := range []string{"credentials:", "settings:", "spending:", "Testing, confirming or checking something is never a hand-off"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("handoff.kind's description doesn't say %q: %q", want, desc)
 		}
 	}
 }

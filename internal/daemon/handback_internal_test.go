@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -187,7 +188,7 @@ func TestCheckHandoffFields(t *testing.T) {
 			t.Errorf("checkImplementer = %v; want it to name %q", err, want)
 		}
 	}
-	ok := &implementerHandoffFields{Goal: "Add it", WhyBlocks: "it's there", Steps: []string{"Add it."}, Links: []string{"https://example.com"},
+	ok := &implementerHandoffFields{Kind: humanKindSettings, Goal: "Add it", WhyBlocks: "it's there", Steps: []string{"Add it."}, Links: []string{"https://example.com"},
 		DoneWhen: "It's there", EstimatedTime: "5 min"}
 	if err := checkImplementer(implementerOutput{Outcome: implementerHandoff, Handoff: ok}, implementerFacts{Issue: 1}); err != nil {
 		t.Errorf("checkImplementer on a whole hand-off = %v, want nil", err)
@@ -196,9 +197,10 @@ func TestCheckHandoffFields(t *testing.T) {
 
 // A task waiting on its hand-off has one item: a hand-off, keyed
 // handoff-<n>-<comment id>, linking the comment, ranked as a human task,
-// with its Goal and "Done when" copied from the comment. One whose comment
-// holds neither field says to see the hand-off instead. A human task's
-// item is its own, never a hand-off.
+// with its Goal and "Done when" copied from the comment, and no Kind line
+// when the comment, as one posted before kinds, has none. One whose
+// comment holds neither field says to see the hand-off instead. A human
+// task's item is its own, never a hand-off.
 func TestWaitFindHandoff(t *testing.T) {
 	t.Parallel()
 	body := "**Goal:** Add the key.\n**Done when:** The key is there.\n\n" +
@@ -234,22 +236,60 @@ func TestWaitFindHandoff(t *testing.T) {
 	}
 }
 
+// The implementer's hand-off with a kind has a Kind line in its item,
+// copied, right after the line that says it waits and before its Goal
+// (SPEC §9.4).
+func TestWaitFindHandoffKind(t *testing.T) {
+	t.Parallel()
+	h := implementerHandoffFields{Kind: humanKindSettings, Goal: "Turn on the merge queue.", WhyBlocks: "the queue is off", Steps: []string{"Turn it on."},
+		Links: []string{"https://example.com"}, DoneWhen: "The merge queue is on.", EstimatedTime: "5 min"}
+	body := renderHandoff(handoffIntro, h, 1, []string{"owner"}) +
+		"\n\n<!-- issuedog:transition from=in-progress to=needs-human run=run1 -->"
+	it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
+	want := []waitLine{{Text: "A hand-off waits for you: the implementer needs an action only you can do."},
+		{Text: "Kind: settings", Copied: true}, {Text: "Goal: Turn on the merge queue.", Copied: true}, {Text: "Done when: The merge queue is on.", Copied: true},
+		{Text: "When it's done, reply `/done` on the issue or react 👍 to the hand-off."}}
+	if !slices.Equal(it.Lines, want) {
+		t.Errorf("its lines =\n%+v\nwant\n%+v", it.Lines, want)
+	}
+}
+
+// A hand-off's Kind line is rendered in the digest as its Goal line is, a
+// copied line: inline'd, escaped and defused, so a mention, HTML or a
+// heading in it does nothing.
+func TestDigestRenderHandoffKind(t *testing.T) {
+	t.Parallel()
+	body := "**Goal:** Add the key.\n**Kind:** # @eve <b>x</b>\n**Done when:** The key is there.\n\n" +
+		"<!-- issuedog:transition from=in-progress to=needs-human run=run1 -->"
+	it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
+	got := digestRenderBody("", []waitItem{it})
+	digestRenderCheck(t, got)
+	want := "- A hand-off waits for you: the implementer needs an action only you can do.\n" +
+		"- Kind: # @\u200beve &lt;b>x&lt;/b>\n" +
+		"- Goal: Add the key.\n"
+	if !strings.Contains(got, want) || strings.Contains(got, "<b>") {
+		t.Errorf("the digest =\n%s\nwant it to hold\n%s", got, want)
+	}
+}
+
 // The attempt cap's hand-off is in the implementer's form (SPEC §8.3,
 // §9.3): it opens with the round's loop.max_attempts attempts failing,
 // then that the last was a run that failed, and why, fenced and escaped,
 // as the cap's state error quotes it, or for a cause only the log has, a
 // pointer to it, or with none, as when findings below the cap reached a
 // loop.max_attempts lowered since, nothing of why. Then the daemon's own
-// fields, naming the task, how to end it, and the cc line.
+// fields, of the kind settings and naming what only the owner holds, the
+// implementer's settings and the attempt cap on main and the Claude
+// account's limits, naming the task, how to end it, and the cc line.
 func TestRenderCapHandoff(t *testing.T) {
 	t.Parallel()
-	fields := "**Goal:** Find out why the implementer's runs on this task fail, and fix that, so it can go on with the task.\n" +
+	fields := "**Goal:** Set what only you hold that the implementer's runs on this task need: its model, effort, timeout and turns in `stages` and the attempt cap, `loop.max_attempts`, in `.issuedog/config.yaml` on `main`, and the Claude account's limits.\n**Kind:** settings\n" +
 		"**Why it blocks:** #7 can't proceed until what made its implementer runs fail is fixed\n" +
 		"**Steps:**\n" +
 		"1. Read why the last run failed, above, or in the daemon's log.\n" +
-		"2. Fix what made it fail, such as an unclear criterion in this task's body, a failure on `main`, or a setting in `.issuedog/config.yaml`.\n\n" +
+		"2. If a setting made it fail, change it in `.issuedog/config.yaml` on `main`. If the Claude account's limits did, raise them, or wait until they reset.\n3. Reply `/done` or react 👍 for a new round.\n\n" +
 		"**Links:**\nNone.\n\n" +
-		"**Done when:** What made the implementer's runs fail is fixed.\n" +
+		"**Done when:** The implementer's settings on `main` and the Claude account's limits are as you want them for a new round.\n" +
 		"**Estimated time:** It depends on why the runs failed.\n\n" +
 		handoffFinish + "\n\n" +
 		"cc @owner"
@@ -282,8 +322,9 @@ func TestWaitFindCapHandoff(t *testing.T) {
 		"\n\n<!-- issuedog:transition from=in-progress to=needs-human event=ain-progress-101 -->"
 	it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
 	want := []string{"A hand-off waits for you: the task's `loop.max_attempts` attempts in its round failed, the last a failed implementer run, and the hand-off says why.",
-		"Goal: Find out why the implementer's runs on this task fail, and fix that, so it can go on with the task.",
-		"Done when: What made the implementer's runs fail is fixed.",
+		"Kind: settings",
+		"Goal: Set what only you hold that the implementer's runs on this task need: its model, effort, timeout and turns in `stages` and the attempt cap, `loop.max_attempts`, in `.issuedog/config.yaml` on `main`, and the Claude account's limits.",
+		"Done when: The implementer's settings on `main` and the Claude account's limits are as you want them for a new round.",
 		"When it's done, reply `/done` on the issue or react 👍 to the hand-off."}
 	if got := waitTexts(it.Lines); it.Kind != waitHandoff || it.Key != "handoff-1-102" || strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("the item is a %s keyed %s, its lines %q; want a handoff keyed handoff-1-102, its lines %q", it.Kind, it.Key, got, want)

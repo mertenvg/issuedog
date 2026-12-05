@@ -315,6 +315,9 @@ func implementerTask(number int, dir string) string {
 //     (verify.Protected);
 //   - the rounds so far, every stage's (all), the next round's number
 //     (nextRound), and loop.max_questions_per_round;
+//   - that a hand-off's kind is required and one of humanKinds, and that a
+//     goal that tests, confirms or checks something fails the run, as
+//     checkHandoff enforces them;
 //   - that commits needs commits past the run's start, and the comment's
 //     length (maxText less textRoom), as checkCommits counts it.
 func implementerPreamble(c *config.Config, all []interviewerRound, branch, target, dropped, conflict string) string {
@@ -383,6 +386,8 @@ func implementerPreamble(c *config.Config, all []interviewerRound, branch, targe
 		"- Never touch a protected path: " + strings.Join(paths, ", ") + ". A change that needs one is an owner action.",
 		"- `commits` needs at least one commit past the commit your checkout started at. Uncommitted work doesn't count.",
 		"- " + asked + fmt.Sprintf(" At most %d questions in a round, each with 2 to 4 options.", c.Loop.MaxQuestionsPerRound),
+		"- A hand-off's `kind` is required, and is one of: `" + strings.Join(humanKinds, "`, `") + "`. " +
+			"Testing, confirming or checking something is never a hand-off: a goal that tests, confirms or checks something fails the run.",
 		fmt.Sprintf("- The comment issuedog posts from your output, its PR title and summary, is at most %d characters. "+
 			"They count twice: once as shown, and once as kept, compressed, in a marker.", maxText-textRoom),
 	}, "\n\n")

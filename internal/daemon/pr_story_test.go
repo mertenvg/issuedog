@@ -279,11 +279,12 @@ func (v *verdictRig) storyTipJudgedAgain(tip string) {
 }
 
 // A head that changes nothing on the story branch, as the branch's tip
-// itself, gets the nothing-to-merge hand-off in place of a PR, naming the
-// branch: the task moves verifying → needs-human on nothing-to-merge,
-// keyed run=rv, with head= and seen=, with nothing pushed, no PR and no
-// check, and the digest's hand-off item says the head changes nothing on
-// its story branch.
+// itself, closes its task as completed in place of a PR, naming the
+// branch: the task moves verifying → closed on nothing-to-merge, keyed
+// run=rv, with head= and seen=, with nothing pushed, no PR, no check and
+// no hand-off. The close judge then sets stage:completed, and the story,
+// whose record of children names the task, counts it among its closed
+// children: the digest lists it as a finished story.
 func TestPRStoryNothingToMerge(t *testing.T) {
 	t.Parallel()
 	f, v := newStoryVerifyRig(t)
@@ -291,34 +292,48 @@ func TestPRStoryNothingToMerge(t *testing.T) {
 	gitIn(t, v.o.work, "branch", "--quiet", "-f", "storytask", tip)
 	v.storyFetch(tip)
 	storyVerifyTask(t, f, tip, "planned")
+	f.AddComment(2, app, planComment(2, 1))
+	f.AddComment(2, app, "<!-- issuedog:transition from=plan-review to=planned rev=1 body="+planHash(2, 1)+" run=rp2 -->")
+	f.AddComment(2, app, "I've created the children of plan rev 1:\n- T1 #1: The task\n\n<!-- issuedog:created rev=1 children=1 -->")
 	pass := f.AddComment(1, app, prPassComment(t, "rv", tip, "Nothing needed to change."))
 	v.storyTipJudged(tip)
+	if digest := prMoveDigest(f); strings.Contains(digest, "Finished story") {
+		t.Errorf("with the task open, the digest =\n%s\nwant no finished story", digest)
+	}
 	v.passes(2)
-	if v.originTip(prBranch) != "" || len(f.State().PRs) != 0 || len(f.State().CheckRuns) != 1 || pickStage(f, 1) != "stage:needs-human" {
-		t.Fatalf("the branch at %q, PRs %+v, checks %+v, at %s; want no push, no PR, the tip's check alone, and at needs-human",
-			v.originTip(prBranch), f.State().PRs, f.State().CheckRuns, pickStage(f, 1))
+	if v.originTip(prBranch) != "" || len(f.State().PRs) != 0 || len(f.State().CheckRuns) != 1 || !f.State().Issues[0].Closed {
+		t.Fatalf("the branch at %q, PRs %+v, checks %+v, closed %t; want no push, no PR, the tip's check alone, and closed",
+			v.originTip(prBranch), f.State().PRs, f.State().CheckRuns, f.State().Issues[0].Closed)
 	}
-	moves := personComments(t, f, "<!-- issuedog:transition from=verifying to=needs-human ")
+	if handoffs := personComments(t, f, "<!-- issuedog:transition from=verifying to=needs-human "); len(handoffs) != 0 {
+		t.Errorf("the hand-offs = %+v; want none", handoffs)
+	}
+	moves := personComments(t, f, "<!-- issuedog:transition from=verifying to=closed ")
 	if len(moves) != 1 {
-		t.Fatalf("the hand-offs = %+v; want one", moves)
+		t.Fatalf("the closes = %+v; want one", moves)
 	}
-	want := map[string]string{"from": "verifying", "to": "needs-human", "run": "rv", "head": tip, "seen": strconv.FormatInt(pass, 10)}
+	want := map[string]string{"from": "verifying", "to": "closed", "reason": "completed", "run": "rv", "head": tip, "seen": strconv.FormatInt(pass, 10)}
 	if got := prMoveFields(t, moves[0].Body); !maps.Equal(got, want) {
-		t.Errorf("the hand-off's marker has %v; want %v", got, want)
+		t.Errorf("the close's marker has %v; want %v", got, want)
 	}
 	branch := "`" + storyVerifyBranch + "`"
-	for _, text := range []string{
-		"The verifier passed `" + tip + "`, but it changes nothing on " + branch + ": its own diff from its merge base with " + branch + " is empty, so it gets no PR.\n\n",
-		"**Goal:** Decide whether this task needs a change on " + branch + ", as its verified head makes none.\n",
-	} {
-		if !strings.Contains(moves[0].Body, text) || strings.Contains(moves[0].Body, "`main`") {
-			t.Errorf("the hand-off =\n%s\nwant it to hold\n%s\nand never name main", moves[0].Body, text)
+	text := "The verifier passed `" + tip + "`, and it changes nothing on " + branch + ": its own diff from its merge base with " + branch + " is empty. " +
+		"Nothing is needed from you, so this task is closed as completed, with no PR.\n\n"
+	if !strings.HasPrefix(moves[0].Body, text) || strings.Contains(moves[0].Body, "`main`") {
+		t.Errorf("the close =\n%s\nwant it to start\n%s\nand never name main", moves[0].Body, text)
+	}
+	v.passes(2)
+	if got := pickStage(f, 1); got != "stage:completed" {
+		t.Errorf("the task is at %s; want stage:completed", got)
+	}
+	digest := prMoveDigest(f)
+	for _, line := range []string{"Every child of this story is closed, so it waits for story verification", "- Its children: #1.\n"} {
+		if !strings.Contains(digest, line) {
+			t.Errorf("the digest =\n%s\nwant it to hold\n%s", digest, line)
 		}
 	}
-	v.pass()
-	item := "A hand-off waits for you: the verifier passed a head that changes nothing on its story branch, so it gets no PR."
-	if digest := prMoveDigest(f); !strings.Contains(digest, item) {
-		t.Errorf("the digest =\n%s\nwant it to hold\n%s", digest, item)
+	if strings.Contains(digest, "A hand-off waits for you") {
+		t.Errorf("the digest =\n%s\nwant no hand-off", digest)
 	}
 }
 

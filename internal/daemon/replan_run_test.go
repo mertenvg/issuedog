@@ -355,7 +355,7 @@ func TestReplanRun(t *testing.T) {
 		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:planning"})...)
 	srev := replanRunRevision(l, "S2's revision", 4, 8, []string{"priority:p2", "stage:plan-review", "type:story"}, []string{
 		"**T1. Record when each quote expires** · kept", "**T2. Refuse an expired quote at booking, saying when it expired** · changed · scope:booking · p1",
-		"**T3. Set the quote lifetime in production** · dropped", "**T4. Approve the default quote lifetime** · new · scope:infra · p2 · human"})
+		"**T3. Set the quote lifetime in production** · dropped", "**T4. Approve the default quote lifetime** · new · scope:infra · p2 · human: settings"})
 	l.step("S2's revision listed", 8, "PATCH /issues/2", "POST /issues/4/assignees")
 	replanRunUntouched(t, f, "the passes after the approval", from, epic, 3)
 	l.digest("S2's revision listed", 2, []string{"#4 Plan approval p2 4", "#9 Human task p2 2"}, 4, 9)

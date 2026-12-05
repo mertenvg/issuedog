@@ -124,6 +124,7 @@ func TestChildSpecsGolden(t *testing.T) {
 			nil,
 			[]string{"**Parent:** #124   **Scope:** scope:infra   **Priority:** p2",
 				"**Goal:** Set the quote lifetime to 24 hours in production's settings.",
+				"**Kind:** settings",
 				// Alone, nothing of its plan depends on it, so it names the parent.
 				"**Why it blocks:** #124 can't proceed until production has a quote lifetime, because the booking service won't start without one, and the deploy settings are a path only the owner can change.",
 				"**Steps:**", "2. Add the line `QUOTE_TTL=24h`.",

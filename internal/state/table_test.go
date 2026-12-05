@@ -53,7 +53,7 @@ func TestLookupFindsEveryRow(t *testing.T) {
 		{Verifying, Clarifying, ClassTask, TriggerVerifierQuestion},
 		{Verifying, PROpen, ClassBug, TriggerVerified},
 		{Verifying, PROpen, ClassTask, TriggerPersonPushed},
-		{Verifying, NeedsHuman, ClassBug, TriggerNothingToMerge},
+		{Verifying, Closed, ClassBug, TriggerNothingToMerge},
 		{PROpen, InProgress, ClassTask, TriggerReviewChanges},
 		{PROpen, Verifying, ClassTask, TriggerNewHead},
 		{PROpen, PROpen, ClassTask, TriggerMainMoved},
@@ -128,6 +128,7 @@ func TestLookupMissing(t *testing.T) {
 		{"resume to held", Held, Held, ClassTask, TriggerResume},
 		{"placeholder as input", Held, PreviousAt, ClassTask, TriggerResume},
 		{"closed is not open", Closed, Held, ClassTask, TriggerHold},
+		{"nothing to merge hands off no more", Verifying, NeedsHuman, ClassTask, TriggerNothingToMerge},
 	} {
 		if _, err := Lookup(c.from, c.to, c.class, c.trigger); !errors.Is(err, ErrNoTransition) {
 			t.Errorf("%s: got %v, want ErrNoTransition", c.name, err)

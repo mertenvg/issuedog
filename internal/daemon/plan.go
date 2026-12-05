@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 )
 
 // outcomePlan is the planner's outcome for a plan. Its other outcome is a
@@ -25,6 +26,22 @@ const (
 	planCheckRuleset      = "ruleset"      // a ruleset on main requires a check
 	planCheckInstallation = "installation" // the App is installed on an owner
 )
+
+// The kinds of a human task (SPEC §11.3), one set of names for the
+// planner's schema, the checks (checkHumanTask) and the renderers
+// (humanFields, renderPlanItem): what only the owner can do. Testing,
+// confirming or checking something is none of them: the daemon verifies.
+const (
+	humanKindCredentials = "credentials" // a secret, token or key only the owner can add
+	humanKindSettings    = "settings"    // a GitHub or account setting the App cannot change
+	humanKindSpending    = "spending"    // spending, under a ceiling
+)
+
+// humanKinds are the kinds of a human task, in the schema's order.
+var humanKinds = []string{humanKindCredentials, humanKindSettings, humanKindSpending}
+
+// validHumanKind reports whether kind is one of humanKinds.
+func validHumanKind(kind string) bool { return slices.Contains(humanKinds, kind) }
 
 // planOutput is the planner's structured output, as
 // internal/agent/schemas/planner.json gives it: a plan, or a question round
@@ -84,8 +101,9 @@ type planTaskBody struct {
 }
 
 // planHumanTask is a human task's issue body (SPEC §9.3). The plan comment
-// shows only its "Done when" text, and its check's kind.
+// shows only its kind, its "Done when" text, and its check's kind.
 type planHumanTask struct {
+	Kind          string       `json:"kind"` // one of humanKinds
 	Goal          string       `json:"goal"`
 	WhyBlocks     string       `json:"why_blocks"`
 	Steps         []string     `json:"steps"`

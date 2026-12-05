@@ -20,6 +20,7 @@ import (
 // 1, with its cc line for owner, without its marker.
 const handbackComment = "The implementer needs an action only you can do before it can go on with this task.\n\n" +
 	"**Goal:** Add the sandbox key as a repository secret.\n" +
+	"**Kind:** credentials\n" +
 	"**Why it blocks:** #1 can't proceed until the repo has the secret\n" +
 	"**Steps:**\n1. Add `PAYMENTS_SANDBOX_KEY` under Secrets and variables.\n\n" +
 	"**Links:**\n- https://github.com/o/r/settings/secrets/actions\n\n" +
@@ -367,8 +368,8 @@ func handbackListed(f *githubtest.Fake, n int) []string {
 	return slices.DeleteFunc(digestRunItems(f.State().Issues[n-1].Body), func(s string) bool { return !strings.Contains(s, " Hand-off ") })
 }
 
-// While a task waits on its hand-off, the digest lists it, with its Goal
-// and "Done when" copied from the hand-off comment, how to finish it and a
+// While a task waits on its hand-off, the digest lists it, with its Kind,
+// Goal and "Done when" copied from the hand-off comment, how to finish it and a
 // link to the comment, with no announcement, as the comment's cc line
 // mentioned notify, and notify is assigned. Both end on the pass whose 👍
 // sends the task back to ready.
@@ -385,8 +386,9 @@ func TestHandoffItem(t *testing.T) {
 	}
 	body := f.State().Issues[digestN-1].Body
 	for _, line := range []string{
-		"- A hand-off waits for you: the implementer needs an action only you can do.\n",
-		"- Goal: Add the sandbox key as a repository secret.\n",
+		"- A hand-off waits for you: the implementer needs an action only you can do.\n" +
+			"- Kind: credentials\n" +
+			"- Goal: Add the sandbox key as a repository secret.\n",
 		"- Done when: The repo's Actions secrets list PAYMENTS_SANDBOX_KEY.\n",
 		"- When it's done, reply `/done` on the issue or react 👍 to the hand-off.\n",
 		"- Answer here: https://github.com/o/r/issues/1#issuecomment-1002\n",
@@ -408,5 +410,68 @@ func TestHandoffItem(t *testing.T) {
 	}
 	if got := assignees(f, 1); len(got) != 0 {
 		t.Errorf("after the 👍, the task's assignees = %q; want none", got)
+	}
+}
+
+// handbackNothingHead is the head of handbackNothingOld.
+var handbackNothingHead = strings.Repeat("ab", 20)
+
+// handbackNothingOld is the hand-off for a head that changes nothing on
+// main, as the daemon posted it on task 1 before such a head closed its
+// task, with its cc line for owner and its marker.
+var handbackNothingOld = "The verifier passed `" + handbackNothingHead + "`, but it changes nothing on `main`: its own diff from its merge base with `main` is empty, so it gets no PR.\n\n" +
+	"**Goal:** Decide whether this task needs a change on `main`, as its verified head makes none.\n" +
+	"**Why it blocks:** #1 can't proceed until it's decided whether it needs a change on `main`\n" +
+	"**Steps:**\n" +
+	"1. Read the task's acceptance criteria, and the verifier's pass above.\n" +
+	"2. If nothing needs to change, close this issue.\n" +
+	"3. If something does, say what in a comment, then reply `/done` for a new round.\n\n" +
+	"**Links:**\nNone.\n\n" +
+	"**Done when:** The issue is closed, or a new round is asked for.\n" +
+	"**Estimated time:** A few minutes.\n\n" +
+	"If something needs to change, reply `/done` on this issue or react 👍 to this comment, and the task goes back to `ready`. If not, close this issue.\n\n" +
+	"cc @owner\n\n<!-- issuedog:transition from=verifying to=needs-human run=rv head=" + handbackNothingHead + " seen=1001 -->"
+
+// A task still waiting on a hand-off for a head that changes nothing,
+// posted before such a head closed its task, is listed in the digest as
+// before, ending as that hand-off does, and a trusted /done ends it as any
+// hand-off: the task goes back to ready, and the digest lists it no more.
+func TestHandoffDoneNothingToMergeOld(t *testing.T) {
+	t.Parallel()
+	f, o := newFake(t), digestNotifyOrigin(t)
+	f.AddIssue("owner", "Refuse an expired quote", "Refuse it.")
+	f.SetType(1, "task")
+	f.AddLabel(1, app, "stage:needs-human")
+	f.AddComment(1, app, "<!-- issuedog:transition from=in-progress to=verifying attempt=1 run=r1 head="+handbackNothingHead+" -->")
+	if id := f.AddComment(1, app, handbackNothingOld); id != 1002 {
+		t.Fatalf("the hand-off's comment ID = %d, want 1002", id)
+	}
+	d := digestDaemon(t, f, o, nil)
+	d.Step.Commands["done"] = daemon.DoneCommand()
+	iterate(t, d)
+	digestN := len(f.State().Issues)
+	if want := []string{"#1 Hand-off p2 1"}; !slices.Equal(handbackListed(f, digestN), want) {
+		t.Errorf("the digest lists %q; want %q", handbackListed(f, digestN), want)
+	}
+	body := f.State().Issues[digestN-1].Body
+	for _, line := range []string{
+		"- A hand-off waits for you: the verifier passed a head that changes nothing on `main`, so it gets no PR.\n",
+		"- Goal: Decide whether this task needs a change on `main`, as its verified head makes none.\n",
+		"- If something needs to change, reply `/done` on the issue or react 👍 to the hand-off, and the task goes back to `ready`. If not, close the issue.\n",
+		"- Answer here: https://github.com/o/r/issues/1#issuecomment-1002\n",
+	} {
+		if !strings.Contains(body, line) {
+			t.Errorf("the digest has no line %q:\n%s", line, body)
+		}
+	}
+	done := f.AddComment(1, "owner", "/done")
+	iterate(t, d)
+	back := fmt.Sprintf("owner said the hand-off is done, so the task goes back to `ready`.\n\n"+
+		"<!-- issuedog:transition from=needs-human to=ready cmd=%d seen=%d -->", done, done)
+	if got := closingComments(f, 1, 3); pickStage(f, 1) != "stage:ready" || !slices.Equal(got, []string{back}) {
+		t.Errorf("the task is at %s, its comments after /done %q; want ready, and %q", pickStage(f, 1), got, back)
+	}
+	if got := handbackListed(f, digestN); len(got) != 0 {
+		t.Errorf("after /done, the digest lists %q; want no hand-off", got)
 	}
 }

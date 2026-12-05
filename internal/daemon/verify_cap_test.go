@@ -22,13 +22,13 @@ import (
 
 // verifyCapFields is the verify cap's hand-off on task 1 from its fields
 // on, with the cc line for owner.
-const verifyCapFields = "**Goal:** Find out why this task fails verify, and change what makes it fail.\n" +
+const verifyCapFields = "**Goal:** Set what only you hold that this task's head is verified by: the attempt cap, `loop.max_attempts`, the verify commands, `verify.commands`, and the effort limit, `stages.max_effort`, in `.issuedog/config.yaml` on `main`, this task's criteria, and the Claude account's limits.\n**Kind:** settings\n" +
 	"**Why it blocks:** #1 can't proceed until what makes its head fail verify is fixed\n" +
 	"**Steps:**\n" +
 	"1. Read the findings above.\n" +
-	"2. Fix their cause, such as an unclear criterion in this task's body, a failure on `main`, or a setting in `.issuedog/config.yaml`.\n\n" +
+	"2. If a setting made the head fail, change it in `.issuedog/config.yaml` on `main`. If an unclear criterion did, change it in this task's body.\n3. Reply `/done` or react 👍 for a new round.\n\n" +
 	"**Links:**\nNone.\n\n" +
-	"**Done when:** What made the task's head fail verify is fixed.\n" +
+	"**Done when:** The settings on `main`, this task's criteria and the Claude account's limits are as you want them for a new round.\n" +
 	"**Estimated time:** It depends on the findings.\n\n" +
 	"When it's done, reply `/done` on this issue or react 👍 to this comment, and the task goes back to `ready`.\n\n" +
 	"cc @owner"
@@ -282,8 +282,8 @@ func TestVerifyCapItem(t *testing.T) {
 			body := f.State().Issues[digestN-1].Body
 			for _, line := range []string{
 				"- A hand-off waits for you: the task's `loop.max_attempts` attempts in its round failed, the last at verify, and the hand-off has the findings.\n",
-				"- Goal: Find out why this task fails verify, and change what makes it fail.\n",
-				"- Done when: What made the task's head fail verify is fixed.\n",
+				"- Goal: Set what only you hold that this task's head is verified by: the attempt cap, `loop.max_attempts`, the verify commands, `verify.commands`, and the effort limit, `stages.max_effort`, in `.issuedog/config.yaml` on `main`, this task's criteria, and the Claude account's limits.\n",
+				"- Done when: The settings on `main`, this task's criteria and the Claude account's limits are as you want them for a new round.\n",
 				"- When it's done, reply `/done` on the issue or react 👍 to the hand-off.\n",
 				"- Answer here: https://github.com/o/r/issues/1#issuecomment-1006\n",
 			} {

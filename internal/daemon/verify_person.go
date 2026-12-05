@@ -21,7 +21,8 @@ import (
 // the verifier, on that head, as any head does. But nothing on it counts
 // an attempt, pushes anything, or sends the task to in-progress (SPEC
 // §8.3). A rule 2 failure hands the task off at needs-human, naming the
-// head and the protected paths (personFindings). Any other result, a
+// head and the protected paths, with the kind settings and what only the
+// owner holds (personFindings). Any other result, a
 // pass, findings of the checks or the verifier, or no readable verdict,
 // takes it back to pr-open on person-pushed (personBack): first the PR's
 // body names the head and the new notes, then issuedog/verify on that
@@ -428,23 +429,28 @@ func renderPersonFailed(head string, pr int, findings string) string {
 }
 
 // personRule2Fields are the fields of the hand-off for a person's head
-// that fails rule 2 (SPEC §3.4, §9.3), in the daemon's own words. It has
-// no links: the paths are above them.
+// that fails rule 2 (SPEC §3.4, §9.3), in the daemon's own words: the kind
+// settings, and what only the owner holds that the head ran into, the
+// protected paths in the config on main and the right to land a change to
+// them on main. It has no links: the paths are above them.
 var personRule2Fields = implementerHandoffFields{
-	Goal:      "Decide what to do about the head someone pushed to this task's branch, which changes a protected path.",
+	Kind: humanKindSettings,
+	Goal: "Set what only you hold that the head someone pushed to this task's branch changes: the protected paths, " +
+		"`verify.protected_paths` in `.issuedog/config.yaml` on `main` and the built-in list, and the right to land a change to them on `main`.",
 	WhyBlocks: "its branch's head changes no protected path, or it's started over",
 	Steps: []string{
 		"Read the protected paths above. Only a change on `main` may change them.",
-		"If the change to them is wanted, make it on `main`, in a PR of its own.",
+		"If the change to them is wanted, land it on `main` yourself, in a PR of its own. If a path in `verify.protected_paths` shouldn't be protected, take it out of `.issuedog/config.yaml` on `main`.",
 		"Reply `/done` or react 👍 for a new round. Its run never starts from a head that fails rule 2, so it starts from the task's base, and its result replaces the task's branch.",
 	},
-	DoneWhen:      "The protected paths are as you want them on `main`, and the task can start over.",
+	DoneWhen:      "The protected paths, and what they hold, are as you want them on `main`, and the task can start over.",
 	EstimatedTime: "A few minutes, unless a change on `main` is wanted.",
 }
 
 // renderPersonRule2Handoff is the hand-off comment on task n when a head
 // someone else pushed, head, fails rule 2 (SPEC §3.4, §9.3), escaped:
-// renderHandoff with personRule2Fields, opening with the head, that it
+// renderHandoff with personRule2Fields, of the kind settings and naming
+// what only the owner holds, opening with the head, that it
 // changes a protected path, so no command or verifier ran on it and the
 // task doesn't go back to pr-open, then the finding, which names each
 // path, fenced (findingSection).

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/mertenvg/issuedog/internal/config"
@@ -77,6 +78,8 @@ const (
 	ruleEffort    = "effort"
 	rulePriority  = "priority"
 	ruleHumanTask = "human-task"
+	ruleHumanKind = "human-kind"
+	ruleHumanGoal = "human-goal"
 	ruleDoneWhen  = "done-when"
 	ruleFilePaths = "file-paths"
 )
@@ -278,7 +281,7 @@ func checkPlanBody(p planBody, f planFacts, fail func(string, string, ...any)) e
 			}
 		}
 		if h := it.HumanTask; h != nil {
-			checkHumanTask(at, *h, fail)
+			checkHumanTask(at, *h, true, fail)
 			visible = append(visible, rendered{at + "'s done when", h.DoneWhen.Text})
 		}
 	}
@@ -321,8 +324,20 @@ func planBodies(it planItem) string {
 
 // checkHumanTask checks that a human task fills every field of the SPEC
 // §9.3 template, the one-line fields are one line, and its "Done when"
-// check, if any, is valid (validCheck).
-func checkHumanTask(at string, h planHumanTask, fail func(string, string, ...any)) {
+// check, if any, is valid (validCheck). With kinded, for a planned human
+// task or the implementer's hand-off, its kind is one of humanKinds (rule
+// human-kind), and its goal doesn't test, confirm or check something
+// (humanGoalVerb, rule human-goal). The interviewer's human task has no
+// kind yet, so it passes kinded false.
+func checkHumanTask(at string, h planHumanTask, kinded bool, fail func(string, string, ...any)) {
+	if kinded {
+		if !validHumanKind(h.Kind) {
+			fail(ruleHumanKind, "%s's kind %q isn't one of %s", at, h.Kind, strings.Join(humanKinds, ", "))
+		}
+		if v := humanGoalVerb(h.Goal); v != "" {
+			fail(ruleHumanGoal, "%s's goal starts with %q: testing, confirming or checking something is never a human task, as the daemon verifies", at, v)
+		}
+	}
 	filled := func(what, s string) {
 		switch {
 		case strings.TrimSpace(s) == "":
@@ -352,6 +367,55 @@ func checkHumanTask(at string, h planHumanTask, fail func(string, string, ...any
 			fail(ruleDoneWhen, "%s's %v", at, err)
 		}
 	}
+}
+
+// humanGoalVerbs are the verbs a human task's goal may not lead with (rule
+// human-goal, SPEC §11.3), each in its bare, -s, -ing and past forms, so
+// "Testing the login flow" fails as "Test the login flow" does: testing,
+// confirming or checking something is never a human task. The rule reads
+// only the leading verb, after an optional "Please", so a goal such as "Add
+// a ruleset requiring the check issuedog/verify" passes.
+var humanGoalVerbs = []string{
+	"test", "tests", "testing", "tested",
+	"try", "tries", "trying", "tried",
+	"confirm", "confirms", "confirming", "confirmed",
+	"check", "checks", "checking", "checked",
+	"verify", "verifies", "verifying", "verified",
+	"validate", "validates", "validating", "validated",
+	"ensure", "ensures", "ensuring", "ensured",
+	"make sure", "makes sure", "making sure", "made sure",
+	"see", "sees", "seeing", "saw", "seen",
+	"review", "reviews", "reviewing", "reviewed",
+	"inspect", "inspects", "inspecting", "inspected",
+	"observe", "observes", "observing", "observed",
+}
+
+// humanGoalVerb is the verb of humanGoalVerbs that goal leads with, after
+// an optional "Please", case-insensitive, as goal words it, or "" when it
+// leads with none.
+func humanGoalVerb(goal string) string {
+	words := strings.Fields(goal)
+	word := func(i int) string {
+		if i >= len(words) {
+			return ""
+		}
+		return strings.ToLower(strings.TrimFunc(words[i], func(r rune) bool { return !unicode.IsLetter(r) }))
+	}
+	start := 0
+	if word(0) == "please" {
+		start = 1
+	}
+	for _, v := range humanGoalVerbs {
+		n := len(strings.Fields(v))
+		lead := make([]string, n)
+		for i := range lead {
+			lead[i] = word(start + i)
+		}
+		if strings.Join(lead, " ") == v {
+			return strings.Join(words[start:start+n], " ")
+		}
+	}
+	return ""
 }
 
 // The bounds of a "Done when" check's values (SPEC §11.3's "A human

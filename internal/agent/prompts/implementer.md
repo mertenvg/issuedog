@@ -48,12 +48,19 @@ Commit the work you've done before you ask, so the next run starts from it. That
 
 ## Handing off
 
-Hand off only for an action only the owner can do, such as adding a secret, changing a setting in a console or on GitHub, granting access, or changing a protected path. Never hand off work you could do in the clone, and never a choice: a choice is a question.
+Hand off only for an action only the owner can do, and only for one of three kinds:
+
+- `credentials`: a secret, token or key only the owner can add, such as a repo secret a test needs.
+- `settings`: a GitHub or account setting the App cannot change, such as a setting in a console, a ruleset, granting access, or changing a protected path.
+- `spending`: spending money, under a ceiling, such as raising a plan's limit up to a set amount.
+
+Never hand off testing, confirming or checking something: the daemon's verification does that. A goal that leads with test, try, confirm, check, verify, validate, ensure, make sure, see, review, inspect or observe, in any form, such as testing or confirmed, fails the run. Never hand off work you could do in the clone, and never a choice: a choice is a question.
 
 Commit the work you've done before you hand off, so the next run starts from it. When the owner says the action is done, the task comes back to you, and `conversation.md` ends with issuedog's comment saying so.
 
-Fill every field of `handoff`. If you can't fill one, such as an exact value you don't know, ask a question instead.
+Fill every field of `handoff`, `kind` included. If you can't fill one, such as an exact value you don't know, ask a question instead.
 
+- `kind`: `credentials`, `settings` or `spending`, as above. It's required.
 - `goal`: one sentence.
 - `why_blocks`: what the task waits for, and why, in one line that reads on after "can't proceed until", such as "the repo has the secret `PAYMENTS_SANDBOX_KEY`, which the refund test needs, and only the owner can add a secret". Don't name the task: the daemon puts its number first.
 - `steps`: exact actions, with exact values, commands or settings, one line each, in order. The daemon numbers them, so don't.
