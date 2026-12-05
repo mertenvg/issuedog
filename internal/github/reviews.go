@@ -41,6 +41,7 @@ func (c *Client) ReviewComments(ctx context.Context, owner, repo string, pr int,
 	}
 	comments := make([]ReviewComment, 0, len(all))
 	for _, cm := range all {
+		c.evidenceReviewComment(cm)
 		comments = append(comments, ReviewComment{ID: cm.GetID(), Author: cm.GetUser().GetLogin(), Path: cm.GetPath(),
 			Line: *cmp.Or(cm.Line, cm.OriginalLine, new(0)), Body: cm.GetBody()})
 	}

@@ -94,6 +94,17 @@ type digestState struct {
 	// edited or not, by ID, as the issue and key each is for
 	// (digestHistoryReport).
 	historyErrs map[int64]digestHistoryPosted
+	// evidence are the App's evidence comments, edited or not, by ID
+	// (evidence.go).
+	evidence map[int64]digestEvidence
+	// evIssues are the evidence issues (evidence.go), by number, as whether
+	// each was last listed or written open. Like a digest, none is ever in
+	// the pipeline.
+	evIssues map[int]bool
+	// evMarked records, by issue number, whether a version of the issue's
+	// body the App wrote has the evidence issue's identity marker, from the
+	// same read as marked.
+	evMarked map[int]bool
 }
 
 // lateReopenSeen is a reopen of the digest being waited for (lateReopen):
@@ -126,7 +137,8 @@ type digestNews struct {
 }
 
 // listed records a listed issue, never a pull request, which the poll
-// passes over: as a digest if it is one, and reports whether it is. An
+// passes over: as a digest if it is one, or as the evidence issue
+// (evidence.go), and reports whether it is either. An
 // issue of the App's is a digest at once if this daemon has found it a
 // digest before, so an edit that takes the marker out, by anyone, changes
 // nothing, and the next pass writes the body again, marker and all
@@ -164,7 +176,11 @@ func (g *digestState) listed(slug string, is *gogithub.Issue) bool {
 		g.found(is)
 		return true
 	}
-	if digestMarkedBody(is) || digestTitled(is) {
+	if _, ok := g.evIssues[n]; ok {
+		g.evIssues[n] = is.GetState() == "open"
+		return true
+	}
+	if digestMarkedBody(is) || digestTitled(is) || evidenceMarkedBody(is) {
 		if g.titled == nil {
 			g.titled = map[int]*gogithub.Issue{}
 		}
@@ -192,18 +208,19 @@ func digestTitled(is *gogithub.Issue) bool {
 }
 
 // digestMarkedHistory reports whether a version of an App issue's body
-// that the App wrote has the identity marker, from h, its edit history,
+// that the App wrote has an identity marker, as identity takes one, the
+// digest's or the evidence issue's, from h, its edit history,
 // oldest first, as originFromHistory reads an origin: an edit by the App,
 // or the original post, h[0], whoever GitHub names as its author, since
 // the App filed the issue. With no edit, h is empty, and body, as listed,
 // is the original post. A version someone deleted has no text, so it has
 // none, and the App's dirty note escapes the text it keeps (SPEC §5.1).
-func digestMarkedHistory(h []github.Edit, body, appSlug string) bool {
+func digestMarkedHistory(h []github.Edit, body, appSlug string, identity func(github.Marker) bool) bool {
 	if len(h) == 0 {
-		return slices.ContainsFunc(github.ParseMarkers(body), digestIdentity)
+		return slices.ContainsFunc(github.ParseMarkers(body), identity)
 	}
 	for i, e := range h {
-		if (i == 0 || state.IsApp(e.By, appSlug)) && slices.ContainsFunc(github.ParseMarkers(e.Text), digestIdentity) {
+		if (i == 0 || state.IsApp(e.By, appSlug)) && slices.ContainsFunc(github.ParseMarkers(e.Text), identity) {
 			return true
 		}
 	}
@@ -227,15 +244,14 @@ func digestIdentity(m github.Marker) bool { return m.Kind == "digest" }
 func digestOrigin(m github.Marker) bool { return m.Kind == "origin" }
 
 // comment records a listed comment on issue n if it is an App comment with
-// a digest-new marker, and forgets it otherwise. The same goes for an App
-// comment with an origin marker, edited or not, for digestTake, and one
-// with a digesthistory state error (digestHistoryReport).
+// a digest-new or an evidence marker, and forgets it otherwise. The same
+// goes for an App comment with an origin marker, edited or not, for
+// digestTake, and one with a digesthistory state error
+// (digestHistoryReport).
 func (g *digestState) comment(slug string, n int, c *gogithub.IssueComment) {
 	author := github.Author{Login: c.GetUser().GetLogin(), Type: c.GetUser().GetType()}
 	markers := github.TrustedMarkers(author, c.GetBody(), slug)
-	if !g.record(c.GetID(), n, markers, c.GetUpdatedAt().After(c.GetCreatedAt().Time)) {
-		delete(g.news, c.GetID())
-	}
+	g.record(c.GetID(), n, markers, c.GetBody(), c.GetUpdatedAt().After(c.GetCreatedAt().Time), c.GetCreatedAt().Time)
 	g.historyComment(c.GetID(), n, markers)
 	if !slices.ContainsFunc(markers, digestOrigin) {
 		delete(g.origins, c.GetID())
@@ -247,20 +263,28 @@ func (g *digestState) comment(slug string, n int, c *gogithub.IssueComment) {
 	g.origins[c.GetID()] = n
 }
 
-// record records comment id on issue n as a digest-new comment, edited or
-// not, if markers, the App's in it, have a digest-new marker, and reports
-// whether they do.
-func (g *digestState) record(id int64, n int, markers []github.Marker, edited bool) bool {
+// record records comment id on issue n, created at, edited or not: as a
+// digest-new comment if markers, the App's in it, have a digest-new
+// marker, and as an evidence comment if they have an evidence marker
+// (evidenceRead), each from the first such marker. It forgets it as
+// either it has no marker for.
+func (g *digestState) record(id int64, n int, markers []github.Marker, body string, edited bool, at time.Time) {
+	delete(g.news, id)
+	delete(g.evidence, id)
 	for _, m := range markers {
-		if m.Kind == "digest-new" {
+		if _, seen := g.news[id]; m.Kind == "digest-new" && !seen {
 			if g.news == nil {
 				g.news = map[int64]digestNews{}
 			}
 			g.news[id] = digestNews{issue: n, items: strings.Split(m.Fields["items"], ","), edited: edited}
-			return true
+		}
+		if _, seen := g.evidence[id]; m.Kind == "evidence" && !seen {
+			if g.evidence == nil {
+				g.evidence = map[int64]digestEvidence{}
+			}
+			g.evidence[id] = evidenceRead(n, m, body, edited, at)
 		}
 	}
-	return false
 }
 
 // announced returns the item keys the App's digest-new comments on issue n
@@ -288,6 +312,13 @@ func (g *digestState) announced(n int) map[string]bool {
 func (g *digestState) has(n int) bool {
 	_, ok := g.issues[n]
 	return ok
+}
+
+// kept reports whether issue n is kept out of the pipeline: a digest, or
+// an evidence issue.
+func (g *digestState) kept(n int) bool {
+	_, ev := g.evIssues[n]
+	return g.has(n) || ev
 }
 
 // digestTake judges the issues held because the identity marker or the
@@ -391,14 +422,15 @@ func (d *Daemon) digestTake(ctx context.Context) {
 				g.firsts = map[int]bool{}
 			}
 			if g.marked == nil {
-				g.marked = map[int]bool{}
+				g.marked, g.evMarked = map[int]bool{}, map[int]bool{}
 			}
 			for node, n := range need {
 				h := read[node]
 				// With no edit, the body as listed is the first, and the
 				// title rule holds only one that has no origin marker.
 				g.firsts[n] = len(h) > 0 && (h[0].Text == "" || slices.ContainsFunc(github.ParseMarkers(h[0].Text), digestOrigin))
-				g.marked[n] = digestMarkedHistory(h, g.titled[n].GetBody(), a.AppSlug)
+				g.marked[n] = digestMarkedHistory(h, g.titled[n].GetBody(), a.AppSlug, digestIdentity)
+				g.evMarked[n] = digestMarkedHistory(h, g.titled[n].GetBody(), a.AppSlug, evidenceIdentity)
 				apps[n] = digestKeptApp(h, g.titled[n].GetBody(), a.AppSlug)
 			}
 		}
@@ -415,10 +447,12 @@ func (d *Daemon) digestTake(ctx context.Context) {
 		if reposted[n] {
 			continue
 		}
-		var by string
+		what, by := "a digest", ""
 		switch {
 		case g.marked[n]:
 			by = "its identity marker, which a version of its body the App wrote has"
+		case g.evMarked[n]:
+			what, by = "the evidence issue", "its identity marker, which a version of its body the App wrote has"
 		case digestTitled(is) && !g.firsts[n]:
 			by = "its title: the App filed it with no origin marker, and no comment of the App's on it has one"
 		default: // in the pipeline, as any other issue
@@ -428,17 +462,21 @@ func (d *Daemon) digestTake(ctx context.Context) {
 			}
 			continue
 		}
-		g.found(is)
+		if what == "a digest" {
+			g.found(is)
+		} else {
+			g.evidenceFound(n, is.GetState() == "open")
+		}
 		d.leave(n)
 		d.closingForget(n)
 		// A start's first poll marked it, listed open, as one whose items
 		// aren't cached (digestRestartList), but a digest has none.
 		delete(d.digestRestartUnknown, n)
 		delete(d.digestKeptListed, n)
-		if apps[n] && back == 0 {
+		if apps[n] && back == 0 && g.has(n) {
 			back = n
 		}
-		logr.Infof("%s/%s#%d is a digest, found by %s", a.Owner, a.Repo, n, by)
+		logr.Infof("%s/%s#%d is %s, found by %s", a.Owner, a.Repo, n, what, by)
 	}
 	// What it lists for issues with none cached, once every issue is judged,
 	// so one still held gets none, whether it's numbered below the digest
@@ -633,7 +671,7 @@ func (d *Daemon) digestAnnounce(ctx context.Context, n int, text string) error {
 	if err != nil {
 		return digestGone(fmt.Errorf("announce new items on the digest, %s/%s#%d: %w", a.Owner, a.Repo, n, err))
 	}
-	g.record(c.GetID(), n, github.ParseMarkers(text), false)
+	g.record(c.GetID(), n, github.ParseMarkers(text), text, false, c.GetCreatedAt().Time)
 	g.wrote = latest(g.wrote, c.GetCreatedAt().Time)
 	logr.Infof("announced new items on %s/%s#%d, the digest, in comment %d", a.Owner, a.Repo, n, c.GetID())
 	return nil

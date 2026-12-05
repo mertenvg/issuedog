@@ -37,7 +37,7 @@ var (
 // run.
 var fieldOrder = []string{"from", "to", "at", "origin", "reason", "by", "kind", "key", "ack",
 	"plan", "rev", "body", "verdict", "attempt", "round", "sha", "url", "verify", "run", "item", "event", "cmd",
-	"v", "data"}
+	"v", "data", "confirmed", "refuted", "bugs"}
 
 // FormatMarker writes m as a hidden marker, its fields in a fixed order
 // (fieldOrder). A kind, key or value ParseMarkers wouldn't read back is an

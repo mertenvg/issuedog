@@ -288,7 +288,7 @@ func (f *Fake) closingAnswer(owner, name, id string) (any, []map[string]any) {
 				return map[string]any{"repository": repo, "node": nil}, []map[string]any{cl.fail}
 			}
 			if cl.forbidden {
-				return map[string]any{"repository": repo, "node": map[string]any{"stateReason": strings.ToUpper(cl.reason), "closer": nil}},
+				return map[string]any{"repository": repo, "node": map[string]any{"__typename": "ClosedEvent", "stateReason": strings.ToUpper(cl.reason), "closer": nil}},
 					[]map[string]any{{"type": "FORBIDDEN", "path": []any{"node", "closer"}, "message": "Resource not accessible by integration"}}
 			}
 			switch cl.typename {
@@ -300,7 +300,7 @@ func (f *Fake) closingAnswer(owner, name, id string) (any, []map[string]any) {
 			case "ProjectV2":
 				closer = map[string]any{"__typename": cl.typename}
 			}
-			return map[string]any{"repository": repo, "node": map[string]any{"stateReason": strings.ToUpper(cl.reason), "closer": closer}}, nil
+			return map[string]any{"repository": repo, "node": map[string]any{"__typename": "ClosedEvent", "stateReason": strings.ToUpper(cl.reason), "closer": closer}}, nil
 		}
 	}
 	return map[string]any{"repository": repo, "node": nil}, notFound

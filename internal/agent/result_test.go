@@ -274,3 +274,17 @@ func TestFailedSubtype(t *testing.T) {
 		}
 	}
 }
+
+func TestTurns(t *testing.T) {
+	if got := Turns(loadResult(t, "model_usage")); got != 4 {
+		t.Errorf("Turns(model_usage) = %d, want its num_turns, 4", got)
+	}
+	for name, raw := range map[string][]byte{
+		"missing":   []byte(`{"type":"result","subtype":"success"}`),
+		"malformed": loadResult(t, "malformed"),
+	} {
+		if got := Turns(raw); got != 0 {
+			t.Errorf("Turns(%s) = %d, want 0", name, got)
+		}
+	}
+}

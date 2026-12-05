@@ -185,6 +185,7 @@ func (d *Daemon) prMerge(ctx context.Context, s *github.Snapshot, dirt Dirt, is 
 	case errors.Is(err, github.ErrHeadMoved), errors.Is(err, github.ErrNotMergeable):
 		d.prMergeOnce(n, "refused:"+head, logr.Warnf, "%s/%s#%d: GitHub refused to merge its PR #%d at %s into %s, so nothing merged, and it's tried again once the head, the PR or the story branch's tip changes: %v",
 			a.Owner, a.Repo, n, p.Number, head, branch, err)
+		d.prMergeRefusal(p.Number, err)
 		if d.prMergeRefused == nil {
 			d.prMergeRefused = map[int]prRefusal{}
 		}
@@ -198,6 +199,7 @@ func (d *Daemon) prMerge(ctx context.Context, s *github.Snapshot, dirt Dirt, is 
 	delete(d.prMergeLogged, n)
 	delete(d.prMergeRefused, n)
 	d.tipMerged(branch, tip)
+	keep(&d.prEv.squashed, p.Number, prSquash{Task: n, Head: head, Tip: tip, Branch: branch, Commit: commit})
 	logr.Infof("%s/%s#%d: merged its PR #%d at %s into %s, onto %s, as %s", a.Owner, a.Repo, n, p.Number, head, branch, tip, commit)
 	return nil, nil
 }
@@ -240,7 +242,7 @@ func (d *Daemon) prFastForward(ctx context.Context, s *github.Snapshot, p listed
 	// the branch may be past tip now, so nothing names tip for the rest of
 	// the pass.
 	d.tipMerged(branch, tip)
-	err = d.Clone.Push(ctx, token, head, branch, tip)
+	err = d.push(ctx, token, head, branch, tip, true)
 	switch {
 	case errors.Is(err, repo.ErrPushStale):
 		d.prMergeOnce(n, "stale:"+head+"@"+tip, logr.Infof,
@@ -251,6 +253,7 @@ func (d *Daemon) prFastForward(ctx context.Context, s *github.Snapshot, p listed
 		return fmt.Errorf("push the head %s, leased at %s: %w", head, tip, err)
 	}
 	delete(d.prMergeLogged, n)
+	keep(&d.prEv.ff, p.Number, true)
 	logr.Infof("%s/%s#%d: fast-forwarded its story branch %s from %s to its PR #%d's head %s, so GitHub marks the PR merged",
 		a.Owner, a.Repo, n, branch, tip, p.Number, head)
 	return nil

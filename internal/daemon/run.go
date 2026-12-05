@@ -311,6 +311,7 @@ type Runs struct {
 	swept      bool            // what a crash left is removed (sweep)
 	ended      string          // the ended run (a Failed lease) whose files are removed
 	badSchemas map[string]bool // the agents whose Stage's schema doesn't compile, reported
+	evidenced  string          // the last run whose result was observed (runEvidence)
 
 	// failures holds why the last of the failed runs failed
 	// (Lease.PublicFailure), by countKey, for the attempt cap's error.
@@ -809,11 +810,13 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 		return true, wrap(errors.Join(runErr, r.uncounted(context.WithoutCancel(ctx), l)))
 	}
 	if failed, text := outcome(raw); r.Gate.Observe(r.now(), failed, text) {
+		r.limitEvidence(text)
 		logStderr()
 		logr.Warnf("%s/%s#%d: run %s hit a usage limit, so stage work waits until %s; it isn't counted as an attempt",
 			a.Owner, a.Repo, n, l.RunID, r.Gate.OpenAt().Format(time.RFC3339))
 		return true, wrap(r.uncounted(ctx, l))
 	}
+	r.runEvidence(st, l, raw, schema, runErr)
 	out, runErr := validated(st, raw, schema, runErr)
 	if runErr != nil {
 		logStderr()
@@ -849,6 +852,52 @@ func validated(st Stage, raw []byte, schema *agent.Schema, runErr error) (json.R
 		return fc.NoOutput(runErr), nil
 	}
 	return out, runErr
+}
+
+// longRunTurns is how many turns make a run long, for json-schema-long-run.
+const longRunTurns = 50
+
+// runEvidence observes what the result of l's run of st, whose claude
+// printed raw and ended with runErr, shows of Claude Code's structured
+// output (SPEC §16): planner-schema-unions for a planner run, confirmed
+// when its output is valid against schema and refuted when it failed with
+// a result naming the schema or a 400, json-schema-long-run for valid
+// output after longRunTurns or more, and structured-output-retries for a
+// run that gave up on its output. It observes a run once, as resume reads
+// a waiting run's result again each pass; a restart may observe it again,
+// which the recorder only logs.
+func (r *Runs) runEvidence(st Stage, l Lease, raw []byte, schema *agent.Schema, runErr error) {
+	rec := r.Daemon.Step.Evidence
+	if rec == nil || r.evidenced == l.RunID {
+		return
+	}
+	r.evidenced = l.RunID
+	var res agent.Result
+	if err := json.Unmarshal(raw, &res); err != nil || res.Type != "result" {
+		return
+	}
+	_, verr := agent.Validate(raw, schema)
+	valid, failed, turns := runErr == nil && verr == nil, res.Subtype != "success" || res.IsError, agent.Turns(raw)
+	if st.Agent() == plannerAgent {
+		switch {
+		case valid:
+			rec.Observe("planner-schema-unions", true, fmt.Sprintf("a planner run with subtype %q returned structured output valid against its schema", res.Subtype))
+		case failed && (strings.Contains(strings.ToLower(res.Result), "schema") || strings.Contains(res.Result, "400")):
+			rec.Observe("planner-schema-unions", false, fmt.Sprintf("a planner run failed with subtype %q and a result naming the schema or a 400", res.Subtype))
+		}
+	}
+	if valid && turns >= longRunTurns {
+		rec.Observe("json-schema-long-run", true, fmt.Sprintf("a %s run of %d turns with the schema and skipped permissions returned valid structured output", l.Stage, turns))
+	}
+	if res.Subtype == agent.OutputRetriesSubtype {
+		rec.Observe("structured-output-retries", true, fmt.Sprintf("a %s run ended with the subtype %s after %d turns", l.Stage, res.Subtype, turns))
+	}
+}
+
+// limitEvidence observes usage-limit-text, of a failed run whose text the
+// gate matched, with the line usage_limit.pattern matched (SPEC §16).
+func (r *Runs) limitEvidence(text string) {
+	r.Daemon.Step.Evidence.Observe("usage-limit-text", true, "a failed run's text matched usage_limit.pattern: "+r.Gate.Matched(text))
 }
 
 // stderrTail is how much of claude's stderr a failed run logs: the end.
@@ -1409,9 +1458,11 @@ func (r *Runs) resume(ctx context.Context, ready []Ready) (int, error) {
 		if out, err = validated(st, raw, schema, nil); err != nil {
 			logr.Infof("the saved result of run %s on #%d isn't valid: %v", l.RunID, l.Issue, err)
 		}
+		r.runEvidence(st, l, raw, schema, nil)
 		// A failed result a FailClosed Stage has an output for is told to
 		// the gate too, as runStage tells it every result.
 		if failed, text := outcome(raw); (out == nil || failed) && r.Gate.Observe(r.now(), failed, text) {
+			r.limitEvidence(text)
 			logr.Warnf("the saved result of run %s on #%d hit a usage limit, so stage work waits until %s; it isn't counted as an attempt",
 				l.RunID, l.Issue, r.Gate.OpenAt().Format(time.RFC3339))
 			return 0, r.uncounted(ctx, l)

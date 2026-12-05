@@ -13,6 +13,8 @@ import (
 	"sync"
 
 	"github.com/mertenvg/logr/v2"
+
+	"github.com/mertenvg/issuedog/internal/evidence"
 )
 
 // maxCacheBytes bounds the cache, since a moving since= leaves stale entries.
@@ -26,6 +28,9 @@ type etagCache struct {
 	mu      sync.Mutex
 	entries map[string]*etagEntry
 	size    int
+	// observe, if set, is told whether a 200 from a read SPEC §16 checks
+	// for an ETag carried one (etagKey).
+	observe func(key evidence.Key, confirmed bool, summary string)
 }
 
 type etagEntry struct {
@@ -63,6 +68,10 @@ func (c *etagCache) roundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	if key, read, ok := etagKey(req.URL.Path); ok && c.observe != nil && resp.StatusCode == http.StatusOK {
+		has := resp.Header.Get("ETag") != ""
+		c.observe(key, has, fmt.Sprintf("a 200 from %s carried %s", read, map[bool]string{true: "an ETag", false: "no ETag"}[has]))
+	}
 	switch {
 	case resp.StatusCode == http.StatusNotModified && cached != nil:
 		_, err = io.Copy(io.Discard, resp.Body)
@@ -85,6 +94,29 @@ func (c *etagCache) roundTrip(req *http.Request) (*http.Response, error) {
 		fill(resp, resp.Header, body)
 	}
 	return resp, nil
+}
+
+// etagKey is the observation of whether path's read gives ETags (SPEC §16),
+// and the read's name, for the issue search, an issue's own reactions, and
+// an issue's blocked_by and blocking listings, or false for another path.
+func etagKey(path string) (evidence.Key, string, bool) {
+	parts := strings.Split(path, "/")
+	n := len(parts)
+	issue := func(i int) bool {
+		_, err := strconv.Atoi(parts[i])
+		return i > 0 && parts[i-1] == "issues" && err == nil
+	}
+	switch {
+	case strings.HasSuffix(path, "/search/issues"):
+		return "search-etag", "the issue search", true
+	case n >= 3 && parts[n-1] == "reactions" && issue(n-2):
+		return "reactions-etag", "an issue's reactions", true
+	case n >= 4 && parts[n-2] == "dependencies" && parts[n-1] == "blocked_by" && issue(n-3):
+		return "blocked-by-etag", "a blocked_by listing", true
+	case n >= 4 && parts[n-2] == "dependencies" && parts[n-1] == "blocking" && issue(n-3):
+		return "blocking-etag", "a blocking listing", true
+	}
+	return "", "", false
 }
 
 // warnBody logs a failure to drain or close a body that is already read or not

@@ -6,6 +6,7 @@ import (
 	"maps"
 
 	"github.com/mertenvg/issuedog/internal/config"
+	"github.com/mertenvg/issuedog/internal/evidence"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/repo"
 	"github.com/mertenvg/issuedog/internal/state"
@@ -17,14 +18,20 @@ import (
 // it, for a story branch failure's tip check (humanCheck), the digest,
 // assignment and the merge of main into story branches are on, and step 1
 // is NewStep's, asking the daemon's config of the moment for
-// models.allowed. Its Work is unset: that is stage work, with the Stages
-// RegisterStages gives. main's startDaemon and the whole-run tests both
-// build the daemon with it, so the two can't drift apart (#330).
+// models.allowed. One evidence recorder, keeping the records of SPEC §16's
+// observations by GitHub's clock, is a's client's Observer and step 1's
+// Evidence, so both report to it. Its Work is unset: that is stage work,
+// with the Stages RegisterStages gives. main's startDaemon and the
+// whole-run tests both build the daemon with it, so the two can't drift
+// apart (#330).
 func New(a *Applier, clone *repo.Repo, cfg *config.Config, tr github.Trust) *Daemon {
 	a.ReadMain = clone.ReadFile
 	a.StoryBranches = clone.Branches
 	d := &Daemon{Clone: clone, Config: cfg, Digest: true, Assign: true, StoryMain: true}
 	d.Step = NewStep(a, tr, d.CurrentModels)
+	rec := &evidence.Recorder{Now: a.Client.Now}
+	a.Client.Observer = rec
+	d.Step.Evidence = rec
 	return d
 }
 

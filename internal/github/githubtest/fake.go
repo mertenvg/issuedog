@@ -222,8 +222,11 @@ func New(t testing.TB, repo, slug string) *Fake {
 	return f
 }
 
+// testKey is every client's App key: 1024 bits, the least Go allows, as
+// the fake checks no JWT, and each client signs one to mint its token, so
+// tests that build many clients spend less time signing.
 var testKey = sync.OnceValues(func() ([]byte, error) {
-	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	k, err := rsa.GenerateKey(rand.Reader, 1024)
 	if err != nil {
 		return nil, fmt.Errorf("generate test key: %w", err)
 	}

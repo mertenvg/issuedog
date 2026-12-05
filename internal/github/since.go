@@ -25,6 +25,7 @@ func (c *Client) IssuesSince(ctx context.Context, owner, repo string, since time
 	if err != nil {
 		return nil, fmt.Errorf("list issues of %s/%s since %s: %w", owner, repo, since.Format(time.RFC3339), err)
 	}
+	c.evidenceListed(owner, repo, since, issues)
 	return issues, nil
 }
 
@@ -113,6 +114,10 @@ func (c *Client) issueTypeRevertTimeline(ctx context.Context, owner, repo string
 			break
 		}
 		page = resp.NextPage
+	}
+	for _, e := range all {
+		c.evidenceTypeRemoved(e)
+		c.evidenceReviewed(&e.Timeline)
 	}
 	return slices.DeleteFunc(all, func(e *issueTypeRevertEvent) bool {
 		at := cmp.Or(e.CreatedAt, e.SubmittedAt)

@@ -324,13 +324,14 @@ type discWho struct {
 	verdicts map[string]bool    // Trusted's alone, by login in lower case
 	outsider map[string]bool    // by login in lower case
 	member   map[string]bool    // shown as the owner, a member or a collaborator, by login in lower case
+	assoc    map[string]string  // a comment's author association, by login in lower case, CONTRIBUTOR or NONE before others
 }
 
 // discWhoOf is a discWho over trust for s, knowing the associations of its
 // author and of its comments' authors.
 func (a *Applier) discWhoOf(s *github.Snapshot, trust github.Trust) discWho {
 	w := discWho{a: a, number: s.Number, trust: trust, access: map[string][2]bool{}, verdicts: map[string]bool{},
-		outsider: map[string]bool{}, member: map[string]bool{}}
+		outsider: map[string]bool{}, member: map[string]bool{}, assoc: map[string]string{}}
 	note := func(login, association string) {
 		l := strings.ToLower(login)
 		if was, ok := w.outsider[l]; !ok || was {
@@ -339,6 +340,9 @@ func (a *Applier) discWhoOf(s *github.Snapshot, trust github.Trust) discWho {
 		switch association {
 		case "OWNER", "MEMBER", "COLLABORATOR":
 			w.member[l] = true
+		}
+		if w.assoc[l] != "CONTRIBUTOR" && w.assoc[l] != "NONE" {
+			w.assoc[l] = association
 		}
 	}
 	note(s.Author.Login, s.AuthorAssociation)
@@ -390,6 +394,9 @@ func (w discWho) ask(ctx context.Context, a github.Author) (trusted, writer bool
 		return false, false, fmt.Errorf("access of %s: %w", a.Login, err)
 	}
 	w.access[l] = [2]bool{trusted, writer}
+	if writer {
+		w.associationEvidence(l)
+	}
 	return trusted, writer, nil
 }
 
@@ -1220,4 +1227,18 @@ func (a *Applier) discHeldStack(ctx context.Context, s *github.Snapshot, d Dirt,
 func discHeldLabel(label string) bool {
 	stage, ok := state.ParseLabel(label)
 	return ok && stage == state.Held
+}
+
+// associationEvidence observes author-association-writers of a comment by
+// login, in lower case, whom DiscAccess says is a write collaborator: the
+// author association the snapshot shows for them (SPEC §16).
+func (w discWho) associationEvidence(login string) {
+	if w.a == nil {
+		return
+	}
+	switch as := w.assoc[login]; as {
+	case "OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "NONE":
+		w.a.Client.Observe("author-association-writers", login+" "+as, as != "CONTRIBUTOR" && as != "NONE",
+			"a comment by a write collaborator showed the author association "+as)
+	}
 }

@@ -217,7 +217,11 @@ func startDaemon(ctx context.Context, set settings, key []byte) (*daemon.Daemon,
 	}
 	logr.Infof("running as %s[bot] on %s/%s", slug, set.owner, set.name)
 	a := &daemon.Applier{Client: client, Owner: set.owner, Repo: set.name, AppSlug: slug}
-	return daemon.New(a, clone, cfg, tr), nil
+	d := daemon.New(a, clone, cfg, tr)
+	// The trust tells the recorder daemon.New gave the client, as the
+	// trust each pass loads does (Daemon.reload).
+	tr.Observer = client.Observer
+	return d, nil
 }
 
 // branchRulesBranch is the branch name whose rules the startup check reads
@@ -238,7 +242,7 @@ var branchRulesNeeded = []string{"creation", "deletion", "non_fast_forward"}
 // can't read a ruleset's bypass list, so the check can't confirm it (SPEC
 // §16).
 func checkBranchRules(ctx context.Context, client *github.Client, owner, name string) error {
-	types, err := client.BranchRuleTypes(ctx, owner, name, branchRulesBranch)
+	types, err := client.BranchRuleTypes(ctx, owner, name, branchRulesBranch, branchRulesNeeded)
 	if err != nil {
 		return fmt.Errorf("reading the rules on %s: %w", branchRulesBranch, err)
 	}

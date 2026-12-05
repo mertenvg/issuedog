@@ -57,7 +57,7 @@ func (f *Fake) serveGraphQL(w http.ResponseWriter, r *http.Request) {
 // can be sent as a query itself. answeredHistory, answeredPinned and answeredPin are the
 // same for the history query, the isPinned query and the pinIssue mutation.
 const (
-	answered = `query { repository { issue { id body lastEditedAt editor { login __typename }
+	answered = `query { repository { owner { __typename } issue { id body lastEditedAt editor { login __typename }
 	comments { pageInfo { hasNextPage endCursor } nodes { id fullDatabaseId body createdAt updatedAt authorAssociation
 	lastEditedAt author { login __typename } editor { login __typename } } }
 	timelineItems(itemTypes: [COMMENT_DELETED_EVENT, SUB_ISSUE_REMOVED_EVENT], first: 100) { pageInfo { hasNextPage endCursor } nodes { __typename
@@ -68,7 +68,7 @@ const (
 	... on Issue { userContentEdits { nodes { diff } } } } }`
 	answeredPinned = `query { repository { issue { isPinned } } }`
 	answeredPin    = `mutation { pinIssue { issue { isPinned } } }`
-	answeredCloser = `query { repository { nameWithOwner defaultBranchRef { name } } node { ... on ClosedEvent { stateReason
+	answeredCloser = `query { repository { nameWithOwner defaultBranchRef { name } } node { __typename ... on ClosedEvent { stateReason
 	closer { __typename ... on PullRequest { merged baseRefName baseRepository { nameWithOwner } }
 	... on Commit { repository { nameWithOwner } } } } } }`
 )
@@ -93,9 +93,10 @@ func (f *Fake) HistoryQueries() int {
 // an HTTP status alone under FailIsPinned or FailPinStatus. It refuses a query that
 // doesn't name every field in answered, or answeredHistory for a query of
 // nodes, answeredPinned for one of isPinned, or answeredPin for a mutation.
-// As on GitHub, a Bot's login has no "[bot]", IDs are BigInt strings, a
-// missing issue or a pull request is a NOT_FOUND error, and errors come
-// with data.
+// As on GitHub, a Bot's login has no "[bot]", IDs are BigInt strings, the
+// repo's owner is a User under SetPersonalAccount and an Organization
+// otherwise, a missing issue or a pull request is a NOT_FOUND error, and
+// errors come with data.
 func (f *Fake) graphql(c *call) (int, any) {
 	var req struct {
 		Query     string
@@ -242,7 +243,11 @@ func (f *Fake) graphql(c *call) (int, any) {
 	issue["id"] = issueNode(is.GetNumber())
 	issue["comments"] = map[string]any{"pageInfo": map[string]any{"hasNextPage": to < len(list), "endCursor": end}, "nodes": nodes}
 	issue["timelineItems"] = deleted
-	return reply(map[string]any{"repository": map[string]any{"issue": issue}})
+	owner := map[string]any{"__typename": "Organization"}
+	if f.checks.personal {
+		owner["__typename"] = "User"
+	}
+	return reply(map[string]any{"repository": map[string]any{"owner": owner, "issue": issue}})
 }
 
 // issueNode and commentNode are an issue's and a comment's node IDs.

@@ -240,7 +240,7 @@ func plannerTrustedOpen(ctx context.Context, d *Daemon, n int) (state.Stage, str
 // are ignored (SPEC §5.1, §9.4, #527): its line says it's not in the
 // pipeline.
 func plannerTrustedSub(ctx context.Context, d *Daemon, n int, open bool, typ string, labels []string) (state.Stage, string, error) {
-	if d.digest.has(n) {
+	if d.digest.kept(n) {
 		return "", "", nil
 	}
 	if open {

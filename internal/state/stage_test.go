@@ -69,6 +69,15 @@ func TestClassOf(t *testing.T) {
 		{Item{Type: "bug", FromFailure: true}, ClassBug},
 		{Item{Type: "bug", FromFailure: true, ReachedReady: true}, ClassBug},
 		{Item{Type: "bug", FromFailure: true, Human: true}, ClassBug},
+		// An issue the daemon filed for self-evidence (SPEC §16): a refuted
+		// observation's bug is a bug from intake, and the spec task a task
+		// the daemon filed, so neither is ever new, and neither gets the
+		// interviewer.
+		{Item{Type: "bug", FromEvidence: true}, ClassBug},
+		{Item{Type: "bug", FromEvidence: true, ReachedReady: true}, ClassBug},
+		{Item{Type: "task", FromEvidence: true}, ClassTask},
+		{Item{Type: "task", FromEvidence: true, ReachedReady: true}, ClassTask},
+		{Item{Type: "task", FromEvidence: true, Human: true}, ClassTask},
 	} {
 		got, err := ClassOf(c.it)
 		if err != nil || got != c.want {

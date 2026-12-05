@@ -19,6 +19,7 @@ type Result struct {
 	IsError          bool            `json:"is_error"`
 	Result           string          `json:"result"`
 	StructuredOutput json.RawMessage `json:"structured_output"`
+	NumTurns         int             `json:"num_turns"`
 	// ModelUsage is keyed by the full name of each model that ran, for
 	// example claude-haiku-5-5 for a --model haiku run.
 	ModelUsage map[string]json.RawMessage `json:"modelUsage"`
@@ -32,6 +33,16 @@ func ModelsRan(raw []byte) ([]string, error) {
 		return nil, fmt.Errorf("malformed result: %w", err)
 	}
 	return slices.Sorted(maps.Keys(r.ModelUsage)), nil
+}
+
+// Turns parses a run's JSON result and returns how many turns it took: 0
+// for a result without num_turns, or output that doesn't parse.
+func Turns(raw []byte) int {
+	var r Result
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return 0
+	}
+	return r.NumTurns
 }
 
 // Schema is a compiled JSON schema for one stage's structured output.
@@ -78,9 +89,9 @@ func (e *PublicCauseError) Error() string { return e.Text }
 // fails closed on it (daemon.FailClosed) tells the two apart (SPEC §10.2).
 var ErrOutput = errors.New("no readable output")
 
-// outputRetriesSubtype is the subtype of a run that gave up producing
+// OutputRetriesSubtype is the subtype of a run that gave up producing
 // output that matches its schema.
-const outputRetriesSubtype = "error_max_structured_output_retries"
+const OutputRetriesSubtype = "error_max_structured_output_retries"
 
 // failedSubtypes are the subtypes claude ends a failed run's result with,
 // the only ones a public comment may name.
@@ -88,17 +99,17 @@ var failedSubtypes = map[string]bool{
 	"error_max_turns":        true,
 	"error_max_budget_usd":   true,
 	"error_during_execution": true,
-	outputRetriesSubtype:     true,
+	OutputRetriesSubtype:     true,
 }
 
 // subtypeError is the failure of a result whose subtype isn't success: a
 // *PublicCauseError for one of failedSubtypes, and for any other, a plain
-// error, which quotes it for the daemon's log alone. outputRetriesSubtype's
+// error, which quotes it for the daemon's log alone. OutputRetriesSubtype's
 // is ErrOutput too.
 func subtypeError(subtype string) error {
 	text := fmt.Sprintf("run failed with subtype %q", subtype)
 	switch {
-	case subtype == outputRetriesSubtype:
+	case subtype == OutputRetriesSubtype:
 		return fmt.Errorf("%w: %w", ErrOutput, &PublicCauseError{text})
 	case failedSubtypes[subtype]:
 		return &PublicCauseError{text}
@@ -111,7 +122,7 @@ func subtypeError(subtype string) error {
 // *PublicCauseError naming it, as Validate's, if raw is a result with one
 // of failedSubtypes, or nil for any other output, whose run's own error
 // says why it failed. Only the subtype is read, as nothing else of a
-// failed run's result is the daemon's to quote. outputRetriesSubtype's is
+// failed run's result is the daemon's to quote. OutputRetriesSubtype's is
 // ErrOutput too, as Validate's is.
 func FailedSubtype(raw []byte) error {
 	var r Result

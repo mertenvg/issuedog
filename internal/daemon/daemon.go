@@ -16,6 +16,7 @@ import (
 	"github.com/mertenvg/logr/v2"
 
 	"github.com/mertenvg/issuedog/internal/config"
+	"github.com/mertenvg/issuedog/internal/evidence"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/repo"
 	"github.com/mertenvg/issuedog/internal/state"
@@ -99,6 +100,22 @@ type Daemon struct {
 	// isn't the start's: only the start's applies its rules (closingList,
 	// digestRestartList).
 	startPolled bool
+
+	// evidenceSpec is what the last reload found of main's SPEC.md: whether
+	// it was read, whether it has a section 16, which self-evidence needs
+	// (evidence.go), and its text. evidenceStarted is set once the start's
+	// records are loaded and logged. evidenceAbsent are the recorded keys
+	// main's section 16 has no sentence for, logged once each.
+	// evidenceOnDigest are the records the evidence comments on the digest
+	// hold, read once on this start, set once evidenceDigestRead is.
+	evidenceSpec struct {
+		read, has bool
+		text      string
+	}
+	evidenceStarted    bool
+	evidenceAbsent     map[evidence.Key]bool
+	evidenceOnDigest   []evidence.Record
+	evidenceDigestRead bool
 
 	// stepRead are the snapshots step 1 ran on in this pass, by issue,
 	// whether it succeeded or not, or the issue was touched after: for
@@ -220,6 +237,8 @@ type Daemon struct {
 	// into its story branch, by task, so the merge waits, with no request,
 	// till its head, its PR or its story branch's tip changes (prMerge).
 	prMergeRefused map[int]prRefusal
+	// prEv is what step 2 keeps for its observations (pr_evidence.go).
+	prEv prEvidence
 	// mergeJudged holds the pass of the checks on the merge with its
 	// target of each task at pr-open, main's commit or its story branch's
 	// tip, by task, keyed by its head and the target's commit, so they
@@ -413,10 +432,12 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 	// steps below, and only if it needs them; Work's applies read their own.
 	d.Step.typeRenamePass(true)
 	defer d.Step.typeRenamePass(false)
+	d.prEv.listed = nil // the PRs this poll lists (prListed)
 	d.polled = time.Now()
 	if err := d.poll(ctx); err != nil {
 		return fmt.Errorf("poll %s/%s: %w", d.Step.Owner, d.Step.Repo, err)
 	}
+	d.prPolled() // before closingPass, which may reopen a task listed closed
 	// Closes still to judge, before the reads: an issue it reopens is read
 	// and visited this pass (closing.go).
 	var errs []error
@@ -449,7 +470,7 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 	}
 	read := map[int]bool{}
 	for _, n := range slices.Sorted(maps.Keys(d.stale)) {
-		if d.digest.has(n) { // never in the pipeline, as when a command touched it
+		if d.digest.kept(n) { // never in the pipeline, as when a command touched it
 			delete(d.stale, n)
 			continue
 		}
@@ -515,7 +536,7 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 	// A command on the digest is never handled, as no pass visits it, so
 	// none waits for it (#415), and the walk up from an issue under it
 	// passes over it with no snapshot (#498).
-	d.Step.madeAboveDigest = d.digest.has
+	d.Step.madeAboveDigest = d.digest.kept
 	defer func() { d.Step.madeAboveDigest = nil }()
 	// A follow-up's 👍 trigger finds its addendum in its story's snapshot,
 	// as held, at no request (FollowUpByReaction).
@@ -670,6 +691,9 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 	if err := d.digestPass(ctx); err != nil {
 		errs = append(errs, err)
 	}
+	if err := d.evidencePass(ctx); err != nil { // the pass's new records, on the evidence issue (evidence.go)
+		errs = append(errs, err)
+	}
 	if err := d.prCCPass(ctx); err != nil { // a PR that waits on the owner mentions notify (prs.go)
 		errs = append(errs, err)
 	}
@@ -747,6 +771,7 @@ func (d *Daemon) reload(ctx context.Context) {
 	// it, so no tip the App merged onto is held back any more
 	// (tipMergedOnto).
 	d.tipsMerged = nil
+	d.evidenceSpecRead(ctx)
 	if cfg, err := config.Load(ctx, d.Clone); err != nil {
 		logr.Errorf("loading the config of %s/%s from main failed, so the last good one stays: %v", a.Owner, a.Repo, err)
 	} else {
@@ -766,6 +791,7 @@ func (d *Daemon) reload(ctx context.Context) {
 	if tr, err := trust.Load(ctx, d.Clone, a.Client.Client, a.Owner, a.Repo); err != nil {
 		logr.Errorf("loading the trust of %s/%s from main failed, so the last good one stays: %v", a.Owner, a.Repo, err)
 	} else {
+		tr.Observer = a.Client.Observer
 		d.Step.Trust = tr
 	}
 }
@@ -775,13 +801,14 @@ func (d *Daemon) reload(ctx context.Context) {
 // newest updated_at GitHub returned. A list whose cursor moved is read once
 // more from there, so the next poll of an unchanged repo repeats that
 // request and gets a 304. Closed issues and pull requests are dropped from
-// the pipeline, and so are digests, which it records, with the App's
-// digest-new comments (digest.go). A pull request the App opened is kept,
-// as listed (prKeep), for the digest, assignment, its priority label and
-// step 2, which reads one listed as changed (prPass), and a poll that
-// lists any pull request changed is counted (Daemon.prPolls). One only the
-// digest's title rule would take is judged after
-// the comments (digestTake). A closed issue whose close is still to judge
+// the pipeline, and so are digests and the evidence issue, which it
+// records, with the App's digest-new and evidence comments (digest.go),
+// whose records it loads last (evidenceLoad). A pull request the App
+// opened is kept, as listed (prKeep), for the digest, assignment, its
+// priority label and step 2, which reads one listed as changed (prPass),
+// and a poll that lists any pull request changed is counted
+// (Daemon.prPolls). One only the digest's title rule would take is judged
+// after the comments (digestTake). A closed issue whose close is still to judge
 // is kept for closingPass (closingList), and an open one forgets its close.
 // Which issues it last listed closed it keeps too (closedListed), adding
 // each one listed closed and dropping each one listed open, for a finished
@@ -829,7 +856,7 @@ func (d *Daemon) poll(ctx context.Context) error {
 			case is.IsPullRequest():
 				d.prKeep(is) // one the App opened (prs.go)
 			case d.digest.listed(a.AppSlug, is) || is.GetState() != "open": // a digest is never in the pipeline
-				if is.GetState() != "open" && !d.digest.has(n) {
+				if is.GetState() != "open" && !d.digest.kept(n) {
 					// A close still to judge is kept (closing.go), with
 					// the parent it was held open below, or else the
 					// one listed.
@@ -876,6 +903,7 @@ func (d *Daemon) poll(ctx context.Context) error {
 	// Only now that the comments are in, as every one is on a start, can an
 	// issue only the digest's title rule would take be judged (digestTake).
 	d.digestTake(ctx)
+	d.evidenceLoad() // the records the evidence comments hold (evidence.go)
 	return nil
 }
 

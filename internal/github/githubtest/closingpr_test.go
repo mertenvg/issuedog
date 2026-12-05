@@ -91,11 +91,11 @@ func TestClosingServed(t *testing.T) {
 		node  any
 		types []string
 	}{
-		{fmt.Sprintf("CE_%d", byHand), map[string]any{"stateReason": "DUPLICATE", "closer": nil}, nil},
-		{fmt.Sprintf("CE_%d", pr), map[string]any{"stateReason": "COMPLETED", "closer": map[string]any{"__typename": "PullRequest", "merged": true,
+		{fmt.Sprintf("CE_%d", byHand), map[string]any{"__typename": "ClosedEvent", "stateReason": "DUPLICATE", "closer": nil}, nil},
+		{fmt.Sprintf("CE_%d", pr), map[string]any{"__typename": "ClosedEvent", "stateReason": "COMPLETED", "closer": map[string]any{"__typename": "PullRequest", "merged": true,
 			"baseRefName": "main", "baseRepository": map[string]any{"nameWithOwner": "o/r"}}}, nil},
-		{"CE_9005", map[string]any{"stateReason": "COMPLETED", "closer": map[string]any{"__typename": "Commit", "repository": map[string]any{"nameWithOwner": "x/y"}}}, nil},
-		{"CE_9007", map[string]any{"stateReason": "NOT_PLANNED", "closer": nil}, nil},
+		{"CE_9005", map[string]any{"__typename": "ClosedEvent", "stateReason": "COMPLETED", "closer": map[string]any{"__typename": "Commit", "repository": map[string]any{"nameWithOwner": "x/y"}}}, nil},
+		{"CE_9007", map[string]any{"__typename": "ClosedEvent", "stateReason": "NOT_PLANNED", "closer": nil}, nil},
 		{"REE_9002", map[string]any{}, nil},
 		{"CE_9002", nil, []string{"NOT_FOUND"}},
 		{"X_1", nil, []string{"NOT_FOUND"}},
@@ -108,7 +108,7 @@ func TestClosingServed(t *testing.T) {
 	m := f.AddIssue("owner", "Another", "")
 	project := f.CloseByProject(m, "github-project-automation[bot]")
 	if data, types := closingAsk(t, f, "o", "r", fmt.Sprintf("CE_%d", project)); !reflect.DeepEqual(data["node"],
-		map[string]any{"stateReason": "COMPLETED", "closer": map[string]any{"__typename": "ProjectV2"}}) || types != nil {
+		map[string]any{"__typename": "ClosedEvent", "stateReason": "COMPLETED", "closer": map[string]any{"__typename": "ProjectV2"}}) || types != nil {
 		t.Errorf("a project's close: %v, %q; want a ProjectV2 closer", data, types)
 	}
 	f.ForbidCloser(m, project)
@@ -126,7 +126,7 @@ func TestClosingServed(t *testing.T) {
 	if _, err := c.Do(req, &errs); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := closingAsk(t, f, "o", "r", fmt.Sprintf("CE_%d", project)); !reflect.DeepEqual(data["node"], map[string]any{"stateReason": "COMPLETED", "closer": nil}) ||
+	if data, _ := closingAsk(t, f, "o", "r", fmt.Sprintf("CE_%d", project)); !reflect.DeepEqual(data["node"], map[string]any{"__typename": "ClosedEvent", "stateReason": "COMPLETED", "closer": nil}) ||
 		len(errs.Errors) != 1 || errs.Errors[0].Type != "FORBIDDEN" || !reflect.DeepEqual(errs.Errors[0].Path, []any{"node", "closer"}) {
 		t.Errorf("a forbidden closer: node %v, errors %+v; want a null closer, FORBIDDEN at node.closer", data["node"], errs.Errors)
 	}

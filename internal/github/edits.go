@@ -33,9 +33,12 @@ type Edit struct {
 // subIssue, where its REST docs list no sub_issue_removed event (SPEC
 // §16). An event's databaseId isn't read: GitHub's schema makes it a 32-bit Int,
 // and timeline event IDs are past 2^31 (33402593746 on #186, read live
-// 2026-10-16), so the node ID is the event's stable ID.
+// 2026-10-16), so the node ID is the event's stable ID. The owner's
+// __typename says whether it's a personal account, at no request of its
+// own, for the org issue-types read's observation (PersonalOwner).
 const commentsQuery = `query($owner: String!, $name: String!, $number: Int!, $cursor: String, $deletedCursor: String) {
   repository(owner: $owner, name: $name) {
+    owner { __typename }
     issue(number: $number) {
       id
       body
@@ -103,6 +106,9 @@ type SubIssueRemoval struct {
 type commentsResponse struct {
 	Data struct {
 		Repository *struct {
+			Owner struct {
+				Typename string `json:"__typename"` // User or Organization
+			}
 			Issue *struct {
 				editNode
 				Comments struct {
@@ -229,6 +235,7 @@ func (c *Client) readComments(ctx context.Context, owner, repo string, s *Snapsh
 		is := out.Data.Repository.Issue
 		if page == 0 {
 			s.Body, s.BodyEdit, s.BodyNode = is.Body, is.edit(), is.ID
+			c.setOwnerType(owner, out.Data.Repository.Owner.Typename)
 		}
 		for _, n := range is.Comments.Nodes {
 			id, err := strconv.ParseInt(n.FullDatabaseID, 10, 64)
@@ -249,9 +256,16 @@ func (c *Client) readComments(ctx context.Context, owner, repo string, s *Snapsh
 			case n.Typename == "CommentDeletedEvent":
 				s.Deleted = append(s.Deleted, DeletedComment{ID: n.ID, By: n.Actor.author(),
 					Author: n.DeletedCommentAuthor.author(), At: n.CreatedAt})
+				c.Observe("comment-deleted-event", n.ID, true, "the snapshot's query, with the App's installation token, returned a CommentDeletedEvent")
+				if n.DeletedCommentAuthor != nil {
+					c.Observe("comment-deleted-author", n.ID, true, "a CommentDeletedEvent had a non-null deletedCommentAuthor")
+				}
 			case n.Typename != "SubIssueRemovedEvent":
 				return wrap(fmt.Errorf("%w: %q", errEventType, n.Typename))
 			case n.SubIssue != nil:
+				if n.Actor != nil {
+					c.Observe("sub-issue-removed-graphql", n.ID, true, "the snapshot's query read a SubIssueRemovedEvent with its actor and subIssue")
+				}
 				s.SubIssueRemovals = append(s.SubIssueRemovals, SubIssueRemoval{ID: n.ID, Repo: n.SubIssue.Repository.NameWithOwner,
 					Number: n.SubIssue.Number, By: n.Actor.author(), At: n.CreatedAt})
 			}
@@ -386,6 +400,7 @@ func (c *Client) History(ctx context.Context, nodes []string) (map[string][]Edit
 	for _, h := range all {
 		slices.Reverse(h)
 	}
+	c.evidenceHistory(all)
 	if len(gone) > 0 {
 		return nil, &HistoryGoneError{Nodes: gone, Read: all, err: fmt.Errorf("edit history: history query: %w", goneErrs.err())}
 	}

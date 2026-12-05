@@ -136,7 +136,7 @@ func (d *Daemon) branchesPass(ctx context.Context) error {
 	var errs []error
 	for _, n := range slices.Sorted(maps.Keys(d.snaps)) {
 		s := d.snaps[n]
-		if s.Closed || d.stale[n] || d.digest.has(n) {
+		if s.Closed || d.stale[n] || d.digest.kept(n) {
 			continue
 		}
 		if err := d.branchesJudge(ctx, s, byIssue[n], false); err != nil {

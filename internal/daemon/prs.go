@@ -63,9 +63,11 @@ func (d *Daemon) prKeep(is *gogithub.Issue) {
 	p := listedPR{Number: is.GetNumber(), Title: is.GetTitle(), Body: is.GetBody(), Open: is.GetState() == "open",
 		Merged: !is.GetPullRequestLinks().GetMergedAt().IsZero(), ClosedAt: is.GetClosedAt().Time, UpdatedAt: is.GetUpdatedAt().Time,
 		Labels: labels, Assignees: assignListed(is)}
-	if old, ok := d.prs[p.Number]; p.Open && !p.Merged && (!ok || !old.UpdatedAt.Equal(p.UpdatedAt)) {
+	old, ok := d.prs[p.Number]
+	if p.Open && !p.Merged && (!ok || !old.UpdatedAt.Equal(p.UpdatedAt)) {
 		d.prReadAgain(p.Number)
 	}
+	d.prListed(p, old)
 	d.prs[p.Number] = p
 }
 

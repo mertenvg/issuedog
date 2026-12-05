@@ -41,17 +41,18 @@ func branchGone(resp *gogithub.Response, err error) bool {
 // refuses a branch outside repo.BranchPrefix, main included, before any
 // request. A branch that's gone already, as one GitHub's "Automatically
 // delete head branches" removed first, is no error, so a replay deletes
-// nothing more.
-func (c *Client) DeleteBranch(ctx context.Context, owner, repo, branch string) error {
+// nothing more: it returns gone, true, for it.
+func (c *Client) DeleteBranch(ctx context.Context, owner, repo, branch string) (gone bool, err error) {
 	if !appBranch(branch) {
-		return fmt.Errorf("delete branch %q of %s/%s: it isn't one of the App's, under %s", branch, owner, repo, branchPrefix)
+		return false, fmt.Errorf("delete branch %q of %s/%s: it isn't one of the App's, under %s", branch, owner, repo, branchPrefix)
 	}
 	resp, err := c.Git.DeleteRef(ctx, owner, repo, "refs/heads/"+branch)
+	c.evidenceDelete(strings.ToLower(owner+"/"+repo)+" "+branch, resp, err)
 	switch {
 	case err != nil && branchGone(resp, err):
-		return nil
+		return true, nil
 	case err != nil:
-		return fmt.Errorf("delete branch %s of %s/%s: %w", branch, owner, repo, err)
+		return false, fmt.Errorf("delete branch %s of %s/%s: %w", branch, owner, repo, err)
 	}
-	return nil
+	return false, nil
 }
