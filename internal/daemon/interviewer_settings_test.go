@@ -284,10 +284,11 @@ func TestInterviewerSettingsHold(t *testing.T) {
 	}
 }
 
-// TestInterviewerSettingsApprove: /approve on a settings draft that could
-// be approved is rejected, saying applying it isn't built yet, and the
-// issue stays at spec-review; on a stale draft it gets the stale reason,
-// as for a spec. A 👍 on the draft approves nothing either.
+// TestInterviewerSettingsApprove: with no installation settings wired into
+// step 1, /approve on a settings draft that could be approved is rejected,
+// saying so, and the issue stays at spec-review; on a stale draft it gets
+// the stale reason, as for a spec. A 👍 on the draft approves nothing
+// either.
 func TestInterviewerSettingsApprove(t *testing.T) {
 	t.Parallel()
 	f, g, n, rev := setDrafted(t)
@@ -296,8 +297,8 @@ func TestInterviewerSettingsApprove(t *testing.T) {
 	if err := g.work(n); err != nil {
 		t.Fatal(err)
 	}
-	if got := newestComment(f, n); !strings.Contains(got, "applying a settings draft isn't built yet") || strings.Contains(got, "planning") {
-		t.Errorf("the reply to /approve =\n%s\nwant it to say applying a draft isn't built yet", got)
+	if got := newestComment(f, n); !strings.Contains(got, "no installation settings to apply a settings draft to") || strings.Contains(got, "planning") {
+		t.Errorf("the reply to /approve =\n%s\nwant it to say there are no installation settings to apply it to", got)
 	}
 	if st := ivStage(t, g.d, n); st != state.SpecReview {
 		t.Errorf("at %s, want spec-review", st)
@@ -307,7 +308,7 @@ func TestInterviewerSettingsApprove(t *testing.T) {
 	if err := g.work(n); err != nil {
 		t.Fatal(err)
 	}
-	if got := newestComment(f, n); !strings.Contains(got, "the issue description changed after revision 1") || strings.Contains(got, "isn't built yet") {
+	if got := newestComment(f, n); !strings.Contains(got, "the issue description changed after revision 1") || strings.Contains(got, "no installation settings") {
 		t.Errorf("the reply to a stale /approve =\n%s\nwant the stale reason", got)
 	}
 	if st := ivStage(t, g.d, n); st != state.SpecReview {

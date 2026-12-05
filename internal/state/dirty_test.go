@@ -158,7 +158,7 @@ func TestSinceRewrite(t *testing.T) {
 }
 
 // ParseRewrite takes only a first line exactly as FormatMarker writes a
-// rewrite marker, with run and replaced at most, and returns the text
+// rewrite marker, with run, cmd and replaced at most, and returns the text
 // below it, whatever ends the line.
 func TestParseRewrite(t *testing.T) {
 	for _, tc := range []struct {
@@ -170,6 +170,7 @@ func TestParseRewrite(t *testing.T) {
 		{"<!-- issuedog:rewrite run=r1 -->\rspec\r", "", "spec\r", true},
 		{"<!-- issuedog:rewrite run=r1 -->\n\nspec", "", "\nspec", true},
 		{"<!-- issuedog:rewrite -->", "", "", true},
+		{"<!-- issuedog:rewrite cmd=r5 -->\nsettings", "", "settings", true},
 		{"<!-- issuedog:rewrite replaced=mallory run=r1 -->\nspec", "", "", false}, // not FormatMarker's order
 		{"<!--  issuedog:rewrite run=r1 -->\nspec", "", "", false},
 		{"<!-- issuedog:rewrite run=r1 --> spec", "", "", false},

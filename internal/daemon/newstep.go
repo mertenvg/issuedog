@@ -17,14 +17,15 @@ import (
 // it, for a story branch failure's tip check (humanCheck), the digest,
 // assignment and the merge of main into story branches are on, and step 1
 // is NewStep's, asking the daemon's config of the moment for
-// models.allowed. Its Work is unset: that is stage work, with the Stages
-// RegisterStages gives. main's startDaemon and the whole-run tests both
+// models.allowed, and applying a settings request's approval to the
+// daemon's installation overrides (settingsHook). Its Work is unset: that
+// is stage work, with the Stages RegisterStages gives. main's startDaemon and the whole-run tests both
 // build the daemon with it, so the two can't drift apart (#330).
 func New(a *Applier, clone *repo.Repo, cfg *config.Config, tr github.Trust) *Daemon {
 	a.ReadMain = clone.ReadFile
 	a.StoryBranches = clone.Branches
 	d := &Daemon{Clone: clone, Config: cfg, Digest: true, Assign: true, StoryMain: true}
-	d.Step = NewStep(a, tr, d.CurrentModels)
+	d.Step = NewStep(a, tr, d.CurrentModels, d.settingsHook())
 	return d
 }
 
@@ -61,8 +62,12 @@ func RegisterStages(d *Daemon) (map[state.Stage]Stage, Stage) {
 // handlers and the triggers ask for the current trust, and models for the
 // current models.allowed, rather than keeping what they had at the start. New
 // builds step 1 with it, for main's startDaemon and the whole-run tests both,
-// so the two can't drift apart (#218).
-func NewStep(a *Applier, tr github.Trust, models func() config.Models) *Step {
+// so the two can't drift apart (#218). An approved settings draft is
+// applied through hook, the daemon's installation overrides (applySettings):
+// with a nil hook, as in tests that don't need one, it's rejected, saying
+// why (settingsNotWired).
+func NewStep(a *Applier, tr github.Trust, models func() config.Models, hook *settingsHook) *Step {
+	a.settings = hook
 	st := &Step{Applier: a, Trust: tr, Models: models}
 	st.Commands = Commands(st.CurrentTrust())
 	st.Commands["approve"] = ApproveCommand()

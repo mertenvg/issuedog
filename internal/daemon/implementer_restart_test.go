@@ -34,7 +34,7 @@ import (
 func restartRig(t *testing.T, f *githubtest.Fake, o *origin, root string, clone *repo.Repo, out map[string]any) *rig {
 	t.Helper()
 	g := newImplementerRig(t, f, o, root, clone, out)
-	g.d.Step = daemon.NewStep(g.d.Step.Applier, trusted{"owner": true}, func() config.Models { return g.d.Config.Models })
+	g.d.Step = daemon.NewStep(g.d.Step.Applier, trusted{"owner": true}, func() config.Models { return g.d.Config.Models }, nil)
 	// Work doesn't load the config from main, as a pass does.
 	g.d.Config.Notify = []string{"owner"}
 	return g

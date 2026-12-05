@@ -697,7 +697,7 @@ func yamlFlow(n *yaml.Node) {
 // returns, which the revision's hash is taken from, and the App as its
 // last editor.
 func specWriteBody(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt, run, spec string) (string, error) {
-	return rewriteBody(ctx, a, s, d, run, spec, "spec", false)
+	return rewriteBody(ctx, a, s, d, state.Key{Field: "run", ID: run}, spec, "spec", false)
 }
 
 // taskWriteBody makes task, the rendered task (renderTask), s's whole
@@ -710,7 +710,7 @@ func specWriteBody(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt, 
 // since, so it stays as the run wrote it. It returns who made the body it
 // replaced dirty, if anyone did, from d.
 func taskWriteBody(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt, run, task string) (string, error) {
-	return rewriteBody(ctx, a, s, d, run, task, "task", true)
+	return rewriteBody(ctx, a, s, d, state.Key{Field: "run", ID: run}, task, "task", true)
 }
 
 // humanWriteBody makes body, the rendered human task (ivHumanBody), s's
@@ -719,7 +719,7 @@ func taskWriteBody(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt, 
 // edited again, though the issues it blocks may have changed since. It
 // returns who made the body it replaced dirty, if anyone did, from d.
 func humanWriteBody(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt, run, body string) (string, error) {
-	return rewriteBody(ctx, a, s, d, run, body, "human task", true)
+	return rewriteBody(ctx, a, s, d, state.Key{Field: "run", ID: run}, body, "human task", true)
 }
 
 // ivHumanBody is the body a human outcome's fields h write on s, a human
@@ -813,15 +813,16 @@ func ivWithMarker(text, marker string) string {
 // rewriteBody is specWriteBody and taskWriteBody: it makes text, the
 // rendered what, "spec" or "task", s's whole body, the App's full rewrite
 // (SPEC §5.1), and returns who made the body it replaced dirty, if anyone
-// did, from d. A body whose last edit is the App's rewrite isn't edited
-// again when it's text already, or, with byRun, when its marker names run.
-// Either way, the marker's replaced= is returned when it names run, and
-// else nothing.
-func rewriteBody(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt, run, text, what string, byRun bool) (string, error) {
+// did, from d. Its marker names run, a run key, or for a settings
+// request's approval its cmd key (Applier.applySettings). A body whose last edit
+// is the App's rewrite isn't edited again when it's text already, or, with
+// byRun, when its marker names run. Either way, the marker's replaced= is
+// returned when it names run, and else nothing.
+func rewriteBody(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt, run state.Key, text, what string, byRun bool) (string, error) {
 	if m, rest, ok := state.ParseRewrite(s.Body); ok && state.IsApp(s.BodyEdit.By, a.AppSlug) {
-		if specSameText(rest, text) || byRun && m.Fields["run"] == run {
+		if specSameText(rest, text) || byRun && m.Fields[run.Field] == run.ID {
 			logr.Debugf("%s/%s#%d: the body has the %s already", a.Owner, a.Repo, s.Number, what)
-			if m.Fields["run"] != run {
+			if m.Fields[run.Field] != run.ID {
 				return "", nil
 			}
 			return m.Fields["replaced"], nil
@@ -831,7 +832,7 @@ func rewriteBody(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt, ru
 	if by, dirty := d[state.BodyID]; dirty {
 		replaced = rewriteLogin(by, s.BodyEdit, a.AppSlug)
 	}
-	marker := github.Marker{Kind: state.RewriteKind, Fields: map[string]string{"run": run}}
+	marker := github.Marker{Kind: state.RewriteKind, Fields: map[string]string{run.Field: run.ID}}
 	if replaced != "" {
 		marker.Fields["replaced"] = replaced
 	}

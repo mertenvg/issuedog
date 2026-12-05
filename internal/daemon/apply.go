@@ -77,6 +77,10 @@ type Applier struct {
 	unexplained   github.Unexplained
 	typeRenames   *github.IssueTypeNames // the org's issue types' names for this pass's reverts, or nil (typeRenamePass)
 
+	// settings, if set, is the daemon's installation overrides, which a
+	// settings request's approval applies to (applySettings). NewStep sets it.
+	settings *settingsHook
+
 	doneChecked doneChecked // the /done check last found passing (DoneCommand)
 
 	closingBy    map[string]github.ClosingCloser // how each close was made, by its event's node ID (closingCloser)
