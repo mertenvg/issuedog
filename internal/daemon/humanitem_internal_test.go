@@ -304,7 +304,7 @@ func TestWaitHumanDigestGolden(t *testing.T) {
 	if want := []string{"q-3-1", "human-50", "flag-4-402"}; !slices.Equal(keys, want) {
 		t.Fatalf("ranked %q, want %q", keys, want)
 	}
-	body := digestRenderBody("", items)
+	body := digestRenderBody("", items, nil)
 	digestRenderGolden(t, "human", body)
 	digestRenderCheck(t, body)
 	// The copied lines are made safe as every copied line is: inline'd,
@@ -327,7 +327,7 @@ func TestWaitHumanDigestGolden(t *testing.T) {
 	it := waitFindOne(t, waitIn(waitHumanSnap(t, 51), Dirt{}))
 	it.Lines = waitHumanLines(waitIn(edited, Dirt{}))
 	it.Unblocks = 1
-	body = digestRenderBody("", []waitItem{it})
+	body = digestRenderBody("", []waitItem{it}, nil)
 	digestRenderGolden(t, "human-edited", body)
 	digestRenderCheck(t, body)
 }

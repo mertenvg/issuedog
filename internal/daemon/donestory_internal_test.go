@@ -440,7 +440,7 @@ func TestWaitDoneDigestGolden(t *testing.T) {
 	if got, want := doneKeys(items), []string{"flag-4-402", "done-50"}; !slices.Equal(got, want) {
 		t.Fatalf("ranked %q, want %q", got, want)
 	}
-	body := digestRenderBody("", items)
+	body := digestRenderBody("", items, nil)
 	digestRenderGolden(t, "done", body)
 	digestRenderCheck(t, body)
 	if !strings.Contains(body, "**Finished story**, priority p1, unblocks 1 open issue (itself included)") {

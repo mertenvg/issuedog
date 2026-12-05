@@ -7,14 +7,17 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/github"
 )
 
 // Rendering the digest (SPEC §9.4, "The body" and "Announcing new
 // items"). It's pure, with no I/O:
 //   - digestRenderBody is the digest's body: the pin note if there is one,
-//     then every item in the order given, then the identity marker last.
+//     then every item in the order given, then the installation settings
+//     in force, if any, then the identity marker last.
 //     The digest's pass (#160) ranks the items with waitRank first.
 //   - digestRenderNews is the comment that announces new items, with the
 //     cc line and a digest-new marker naming their keys.
@@ -41,7 +44,10 @@ import (
 //   - a pull request's title (waitLine.PR) isn't the App's either, as
 //     anyone with write access may edit it, so it's escaped as an item's
 //     Title is (digestRenderPR);
-//   - waiting.go's own lines, the pin note and the link are the App's.
+//   - waiting.go's own lines, the pin note and the link are the App's;
+//   - an override's key and value are the App's, validated before it
+//     applied them, but they go in code and are escaped anyway
+//     (digestRenderSettings), and its approver isn't named.
 //
 // The body mentions nobody: titles and copied lines are defused, and the
 // pin note is defused too, which changes nothing in digestPinNote's
@@ -69,16 +75,22 @@ func digestRenderSize(s string) int {
 // digestRenderBody renders the digest's body (SPEC §9.4, "The body"): note,
 // the pin note, at the top if it isn't "", as digestPin (#159) needs the body
 // to start with it; then how many items wait, and each of items in the order
-// given; then the identity marker. With no items it says "Nothing is waiting
-// on you." If the body would go over digestRenderLimit, the items at the end,
-// the lowest ranked, are cut, and a line says how many.
-func digestRenderBody(note string, items []waitItem) string {
-	var head []string
+// given; then the installation settings in force, overrides
+// (digestRenderSettings), if there are any; then the identity marker. With
+// no items it says "Nothing is waiting on you." If the body would go over
+// digestRenderLimit, the items at the end, the lowest ranked, are cut, and
+// a line says how many.
+func digestRenderBody(note string, items []waitItem, overrides []config.Override) string {
+	var head, tail []string
 	if note = strings.TrimSpace(note); note != "" {
 		head = append(head, github.Escape(defuse(note)))
 	}
+	if len(overrides) > 0 {
+		tail = append(tail, digestRenderSettings(overrides))
+	}
+	tail = append(tail, digestRenderIdentity)
 	if len(items) == 0 {
-		return strings.Join(append(head, "Nothing is waiting on you.", digestRenderIdentity), "\n\n")
+		return strings.Join(slices.Concat(head, []string{"Nothing is waiting on you."}, tail), "\n\n")
 	}
 	intro := "1 item waits on you."
 	if len(items) > 1 {
@@ -94,9 +106,27 @@ func digestRenderBody(note string, items []waitItem) string {
 		if k < len(items) {
 			body = append(body, fmt.Sprintf("…and %d more, cut to fit GitHub's limit on an issue body.", len(items)-k))
 		}
-		return strings.Join(append(body, digestRenderIdentity), "\n\n")
+		return strings.Join(append(body, tail...), "\n\n")
 	}
 	return render(digestRenderFit(len(items), render))
+}
+
+// digestRenderSettingsIntro starts the digest's installation settings
+// section (digestRenderSettings).
+const digestRenderSettingsIntro = "Installation settings in force, over main's config:"
+
+// digestRenderSettings is the digest's installation settings section
+// (SPEC §9.4, "The body"): a line, then a bullet per override, in the
+// order given, with its key and its value in code (settingsCode), the
+// issue that set it and the day it did, in UTC. It names nobody, not even
+// the approver, and it's no item, so digestKeptParse passes over it.
+func digestRenderSettings(overrides []config.Override) string {
+	lines := []string{digestRenderSettingsIntro}
+	for _, o := range overrides {
+		lines = append(lines, github.Escape(fmt.Sprintf("- %s = %s, set by #%d on %s",
+			settingsCode(o.Key), settingsCode(o.Value), o.Issue, o.At.UTC().Format(time.DateOnly))))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // digestRenderFit returns n if render(n) fits digestRenderLimit, and
