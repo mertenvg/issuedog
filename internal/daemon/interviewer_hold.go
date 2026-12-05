@@ -246,8 +246,8 @@ func ivPlanOrigin(origin state.Stage) bool {
 }
 
 // ivHoldRevise returns the /revise the interviewer handles at the
-// clarifying after a hold from spec-review (ivHoldRevises, SPEC §6.4), or
-// nil: the oldest clean comment above
+// clarifying after a hold from a review stage (ivHoldRevises, #294,
+// SPEC §6.4), or nil: the oldest clean comment above
 // from, the bound before the after-hold period's first hold (ivHoldSpan),
 // and not above seen, if seen is set, by a trusted user, whose /revise
 // passes its own check at the stage the issue came from, that no marker
@@ -323,9 +323,10 @@ func ivHoldMove(outcome string, origin state.Stage) (state.Stage, state.Trigger)
 // It names a /revise that waited through the hold after a hold from
 // spec-review (ivHoldRevises): the /revise is the interviewer's revision
 // notes, whatever it returns (#294). After unchanged, it's used up, and
-// the revision that stood still stands. After a hold from any other stage,
-// where no /revise applies, it names none, and the /revise waits until the
-// issue is at a stage where it is applied or rejected as usual.
+// the revision that stood still stands. After a
+// hold from planning, or any other stage, where no /revise applies, it
+// names none, and the /revise waits until the issue is at a stage where it
+// is applied or rejected as usual.
 type ivHoldFields struct {
 	origin state.Stage // the stage the issue came from (ivHoldOrigin), or ""
 	revise int64       // the /revise the move names (ivHoldRevise), or 0

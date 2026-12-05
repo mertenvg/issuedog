@@ -90,12 +90,13 @@ func (st *Step) command(ctx context.Context, s *github.Snapshot, d Dirt, c githu
 
 // why returns why cmd, from comment c, doesn't apply at stage, or a
 // Rejection with no Reason and its handler. It doesn't write. A revision
-// request (requested) at any stage but spec-review, where it was posted
-// (requestAt), finds the stage moved on since, so its reason says that,
+// request (requested) at any stage but the review stage it was posted at
+// (requestAt) finds the stage moved on since, so its reason says that,
 // whatever /revise would say at the stage now. It's Final: a new comment
-// now wouldn't send the spec back. At spec-review, a new comment is posted
-// at the stage now, so it doesn't get this reason, and is a revision
-// request there, which /revise's checks judge (judge). The reason is Dated when that request would apply. When
+// now wouldn't send the spec back. At spec-review,
+// a new comment is posted at the stage now, so it doesn't get
+// this reason, and is a revision request there, which /revise's checks
+// judge (judge). The reason is Dated when that request would apply. When
 // it wouldn't, as when the table has no such move for the issue's class
 // (SPEC §7.2), the reason ends with why, so the reply doesn't ask for a
 // new comment. At any other stage a new comment sends nothing back either,
@@ -161,9 +162,8 @@ func (st *Step) requestAt(s *github.Snapshot, d Dirt, c github.Comment) state.St
 }
 
 // rejected posts the reply to c, a command the App 👎'd first (SPEC §9.2,
-// §5.2), saying why it doesn't apply. A revision request, posted at
-// request (requestAt), is worded for the spec, the only thing a comment
-// sends back. For a command, request is "".
+// §5.2), saying why it doesn't apply. A revision request,
+// posted at request (requestAt), is worded for the spec. For a command, request is "".
 func (st *Step) rejected(ctx context.Context, s *github.Snapshot, c github.Comment, r Rejection, request state.Stage) error {
 	logr.Infof("%s/%s#%d: rejected comment %d: %s", st.Owner, st.Repo, s.Number, c.ID, r.Reason)
 	text := "I didn't apply this command: " + r.Reason + "."

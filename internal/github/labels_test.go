@@ -246,3 +246,20 @@ func TestEnsureLabelsAnnotatesErrors(t *testing.T) {
 		t.Errorf("err = %v, want an annotated list error", err)
 	}
 }
+
+// stage:plan-review is created with a description saying it's obsolete:
+// plan review ended, and the daemon moves an issue found there on. Nothing
+// waits there for /approve or /revise.
+func TestEnsureLabelsPlanReviewObsolete(t *testing.T) {
+	f := newFakeLabels(100)
+	ensure(t, f, LabelOptions{})
+	for _, l := range f.created {
+		if l.Name == "stage:plan-review" {
+			if want := "Obsolete: plan review ended; the daemon moves an issue found here on"; l.Description != want {
+				t.Errorf("stage:plan-review's description is %q, want %q", l.Description, want)
+			}
+			return
+		}
+	}
+	t.Error("stage:plan-review wasn't created")
+}
