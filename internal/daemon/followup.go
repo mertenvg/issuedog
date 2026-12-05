@@ -21,7 +21,9 @@ import (
 // followUpWaits reports whether s may be a follow-up waiting at intake for
 // its first move: open, with stage:intake, in any case, and filed by the
 // App. It reads only s, so it costs no request: Iterate visits such an
-// issue on every pass (SPEC §8.1).
+// issue on every pass (SPEC §8.1), so FollowUpStart gives it its first
+// move. It only picks the issues to visit: no digest item or assignment
+// comes of it.
 // Whether it is a follow-up is followUpAtIntake's to judge, from its
 // origin marker, as only Derive reads that, with the issue's dirty content.
 func followUpWaits(s *github.Snapshot, appSlug string) bool {
@@ -35,8 +37,8 @@ func followUpWaits(s *github.Snapshot, appSlug string) bool {
 // at intake (SPEC §10.2): open, at intake, with a follow-up's origin marker
 // (state.Item.FollowUp), and still a task. One retyped is left to the type
 // check (SPEC §5.3), which reports it. FollowUpStart acts only on such an
-// issue, and the digest lists it as a follow-up (waitFind), so the two
-// agree.
+// issue. It's no digest item and gets no assignment (SPEC §9.4, §9.6):
+// its first move takes it on with no one's approval.
 func followUpAtIntake(s *github.Snapshot, is state.Issue) bool {
 	if s.Closed || is.Stage != state.Intake || !is.Item.FollowUp {
 		return false
@@ -71,27 +73,6 @@ func firstTrustedThumb(ctx context.Context, trust github.Trust, reactions []gith
 		}
 	}
 	return nil, nil
-}
-
-// followUpAddendumOf is the ID of the addendum comment on story that names
-// child, a follow-up filed under it (SPEC §5, addendum), or false if none
-// does: the first comment the App wrote with an addendum marker naming
-// child, never edited. It reads only story, the snapshot the daemon holds,
-// so it costs no request. The App never edits an addendum, so an edit is
-// someone else's, or the App's note on content someone else edited (SPEC
-// §5.1): that addendum counts for nothing.
-func followUpAddendumOf(story *github.Snapshot, child int, appSlug string) (int64, bool) {
-	for _, c := range story.Comments {
-		if !c.Edit.At.IsZero() {
-			continue
-		}
-		for _, m := range github.TrustedMarkers(c.Author, c.Body, appSlug) {
-			if n, ok := addendumOf(m); ok && n == child {
-				return c.ID, true
-			}
-		}
-	}
-	return 0, false
 }
 
 // FollowUpStart returns the trigger for Step.Reactions that gives st's
