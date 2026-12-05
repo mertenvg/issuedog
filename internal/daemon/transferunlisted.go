@@ -94,7 +94,7 @@ func (d *Daemon) transferUnlistedCheck(ctx context.Context) error {
 		n := is.GetNumber()
 		listed[n] = true
 		d.transferUnlistedBlocking(is)
-		if d.snaps[n] != nil || d.stale[n] || is.IsPullRequest() || d.digest.has(n) || !is.GetUpdatedAt().Before(d.issuesSince) {
+		if d.snaps[n] != nil || d.stale[n] || is.IsPullRequest() || d.digest.kept(n) || !is.GetUpdatedAt().Before(d.issuesSince) {
 			continue
 		}
 		d.stale[n] = true

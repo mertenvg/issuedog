@@ -93,6 +93,31 @@ func TestCreateAndReopenIssue(t *testing.T) {
 	}
 }
 
+// CloseIssue closes an issue as completed, and closing a closed issue
+// changes nothing.
+func TestCloseIssue(t *testing.T) {
+	f := githubtest.New(t, "o/r", "issuedog")
+	ctx, c := context.Background(), f.Client(t)
+	n, err := c.CreateIssue(ctx, "o", "r", "issuedog evidence", "<!-- issuedog:evidence-issue -->")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := c.CloseIssue(ctx, "o", "r", n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if is := f.State().Issues[n-1]; !is.Closed {
+		t.Errorf("issue = %+v, want it closed", is)
+	}
+	if w := f.Writes()[1]; w.Method != "PATCH" || !strings.Contains(w.Body, `"state":"closed"`) || !strings.Contains(w.Body, `"state_reason":"completed"`) {
+		t.Errorf("close = %+v, want a PATCH of state closed, as completed", w)
+	}
+	if err := c.CloseIssue(ctx, "o", "r", 9); err == nil || !strings.Contains(err.Error(), "close o/r#9: ") {
+		t.Errorf("close of a missing issue: err = %v, want one naming o/r#9", err)
+	}
+}
+
 // digestPass finds the App's issue with the digest marker, creating it if
 // there is none, reopens it if it's closed, and pins it unless it's pinned:
 // the writes the digest makes (SPEC §9.4), each checked before it's made.

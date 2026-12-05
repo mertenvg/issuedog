@@ -32,6 +32,17 @@ func (c *Client) ReopenIssue(ctx context.Context, owner, repo string, number int
 	return nil
 }
 
+// CloseIssue closes an issue as completed, with a PATCH of its state and
+// state_reason. Closing a closed issue changes nothing, so a replay is
+// safe.
+func (c *Client) CloseIssue(ctx context.Context, owner, repo string, number int) error {
+	req := gogithub.UpdateIssueRequest{State: new("closed"), StateReason: new("completed")}
+	if _, _, err := c.Issues.Update(ctx, owner, repo, number, req); err != nil {
+		return fmt.Errorf("close %s/%s#%d: %w", owner, repo, number, err)
+	}
+	return nil
+}
+
 var (
 	errNoNumber = errors.New("GitHub gave the new issue no number")
 	errNoNodeID = errors.New("GitHub gave the issue no node ID")

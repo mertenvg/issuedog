@@ -22,10 +22,49 @@ import (
 )
 
 // Self-evidence's records (SPEC §16, §9.4's "Evidence comments") are the
-// App's evidence comments on the digest: one per pass that has records to
-// write, read back after each poll, so a key recorded before a restart
-// isn't recorded again. Only a repo whose main has a SPEC.md with a
+// App's evidence comments on the evidence issue: one per pass that has
+// records to write, read back after each poll, so a key recorded before a
+// restart isn't recorded again. Only a repo whose main has a SPEC.md with a
 // section 16 gets them: on any other, the records are only logged.
+//
+// The evidence issue is the App's issue, titled evidenceTitle, whose body
+// has its identity marker in a version the App wrote, found as the digest
+// is (digestState.listed, digestTake), and like the digest never in the
+// pipeline. It's created with the first record to post, and closed as
+// completed, so it's not in the owner's open list: the App never reopens
+// it, and posts on it closed. The lowest numbered is the one posted on.
+const (
+	evidenceTitle = "issuedog evidence"
+	evidenceBody  = "issuedog posts here, one comment per pass, what it first observes of the open items in SPEC.md's section 16. " +
+		"It keeps this issue closed, and each comment's cc line notifies you.\n\n<!-- issuedog:evidence-issue -->"
+)
+
+// evidenceIdentity reports whether m is the evidence issue's identity
+// marker.
+func evidenceIdentity(m github.Marker) bool { return m.Kind == "evidence-issue" }
+
+// evidenceMarkedBody reports whether is, as listed, has the evidence
+// issue's identity marker in its body, whoever put it there.
+func evidenceMarkedBody(is *gogithub.Issue) bool {
+	return slices.ContainsFunc(github.ParseMarkers(is.GetBody()), evidenceIdentity)
+}
+
+// evidenceFound records issue n as an evidence issue, open or not.
+func (g *digestState) evidenceFound(n int, open bool) {
+	if g.evIssues == nil {
+		g.evIssues = map[int]bool{}
+	}
+	g.evIssues[n] = open
+}
+
+// evidenceIssue returns the evidence issue posted on, the lowest numbered,
+// or 0 for none.
+func (g *digestState) evidenceIssue() int {
+	if nums := slices.Sorted(maps.Keys(g.evIssues)); len(nums) > 0 {
+		return nums[0]
+	}
+	return 0
+}
 
 // digestEvidence is an evidence comment of the App's: the issue it's on,
 // when it was created, the keys it records as confirmed and as refuted,
@@ -130,20 +169,25 @@ func (d *Daemon) evidenceSpecRead(ctx context.Context) {
 }
 
 // evidenceLoad loads into the recorder, after a poll, the records the
-// App's never-edited evidence comments on the digest hold, on a repo
-// self-evidence runs on, once a digest is found. So a key recorded before
-// a restart isn't recorded again, and one whose comment was edited counts
-// for nothing, and is recorded again at its next observation. Records
-// still to write stay, but for one a comment records already, as after a
-// post whose answer was lost (evidence's Recorder.Load). After the start's
-// first poll it logs the recorder's status, once.
+// evidence comments hold (evidenceRecords), on a repo self-evidence runs
+// on. So a key recorded before a restart isn't recorded again, and one
+// whose comment on the evidence issue was edited counts for nothing, and
+// is recorded again at its next observation. Records still to write stay,
+// but for one a comment records already, as after a post whose answer was
+// lost (evidence's Recorder.Load). The digest's evidence comments, which
+// the App posted there before it had an evidence issue, are read once per
+// start, at the first poll that finds a digest, and never again. After the
+// start's first poll it logs the recorder's status, once.
 func (d *Daemon) evidenceLoad() {
 	rec, g := d.Step.Evidence, &d.digest
 	if rec == nil {
 		return
 	}
-	if nums := slices.Sorted(maps.Keys(g.issues)); len(nums) > 0 && d.evidenceSpec.has {
-		rec.Load(g.evidenceKnown(nums[0]))
+	if nums := slices.Sorted(maps.Keys(g.issues)); len(nums) > 0 && !d.evidenceDigestRead {
+		d.evidenceOnDigest, d.evidenceDigestRead = g.evidenceKnown(nums[0]), true
+	}
+	if d.evidenceSpec.has {
+		rec.Load(d.evidenceRecords())
 	}
 	if !d.evidenceStarted {
 		d.evidenceStarted = true
@@ -151,32 +195,84 @@ func (d *Daemon) evidenceLoad() {
 	}
 }
 
-// evidencePost writes the recorder's pending records on digest n, which
-// is on: in one comment (evidenceRender), recorded at once, as the poll
+// evidenceRecords returns the records the App's never-edited evidence
+// comments hold: those on the digest, as read once on this start
+// (evidenceLoad), then those on the evidence issue whose keys they don't
+// hold.
+func (d *Daemon) evidenceRecords() []evidence.Record {
+	out := slices.Clone(d.evidenceOnDigest)
+	if n := d.digest.evidenceIssue(); n != 0 {
+		for _, r := range d.digest.evidenceKnown(n) {
+			if !slices.ContainsFunc(out, func(o evidence.Record) bool { return o.Key == r.Key }) {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+// evidencePass keeps the evidence issue, if Daemon.Digest is set: it
+// closes one found open, as after a crash between its create and its
+// close, posts the pass's new records (evidencePost), then files the spec
+// task, if one is due (evidenceSpecTask). An unchanged pass makes no
+// request: the poll has already listed it.
+func (d *Daemon) evidencePass(ctx context.Context) error {
+	if !d.Digest {
+		return nil
+	}
+	var errs []error
+	if n := d.digest.evidenceIssue(); n != 0 && d.digest.evIssues[n] {
+		errs = append(errs, d.evidenceClose(ctx, n))
+	}
+	errs = append(errs, d.evidencePost(ctx))
+	d.evidenceSpecTask(ctx)
+	return errors.Join(errs...)
+}
+
+// evidenceClose closes evidence issue n as completed, and records it
+// closed.
+func (d *Daemon) evidenceClose(ctx context.Context, n int) error {
+	a := d.Step.Applier
+	if err := a.Client.CloseIssue(ctx, a.Owner, a.Repo, n); err != nil {
+		return fmt.Errorf("close the evidence issue: %w", err)
+	}
+	d.digest.evIssues[n] = false
+	logr.Infof("closed %s/%s#%d, the evidence issue", a.Owner, a.Repo, n)
+	return nil
+}
+
+// evidencePost writes the recorder's pending records on the evidence
+// issue: in one comment (evidenceRender), recorded at once, as the poll
 // would, so a replay in the same pass posts nothing again, then marked
-// written, and the recorder's status logged. A post that fails is logged,
-// and its records stay pending for the next pass. On a repo whose main has
-// no SPEC.md with a section 16, each is logged and marked written, and
-// nothing is posted; before main's SPEC.md is first read, nothing is done.
-// A refutation of a relied-on item gets its bug first (evidenceBugs).
-func (d *Daemon) evidencePost(ctx context.Context, n int) {
+// written, and the recorder's status logged. With no evidence issue, it
+// creates one, then closes it, before the post: but not while an issue
+// with its identity marker is held for its edit history's read, which
+// may be the evidence issue (digestTake), so there's never a second one.
+// A post that fails is logged, and its records stay pending for the next
+// pass; one that finds the evidence issue gone, deleted or transferred,
+// drops it, and every issue is listed again, to find it or create
+// another. On a repo whose main has no SPEC.md with a section 16, each is
+// logged and marked written, and nothing is posted; before main's SPEC.md
+// is first read, nothing is done. A refutation of a relied-on item gets
+// its bug first (evidenceBugs).
+func (d *Daemon) evidencePost(ctx context.Context) error {
 	a, g, rec := d.Step.Applier, &d.digest, d.Step.Evidence
 	if rec == nil || !d.evidenceSpec.read {
-		return
+		return nil
 	}
 	pending := rec.Pending()
 	if len(pending) == 0 {
-		return
+		return nil
 	}
 	if !d.evidenceSpec.has {
 		for _, r := range pending {
 			logr.Infof("%s/%s: evidence: %s %s, not posted, as main's SPEC.md has no section 16: %s", a.Owner, a.Repo, r.Key, r.Result, r.Summary)
 		}
 		rec.Written(evidenceKeysOf(pending))
-		return
+		return nil
 	}
 	if pending = d.evidenceBugs(ctx, pending); len(pending) == 0 {
-		return
+		return nil
 	}
 	var notify []string
 	if d.Config != nil {
@@ -184,22 +280,40 @@ func (d *Daemon) evidencePost(ctx context.Context, n int) {
 	}
 	text, k, err := evidenceRender(pending, notify)
 	if err != nil {
-		logr.Errorf("the evidence records on %s/%s#%d, the digest, can't be written, so they stay to write: %v", a.Owner, a.Repo, n, err)
-		return
+		logr.Errorf("the evidence records on %s/%s can't be written, so they stay to write: %v", a.Owner, a.Repo, err)
+		return nil
+	}
+	n, closeErr := g.evidenceIssue(), error(nil)
+	if n == 0 {
+		if slices.ContainsFunc(slices.Collect(maps.Values(g.titled)), evidenceMarkedBody) {
+			logr.Debugf("%s/%s has no evidence issue, and none is created while an issue with its identity marker waits for its edit history's read", a.Owner, a.Repo)
+			return nil
+		}
+		if n, err = a.Client.CreateIssue(ctx, a.Owner, a.Repo, evidenceTitle, evidenceBody); err != nil {
+			return fmt.Errorf("create the evidence issue: %w", err)
+		}
+		logr.Infof("created the evidence issue, %s/%s#%d", a.Owner, a.Repo, n)
+		g.evidenceFound(n, true)
+		closeErr = d.evidenceClose(ctx, n) // a later pass closes it, if this fails
 	}
 	c, resp, err := a.Client.Issues.CreateComment(ctx, a.Owner, a.Repo, n, gogithub.IssueCommentRequest{Body: text})
 	if moved := digestMoved(a, resp, nil); moved != nil {
 		err = moved // a redirected POST posted nothing, as for digestAnnounce
 	}
+	if gone(err) {
+		logr.Warnf("%s/%s#%d, the evidence issue, is gone, so it's dropped, and every issue is listed again to find or create one: %v", a.Owner, a.Repo, n, err)
+		delete(g.evIssues, n)
+		d.issuesSince = time.Time{}
+	}
 	if err != nil {
-		logr.Errorf("posting %s on %s/%s#%d, the digest, failed, so they're posted on a later pass: %v", waitCount(k, "evidence record"), a.Owner, a.Repo, n, err)
-		return
+		logr.Errorf("posting %s on %s/%s#%d, the evidence issue, failed, so they're posted on a later pass: %v", waitCount(k, "evidence record"), a.Owner, a.Repo, n, err)
+		return closeErr
 	}
 	g.record(c.GetID(), n, github.ParseMarkers(text), text, false, c.GetCreatedAt().Time)
-	g.wrote = latest(g.wrote, c.GetCreatedAt().Time)
 	rec.Written(evidenceKeysOf(pending[:k]))
-	logr.Infof("wrote %s on %s/%s#%d, the digest, in comment %d", waitCount(k, "evidence record"), a.Owner, a.Repo, n, c.GetID())
+	logr.Infof("wrote %s on %s/%s#%d, the evidence issue, in comment %d", waitCount(k, "evidence record"), a.Owner, a.Repo, n, c.GetID())
 	rec.LogStatus(fmt.Sprintf("%s/%s: ", a.Owner, a.Repo))
+	return closeErr
 }
 
 // evidenceKeysOf returns the keys of records, in order.
@@ -363,14 +477,15 @@ func (d *Daemon) evidenceBugs(ctx context.Context, records []evidence.Record) []
 	return out
 }
 
-// evidenceSpecTask files the spec task (SPEC §16), once a pass on digest
-// n, which is on, when its records have keys main's SPEC.md doesn't show
-// by "Observation `<key>`: checked live" and no open issue has the origin
-// evidence=spec: type:task, scope:docs, at ready, with the origin
-// evidence=spec keys=<key>,<key>, its first move keyed event=espec<key>.
+// evidenceSpecTask files the spec task (SPEC §16), once a pass, when the
+// evidence comments' records (evidenceRecords) have keys main's SPEC.md
+// doesn't show by "Observation `<key>`: checked live" and no open issue
+// has the origin evidence=spec: type:task, scope:docs, at ready, with the
+// origin evidence=spec keys=<key>,<key>, its first move keyed
+// event=espec<key>.
 // A key section 16 has no sentence for is logged once, and left out. An
 // open one found with no first move yet, as after a crash, gets it.
-func (d *Daemon) evidenceSpecTask(ctx context.Context, n int) {
+func (d *Daemon) evidenceSpecTask(ctx context.Context) {
 	a, text := d.Step.Applier, d.evidenceSpec.text
 	if d.Step.Evidence == nil || !d.evidenceSpec.has {
 		return
@@ -385,7 +500,7 @@ func (d *Daemon) evidenceSpecTask(ctx context.Context, n int) {
 		return
 	}
 	var due []evidence.Record
-	for _, r := range d.digest.evidenceKnown(n) {
+	for _, r := range d.evidenceRecords() {
 		obs := "Observation `" + string(r.Key) + "`"
 		switch {
 		case strings.Contains(text, obs+": checked live"):

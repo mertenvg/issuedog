@@ -1,14 +1,18 @@
 package daemon_test
 
 import (
+	"cmp"
 	"context"
+	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	gogithub "github.com/google/go-github/v92/github"
 	"github.com/mertenvg/logr/v2"
 
 	"github.com/mertenvg/issuedog/internal/config"
@@ -71,21 +75,61 @@ func evidenceDaemon(t testing.TB, f *githubtest.Fake, o *origin) (*daemon.Daemon
 	return d, rec
 }
 
-// evidenceComments returns the App's comments on the digest, issue 1, with
-// an evidence marker, by ID, oldest first.
-func evidenceComments(t *testing.T, f *githubtest.Fake) (ids []int64, bodies []string) {
+// evidenceIssueBody is the evidence issue's body.
+const evidenceIssueBody = "issuedog posts here, one comment per pass, what it first observes of the open items in SPEC.md's section 16. " +
+	"It keeps this issue closed, and each comment's cc line notifies you.\n\n<!-- issuedog:evidence-issue -->"
+
+// evidenceIssueOf returns the number of f's evidence issues, the App's
+// titled "issuedog evidence" with the identity marker, failing the test
+// unless there's one at most: 0 for none.
+func evidenceIssueOf(t *testing.T, f *githubtest.Fake) int {
 	t.Helper()
-	cs, err := f.Client(t).CommentsSince(context.Background(), "o", "r", 1, time.Time{})
+	var nums []int
+	for _, is := range f.State().Issues {
+		if is.Author == app && is.Title == "issuedog evidence" && strings.HasSuffix(is.Body, "<!-- issuedog:evidence-issue -->") {
+			nums = append(nums, is.Number)
+		}
+	}
+	if len(nums) > 1 {
+		t.Fatalf("evidence issues %v; want one at most", nums)
+	}
+	return slices.Max(append(nums, 0))
+}
+
+// evidenceFiled adds to f the App's evidence issue, closed, as an earlier
+// run left it, and returns its number.
+func evidenceFiled(f *githubtest.Fake) int {
+	n := f.AddIssue(app, "issuedog evidence", evidenceIssueBody)
+	f.Close(n)
+	return n
+}
+
+// evidenceComments returns the App's comments on the evidence issue with
+// an evidence marker, by ID, oldest first. It fails the test if one is on
+// the digest, issue 1, but for those added there before the daemon ran,
+// the first skip.
+func evidenceComments(t *testing.T, f *githubtest.Fake, skip ...int) (ids []int64, bodies []string) {
+	t.Helper()
+	cs, err := f.Client(t).CommentsSince(context.Background(), "o", "r", 0, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	slices.SortFunc(cs, func(a, b *gogithub.IssueComment) int { return cmp.Compare(a.GetID(), b.GetID()) })
+	ev, onDigest := evidenceIssueOf(t, f), 0
 	for _, c := range cs {
-		for _, m := range github.TrustedMarkers(github.Author{Login: c.GetUser().GetLogin(), Type: c.GetUser().GetType()}, c.GetBody(), slug) {
-			if m.Kind == "evidence" {
-				ids, bodies = append(ids, c.GetID()), append(bodies, c.GetBody())
-				break
-			}
+		markers := github.TrustedMarkers(github.Author{Login: c.GetUser().GetLogin(), Type: c.GetUser().GetType()}, c.GetBody(), slug)
+		if !slices.ContainsFunc(markers, func(m github.Marker) bool { return m.Kind == "evidence" }) {
+			continue
 		}
+		switch n, _ := strconv.Atoi(path.Base(c.GetIssueURL())); n {
+		case 1:
+			onDigest++
+		case ev:
+			ids, bodies = append(ids, c.GetID()), append(bodies, c.GetBody())
+		}
+	}
+	if want := append(skip, 0)[0]; onDigest != want {
+		t.Fatalf("evidence comments on the digest = %d; want %d", onDigest, want)
 	}
 	return ids, bodies
 }
@@ -99,9 +143,11 @@ func evidenceKeys(records []evidence.Record) []evidence.Key {
 	return keys
 }
 
-// Two observations in a pass make one comment with a line for each, the cc
-// line and a marker naming the keys by result. The next pass posts
-// nothing, and a restart's first poll loads the records, so a repeated
+// Two observations in a pass, with no evidence issue yet, create it with
+// its identity marker, close it as completed, and post on it one comment
+// with a line for each, the cc line and a marker naming the keys by
+// result, and none on the digest. The next pass makes no request about the
+// evidence issue and writes nothing, and a restart's first poll loads the records, so a repeated
 // observation is recorded and posted no more.
 func TestEvidencePostOneComment(t *testing.T) {
 	t.Parallel()
@@ -109,8 +155,14 @@ func TestEvidencePostOneComment(t *testing.T) {
 	d, rec := evidenceDaemon(t, f, o)
 	rec.Observe("squash-tree", true, "the squash's tree matched the head's")
 	rec.Observe("closer-forbidden", false, "a 403 named no closer")
-	if got, want := digestPass(t, f, d), []string{"POST /issues/1/comments"}; !reflect.DeepEqual(got, want) {
+	if got, want := digestPass(t, f, d), []string{"POST /issues", "PATCH /issues/2", "POST /issues/2/comments"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("writes = %q; want %q", got, want)
+	}
+	if is := f.State().Issues[1]; is.Author != app || is.Title != "issuedog evidence" || is.Body != evidenceIssueBody || !is.Closed || len(is.Labels) != 0 {
+		t.Errorf("evidence issue = %+v; want the App's, closed, with its identity marker", is)
+	}
+	if w := f.Writes()[1].Body; !strings.Contains(w, `"state_reason":"completed"`) {
+		t.Errorf("close = %s; want it as completed", w)
 	}
 	_, bodies := evidenceComments(t, f)
 	if len(bodies) != 1 {
@@ -127,8 +179,14 @@ func TestEvidencePostOneComment(t *testing.T) {
 	if got := rec.Pending(); len(got) != 0 {
 		t.Errorf("Pending() = %+v; want none", got)
 	}
+	from := len(f.Requests())
 	if got := digestPass(t, f, d); len(got) != 0 {
 		t.Errorf("the next pass wrote %q; want nothing", got)
+	}
+	for _, r := range f.Requests()[from:] {
+		if strings.HasPrefix(r.Path, "/issues/2") {
+			t.Errorf("the next pass requested %+v; want nothing about the evidence issue", r)
+		}
 	}
 
 	d2, rec2 := evidenceDaemon(t, f, o)
@@ -170,7 +228,7 @@ func TestEvidenceEditedIgnored(t *testing.T) {
 		t.Fatalf("records after the edit = %+v; want none", got)
 	}
 	rec.Observe("squash-tree", true, "same tree again")
-	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"POST /issues/1/comments"}) {
+	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"POST /issues/3/comments"}) {
 		t.Fatalf("writes = %q; want the item posted again", got)
 	}
 	if _, bodies := evidenceComments(t, f); len(bodies) != 2 || !strings.HasSuffix(bodies[1], "<!-- issuedog:evidence confirmed=squash-tree -->") {
@@ -178,24 +236,26 @@ func TestEvidenceEditedIgnored(t *testing.T) {
 	}
 }
 
-// A post that fails leaves the records pending, and the next pass posts
-// them. A post that's written but answered with a failure leaves them
+// A post on the evidence issue, which is closed, that fails leaves the
+// records pending, and the next pass posts them, with the issue left
+// closed. A post that's written but answered with a failure leaves them
 // pending too, and the next poll finds the comment, so nothing is posted
 // twice.
 func TestEvidencePostFails(t *testing.T) {
 	t.Parallel()
 	f, o := digestPinned(t), evidenceOrigin(t)
+	ev := evidenceFiled(f)
 	d, rec := evidenceDaemon(t, f, o)
 	iterate(t, d)
 	rec.Observe("squash-tree", true, "same tree")
 	f.FailWrite(len(f.Writes()) + 1)
-	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"POST /issues/1/comments"}) {
+	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"POST /issues/2/comments"}) {
 		t.Fatalf("writes = %q; want the failed post", got)
 	}
 	if _, bodies := evidenceComments(t, f); len(bodies) != 0 || len(rec.Pending()) != 1 {
 		t.Fatalf("comments %q, pending %+v; want none posted and squash-tree pending", bodies, rec.Pending())
 	}
-	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"POST /issues/1/comments"}) || len(rec.Pending()) != 0 {
+	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"POST /issues/2/comments"}) || len(rec.Pending()) != 0 {
 		t.Fatalf("writes = %q, pending %+v; want the post again, and none pending", got, rec.Pending())
 	}
 
@@ -210,6 +270,9 @@ func TestEvidencePostFails(t *testing.T) {
 	}
 	if _, bodies := evidenceComments(t, f); len(bodies) != 2 {
 		t.Errorf("evidence comments = %q; want two", bodies)
+	}
+	if !f.State().Issues[ev-1].Closed {
+		t.Errorf("the evidence issue is open; want it closed still")
 	}
 }
 
