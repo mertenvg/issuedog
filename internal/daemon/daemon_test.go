@@ -361,6 +361,62 @@ func TestIterateKeepsLastGoodConfig(t *testing.T) {
 	}
 }
 
+// The obsolete plan.review is logged once a start: on the first good load
+// that sets it, New's or a reload's, and not on later reloads, whether they
+// set it or not.
+func TestObsoleteConfigLoggedOnce(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output (logtest.Capture).
+	const warn = "the config sets plan.review, which is obsolete: every plan goes straight to planned, so remove it from .issuedog/config.yaml"
+	for _, tc := range []struct {
+		name  string
+		start string // the config New gets
+	}{
+		{"set at start", "plan: {review: true}"},
+		{"set on a reload", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stop := logtest.Capture(t, logr.W)
+			f := quiet(t)
+			o := newOrigin(t)
+			o.commit(config.Path, "types: labels\nplan: {review: false}\n")
+			start, err := config.Parse([]byte(tc.start))
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := newDaemon(t, f, o, nil)
+			d := daemon.New(base.Step.Applier, base.Clone, start, nil)
+			iterate(t, d)
+			iterate(t, d)
+			if logs := stop(); strings.Count(logs, warn) != 1 {
+				t.Errorf("logs = %q, want %q once over two reloads", logs, warn)
+			}
+
+			stop = logtest.Capture(t, logr.W)
+			o.commit(config.Path, "types: labels\n")
+			iterate(t, d)
+			o.commit(config.Path, "types: labels\nplan: {review: true}\n")
+			iterate(t, d)
+			if logs := stop(); strings.Contains(logs, "obsolete") {
+				t.Errorf("logs = %q, want no warning again on later reloads", logs)
+			}
+		})
+	}
+}
+
+// A config with no obsolete key logs no warning.
+func TestNoObsoleteConfigLogsNothing(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output (logtest.Capture).
+	stop := logtest.Capture(t, logr.W)
+	f := quiet(t)
+	o := newOrigin(t)
+	base := newDaemon(t, f, o, nil)
+	d := daemon.New(base.Step.Applier, base.Clone, config.Defaults(), nil)
+	iterate(t, d)
+	if logs := stop(); strings.Contains(logs, "obsolete") {
+		t.Errorf("logs = %q, want no obsolete key logged", logs)
+	}
+}
+
 // A reload that allows a new model creates its labels, once. One that adds
 // none doesn't touch the repo's labels, and a failure is tried again.
 func TestIterateCreatesLabelsForNewModels(t *testing.T) {
