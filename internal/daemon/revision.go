@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/state"
@@ -99,8 +100,10 @@ func (a *Applier) PostRevision(ctx context.Context, s *github.Snapshot, dirty fu
 // /approve could apply, but only where the table has the move: else it
 // gets the table's reason, which a new one would get too. A settings
 // request's draft is checked against its move, to closed on
-// settings-applied (SPEC §7.4), and then rejected, as applying it isn't
-// built yet (settingsNotApplied).
+// settings-applied (SPEC §7.4), and rejected when step 1 has no
+// installation settings to apply it to (settingsNotWired). One whose body
+// this command's approval rewrote already, after a crash, isn't stale
+// (settingsReplay), so the replay finishes it.
 func ApproveCommand() Handler {
 	return Handler{
 		Check: func(ctx context.Context, a *Applier, c Cmd) error {
@@ -144,8 +147,9 @@ func ApproveCommand() Handler {
 			}
 			// A stale revision can't be approved, so the reply says so
 			// before it would say to approve that revision (#399).
+			replay := is.Item.Settings && settingsReplay(c.S, a.AppSlug, state.CmdKey(c.Comment.ID))
 			switch {
-			case !ok, latest.Hidden, state.BodyHash(c.S.Body) != latest.Hash:
+			case !ok, latest.Hidden, state.BodyHash(c.S.Body) != latest.Hash && !replay:
 				return stale()
 			case c.Comment.ID < latest.Comment && inTable(is, to, trigger, "on approval") == nil:
 				// Dated only while a new /approve, or a 👍, could apply,
@@ -155,20 +159,18 @@ func ApproveCommand() Handler {
 			if err := inTable(is, to, trigger, "on approval"); err != nil || !is.Item.Settings {
 				return err
 			}
-			return Rejection{Reason: settingsNotApplied, Final: true}
+			if a.settings == nil {
+				return Rejection{Reason: settingsNotWired, Final: true}
+			}
+			return nil
 		},
 		Apply: func(ctx context.Context, a *Applier, c Cmd) error {
 			stage := state.Derive(c.S, a.AppSlug, c.Dirt.Has).Stage
-			return a.approve(ctx, c.S, c.Dirt, stage, state.CmdKey(c.Comment.ID), c.Comment.Author.Login+"'s `/approve`")
+			return a.approve(ctx, c.S, c.Dirt, stage, state.CmdKey(c.Comment.ID), c.Comment.Author.Login+"'s `/approve`",
+				c.Comment.Author.Login, c.Comment.CreatedAt)
 		},
 	}
 }
-
-// settingsNotApplied is why a settings draft that could be approved
-// isn't: the daemon doesn't apply a settings request's draft yet, so
-// approving it would close the request with nothing applied.
-const settingsNotApplied = "applying a settings draft isn't built yet, so I can't approve it. " +
-	"It stays at `spec-review` until it is"
 
 // ivWordingRespec is how to get a spec that replaces an edit no revision
 // follows (#229): a revision request sends the spec back (SPEC §7.4), and
@@ -378,7 +380,7 @@ func ApproveByReaction(trust github.Trust) func(ctx context.Context, a *Applier,
 		if first == nil {
 			return nil
 		}
-		err = a.approve(ctx, s, d, is.Stage, state.ReactionKey(first.ID), first.User.Login+"'s 👍")
+		err = a.approve(ctx, s, d, is.Stage, state.ReactionKey(first.ID), first.User.Login+"'s 👍", first.User.Login, first.CreatedAt)
 		if errors.Is(err, state.ErrNoTransition) {
 			logr.Debugf("%s/%s#%d: ignoring the 👍 on %s revision %d: %v", a.Owner, a.Repo, s.Number, is.Stage, latest.Rev, err)
 			return nil
@@ -388,20 +390,23 @@ func ApproveByReaction(trust github.Trust) func(ctx context.Context, a *Applier,
 }
 
 // approve moves s on key from stage, spec-review or plan-review, approving
-// the latest revision of the stage's kind. by says whose approval it is.
+// the latest revision of the stage's kind. by says whose approval it is,
+// login who gave it, and at when.
 //   - From spec-review, to planning, if the body isn't dirty and still has
 //     the revision's hash, and the revision isn't Hidden. A settings
-//     request's draft moves nowhere yet (settingsNotApplied).
+//     request's draft is applied instead (applySettings), so it never
+//     reaches planning, and needs no plan: in place of the hash, its body
+//     may be the one this approval rewrote before a crash (settingsReplay).
 //   - From plan-review, to planned, if state.PlanApproval gives no reason
 //     it can't be.
 //
 // The move's rev and body are the revision's number and hash, which
-// state.ApprovedPlan reads back for a plan. Its seen is a comment key's ID,
-// else, for a 👍, the newest comment read (newestRead), so a comment posted
-// after s was read is the next stage's input. That swallows no revision
-// request: Step handled every comment in s first, and one it rejected for
-// the table or the type would make the approval fail the same way.
-func (a *Applier) approve(ctx context.Context, s *github.Snapshot, d Dirt, stage state.Stage, key state.Key, by string) error {
+// state.ApprovedPlan reads back for a plan. Its seen is approvalSeen's, so
+// a comment posted after s was read is the next stage's input. That
+// swallows no revision request: Step handled every comment in s first, and
+// one it rejected for the table or the type would make the approval fail
+// the same way.
+func (a *Applier) approve(ctx context.Context, s *github.Snapshot, d Dirt, stage state.Stage, key state.Key, by, login string, at time.Time) error {
 	var latest state.Revision
 	var m Move
 	if stage == state.PlanReview {
@@ -419,31 +424,39 @@ func (a *Applier) approve(ctx context.Context, s *github.Snapshot, d Dirt, stage
 			logr.Debugf("%s/%s#%d: not approving by %s: the body has an edit by %s that wasn't approved", a.Owner, a.Repo, s.Number, by, d[state.BodyID])
 			return nil
 		}
-		latest, _ = state.LatestRevision(s, a.AppSlug, state.SpecRevision, d.Has)
+		var ok bool
+		latest, ok = state.LatestRevision(s, a.AppSlug, state.SpecRevision, d.Has)
 		if latest.Hidden {
 			logr.Debugf("%s/%s#%d: not approving revision %d by %s: a dirty or deleted comment of the App's after it may hide a newer one", a.Owner, a.Repo, s.Number, latest.Rev, by)
 			return nil
 		}
-		if hash := state.BodyHash(s.Body); hash != latest.Hash {
+		settings := state.Derive(s, a.AppSlug, d.Has).Item.Settings
+		replay := ok && settings && settingsReplay(s, a.AppSlug, key)
+		if hash := state.BodyHash(s.Body); hash != latest.Hash && !replay {
 			logr.Debugf("%s/%s#%d: not approving revision %d by %s: the body's hash is %s, not %s", a.Owner, a.Repo, s.Number, latest.Rev, by, hash, latest.Hash)
 			return nil
 		}
-		if state.Derive(s, a.AppSlug, d.Has).Item.Settings {
-			logr.Debugf("%s/%s#%d: not approving settings draft revision %d by %s: %s", a.Owner, a.Repo, s.Number, latest.Rev, by, settingsNotApplied)
-			return nil
+		if settings {
+			return a.applySettings(ctx, s, d, latest, key, by, login, at, approvalSeen(s, a.AppSlug, key, latest))
 		}
 		m = Move{To: state.Planning, Trigger: state.TriggerSpecApproved, Key: key,
 			Fields: map[string]string{"rev": strconv.Itoa(latest.Rev), "body": latest.Hash},
 			Text:   fmt.Sprintf("Revision %d of the spec is approved, by %s.", latest.Rev, by)}
 	}
-	m.Fields[state.FieldSeen] = key.ID
-	if _, ok := key.Comment(); !ok {
-		m.Fields[state.FieldSeen] = strconv.FormatInt(newestRead(s, a.AppSlug, latest.Comment), 10)
-	}
+	m.Fields[state.FieldSeen] = approvalSeen(s, a.AppSlug, key, latest)
 	if err := a.Transition(ctx, s, d.Has, m); err != nil {
 		return fmt.Errorf("approve: %w", err)
 	}
 	return nil
+}
+
+// approvalSeen is the seen of an approval on key of latest: a comment
+// key's ID, else, for a 👍, the newest comment read (newestRead).
+func approvalSeen(s *github.Snapshot, appSlug string, key state.Key, latest state.Revision) string {
+	if _, ok := key.Comment(); ok {
+		return key.ID
+	}
+	return strconv.FormatInt(newestRead(s, appSlug, latest.Comment), 10)
 }
 
 // classWords words the classes of a §7.2 row for inTable's reason, in this

@@ -334,7 +334,7 @@ func TestHandoffByReactionReadFails(t *testing.T) {
 // handbackTrust.
 func newStepDaemon(t testing.TB, f *githubtest.Fake) *daemon.Daemon {
 	d := newDaemon(t, f, newOrigin(t), nil)
-	d.Step = daemon.NewStep(d.Step.Applier, handbackTrust, func() config.Models { return d.Config.Models })
+	d.Step = daemon.NewStep(d.Step.Applier, handbackTrust, func() config.Models { return d.Config.Models }, nil)
 	return d
 }
 

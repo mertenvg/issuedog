@@ -107,7 +107,7 @@ func TestReviewResumeLease(t *testing.T) {
 				state.Clarifying: reviewResumeStage{g.stage, state.Clarifying},
 				state.Planning:   reviewResumeStage{&fakeStage{agent: "planner"}, state.Planning},
 			}
-			g.d.Step = daemon.NewStep(g.d.Step.Applier, nil, g.d.CurrentModels) // Iterate loads the trust from main
+			g.d.Step = daemon.NewStep(g.d.Step.Applier, nil, g.d.CurrentModels, nil) // Iterate loads the trust from main
 
 			g.pass()
 			is := f.State().Issues[0]

@@ -109,7 +109,9 @@ func SinceRewrite(id int64, history []github.Edit, appSlug string) []github.Edit
 // RewriteKind is the kind of the marker on the first line of every whole
 // body the App writes, <!-- issuedog:rewrite run=<run id> -->, with
 // replaced=<login> when the body it replaced was dirty, naming who made it
-// so (SPEC §5.1, #169).
+// so (SPEC §5.1, #169). A settings request's body the App rewrites on its
+// approval names the approval's key, cmd=<key>, in place of a run (SPEC
+// §7.4).
 const RewriteKind = "rewrite"
 
 // Rewrote reports whether e, an entry of an issue body's history, is the
@@ -155,7 +157,7 @@ func ParseRewrite(text string) (marker github.Marker, rest string, ok bool) {
 		return github.Marker{}, "", false
 	}
 	for k := range m[0].Fields {
-		if k != "run" && k != "replaced" {
+		if k != "run" && k != "replaced" && k != "cmd" {
 			return github.Marker{}, "", false
 		}
 	}

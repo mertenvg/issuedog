@@ -275,7 +275,7 @@ func TestNewStepUsesCurrentTrust(t *testing.T) {
 	f.AddLabel(n, "issuedog-dev[bot]", "stage:spec-review")
 	f.AddReaction(f.AddComment(n, "issuedog-dev[bot]", revisionOf("body")), "owner2", "+1")
 	c := f.Client(t)
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner2": true}, noModels)
+	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner2": true}, noModels, nil)
 	step := func() []string {
 		t.Helper()
 		s, err := c.Snapshot(context.Background(), "o", "r", n)
@@ -303,7 +303,7 @@ func TestNewStepUsesCurrentTrust(t *testing.T) {
 func TestNewStepModels(t *testing.T) {
 	t.Parallel()
 	current := config.Models{Allowed: []config.Model{{Name: "opus"}}}
-	st := daemon.NewStep(&daemon.Applier{Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{}, func() config.Models { return current })
+	st := daemon.NewStep(&daemon.Applier{Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{}, func() config.Models { return current }, nil)
 	if st.Models == nil {
 		t.Fatal("NewStep's step has no Models")
 	}
@@ -347,7 +347,7 @@ func TestNewStepApprovesPlan(t *testing.T) {
 	}
 	f.AddReaction(plans[0], "owner", "+1")
 	f.AddComment(2, "owner", "/approve")
-	st := daemon.NewStep(a, trustSet{"owner": true}, noModels)
+	st := daemon.NewStep(a, trustSet{"owner": true}, noModels, nil)
 	for n := 1; n <= 2; n++ {
 		if _, err := st.Run(context.Background(), snap(n)); err != nil {
 			t.Fatal(err)
@@ -379,7 +379,7 @@ func TestNewStepCommands(t *testing.T) {
 	f.AddLabel(2, "owner2", "stage:planned")
 	f.AddComment(1, "owner", "/hold")
 	c := f.Client(t)
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{}, noModels)
+	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{}, noModels, nil)
 	for _, name := range []string{"approve", "done", "hold", "resume", "priority", "model", "effort", "track", "ignore"} {
 		if _, ok := st.Commands[name]; !ok {
 			t.Errorf("NewStep has no /%s handler", name)
@@ -414,7 +414,7 @@ func TestNewStepFlagAnswers(t *testing.T) {
 	flag := f.AddComment(flagged, app, "Flag.\n\n<!-- issuedog:triage verdict=ask run=t1 recommend=handle -->")
 	f.AddReaction(flag, "owner", "+1")
 	c := f.Client(t)
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true}, noModels)
+	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true}, noModels, nil)
 	for _, n := range []int{spec, flagged} {
 		s, err := c.Snapshot(context.Background(), "o", "r", n)
 		if err != nil {
@@ -467,7 +467,7 @@ func TestNewStepErrAck(t *testing.T) {
 	r := f.AddReaction(f.AddComment(1, app, errorText), "owner", "+1")
 	gone := f.AddComment(2, app, errorText)
 	c := f.Client(t)
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true}, noModels)
+	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true}, noModels, nil)
 	s, err := c.Snapshot(context.Background(), "o", "r", 1)
 	if err != nil {
 		t.Fatal(err)
@@ -505,7 +505,7 @@ func TestNewStepHumanTask(t *testing.T) {
 	}
 	r := f.AddIssueReaction(1, "owner", "+1")
 	c := f.Client(t)
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true}, noModels)
+	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true}, noModels, nil)
 	s, err := c.Snapshot(context.Background(), "o", "r", 1)
 	if err != nil {
 		t.Fatal(err)
@@ -542,7 +542,7 @@ func TestNewStepErrAckLast(t *testing.T) {
 	errComment := f.AddComment(n, app, "Disagreed.\n\n<!-- issuedog:error kind=disagreement key=9 -->")
 	f.AddReaction(errComment, "owner", "+1")
 	c := f.Client(t)
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true}, noModels)
+	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true}, noModels, nil)
 	s, err := c.Snapshot(context.Background(), "o", "r", n)
 	if err != nil {
 		t.Fatal(err)
@@ -596,7 +596,7 @@ func TestNewStepResolved(t *testing.T) {
 	}
 	f.AddReaction(comments[0], "owner", "+1")
 	c := f.Client(t)
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, discSet{"owner": true}, noModels)
+	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, discSet{"owner": true}, noModels, nil)
 	s, err := c.Snapshot(context.Background(), "o", "r", 1)
 	if err != nil {
 		t.Fatal(err)
@@ -634,7 +634,7 @@ func TestNewStepUsesCurrentModels(t *testing.T) {
 	c := f.Client(t)
 	var allowed config.Models
 	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true},
-		func() config.Models { return allowed })
+		func() config.Models { return allowed }, nil)
 	allowed = config.Models{Allowed: []config.Model{{Name: "opus"}}} // a reload
 	s, err := c.Snapshot(context.Background(), "o", "r", n)
 	if err != nil {
@@ -668,7 +668,7 @@ func TestNewStepSettingsUseCurrentTrust(t *testing.T) {
 	f.AddLabel(n, app, "model:opus5")
 	c := f.Client(t)
 	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true},
-		func() config.Models { return config.Models{Allowed: []config.Model{{Name: "sonnet"}}} })
+		func() config.Models { return config.Models{Allowed: []config.Model{{Name: "sonnet"}}} }, nil)
 	st.Trust = trustSet{"owner": true, "owner2": true} // a reload
 	s, err := c.Snapshot(context.Background(), "o", "r", n)
 	if err != nil {
@@ -789,7 +789,7 @@ func TestStartDaemonUsesCurrentModels(t *testing.T) {
 // NewStep handles the phase 1 spec commands, so one left out fails here, not
 // through TestRunDaemon's timeout.
 func TestNewStepHandlesSpecCommands(t *testing.T) {
-	st := daemon.NewStep(&daemon.Applier{}, trustSet{}, noModels)
+	st := daemon.NewStep(&daemon.Applier{}, trustSet{}, noModels, nil)
 	for _, name := range []string{"approve", "revise"} {
 		if h, ok := st.Commands[name]; !ok || h.Check == nil || h.Apply == nil {
 			t.Errorf("Commands[%q] = %+v, %t; want a handler with Check and Apply", name, h, ok)

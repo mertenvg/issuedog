@@ -40,7 +40,7 @@ func TestApprovePlanChecksItself(t *testing.T) {
 		f := githubtest.New(t, "o/r", "issuedog")
 		a := &Applier{Client: f.Client(t), Owner: "o", Repo: "r", AppSlug: "issuedog"}
 		for _, key := range []state.Key{state.CmdKey(4), state.ReactionKey(5)} {
-			if err := a.approve(context.Background(), tt.s, tt.d, state.PlanReview, key, "owner"); err != nil {
+			if err := a.approve(context.Background(), tt.s, tt.d, state.PlanReview, key, "owner", "owner", githubtest.Start); err != nil {
 				t.Errorf("%s, by %s: approve = %v, want nil", tt.name, key.ID, err)
 			}
 		}
