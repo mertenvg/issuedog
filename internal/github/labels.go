@@ -40,6 +40,7 @@ var fixedLabels = []labelSpec{
 	{"priority:p3", "c2e0c6", "Low"},
 	{"approved", "0e8a16", "A trusted user approved this issue for the pipeline"},
 	{"review:high-risk", "b60205", "Matched an escalation rule; look at this first"},
+	{"settings", "5319e7", "A request to change issuedog's settings for this installation"},
 }
 
 // typeLabels stand in for issue types on repos owned by a personal account

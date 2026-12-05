@@ -576,15 +576,26 @@ func waitErrorLines(s *github.Snapshot, e openErr) []waitLine {
 // or else the transition's), and its lines. The reasons it can't be
 // approved yet are ApproveCommand's and approve's, in their order, without
 // the login of who made the body dirty, which isn't the App's text, and,
-// for a type that can't be at spec-review, Transition's hold-back.
+// for a type that can't be at spec-review, Transition's hold-back. A
+// settings request's lines name its draft, which approval applies, and its
+// move on approval is to closed, on settings-applied (SPEC §7.4).
 func waitApprovalLines(in waitInput, is state.Issue) (int, int64, []waitLine) {
 	s := in.S
 	latest, ok := state.LatestRevision(s, in.AppSlug, state.SpecRevision, in.Dirt.Has)
-	lines := []waitLine{{Text: "The spec waits for review, with no revision to approve yet."}}
+	what, approve := "The spec", "to approve it"
+	next, trigger := state.Planning, state.TriggerSpecApproved
+	if is.Item.Settings {
+		what, approve = "The settings draft", "to apply it"
+		next, trigger = state.Closed, state.TriggerSettingsApplied
+	}
+	lines := []waitLine{{Text: what + " waits for review, with no revision to approve yet."}}
 	comment := is.TransitionComment
 	var why []string
 	if ok {
 		lines[0].Text = fmt.Sprintf("Revision %d of the spec, `%s`, waits for approval.", latest.Rev, latest.Hash)
+		if is.Item.Settings {
+			lines[0].Text = fmt.Sprintf("The settings draft, revision %d, `%s`, waits for approval.", latest.Rev, latest.Hash)
+		}
 		comment = latest.Comment
 	}
 	if in.Dirt.Has(state.BodyID) {
@@ -597,12 +608,12 @@ func waitApprovalLines(in waitInput, is state.Issue) (int, int64, []waitLine) {
 	case state.BodyHash(s.Body) != latest.Hash:
 		why = append(why, fmt.Sprintf("the issue description changed after revision %d, so it no longer matches `%s`", latest.Rev, latest.Hash))
 	}
-	why = append(why, waitTypeWhy(s, is, state.Planning, state.TriggerSpecApproved)...)
+	why = append(why, waitTypeWhy(s, is, next, trigger)...)
 	for _, w := range why {
 		lines = append(lines, waitLine{Text: "It can't be approved yet: " + w + "."})
 	}
 	if ok && len(why) == 0 {
-		lines = append(lines, waitLine{Text: "React 👍 to the revision comment, or post `/approve`, to approve it."})
+		lines = append(lines, waitLine{Text: "React 👍 to the revision comment, or post `/approve`, " + approve + "."})
 	}
 	return latest.Rev, comment, append(lines, waitLine{Text: "Post `/revise <notes>`, or any other comment, to send it back."})
 }

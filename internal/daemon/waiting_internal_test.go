@@ -1182,3 +1182,40 @@ func TestWaitPlanApprovalDigestGolden(t *testing.T) {
 		t.Errorf("announcing the plan approvals gave %q, %v; want nothing to post", news, err)
 	}
 }
+
+// A settings request's approval item says its draft waits and that a 👍
+// applies it, untyped or of any type, and never that its type doesn't go
+// on to planning (SPEC §7.4). Its other reasons are a spec's.
+func TestWaitFindApprovalSettings(t *testing.T) {
+	t.Parallel()
+	settings := func(body string, typ string) *github.Snapshot {
+		s := waitSnap(16, nil, strings.Replace(waitRevision(1, body), "run=s1", "run=s1 kind=settings", 1))
+		s.Type = typ
+		return s
+	}
+	hash := state.BodyHash("The spec.")
+	for _, typ := range []string{"", "epic", "story", "task", "feature"} {
+		t.Run("type "+typ, func(t *testing.T) {
+			got := waitFindOne(t, waitIn(settings("The spec.", typ), Dirt{}))
+			want := []string{"The settings draft, revision 1, `" + hash + "`, waits for approval.",
+				"React 👍 to the revision comment, or post `/approve`, to apply it.",
+				"Post `/revise <notes>`, or any other comment, to send it back."}
+			if got.Kind != waitApproval || got.Key != "rev-16-1" || !slices.Equal(waitTexts(got.Lines), want) {
+				t.Errorf("got %s %s %q, want an approval rev-16-1 with %q", got.Kind, got.Key, waitTexts(got.Lines), want)
+			}
+		})
+	}
+	stale := waitFindOne(t, waitIn(settings("An older draft.", ""), Dirt{}))
+	want := []string{"The settings draft, revision 1, `" + state.BodyHash("An older draft.") + "`, waits for approval.",
+		"It can't be approved yet: the issue description changed after revision 1, so it no longer matches `" + state.BodyHash("An older draft.") + "`.",
+		"Post `/revise <notes>`, or any other comment, to send it back."}
+	if !slices.Equal(waitTexts(stale.Lines), want) {
+		t.Errorf("a stale draft's lines = %q, want %q", waitTexts(stale.Lines), want)
+	}
+	none := waitSnap(17, nil, "<!-- issuedog:transition from=clarifying to=spec-review run=s1 kind=settings -->")
+	none.Type = ""
+	want = []string{"The settings draft waits for review, with no revision to approve yet.", "Post `/revise <notes>`, or any other comment, to send it back."}
+	if got := waitFindOne(t, waitIn(none, Dirt{})); !slices.Equal(waitTexts(got.Lines), want) {
+		t.Errorf("no revision's lines = %q, want %q", waitTexts(got.Lines), want)
+	}
+}

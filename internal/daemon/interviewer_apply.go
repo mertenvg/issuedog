@@ -11,7 +11,9 @@ import (
 
 	gogithub "github.com/google/go-github/v92/github"
 	"github.com/mertenvg/logr/v2"
+	"gopkg.in/yaml.v3"
 
+	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/state"
 )
@@ -111,7 +113,10 @@ func ivTypedBefore(is state.Issue) bool {
 // clarifying after a hold; clarifying → origin on discussion-no-change for
 // unchanged, or ready for a task held at in-progress (resumeTo); clarifying →
 // planning on plan-changed for plan, which only an epic or a story has
-// (#294); and clarifying → clarifying on more-questions otherwise. A question
+// (#294); for settings, clarifying → spec-review on settings-drafted, or
+// clarifying → closed on settings-refused when it names a protected key,
+// looked up as a settings request, as the draft's move makes it one; and
+// clarifying → clarifying on more-questions otherwise. A question
 // round must also leave the issue one the interviewer runs on (ivRunsOn), or
 // no run would read its answers: a story with a parent waits at clarifying
 // for good, but at the clarifying after a hold from a stage of its plan (SPEC
@@ -120,11 +125,17 @@ func ivMoveFits(it state.Item, out interviewOutput, origin state.Stage) error {
 	if out.Type != nil {
 		it.Type = out.Type.Value
 	}
+	// A settings draft's move is what makes the issue a settings request,
+	// so it's that row's class the move needs.
+	it.Settings = it.Settings || out.Outcome == outcomeSettings
 	class, err := state.ClassOf(it)
 	if err != nil {
 		return fmt.Errorf("the issue's class once typed: %w", err)
 	}
 	to, trigger := ivHoldMove(out.Outcome, origin)
+	if out.Outcome == outcomeSettings && len(ivProtectedKeys(out.Settings)) > 0 {
+		to, trigger = state.Closed, state.TriggerSettingsRefused
+	}
 	if _, err := state.Lookup(state.Clarifying, to, class, trigger); err != nil {
 		return fmt.Errorf("an issue of type %q with a parent %t can't move: %w", it.Type, it.HasParent, err)
 	}
@@ -309,6 +320,9 @@ func ivFactRounds(s *github.Snapshot, appSlug string, dirty func(int64) bool) []
 //     the decisions added without asking (renderSpecNote), then the
 //     revision, and last the cc line.
 //     The body is clean after step 2, so it is a normal revision.
+//     - A settings outcome's is applySettings': its draft's, written into
+//     the body and posted as a spec's, on settings-drafted with
+//     kind=settings, or its refusal, a close as not planned.
 //     - A task's is clarifying → ready on task-written (SPEC §7.2), or on
 //     task-rewritten at the clarifying after a hold, with no revision: a
 //     task gets none. Before it, unless the move is written already, the
@@ -367,7 +381,7 @@ func (iv *Interviewer) Apply(ctx context.Context, a *Applier, r Result) error {
 	if err != nil {
 		return wrap(err)
 	}
-	if !slices.Contains([]string{outcomeQuestions, outcomeTyped, outcomeSpec, outcomeUnchanged, outcomePlan, outcomeTask, outcomeHuman}, out.Outcome) {
+	if !slices.Contains([]string{outcomeQuestions, outcomeTyped, outcomeSpec, outcomeUnchanged, outcomePlan, outcomeTask, outcomeHuman, outcomeSettings}, out.Outcome) {
 		return wrap(fmt.Errorf("unknown outcome %q", out.Outcome))
 	}
 	is := state.Derive(r.S, a.AppSlug, r.Dirt.Has)
@@ -427,6 +441,12 @@ func (iv *Interviewer) Apply(ctx context.Context, a *Applier, r Result) error {
 			delete(dirt, state.BodyID)
 		}
 		if err := a.PostRevision(ctx, r.S, dirt.Has, m, notify); err != nil {
+			return wrap(err)
+		}
+		return hold.ack(ctx, a, wrap)
+	}
+	if out.Outcome == outcomeSettings {
+		if err := iv.applySettings(ctx, a, r, out, hold, moved); err != nil {
 			return wrap(err)
 		}
 		return hold.ack(ctx, a, wrap)
@@ -513,6 +533,154 @@ func (iv *Interviewer) Apply(ctx context.Context, a *Applier, r Result) error {
 		return wrap(err)
 	}
 	return hold.ack(ctx, a, wrap)
+}
+
+// applySettings writes r's settings outcome, out, on r.S (SPEC §7.4, §9.1),
+// with hold's fields, moved as Apply has it:
+//   - A request naming a protected key (config.Protected) is refused: the
+//     issue is closed as not planned from clarifying on settings-refused,
+//     with a comment naming each such key and saying nothing is applied, as
+//     they change only through main's file (ivSettingsRefusal). Nothing
+//     else is written.
+//   - Else the App adds the settings label, then writes the draft into the
+//     body (renderSettingsDraft, specWriteBody), with main's value of each
+//     key (configValue), unless the move is written already, so a replay
+//     finds both. Then it posts the draft as the next spec revision, with
+//     the move clarifying → spec-review on settings-drafted, whose
+//     kind=settings makes the issue a settings request (state.ClassOf). Its
+//     text is the line naming whose edit the draft replaced, if the body
+//     was dirty, then the agent's message (renderSettingsNote).
+func (iv *Interviewer) applySettings(ctx context.Context, a *Applier, r Result, out interviewOutput, hold ivHoldFields, moved bool) error {
+	notify := iv.Daemon.Config.Notify
+	if keys := ivProtectedKeys(out.Settings); len(keys) > 0 {
+		m := hold.set(r.Move(state.Closed, state.TriggerSettingsRefused))
+		m.StateReason = "not_planned"
+		m.Fields = ivSettingsFields(m.Fields)
+		m.Text = ivSettingsRefusal(keys, notify)
+		if !moved {
+			logr.Infof("%s/%s#%d: refusing the settings request, which names protected keys %s", a.Owner, a.Repo, r.S.Number, strings.Join(keys, ", "))
+		}
+		return a.Transition(ctx, r.S, r.Dirt.Has, m)
+	}
+	to, trigger := ivHoldMove(out.Outcome, hold.origin)
+	m := hold.set(r.Move(to, trigger))
+	m.Fields = ivSettingsFields(m.Fields)
+	m.Text = renderSettingsNote(out)
+	dirt := r.Dirt
+	if !moved {
+		mainValues := map[string]string{}
+		for _, e := range out.Settings {
+			if v, ok := configValue(iv.Daemon.Config, e.Key); ok {
+				mainValues[e.Key] = v
+			}
+		}
+		draft, err := renderSettingsDraft(out.Settings, mainValues)
+		if err != nil {
+			return err
+		}
+		// The label comes first, so a replay after the body's write finds
+		// it.
+		if err := a.addLabel(ctx, r.S, settingsLabel); err != nil {
+			return fmt.Errorf("label the settings request: %w", err)
+		}
+		replaced, err := specWriteBody(ctx, a, r.S, r.Dirt, r.RunID, draft)
+		if err != nil {
+			return err
+		}
+		if replaced != "" {
+			m.Text = strings.TrimSpace(rewriteReplacedText("settings draft", replaced) + "\n\n" + m.Text)
+		}
+		// As for a spec: the body is the App's full rewrite now, so the
+		// draft gets a normal revision.
+		dirt = maps.Clone(r.Dirt)
+		delete(dirt, state.BodyID)
+	}
+	return a.PostRevision(ctx, r.S, dirt.Has, m, notify)
+}
+
+// settingsLabel marks a settings request (SPEC §4), as fixedLabels has it.
+const settingsLabel = "settings"
+
+// ivSettingsFields is fields, a move's, with kind=settings, which makes
+// the issue a settings request (state.SettingsKind).
+func ivSettingsFields(fields map[string]string) map[string]string {
+	fields = maps.Clone(fields)
+	if fields == nil {
+		fields = map[string]string{}
+	}
+	fields["kind"] = state.SettingsKind
+	return fields
+}
+
+// ivProtectedKeys are the keys of entries that config.Protected refuses,
+// in order.
+func ivProtectedKeys(entries []interviewSetting) []string {
+	var keys []string
+	for _, e := range entries {
+		if config.Protected(e.Key) {
+			keys = append(keys, e.Key)
+		}
+	}
+	return keys
+}
+
+// ivSettingsRefusal is the text of a settings request's close on
+// protected keys (SPEC §9.1): each key, as code, that only main's file
+// sets them, so nothing in the request is applied, then the cc line.
+func ivSettingsRefusal(keys []string, notify []string) string {
+	codes := make([]string, len(keys))
+	for i, k := range keys {
+		codes[i] = "- " + settingsCode(k)
+	}
+	text := "This settings request names settings that change only through `" + config.Path + "` on main, " +
+		"so nothing in this request is applied, and I've closed it:\n\n" + strings.Join(codes, "\n") + "\n\n" +
+		"To change other settings, open a new request without these."
+	return strings.Join(append([]string{text}, ccLines(notify)...), "\n\n")
+}
+
+// configValue is cfg's value of key, a dotted key (config.ValidKey), as
+// one line of YAML, as the config marshals it: a scalar as itself, and a
+// list or a map in flow style. It's false for a key cfg has no value
+// under, or a nil cfg.
+func configValue(cfg *config.Config, key string) (string, bool) {
+	if cfg == nil {
+		return "", false
+	}
+	var doc yaml.Node
+	if err := doc.Encode(cfg); err != nil {
+		return "", false
+	}
+	n := &doc
+	for _, seg := range strings.Split(key, ".") {
+		var next *yaml.Node
+		for i := 0; n.Kind == yaml.MappingNode && i+1 < len(n.Content); i += 2 {
+			if n.Content[i].Value == seg {
+				next = n.Content[i+1]
+			}
+		}
+		if next == nil {
+			return "", false
+		}
+		n = next
+	}
+	if n.Kind == yaml.ScalarNode {
+		return n.Value, true
+	}
+	yamlFlow(n)
+	b, err := yaml.Marshal(n)
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimSpace(string(b)), true
+}
+
+// yamlFlow sets n and every node under it to flow style, so it marshals
+// on one line.
+func yamlFlow(n *yaml.Node) {
+	n.Style |= yaml.FlowStyle
+	for _, c := range n.Content {
+		yamlFlow(c)
+	}
 }
 
 // specWriteBody makes spec, the rendered spec, s's whole body, with s's
