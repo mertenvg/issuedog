@@ -206,8 +206,8 @@ func (st *Step) counted(ctx context.Context, s *github.Snapshot, d Dirt) (map[in
 // comment missing its 👍 gets it (SPEC §5.2), and one edited since it was
 // used gets one edited reply (SPEC §6.2). At clarifying, and at planning
 // (#253), a plain comment in the round is an answer, and gets a 👍
-// (roundStage). A revision request, a plain comment posted at spec-review
-// or plan-review, is handled as /revise (requested). Once the stage has
+// (roundStage). A revision request, a plain comment posted at spec-review,
+// is handled as /revise (requested). Once the stage has
 // moved on from the one it was posted at, one is only a 👎'd request whose
 // reply was lost, which gets it (reword). One the App never reacted to is
 // left alone, such as one from before #83, one by a user trusted only
