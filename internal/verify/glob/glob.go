@@ -1,7 +1,8 @@
 // Package glob matches repo paths against the path patterns of
-// .issuedog/config.yaml's verify keys and SPEC §6.3's protected paths
-// (SPEC §13). It's a package of its own so that config can check the
-// patterns it parses, while verify, which reads config, matches them.
+// .issuedog/config.yaml's verify keys and SPEC §6.3's blocked and
+// review-first paths (SPEC §13). It's a package of its own so that
+// config can check the patterns it parses, while verify, which reads
+// config, matches them.
 package glob
 
 import (

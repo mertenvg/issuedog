@@ -248,7 +248,7 @@ func verifyAttempt(is state.Issue) int {
 // commands' results. No head, or one the bare repo lacks, is the one
 // finding, with no rule, and no rule runs. Rule 2 runs first, and its
 // failure stops the checks, so no command runs on a diff that touches a
-// protected path. A head with no merge base with target, or more than
+// blocked path. A head with no merge base with target, or more than
 // one, fails rule 2 too (verify.ErrMergeBases), as the task's own diff
 // then has no start, but a conflict bug's, whose diffs start at commits
 // of their own. Otherwise every command runs, in a fresh checkout of head
