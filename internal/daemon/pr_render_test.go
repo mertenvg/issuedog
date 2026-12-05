@@ -519,12 +519,14 @@ func TestRenderPRReviewFirst(t *testing.T) {
 		{Path: "CLAUDE.md", Status: 'D', Protected: true, Escalation: "**/*.md"},
 		{Path: "go.mod", Status: 'M', Escalation: "go.mod"},
 		{Path: "migrations/1.sql", Status: 'A', Escalation: "migrations/**"},
+		{Path: "migrations/2.sql", Status: 'T', Escalation: "migrations/**"},
 	}
 	section := "## Look at these first\n\n" +
 		"- `.issuedog/config.yaml`, modified: a protected path\n" +
 		"- `CLAUDE.md`, deleted: a protected path, and matches the escalation pattern `**/*.md`\n" +
 		"- `go.mod`, modified: matches the escalation pattern `go.mod`\n" +
-		"- `migrations/1.sql`, added: matches the escalation pattern `migrations/**`\n\n" +
+		"- `migrations/1.sql`, added: matches the escalation pattern `migrations/**`\n" +
+		"- `migrations/2.sql`, changed type: matches the escalation pattern `migrations/**`\n\n" +
 		"A change to a protected path takes effect only once it's merged to `main`: issuedog reads its config and the agents' config from `main`, at the baseline."
 	if got, want := renderPRBody(src), section+"\n\n"+plain; got != want {
 		t.Errorf("renderPRBody =\n%s\nwant\n%s", got, want)
