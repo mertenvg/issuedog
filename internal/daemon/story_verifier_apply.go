@@ -176,14 +176,19 @@ func renderStoryVerdict(tip, branch string, out storyVerifierOutput) string {
 
 // storyVerifyMarker is the story-verify marker a verdict's comment leads
 // its markers with: out's verdict, run runID, the commit p judged and the
-// sub-issue list its commands ran with, then run, the run's model, effort
-// and ran (runFields), which can't replace them.
+// sub-issue list its commands ran with, and a pass's title type for the
+// story PR, encoded (github.EncodeValue), then run, the run's model,
+// effort and ran (runFields), which can't replace them.
 func storyVerifyMarker(out storyVerifierOutput, runID string, p storyPass, run map[string]string) github.Marker {
 	fields := maps.Clone(run)
 	if fields == nil {
 		fields = map[string]string{}
 	}
+	delete(fields, "title_type")
 	maps.Copy(fields, map[string]string{"verdict": out.Verdict, "run": runID, "tip": p.Tip, "children": p.Children})
+	if out.Verdict == verdictPass && out.TitleType != "" {
+		fields["title_type"] = github.EncodeValue(out.TitleType)
+	}
 	return github.Marker{Kind: storyVerifyKind, Fields: fields}
 }
 

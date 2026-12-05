@@ -30,7 +30,8 @@ import (
 
 // storyVerifyKind is the kind of the marker on the App's comment on a
 // story verifier run's verdict (SPEC §5): story-verify verdict=<pass|
-// findings> run=<run id> tip=<SHA> children=<n>,<n>.
+// findings> run=<run id> tip=<SHA> children=<n>,<n>, and a pass's
+// title_type=<type>.
 const storyVerifyKind = "story-verify"
 
 // storyVerified reports whether is, a story's state, has a clean
@@ -53,6 +54,27 @@ func storyVerdictLatest(is state.Issue) (verdict, tip string) {
 		}
 	}
 	return "", ""
+}
+
+// storyTitleTypeLatest is the type of the story PR's title that is's
+// latest clean story-verify marker names, decoded, when it's a pass (as
+// for storyVerdictLatest), or "" with none, after findings, or for a value
+// that doesn't decode.
+func storyTitleTypeLatest(is state.Issue) string {
+	for _, m := range slices.Backward(is.Markers) {
+		if m.Kind != storyVerifyKind {
+			continue
+		}
+		if m.Fields["verdict"] != verdictPass {
+			return ""
+		}
+		t, err := github.DecodeValue(m.Fields["title_type"])
+		if err != nil {
+			return ""
+		}
+		return t
+	}
+	return ""
 }
 
 // storyChildrenList is story's sub-issues in this repo, open and closed, as
