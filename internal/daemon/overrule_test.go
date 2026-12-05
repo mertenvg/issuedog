@@ -290,3 +290,23 @@ func TestOverruleContextPlannerParentReadOnce(t *testing.T) {
 		t.Errorf("the planner read its parent #%d %d times, want once", p, reads)
 	}
 }
+
+// The verifier's context asks about each commenter's trust once: its
+// conversation and the overrules in its issue.md share one trust cache, so
+// the owner, who wrote the task, comments on it and overrules on it and on
+// its story, is asked about once.
+func TestOverruleContextVerifierTrustOnce(t *testing.T) {
+	t.Parallel()
+	f := overruleFamily(t)
+	o := verifyOrigin(t, verifyConfig("true"))
+	d, head, main := verifierRig(t, f, o, map[string]string{"quote.go": "package quote\n"})
+	tr := countTrust{ivTrust, map[string]int{}}
+	d.Step.Trust = tr
+	files := verifierContext(t, d, verifierInput(t, d, 2, head, main))
+	if !strings.Contains(files["issue.md"], "```text\n"+overruleLines+"```") {
+		t.Errorf("issue.md lacks the overrules\n%s\nin\n%s", overruleLines, files["issue.md"])
+	}
+	if n := tr.checks["owner"]; n != 1 {
+		t.Errorf("the verifier's context asked about owner %d times, want once", n)
+	}
+}
