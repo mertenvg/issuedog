@@ -274,3 +274,14 @@ func TestFailedSubtype(t *testing.T) {
 		}
 	}
 }
+
+func TestCostUSD(t *testing.T) {
+	for name, want := range map[string]float64{"model_usage": 0.12, "success": 0.12, "malformed": 0, "is_error": 0} {
+		if got := CostUSD(loadResult(t, name)); got != want {
+			t.Errorf("CostUSD(%s) = %v, want %v", name, got, want)
+		}
+	}
+	if got := CostUSD([]byte(`{"type":"result","subtype":"success"}`)); got != 0 {
+		t.Errorf("CostUSD of a result without total_cost_usd = %v, want 0", got)
+	}
+}

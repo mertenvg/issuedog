@@ -14,6 +14,7 @@ import (
 // Rendering the digest (SPEC §9.4, "The body" and "Announcing new
 // items"). It's pure, with no I/O:
 //   - digestRenderBody is the digest's body: the pin note if there is one,
+//     then the month's spend line (digestRenderSpend) if there is one,
 //     then every item in the order given, then the identity marker last.
 //     The digest's pass (#160) ranks the items with waitRank first.
 //   - digestRenderNews is the comment that announces new items, with the
@@ -21,7 +22,8 @@ import (
 //   - digestRenderNew picks the items no digest-new comment announced yet.
 //
 // Both texts are the same bytes for the same input: they hold no times,
-// relative or not.
+// relative or not, but for the spending ceiling's item's, the next UTC
+// month's start, which is the same all month.
 //
 // Whose text is what (SPEC §5.1, "Embedded text"):
 //   - an item's Title is raw, so it goes through text and github.Escape,
@@ -41,7 +43,8 @@ import (
 //   - a pull request's title (waitLine.PR) isn't the App's either, as
 //     anyone with write access may edit it, so it's escaped as an item's
 //     Title is (digestRenderPR);
-//   - waiting.go's own lines, the pin note and the link are the App's.
+//   - waiting.go's own lines, the spending ceiling's item's included,
+//     the pin note, the spend line and the link are the App's.
 //
 // The body mentions nobody: titles and copied lines are defused, and the
 // pin note is defused too, which changes nothing in digestPinNote's
@@ -68,14 +71,18 @@ func digestRenderSize(s string) int {
 
 // digestRenderBody renders the digest's body (SPEC §9.4, "The body"): note,
 // the pin note, at the top if it isn't "", as digestPin (#159) needs the body
-// to start with it; then how many items wait, and each of items in the order
+// to start with it; then spend, the month's spend line (digestRenderSpend),
+// if it isn't ""; then how many items wait, and each of items in the order
 // given; then the identity marker. With no items it says "Nothing is waiting
 // on you." If the body would go over digestRenderLimit, the items at the end,
 // the lowest ranked, are cut, and a line says how many.
-func digestRenderBody(note string, items []waitItem) string {
+func digestRenderBody(note, spend string, items []waitItem) string {
 	var head []string
 	if note = strings.TrimSpace(note); note != "" {
 		head = append(head, github.Escape(defuse(note)))
+	}
+	if spend != "" {
+		head = append(head, spend)
 	}
 	if len(items) == 0 {
 		return strings.Join(append(head, "Nothing is waiting on you.", digestRenderIdentity), "\n\n")
@@ -97,6 +104,16 @@ func digestRenderBody(note string, items []waitItem) string {
 		return strings.Join(append(body, digestRenderIdentity), "\n\n")
 	}
 	return render(digestRenderFit(len(items), render))
+}
+
+// digestRenderSpend is the body's spend line (SPEC §9.4, "The body"): this
+// UTC month's spend, total, in dollars and cents, and the ceiling, if set,
+// or that none is.
+func digestRenderSpend(total float64, ceiling float64, set bool) string {
+	if !set {
+		return fmt.Sprintf("Spend this month, UTC: $%.2f; no ceiling is set.", total)
+	}
+	return fmt.Sprintf("Spend this month, UTC: $%.2f of the $%.2f ceiling.", total, ceiling)
 }
 
 // digestRenderFit returns n if render(n) fits digestRenderLimit, and
@@ -255,6 +272,8 @@ func digestRenderKindName(k waitKind) string {
 		return "Stalled task"
 	case waitDropped:
 		return "Dropped with an open PR"
+	case waitSpending:
+		return "Spending ceiling"
 	}
 	return "Item (" + k.String() + ")"
 }
@@ -276,7 +295,8 @@ func digestRenderKindName(k waitKind) string {
 // have all closed. So does a pull request, as the move to pr-open has no cc
 // line (prMove), a stalled task, as nothing the App posts says it's
 // stalled, and a task a revision dropped while its PR is open, as its
-// hold's comment has no cc line (droppedHoldText). A kind added later gets
+// hold's comment has no cc line (droppedHoldText), and the spending
+// ceiling's item, as nothing else says it's reached. A kind added later gets
 // the mention unless it's listed here. A state error's comment, a finished
 // story's comment (storyDonePass) and a pull request's body (prCCPass) now
 // end in a cc line too (#1103), but they keep the digest's mention till the

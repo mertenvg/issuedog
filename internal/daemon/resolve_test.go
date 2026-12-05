@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +12,6 @@ import (
 	"github.com/mertenvg/issuedog/internal/daemon"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
-	"github.com/mertenvg/issuedog/internal/repo"
 )
 
 // resolvePass runs step 1 on issue n as discPass does, from a fresh
@@ -484,7 +482,7 @@ func resolveDaemon(t testing.TB, f *githubtest.Fake, o *origin) *daemon.Daemon {
 	st.Commands = daemon.Commands(st.CurrentTrust())
 	st.Commands["approve"] = daemon.ApproveCommand()
 	st.Reactions = daemon.ResolveByReaction(st.CurrentTrust())
-	return &daemon.Daemon{Step: st, Clone: repo.New(o.url, filepath.Join(t.TempDir(), "r.git")), Config: config.Defaults()}
+	return &daemon.Daemon{Step: st, Clone: newClone(t, o.url), Config: config.Defaults()}
 }
 
 // A held issue with an open comment and an open notice is read on every

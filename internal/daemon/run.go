@@ -348,6 +348,16 @@ type Runs struct {
 	// (Daemon.prPolls) when it last tried, so it tries again only once a
 	// poll lists one changed (openPR).
 	prExists map[int]int
+
+	// spendLogged is the key of the last log of the wait for the spending
+	// ceiling, its month and ceiling, so a wait that lasts is logged once
+	// a month (spendHeld).
+	spendLogged string
+
+	// spendUnread is the error of the last read of the spend record that
+	// failed, so a record that stays unreadable is warned of once per
+	// error, and at debug on the passes after (spendHeld).
+	spendUnread string
 }
 
 // checksPassed is a pass of SPEC §10.1's checks: the head, and the target
@@ -370,7 +380,8 @@ func (p checksPassed) holds(head, target string) bool {
 // closed issues (pruneClosed). On its first pass it then removes what a crash
 // left (sweep). Then it finishes a lease a run left, after a
 // restart or a failed apply (resume). Then, unless a usage limit closed
-// the gate, it runs the first issue, by priority then number, whose stage
+// the gate, or the month's spend reached the spending ceiling, which holds
+// stage work as the gate does (spendHeld), it runs the first issue, by priority then number, whose stage
 // has a Stage with work pending, other than a Committer. If none ran, it
 // runs Unlabeled, if set, on the newest issue, by number, with no stage
 // label and no transition marker that it has work for. If none ran either,
@@ -435,6 +446,8 @@ func (r *Runs) Work(ctx context.Context, ready []Ready) (err error) {
 	}
 	if now := r.now(); !r.Gate.Open(now) {
 		logr.Debugf("stage work waits for a usage limit until %s", r.Gate.OpenAt().Format(time.RFC3339))
+		return nil
+	} else if r.spendHeld(now) {
 		return nil
 	}
 	ready = slices.Clone(ready)
@@ -799,6 +812,7 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 		}
 	}
 	raw, runErr := r.run(ctx, st, in, l.settings(), l.commits(), stderr)
+	r.spendAdd(l.RunID, raw)
 	var setup *agent.SetupError
 	switch {
 	case ctx.Err() != nil && runErr == nil:
@@ -1402,6 +1416,7 @@ func (r *Runs) resume(ctx context.Context, ready []Ready) (int, error) {
 	raw, err := os.ReadFile(r.resultPath(l.RunID))
 	var out json.RawMessage
 	if err == nil {
+		r.spendAdd(l.RunID, raw)
 		var schema *agent.Schema
 		if schema, err = agent.CompileSchema(st.Schema()); err != nil {
 			return 0, fmt.Errorf("resume run %s: %w", l.RunID, err)
@@ -2098,16 +2113,27 @@ func (r *Runs) workerLeaseNote(ctx context.Context) error {
 	return nil
 }
 
-// writeLease writes the lease through a temp file and a rename, then syncs
-// the state dir, so a restart reads the whole of one lease or another.
+// writeLease writes the lease with writeStateFile, so a restart reads the
+// whole of one lease or another.
 func (r *Runs) writeLease(l Lease) error {
 	data, err := json.Marshal(l)
+	if err == nil {
+		err = writeStateFile(r.Runner.StateDir, filepath.Base(r.leasePath()), data)
+	}
 	if err != nil {
 		return fmt.Errorf("write the lease: %w", err)
 	}
-	f, err := os.CreateTemp(r.Runner.StateDir, "lease.*.tmp")
+	return nil
+}
+
+// writeStateFile writes data to dir/name through a temp file, name's stem
+// and .*.tmp, which it syncs and renames over the file, then syncs dir, so
+// a restart reads the whole of one version or another. sweep removes the
+// temp files a crash leaves.
+func writeStateFile(dir, name string, data []byte) error {
+	f, err := os.CreateTemp(dir, strings.TrimSuffix(name, filepath.Ext(name))+".*.tmp")
 	if err != nil {
-		return fmt.Errorf("write the lease: %w", err)
+		return err
 	}
 	defer func() {
 		// After the rename the temp file is gone, which is fine.
@@ -2123,26 +2149,24 @@ func (r *Runs) writeLease(l Lease) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), r.leasePath())
+		err = os.Rename(f.Name(), filepath.Join(dir, name))
 	}
 	if err == nil {
-		err = dirsync.Sync(r.Runner.StateDir)
+		err = dirsync.Sync(dir)
 	}
-	if err != nil {
-		return fmt.Errorf("write the lease: %w", err)
-	}
-	return nil
+	return err
 }
 
 // sweep removes what a crash left (SPEC §8.2), before any run starts: the
-// temp leases a crash in writeLease left, the temp results one in the
-// runner's save left, and, against the lease, every run's checkout and
-// context dir but the lease's run's, with the temp git configs
-// (workspace.Sweep). The lease's run's files are resume's to remove. It
+// temp leases and spend records a crash in writeStateFile left, the temp
+// results one in the runner's save left, and, against the lease, every
+// run's checkout and context dir but the lease's run's, with the temp git
+// configs (workspace.Sweep). The lease's run's files are resume's to remove. It
 // reports whether it read the lease: while that fails, resume fails too,
 // so no run starts, and the next pass sweeps again.
 func (r *Runs) sweep(ctx context.Context) bool {
 	sweepTemps(filepath.Join(r.Runner.StateDir, "lease.*.tmp"), "temp lease")
+	sweepTemps(filepath.Join(r.Runner.StateDir, "spend.*.tmp"), "temp spend record")
 	sweepTemps(filepath.Join(r.Runner.StateDir, "runs", "*.tmp"), "temp result")
 	l, ok, err := r.readLease(ctx)
 	if err != nil {
@@ -2256,6 +2280,54 @@ func (r *Runs) pruneClosed() {
 	maps.DeleteFunc(d.tips, func(b string, _ tipJudged) bool { return closedBranch(b) })
 	maps.DeleteFunc(d.tipsMerged, func(b, _ string) bool { return closedBranch(b) })
 	maps.DeleteFunc(d.tipFailed, func(b string, _ tipFailure) bool { return closedBranch(b) })
+}
+
+// spendAdd adds the cost raw, run runID's result, reports to the month's
+// spend (Daemon.Spend), once per run ID. A failure to keep the record is
+// logged: it never fails the run.
+func (r *Runs) spendAdd(runID string, raw []byte) {
+	if r.Daemon.Spend == nil || len(raw) == 0 {
+		return
+	}
+	if err := r.Daemon.Spend.Add(r.now(), runID, agent.CostUSD(raw)); err != nil {
+		logr.Warnf("run %s's cost isn't added to the month's spend: %v", runID, err)
+	}
+}
+
+// spendHeld reports whether the month's spend is at or above the spending
+// ceiling, so stage work waits for the next UTC month, or for a higher
+// ceiling or none (SPEC §3.3). The wait is logged once per month and
+// ceiling (spendLogged), and at debug on the passes after. A record that
+// can't be read holds nothing, and is warned of on the pass that finds it
+// so (spendUnread), not only once a run's cost can't be added.
+func (r *Runs) spendHeld(now time.Time) bool {
+	sp := r.Daemon.Spend
+	if sp == nil {
+		return false
+	}
+	ceiling, set := r.Daemon.Config.Spending.Ceiling()
+	if !set {
+		return false
+	}
+	reached, err := sp.Reached(now, ceiling)
+	if err != nil {
+		logf := logr.Debugf
+		if r.spendUnread != err.Error() {
+			r.spendUnread, logf = err.Error(), logr.Warnf
+		}
+		logf("the spending ceiling holds nothing, as the month's spend can't be read: %v", err)
+		return false
+	}
+	if !reached {
+		return false
+	}
+	logf := logr.Debugf
+	if key := sp.Month(now) + "/" + strconv.FormatFloat(ceiling, 'g', -1, 64); r.spendLogged != key {
+		r.spendLogged, logf = key, logr.Infof
+	}
+	logf("stage work waits for the spending ceiling: the month's spend is $%.2f, at or above the ceiling of $%.2f, until %s",
+		sp.Total(now), ceiling, sp.NextMonth(now).Format(time.RFC3339))
+	return true
 }
 
 func (r *Runs) now() time.Time {

@@ -12,6 +12,7 @@ import (
 	gogithub "github.com/google/go-github/v92/github"
 	"github.com/mertenvg/logr/v2"
 
+	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/state"
 )
@@ -459,6 +460,9 @@ func (d *Daemon) digestTake(ctx context.Context) {
 //     it creates none (digestTake).
 //   - It resolves a close or reopen (digestOpen, SPEC §9.4). A digest a
 //     trusted user closed is off: nothing more is done to it.
+//   - It lists the spending ceiling's item first, while the month's spend
+//     is at or above the ceiling (Daemon.spendItem), and the body has the
+//     month's spend line under the pin note (Daemon.spendLine).
 //   - It handles the pin note (digestPin).
 //   - It announces new items, and writes the body if it changed
 //     (digestRewrite).
@@ -481,7 +485,7 @@ func (d *Daemon) digestPass(ctx context.Context) error {
 		return nil
 	}
 	if len(nums) == 0 {
-		body := digestBody(digestPinPending, items)
+		body := digestBody(digestPinPending, d.spendLine(), items)
 		n, err := a.Client.CreateIssue(ctx, a.Owner, a.Repo, digestTitle, body)
 		if err != nil {
 			return fmt.Errorf("create the digest: %w", err)
@@ -500,6 +504,11 @@ func (d *Daemon) digestPass(ctx context.Context) error {
 			logr.Warnf("%s/%s has more than one digest: #%d is the digest, and the App's issues %v, which are digests too, are left alone",
 				a.Owner, a.Repo, n, nums[1:])
 		}
+	}
+	if it, ok := d.spendItem(n); ok {
+		// First, whatever the rest unblock: it holds every new run. It's on
+		// the digest, which has no snapshot, so waitRank would score it 1.
+		items = append([]waitItem{it}, items...)
 	}
 	err := d.digestKeep(ctx, n, items)
 	if errors.Is(err, errDigestGone) {
@@ -616,7 +625,7 @@ func (d *Daemon) digestRewrite(ctx context.Context, n int, items []waitItem) err
 			errs = append(errs, err)
 		}
 	}
-	if err := d.digestEdit(ctx, n, digestBody(g.noteOf(n), items)); err != nil {
+	if err := d.digestEdit(ctx, n, digestBody(g.noteOf(n), d.spendLine(), items)); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
@@ -860,7 +869,7 @@ func (d *Daemon) digestPin(ctx context.Context, n int, items []waitItem) error {
 	case g.pinFailed == n:
 		// The note is this start's own, so it's tried again on any pass
 		// that writes the body, even one that puts back a note edited out.
-		if digestSameBody(body, digestBody(g.note, items)) {
+		if digestSameBody(body, digestBody(g.note, d.spendLine(), items)) {
 			return nil
 		}
 	case !strings.HasPrefix(strings.TrimSpace(body), digestPinPrefix):
@@ -888,7 +897,7 @@ func (d *Daemon) digestPin(ctx context.Context, n int, items []waitItem) error {
 			return nil
 		}
 	}
-	if err := d.digestEdit(ctx, n, digestBody(note, items)); err != nil {
+	if err := d.digestEdit(ctx, n, digestBody(note, d.spendLine(), items)); err != nil {
 		return err
 	}
 	g.pinned, g.pinFailed, g.note = n, 0, note
@@ -984,9 +993,51 @@ func digestPinNote(err error) string {
 }
 
 // digestBody is the digest's body (digestRenderBody): note, the pin note,
-// at its top if it isn't "", then items, ranked, then the identity marker.
-func digestBody(note string, items []waitItem) string {
-	return digestRenderBody(note, items)
+// at its top if it isn't "", then spend, the month's spend line
+// (Daemon.spendLine), if it isn't "", then items, ranked, then the
+// identity marker.
+func digestBody(note, spend string, items []waitItem) string {
+	return digestRenderBody(note, spend, items)
+}
+
+// spendLine is the digest's spend line (digestRenderSpend), on the pass's
+// clock: this UTC month's spend and the ceiling, or "" with no spend
+// record (Daemon.Spend).
+func (d *Daemon) spendLine() string {
+	if d.Spend == nil {
+		return ""
+	}
+	var ceiling float64
+	var set bool
+	if d.Config != nil {
+		ceiling, set = d.Config.Spending.Ceiling()
+	}
+	return digestRenderSpend(d.Spend.Total(d.Step.Client.Now()), ceiling, set)
+}
+
+// spendItem is the spending ceiling's item on digest n (spendItem, SPEC
+// §9.4), and true, while a ceiling is set and the month's spend, on the
+// pass's clock, is at or above it. It's built from the spend record on
+// each pass, so it goes once the spend is below the ceiling, as in the
+// next month or once the ceiling is raised or removed, and it's never
+// read back from the body after a restart.
+func (d *Daemon) spendItem(n int) (waitItem, bool) {
+	if d.Spend == nil || d.Config == nil {
+		return waitItem{}, false
+	}
+	ceiling, set := d.Config.Spending.Ceiling()
+	now := d.Step.Client.Now()
+	if !set {
+		return waitItem{}, false
+	}
+	// A record that can't be read lists nothing: the pass's ceiling check
+	// logs why (Runs.spendHeld).
+	if reached, _ := d.Spend.Reached(now, ceiling); !reached {
+		return waitItem{}, false
+	}
+	a := d.Step.Applier
+	link := fmt.Sprintf("https://github.com/%s/%s/blob/main/%s", a.Owner, a.Repo, config.Path)
+	return spendItem(n, d.Spend.Month(now), d.Spend.Total(now), ceiling, d.Spend.NextMonth(now), link), true
 }
 
 // digestEdit writes body as the digest's, unless it is already, as last

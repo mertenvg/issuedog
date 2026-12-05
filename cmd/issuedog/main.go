@@ -117,6 +117,7 @@ func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 		return 1
 	}
 	d.Work = runs.Work
+	d.Spend = &daemon.Spend{Path: filepath.Join(stateDir, "spend.json")}
 	// network.allow is read once, so a change to it takes effect on restart.
 	proxy, err := startEgress(d.Config.Network.Allow)
 	if err != nil {
@@ -444,7 +445,7 @@ var (
 	apiURL        = "" // api.github.com
 	gitRemote     = func(owner, name string) string { return "https://github.com/" + owner + "/" + name + ".git" }
 	workDir       = "/work"
-	stateDir      = "/state"        // the lease and run results (SPEC §8.2)
+	stateDir      = "/state"        // the lease, run results and spend record (SPEC §8.2)
 	runDir        = "/run/issuedog" // each run's context files
 	claudePath    = "claude"
 	notifyContext = signal.NotifyContext

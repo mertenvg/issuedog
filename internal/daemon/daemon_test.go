@@ -1,9 +1,11 @@
 package daemon_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -12,6 +14,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -31,15 +35,276 @@ type origin struct {
 	url, work string
 }
 
+// newOrigin is a fresh origin: a copy of the template's (repoTemplate), so
+// each test gets its own repos without running git to build them.
 func newOrigin(t testing.TB) *origin {
 	t.Helper()
 	dir := t.TempDir()
 	o := &origin{t: t, url: filepath.Join(dir, "origin.git"), work: filepath.Join(dir, "work")}
-	gitIn(t, dir, "init", "--bare", "--quiet", "--initial-branch=main", o.url)
-	gitIn(t, dir, "init", "--quiet", "--initial-branch=main", o.work)
-	o.commit(".github/CODEOWNERS", "* @owner\n")
-	o.commit(config.Path, "types: labels\nloop:\n  idle_sleep: 7s\n")
+	copyTemplate(t, "origin.git", o.url)
+	copyTemplate(t, "work", o.work)
 	return o
+}
+
+// newClone is a bare clone of url for a daemon, in a dir of t's: a copy of
+// the template's empty bare repo (repoTemplate), which its first Sync
+// fetches into, as it would into the one its git init makes.
+func newClone(t testing.TB, url string) *repo.Repo {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "r.git")
+	copyTemplate(t, "clone.git", dir)
+	return repo.New(url, dir)
+}
+
+// copyTemplate copies name, a repo in the template (repoTemplate), to dir.
+func copyTemplate(t testing.TB, name, dir string) {
+	t.Helper()
+	tmpl, err := repoTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join(tmpl, name))); err != nil {
+		t.Fatalf("copy the template's %s: %v", name, err)
+	}
+}
+
+// repoTemplateDir is where repoTemplate built its repos, which TestMain
+// removes; "" until they're built. repoTemplateLock holds its lock
+// (lockedTempDir) while the binary runs.
+var (
+	repoTemplateDir  string
+	repoTemplateLock *os.File
+)
+
+// repoTemplatePattern names the dirs repoTemplate builds in os.TempDir.
+const repoTemplatePattern = "issuedog-test-repos-"
+
+// lockedTempDir makes a dir in parent, as os.MkdirTemp does, and holds a
+// shared lock on it until the returned file closes, as it does when the
+// test binary exits, however it exits. A sweepTempDirs that takes the dir
+// before it's locked leaves it gone, so lockedTempDir makes another.
+func lockedTempDir(parent, pattern string) (string, *os.File, error) {
+	for {
+		dir, err := os.MkdirTemp(parent, pattern)
+		if err != nil {
+			return "", nil, err
+		}
+		f, err := os.Open(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return "", nil, err
+		}
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
+			_ = f.Close()
+			return "", nil, err
+		}
+		held, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return "", nil, err
+		}
+		fi, err := os.Stat(dir)
+		if err == nil && os.SameFile(fi, held) {
+			return dir, f, nil
+		}
+		_ = f.Close()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", nil, err
+		}
+	}
+}
+
+// sweepTempDirs removes each dir in parent named for pattern that no
+// running test binary holds locked (lockedTempDir): one whose binary died
+// before TestMain could remove it, killed by a signal or by go test's
+// timeout.
+func sweepTempDirs(parent, pattern string) {
+	dirs, _ := filepath.Glob(filepath.Join(parent, pattern+"*"))
+	for _, dir := range dirs {
+		f, err := os.Open(dir)
+		if err != nil {
+			continue
+		}
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			_ = os.RemoveAll(dir)
+		}
+		_ = f.Close()
+	}
+}
+
+// repoTemplate builds the repos newOrigin and newClone copy, once per test
+// binary, and returns their dir:
+//   - origin.git, the origin's bare repo, and work, its work tree, whose
+//     main has two commits, each pushed, one writing CODEOWNERS, the other
+//     the config;
+//   - clone.git, an empty bare repo, whose auto maintenance is off: it never
+//     has anything to do in a test, and checking costs a git run per fetch.
+//
+// Built once, the package's tests don't spend their time running git to
+// build thousands of identical repos. Each copy makes every directory again,
+// so the repos have as few as they can: no sample hooks, only the bare
+// repos' empty hooks directories, for a test's hook, and their objects in a
+// pack.
+var repoTemplate = sync.OnceValues(func() (string, error) {
+	dir, lock, err := lockedTempDir(os.TempDir(), repoTemplatePattern)
+	if err != nil {
+		return "", err
+	}
+	repoTemplateDir, repoTemplateLock = dir, lock
+	url, work, clone := filepath.Join(dir, "origin.git"), filepath.Join(dir, "work"), filepath.Join(dir, "clone.git")
+	for _, args := range [][]string{
+		{"init", "--bare", "--quiet", "--template=", "--initial-branch=main", url},
+		{"init", "--quiet", "--template=", "--initial-branch=main", work},
+		{"init", "--bare", "--quiet", "--template=", "--initial-branch=main", clone},
+		{"--git-dir=" + clone, "config", "maintenance.auto", "false"},
+	} {
+		if _, err := gitRun(dir, args...); err != nil {
+			return "", err
+		}
+	}
+	for _, d := range []string{url, clone} {
+		if err := os.Mkdir(filepath.Join(d, "hooks"), 0o755); err != nil {
+			return "", err
+		}
+	}
+	for _, f := range [][2]string{{".github/CODEOWNERS", "* @owner\n"}, {config.Path, "types: labels\nloop:\n  idle_sleep: 7s\n"}} {
+		full := filepath.Join(work, f[0])
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(full, []byte(f[1]), 0o644); err != nil {
+			return "", err
+		}
+		for _, args := range [][]string{{"add", f[0]}, {"commit", "--quiet", "-m", "write " + f[0]}, {"push", "--quiet", url, "main"}} {
+			if _, err := gitRun(work, args...); err != nil {
+				return "", err
+			}
+		}
+	}
+	for _, d := range []string{url, work} {
+		if _, err := gitRun(d, "repack", "-a", "-d", "-q"); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
+})
+
+// TestMain removes the template dirs earlier test binaries left when they
+// died, runs the tests, then removes this binary's.
+func TestMain(m *testing.M) {
+	sweepTempDirs(os.TempDir(), repoTemplatePattern)
+	code := m.Run()
+	if repoTemplateDir != "" {
+		_ = os.RemoveAll(repoTemplateDir)
+	}
+	os.Exit(code)
+}
+
+// Origins copied from the template are each their own: main has the
+// template's two commits, CODEOWNERS and then the config, a commit to one
+// leaves the other as it was, and the bare repo has a hooks directory a
+// test's hook can go in. A clone copied from the template syncs main from
+// its origin, with auto maintenance off.
+func TestRepoTemplate(t *testing.T) {
+	t.Parallel()
+	a, b := newOrigin(t), newOrigin(t)
+	if got := gitIn(t, a.work, "log", "--format=%s", "main"); got != "write "+config.Path+"\nwrite .github/CODEOWNERS" {
+		t.Errorf("main's commits = %q, want the config's on CODEOWNERS'", got)
+	}
+	main := gitIn(t, b.url, "rev-parse", "main")
+	a.commit("f.txt", "f\n")
+	if gitIn(t, a.url, "rev-parse", "main") == main || gitIn(t, b.url, "rev-parse", "main") != main {
+		t.Errorf("a commit to one origin moved the other's main, or not its own")
+	}
+	if fi, err := os.Stat(filepath.Join(b.url, "hooks")); err != nil || !fi.IsDir() {
+		t.Errorf("the origin's hooks directory: %v, want one", err)
+	}
+	clone := newClone(t, a.url)
+	if err := clone.Sync(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := clone.Resolve(context.Background(), "main"); err != nil || got != gitIn(t, a.url, "rev-parse", "main") {
+		t.Errorf("the clone's main = %s, %v; want the origin's", got, err)
+	}
+	if got := gitIn(t, clone.Dir(), "config", "maintenance.auto"); got != "false" {
+		t.Errorf("the clone's maintenance.auto = %q, want false", got)
+	}
+}
+
+// A sweep removes the template dir a test binary left when it was killed,
+// and keeps a running binary's, this one's included, and dirs not named
+// for the template.
+func TestSweepTempDirs(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestLockedTempDirHelper$")
+	cmd.Env = append(os.Environ(), "ISSUEDOG_LOCKED_TEMP_DIR="+parent)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	killed := strings.TrimSuffix(line, "\n")
+	sweepTempDirs(parent, repoTemplatePattern)
+	if _, err := os.Stat(killed); err != nil {
+		t.Fatalf("a sweep removed a running binary's dir: %v", err)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+
+	running, lock, err := lockedTempDir(parent, repoTemplatePattern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	other := filepath.Join(parent, "other")
+	if err := os.Mkdir(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sweepTempDirs(parent, repoTemplatePattern)
+	if _, err := os.Stat(killed); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the killed binary's dir after a sweep: %v, want it gone", err)
+	}
+	for _, d := range []string{running, other} {
+		if _, err := os.Stat(d); err != nil {
+			t.Errorf("a sweep removed %s: %v", d, err)
+		}
+	}
+
+	tmpl, err := repoTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sweepTempDirs(os.TempDir(), repoTemplatePattern)
+	if _, err := os.Stat(tmpl); err != nil {
+		t.Errorf("a sweep removed this binary's template: %v", err)
+	}
+}
+
+// TestLockedTempDirHelper is TestSweepTempDirs' test binary to kill: it
+// locks a template dir in ISSUEDOG_LOCKED_TEMP_DIR, prints it, and waits.
+func TestLockedTempDirHelper(t *testing.T) {
+	parent := os.Getenv("ISSUEDOG_LOCKED_TEMP_DIR")
+	if parent == "" {
+		return
+	}
+	dir, lock, err := lockedTempDir(parent, repoTemplatePattern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	fmt.Println(dir)
+	time.Sleep(time.Minute)
 }
 
 // commit writes path on main and pushes it.
@@ -60,6 +325,15 @@ func (o *origin) commit(path, content string) {
 // gitIn runs git in dir and returns its trimmed output.
 func gitIn(t testing.TB, dir string, args ...string) string {
 	t.Helper()
+	out, err := gitRun(dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// gitRun is gitIn, returning its error.
+func gitRun(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") }),
@@ -67,9 +341,9 @@ func gitIn(t testing.TB, dir string, args ...string) string {
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("git %v: %v: %s", args, err, out)
+		return "", fmt.Errorf("git %v: %w: %s", args, err, out)
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(string(out)), nil
 }
 
 // newDaemon is a fresh daemon of o/r on f, cloning o, with the /hold,
@@ -86,7 +360,7 @@ func newDaemon(t testing.TB, f *githubtest.Fake, o *origin, visits *[]int) *daem
 			return nil
 		}}
 	st.Commands = daemon.Commands(st.CurrentTrust())
-	return &daemon.Daemon{Step: st, Clone: repo.New(o.url, filepath.Join(t.TempDir(), "r.git")), Config: config.Defaults()}
+	return &daemon.Daemon{Step: st, Clone: newClone(t, o.url), Config: config.Defaults()}
 }
 
 // newFake is o/r with owner an admin and mallory a writer, whom CODEOWNERS
