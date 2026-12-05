@@ -361,7 +361,9 @@ func (d *Daemon) Run(ctx context.Context) {
 // change none either (DoneByReaction, #286), and on every issue at
 // clarifying or planning whose latest transition is an interviewer or
 // planner round (roundWaits), for the 👍s on it, which change none either
-// (AnswerByReaction). Each visit ends with
+// (AnswerByReaction), and on every story at planned whose latest
+// transition is a round a task asked (storyRoundWaits), for the 👍s on it
+// too (StoryAnswerVisit). Each visit ends with
 // ChildrenVisit, which creates the children of a plan approved on the
 // issue (children.go); the children it writes to are touched. Then
 // FollowUpsVisit files the follow-ups of a task's passes
@@ -528,7 +530,7 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 		s := d.snaps[n]
 		if !reread && (touched[n] || (!read[n] && !slices.ContainsFunc(s.Labels, isReview) && !slices.ContainsFunc(s.Labels, flagAsked) &&
 			!slices.ContainsFunc(s.Labels, discHeldLabel) && !slices.ContainsFunc(s.Labels, isNeedsHuman) &&
-			!roundWaits(s, d.Step.AppSlug) && !followUpWaits(s, d.Step.AppSlug) &&
+			!roundWaits(s, d.Step.AppSlug) && !storyRoundWaits(s, d.Step.AppSlug) && !followUpWaits(s, d.Step.AppSlug) &&
 			!d.openErrs[n])) {
 			continue
 		}
@@ -552,6 +554,11 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 		// an answer back to ready (taskanswer.go).
 		if err == nil {
 			err = d.Step.AnswerVisit(ctx, s)
+		}
+		// StoryAnswerVisit ends a task's round on its story once it has an
+		// answer, and sends the task back to ready (storyanswer.go).
+		if err == nil {
+			err = d.Step.StoryAnswerVisit(ctx, s)
 		}
 		// ChildrenVisit, last, creates the children of a plan the visits
 		// above may just have approved, so they land in the same pass. The

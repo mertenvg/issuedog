@@ -197,7 +197,7 @@ func TestQuestionComment(t *testing.T) {
 		Recommended: interviewOption{Text: "Server", Why: "one place"}, Others: []string{"Client"}}}}
 	got := questionComment(out, verifierFacts{Issue: 7, Story: &github.Snapshot{Number: 5}, StoryRounds: []int{2, 1}, Notify: []string{"owner"}})
 	want := "### Questions for #5 (round 3)\n\n**1. Where?** Blocks: #7\n   a. Server (recommended): one place\n   b. Client\n\n" +
-		"Reply in plain words, in one comment.\n\nAsked by the verifier working on #7; only this story's tasks wait for the answer.\n\ncc @owner"
+		"Reply in plain words, in one comment, or react 👍 to this comment to take every recommended option.\n\nAsked by the verifier working on #7; only this story's tasks wait for the answer.\n\ncc @owner"
 	if got != want {
 		t.Errorf("questionComment =\n%s\nwant\n%s", got, want)
 	}

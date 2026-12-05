@@ -34,6 +34,7 @@ const (
 	decisionOverrule = "overrule"  // a trusted comment that overrules a decision listed above it
 	decisionNotAsked = "not-asked" // an implementation question a round left out, decided by its recommended option
 	decisionThumb    = "thumb"     // a question a 👍 answered with its recommended option
+	decisionAnswer   = "answer"    // a task's round on its story, answered in words
 )
 
 // decisionsKind and decisionsVersion are the decisions data marker's
