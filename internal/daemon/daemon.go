@@ -377,10 +377,12 @@ func (d *Daemon) Run(ctx context.Context) {
 // each issue a revision held for a PR whose hold has ended (droppedPass),
 // with its items found again too. Then it
 // closes each epic planned into stories whose children have all closed
-// (epicClosePass, #251), judges each open issue's branches state error
+// (epicClosePass, #251), says on each finished story that it is
+// (storyDonePass), judges each open issue's branches state error
 // (branchesPass), merges main into an open story branch whose tip passed
 // its checks (storyMainPass), keeps each task's PR's priority label
-// (prLabelPass), the digest (digestPass), and then the assignees
+// (prLabelPass), the digest (digestPass), the cc line of each PR that
+// waits on the owner (prCCPass), and then the assignees
 // (assignPass), whose failures stop nothing. Then it hands Work the issues ready for it, and
 // last makes the unassigns assignPass put off until after it
 // (assignLaterPass). It returns the errors of the issues it couldn't read
@@ -653,6 +655,9 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 	if err := d.epicClosePass(ctx); err != nil { // an epic whose stories have all closed (epicclose.go)
 		errs = append(errs, err)
 	}
+	if err := d.storyDonePass(ctx); err != nil { // a story whose children have all closed (storydone.go)
+		errs = append(errs, err)
+	}
 	// Two or more branches with an issue's prefix, or none for a story
 	// whose work started, are a branches state error (branches.go).
 	if err := d.branchesPass(ctx); err != nil {
@@ -670,6 +675,9 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 	if err := d.digestPass(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	if err := d.prCCPass(ctx); err != nil { // a PR that waits on the owner mentions notify (prs.go)
 		errs = append(errs, err)
 	}
 	if err := d.assignPass(ctx, again); err != nil {

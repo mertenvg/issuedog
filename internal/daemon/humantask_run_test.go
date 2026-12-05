@@ -437,9 +437,10 @@ func TestHumanTaskRun(t *testing.T) {
 	// 11. The pass after sets T3's stage:completed, and, as every child of
 	// the story has now closed, lists the story as finished, after its
 	// record's children, announces it once, keyed done-1, and assigns
-	// mertenvg on it (#278).
+	// mertenvg on it (#278). The story says so itself too, in a comment
+	// that ends in the cc line (#1103).
 	l.step("T3 completed", 1, "POST /issues/6/labels", "DELETE /issues/6/labels/stage:needs-human",
-		"POST /issues/2/comments", "PATCH /issues/2", "POST /issues/1/assignees")
+		"POST /issues/1/comments", "POST /issues/2/comments", "PATCH /issues/2", "POST /issues/1/assignees")
 	l.state("T3 completed", 6, true, "priority:p2", "scope:docs", "stage:completed", "type:task")
 	news := "New on the digest, waiting on you:\n\n" +
 		"- **Finished story** on #1: Quote lifetime. Answer here: https://github.com/o/r/issues/1\n\n" +

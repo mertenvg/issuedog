@@ -136,10 +136,11 @@ func TestFollowUpsWholeRun(t *testing.T) {
 	}
 	// The pass after that reads the move to pr-open and the PR: the
 	// digest announces the PR's item, as the move has no cc line, and
-	// lists it, and notify is assigned to the PR (SPEC §9.4, §9.6).
+	// lists it, and notify is assigned to the PR, whose body gets the cc line
+	// (SPEC §9, §9.4, §9.6).
 	writes = len(f.Writes())
 	v.pass()
-	if got, want := writesOf(f)[writes:], []string{"POST /issues/2/comments", "PATCH /issues/2", "POST /issues/" + strconv.Itoa(pr) + "/assignees"}; !slices.Equal(got, want) {
+	if got, want := writesOf(f)[writes:], []string{"POST /issues/2/comments", "PATCH /issues/2", "PATCH /issues/" + strconv.Itoa(pr), "POST /issues/" + strconv.Itoa(pr) + "/assignees"}; !slices.Equal(got, want) {
 		t.Errorf("the pass that reads the move to pr-open wrote %q, want %q", got, want)
 	}
 	if items := digestRunItems(f.State().Issues[1].Body); !slices.Contains(items, "#1 Pull request p1 1") {

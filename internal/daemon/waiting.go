@@ -190,6 +190,10 @@ type waitItem struct {
 	// closed and no open issue is left below the story
 	// (Daemon.digestDoneStands).
 	Children []int
+	// Moved is the comment holding a finished story's latest move into planned
+	// (state.Issue.TransitionComment), which keys the comment that says it
+	// finished (storyDonePass), and 0 for every other item.
+	Moved int64
 	// Unassigned marks an open closer state error posted while its issue
 	// was closed (closerErrPostedClosed): the digest lists it, but it
 	// assigns nobody (assign.go). It's unset for every other item.
@@ -514,6 +518,7 @@ func waitFind(in waitInput) ([]waitItem, error) {
 		add(waitDone, "", state.BodyID, waitDoneLines(children))
 		items[len(items)-1].Key = fmt.Sprintf("%s-%d", waitKeyPrefix[waitDone], s.Number)
 		items[len(items)-1].Children = children
+		items[len(items)-1].Moved = is.TransitionComment
 	case followUpApprovable(s, is):
 		// An issue is one follow-up at most: its key is followup-<n>. It
 		// links its clean addendum, on its story, if there is one.
@@ -620,18 +625,20 @@ func waitCount(n int, noun string) string {
 }
 
 // waitErrorLines says what the open state error e on s is: its kind and
-// key, the lines of its comment's text, and how to acknowledge it. An
-// error in the body only gets no text from it, since the App never posts
-// one there, and a 👍 can't acknowledge it (ErrorByReaction).
+// key, the lines of its comment's text but its cc line, and how to
+// acknowledge it. An error in the body only gets no text from it, since
+// the App never posts one there, and a 👍 can't acknowledge it
+// (ErrorByReaction).
 func waitErrorLines(s *github.Snapshot, e openErr) []waitLine {
 	lines := []waitLine{{Text: fmt.Sprintf("State error `%s`, keyed `%s`.", e.Kind, e.Key)}}
 	if e.Comment == state.BodyID {
 		return append(lines, waitLine{Text: "It's in the issue description, where a 👍 can't acknowledge it, so it ends when its cause is gone."})
 	}
 	// The App escaped every "<!--" it didn't write, so a line that starts
-	// with one is its own marker.
+	// with one is its own marker. Its cc line (section 9) mentioned notify
+	// on the issue already, so the digest leaves it out.
 	for _, l := range strings.Split(strings.ReplaceAll(waitBody(s, e.Comment), "\r\n", "\n"), "\n") {
-		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "<!--") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "<!--") && !holdItemCCRE.MatchString(l) {
 			lines = append(lines, waitLine{Text: l, Copied: true})
 		}
 	}
