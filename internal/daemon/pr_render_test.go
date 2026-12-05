@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mertenvg/issuedog/internal/github"
+	"github.com/mertenvg/issuedog/internal/state"
 	"github.com/mertenvg/issuedog/internal/verify"
 )
 
@@ -25,8 +27,8 @@ func prRenderSummary() implementerSummary {
 }
 
 // prRenderSource is a whole prSource for task 7, from prRenderTitle and
-// prRenderSummary, with notes, two commands, two decisions and the
-// comments' links.
+// prRenderSummary, with notes, two commands, two decisions, two
+// follow-ups and the comments' links.
 func prRenderSource() prSource {
 	title, sum := prRenderTitle, prRenderSummary()
 	return prSource{
@@ -41,14 +43,16 @@ func prRenderSource() prSource {
 			"D1. Refuse at the expiry second: the task says expired (issuedog, implementer attempt 1)",
 			"D2. Read 410 as the criterion's refusal: no other code fits (issuedog, verifier)",
 		},
+		FollowUps: []prFollowUp{{Number: 12, Title: "Refuse a *stale* quote, as #5 asks"}, {Number: 13, Title: "Log a <b>refused</b> booking"}},
 	}
 }
 
 // The PR's title is the implementer's, and its body is in the SPEC §11.5
 // format: Closes #N, What changed, Why, Tests, Decisions, a bullet for
 // each decision with its ID, Results, a table of each
-// command and its result, then rules 2 to 7, Verifier notes, and the line
-// naming the head verified and main, linking the verifier's comment.
+// command and its result, then rules 2 to 7, Verifier notes, Follow-ups, a line for each
+// follow-up, its number a link and its title escaped and defused, and the
+// line naming the head verified and main, linking the verifier's comment.
 func TestRenderPRGolden(t *testing.T) {
 	t.Parallel()
 	src := prRenderSource()
@@ -73,6 +77,9 @@ func TestRenderPRGolden(t *testing.T) {
 		"| Rules 2 to 7 | pass |\n\n" +
 		"## Verifier notes\n\n" +
 		"Looks right.\n\nThe check runs only at booking.\n\n" +
+		"## Follow-ups\n\n" +
+		"- #12: Refuse a *stale* quote, as #" + zeroWidthSpace + "5 asks\n" +
+		"- #13: Log a &lt;b>refused&lt;/b> booking\n\n" +
 		"Verified at `abc123`, against `main` at `def456`: https://github.com/o/r/issues/7#issuecomment-99"
 	if got := renderPRBody(src); got != want {
 		t.Errorf("renderPRBody =\n%s\nwant\n%s", got, want)
@@ -82,12 +89,13 @@ func TestRenderPRGolden(t *testing.T) {
 // A move with no pr-text, as one made by hand, gets the first of
 // pr.title_types and the task's title, and a body saying the summary isn't
 // on the issue, in place of What changed, Why and Tests. The rest is as
-// any PR's. With no decisions, Decisions says None., and with no
+// any PR's. With no decisions, Decisions says None., with no follow-ups,
+// Follow-ups says None., and with no
 // verify.commands, Results has only rules 2 to 7.
 func TestRenderPRFallback(t *testing.T) {
 	t.Parallel()
 	src := prRenderSource()
-	src.Title, src.Summary, src.Results, src.Notes, src.Decisions = nil, nil, nil, "", nil
+	src.Title, src.Summary, src.Results, src.Notes, src.Decisions, src.FollowUps = nil, nil, nil, "", nil, nil
 	if got, want := renderPRTitle(src, []string{"fix", "feat"}, "Refuse an\texpired quote "), "fix: Refuse an expired quote"; got != want {
 		t.Errorf("renderPRTitle = %q, want %q", got, want)
 	}
@@ -100,6 +108,7 @@ func TestRenderPRFallback(t *testing.T) {
 		"| Rules 2 to 7 | pass |\n\n" +
 		"## Verifier notes\n\n" +
 		"None.\n\n" +
+		"## Follow-ups\n\nNone.\n\n" +
 		"Verified at `abc123`, against `main` at `def456`: https://github.com/o/r/issues/7#issuecomment-99"
 	if got := renderPRBody(src); got != want {
 		t.Errorf("renderPRBody =\n%s\nwant\n%s", got, want)
@@ -129,6 +138,7 @@ func TestRenderPREscapes(t *testing.T) {
 	src.Summary = &implementerSummary{WhatChanged: "# Heading\n" + hostile, Why: "## Why\n" + hostile,
 		TestsAdded: []string{"- [ ] " + hostile}, TestsUpdated: []string{hostile}}
 	src.Notes = "# Heading\n" + hostile
+	src.FollowUps = []prFollowUp{{Number: 5, Title: "- [ ] " + hostile}}
 	// Inside a fence the lines are kept as they are, a mention or a tag
 	// showing as text, so only the body's last escape keeps a marker there
 	// from reading as the App's.
@@ -150,8 +160,8 @@ func TestRenderPREscapes(t *testing.T) {
 	if !strings.Contains(body, "\n### Why\n") {
 		t.Errorf("renderPRBody =\n%s\nwant the agent's Why heading demoted", body)
 	}
-	if got := strings.Count(body, "\n## "); got != 6 {
-		t.Errorf("renderPRBody =\n%s\nhas %d sections; want the 6 of SPEC §11.5", body, got)
+	if got := strings.Count(body, "\n## "); got != 7 {
+		t.Errorf("renderPRBody =\n%s\nhas %d sections; want the 7 of SPEC §11.5", body, got)
 	}
 }
 
@@ -181,6 +191,7 @@ func TestRenderPRDefusesClosingRefs(t *testing.T) {
 		{"the notes", func(src *prSource, s string) { src.Notes = s }},
 		{"a command", func(src *prSource, s string) { src.Results = []verify.CommandResult{{Command: s}} }},
 		{"a decision", func(src *prSource, s string) { src.Decisions = []string{"D1. " + s} }},
+		{"a follow-up's title", func(src *prSource, s string) { src.FollowUps = []prFollowUp{{Number: 9, Title: s}} }},
 	}
 	for _, kw := range keywords {
 		for _, cased := range []string{kw, strings.ToUpper(kw), strings.ToUpper(kw[:1]) + kw[1:]} {
@@ -191,7 +202,7 @@ func TestRenderPRDefusesClosingRefs(t *testing.T) {
 				}
 				for _, f := range fields {
 					for _, text := range []string{line, cased + ": " + ref, "`" + line + "`", "```\n" + line + "\n```", "and " + line + "."} {
-						if f.name == "the title" || strings.HasPrefix(f.name, "a test") || f.name == "a command" || f.name == "a decision" {
+						if f.name == "the title" || strings.HasPrefix(f.name, "a test") || f.name == "a command" || f.name == "a decision" || f.name == "a follow-up's title" {
 							text = strings.ReplaceAll(text, "\n", " ")
 						}
 						src := prRenderSource()
@@ -275,13 +286,15 @@ func TestRenderPRBodyAtTheLimit(t *testing.T) {
 	src.Notes = "Looks right." + strings.Repeat(" More.", 400)
 	src.Summary.WhatChanged = "x"
 	room := maxText - textLen(renderPRBody(src)) + 1
-	notesCut := "## Verifier notes\n\n" + fmt.Sprintf(prCutNotes, src.VerifierLink) + "\n\nVerified at"
+	notesCut := "## Verifier notes\n\n" + fmt.Sprintf(prCutNotes, src.VerifierLink) + "\n\n## Follow-ups\n\n"
 	summaryCut := "## What changed\n\n" + fmt.Sprintf(prCutSummary, src.SummaryLink) + "\n\n## Decisions"
+	followUps := "## Follow-ups\n\n- #12: Refuse a *stale* quote, as #" + zeroWidthSpace + "5 asks\n- #13: Log a &lt;b>refused&lt;/b> booking\n\nVerified at"
 	kept := func(name, body string) {
 		t.Helper()
 		if textLen(body) > maxText || !strings.HasPrefix(body, "Closes #7\n\n") || !strings.Contains(body, "| Rules 2 to 7 | pass |") ||
+			!strings.Contains(body, followUps) ||
 			!strings.HasSuffix(body, "Verified at `abc123`, against `main` at `def456`: "+src.VerifierLink) {
-			t.Errorf("%s: the body =\n%.300s…\nis %d characters; want at most %d, with Closes #7, the results and the verified line kept", name, body, textLen(body), maxText)
+			t.Errorf("%s: the body =\n%.300s…\nis %d characters; want at most %d, with Closes #7, the results, the follow-ups and the verified line kept", name, body, textLen(body), maxText)
 		}
 	}
 
@@ -555,5 +568,47 @@ func TestRenderPRDecisionsEscaped(t *testing.T) {
 		if !strings.Contains(body, want) || len(github.ParseMarkers(body)) != 0 || prClosingRE.FindAllString(body, -1)[0] != "Closes #7" || len(prClosingRE.FindAllString(body, -1)) != 1 {
 			t.Errorf("failed %t: renderPRBody =\n%s\nwant it to hold\n%s", failed, body, want)
 		}
+	}
+}
+
+// A PR lists each follow-up its task's clean filed records name, in record
+// order, each once, with its title from its record's line, or its number
+// alone for a line that doesn't read back. A record in a dirty comment
+// names none, and a record with no follow-ups gives "None." (SPEC §11.5).
+func TestPRSummaryFollowUps(t *testing.T) {
+	t.Parallel()
+	link := "https://github.com/o/r/issues/1#issuecomment-1"
+	record := func(run string, filed []filedChild, text string) string {
+		if text == "" {
+			text = filedText(link, filed)
+		}
+		return text + "\n\n<!-- issuedog:filed run=" + run + " children=" + filedChildren(filed) + " -->"
+	}
+	s := waitSnap(1, []string{"stage:verifying"},
+		record("r1", []filedChild{{"F1", 12, "Refuse a stale quote, as #5 asks"}, {"F2", 13, "Log a refused booking"}}, ""),
+		record("r2", []filedChild{{"F1", 13, "Log a refused booking again"}, {"F2", 14, ""}},
+			"I've filed the follow-ups of [this pass]("+link+"):\n- F1 #13: Log a refused booking again\n- F2 #14 has no title"),
+		record("r3", []filedChild{{"F1", 15, "Edited by someone"}}, ""))
+	s.Type = "task"
+	dirty := func(id int64) bool { return id == 103 }
+	is := state.Derive(s, waitSlug, dirty)
+	d := &Daemon{Step: &Step{Applier: &Applier{Owner: "o", Repo: "r", AppSlug: waitSlug}}}
+	src := d.prSummary(context.Background(), s, is, dirty, func(format string, args ...any) string {
+		t.Errorf("warned: "+format, args...)
+		return ""
+	})
+	want := []prFollowUp{{12, "Refuse a stale quote, as #5 asks"}, {13, "Log a refused booking"}, {14, ""}}
+	if !reflect.DeepEqual(src.FollowUps, want) {
+		t.Errorf("the follow-ups are %+v; want %+v", src.FollowUps, want)
+	}
+	if got, want := prFollowUps(src.FollowUps), "## Follow-ups\n\n- #12: Refuse a stale quote, as #"+zeroWidthSpace+"5 asks\n- #13: Log a refused booking\n- #14"; got != want {
+		t.Errorf("the section is\n%s\nwant\n%s", got, want)
+	}
+
+	s.Comments = s.Comments[2:]
+	is = state.Derive(s, waitSlug, dirty)
+	if src := d.prSummary(context.Background(), s, is, dirty, func(string, ...any) string { return "" }); src.FollowUps != nil ||
+		prFollowUps(src.FollowUps) != "## Follow-ups\n\nNone." {
+		t.Errorf("with only a dirty record, the follow-ups are %+v; want none, and the section None.", src.FollowUps)
 	}
 }
