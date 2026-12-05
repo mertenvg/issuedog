@@ -145,6 +145,9 @@ type Daemon struct {
 	// closedListed are the issues the poll last listed closed, never a
 	// pull request, for a finished story's children (digestDoneStands).
 	closedListed map[int]bool
+	// closedBelow are the issues among closedListed below a parent, with
+	// that parent, for a due story's key (storyClosedKey).
+	closedBelow map[int]int
 	// closerErrOn are the closed issues whose close stays unjudged while a
 	// closer state error stands on them, for the digest (closererr.go).
 	closerErrOn map[int]closerErrClosedOn
@@ -790,7 +793,8 @@ func (d *Daemon) reload(ctx context.Context) {
 // is kept for closingPass (closingList), and an open one forgets its close.
 // Which issues it last listed closed it keeps too (closedListed), adding
 // each one listed closed and dropping each one listed open, for a finished
-// story's children (#278): a start's first poll lists every issue, and
+// story's children (#278), with the parent each closed one is below
+// (closedBelowSet): a start's first poll lists every issue, and
 // each later one every issue that changed, so a close or reopen is never
 // missed. The issues it lists open, it keeps for this pass alone
 // (transferUnlistedPolled). One it lists updated after its cursor, open or
@@ -823,12 +827,14 @@ func (d *Daemon) poll(ctx context.Context) error {
 			case is.IsPullRequest():
 			case is.GetState() == "open":
 				delete(d.closedListed, n)
+				delete(d.closedBelow, n)
 				d.transferUnlistedPolled[n] = true
 			default:
 				if d.closedListed == nil {
 					d.closedListed = map[int]bool{}
 				}
 				d.closedListed[n] = true
+				d.closedBelowSet(n, d.snaps[n], parentOf(is.GetParentIssueURL()))
 			}
 			switch {
 			case is.IsPullRequest():

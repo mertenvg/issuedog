@@ -348,6 +348,7 @@ func (d *Daemon) closingPass(ctx context.Context) error {
 		// (digestDoneStands), nor one it was below, till the poll lists it
 		// open (closingForget).
 		delete(d.closedListed, n)
+		delete(d.closedBelow, n)
 		d.stale[n] = true
 	}
 	return errors.Join(errs...)

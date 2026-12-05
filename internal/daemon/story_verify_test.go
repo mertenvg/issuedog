@@ -304,3 +304,42 @@ func storyVerifyEmpty(t *testing.T, f *githubtest.Fake) int {
 	f.AddComment(n, app, "Every child is created.\n\n<!-- issuedog:created rev=1 children=none -->")
 	return n
 }
+
+// A story verified by a clean story-verify marker, or with its story
+// commands' results kept, reads no sub-issue list again when an issue
+// that isn't below it closes, nor runs anything (#1029).
+func TestStoryVerifyUnrelatedClose(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		marker bool
+	}{
+		{"kept results", false},
+		{"a marker", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f, v, heads := storyVerifyRig(t, true, "")
+			tip := v.storyVerifyCut()
+			v.storyVerifyPlanned()
+			if c.marker {
+				f.AddComment(1, app, "The story passed.\n\n<!-- issuedog:story-verify verdict=pass run=sv1 tip="+tip+" children=2,3,4 -->")
+			}
+			v.storyVerifyClose(2, 3, 4)
+			if c.marker {
+				v.storyVerifyNone(heads, 1, "with a marker naming the tip and list")
+			} else {
+				v.storyVerifyRuns(heads, tip)
+			}
+			v.storyVerifySettles(heads, "the passes after")
+
+			from := len(f.Requests())
+			other := f.AddIssue("owner", "Elsewhere", "Not below the story.", "type:task", "priority:p3")
+			f.CloseBy(other, "owner")
+			v.storyVerifyNone(heads, 2, "with #"+strconv.Itoa(other)+" closed")
+			if n := countPath(f.Requests()[from:], "/issues/1/sub_issues"); n != 0 {
+				t.Errorf("the passes after #%d closed read the story's sub-issues %d times; want none", other, n)
+			}
+		})
+	}
+}
