@@ -115,25 +115,6 @@ func TestFollowUpStartOlder(t *testing.T) {
 	}
 }
 
-// A trusted 👍 on a follow-up at ready, as one moved by its first move,
-// writes nothing, and isn't read.
-func TestFollowUpStartThumbIgnored(t *testing.T) {
-	t.Parallel()
-	f := followFiled(func(testing.TB, *githubtest.Fake) {})(t)
-	d := followDaemon(t, f, newOrigin(t))
-	iterate(t, d)
-	writes := len(f.Writes())
-	f.AddIssueReaction(1, "owner", "+1")
-	iterate(t, d)
-	if got := f.Writes()[writes:]; len(got) != 0 {
-		t.Errorf("a 👍 on the follow-up wrote %+v, want nothing", got)
-	}
-	if n := thumbReads(f, 0); n != 0 {
-		t.Errorf("read the follow-up's reactions %d times, want none", n)
-	}
-	followState(t, f, []string{"priority:p3", "stage:ready"}, []string{startMove(7, "F1", "run3")})
-}
-
 // A follow-up an owner set back to intake by hand keeps the stage they
 // set: the override stands for its first move, so it gets no second one.
 func TestFollowUpStartOverride(t *testing.T) {
@@ -236,18 +217,6 @@ func TestFollowUpPersonsIssue(t *testing.T) {
 	if len(is.Comments) != 1 || !strings.Contains(is.Comments[0].Body, "<!-- issuedog:transition from=intake to=clarifying event=") ||
 		!slices.Equal(is.Labels, []string{"stage:clarifying"}) {
 		t.Errorf("labels %q, comments %q; want the trusted row's move to clarifying", is.Labels, closingComments(f, 1, 0))
-	}
-}
-
-// With step 1 as NewStep builds it, every trigger wired, a follow-up at
-// intake with no first move gets it, and a 👍 on it is never read.
-func TestFollowUpNewStep(t *testing.T) {
-	t.Parallel()
-	f := followFiled(func(t testing.TB, f *githubtest.Fake) { f.AddIssueReaction(1, "owner", "+1") })(t)
-	iterate(t, newStepDaemon(t, f))
-	followState(t, f, []string{"priority:p3", "stage:ready"}, []string{startMove(7, "F1", "run3")})
-	if n := thumbReads(f, 0); n != 0 {
-		t.Errorf("read the follow-up's reactions %d times, want none", n)
 	}
 }
 

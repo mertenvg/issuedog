@@ -22,10 +22,11 @@ import (
 
 // A task in a story files its follow-ups under the story, with an addendum
 // on the story for each (SPEC §10.2), each follow-up given its first move
-// to ready before its link and addendum, and no 👍 on an addendum counts.
-// The fake holds the task's clean pass comment, as Verifier.Apply posts
-// it, so no verifier run is needed, and each pass is the task's visit
-// (FollowUpsVisit), as Iterate's runs it, or a fresh daemon's Iterate.
+// to ready before its link and addendum. No 👍 on an addendum counts
+// (followup_approve_test.go). The fake holds the task's clean pass
+// comment, as Verifier.Apply posts it, so no verifier run is needed, and
+// each pass is the task's visit (FollowUpsVisit), as Iterate's runs it, or
+// a fresh daemon's Iterate.
 
 // storyTask is filingTask with task #1 under story #2, which the owner
 // filed, then more.
@@ -514,30 +515,6 @@ func TestFollowUpStoryTrack(t *testing.T) {
 	followState(t, f, []string{"priority:p3", "stage:ready"}, []string{"/track",
 		"> /track\n\nI didn't apply this command: this is a follow-up, which `/track` doesn't admit: its first move puts it at `ready`. " +
 			"Close it to drop it.\n\n<!-- issuedog:reply reason=rejected cmd=1002 -->", startMove(7, "F1", "run3")})
-}
-
-// A trusted 👍 on a follow-up's addendum, or on the follow-up, writes
-// nothing and is never read: a follow-up in a story at intake gets its
-// first move, keyed by its run, not by any 👍, and once at ready, a 👍
-// on either changes nothing.
-func TestFollowUpAddendumThumbIgnored(t *testing.T) {
-	t.Parallel()
-	f := storyFollowUp(func(t testing.TB, f *githubtest.Fake) { f.AddReaction(1001, "owner", "+1") })(t)
-	d := newStepDaemon(t, f)
-	iterate(t, d)
-	followState(t, f, []string{"priority:p3", "stage:ready"}, []string{startMove(7, "F1", "run3")})
-	writes := len(f.Writes())
-	f.AddReaction(1001, "owner2", "+1")
-	f.AddIssueReaction(1, "owner", "+1")
-	iterate(t, d)
-	if got := f.Writes()[writes:]; len(got) != 0 {
-		t.Errorf("the 👍s wrote %+v, want nothing", got)
-	}
-	for _, r := range f.Requests() {
-		if strings.HasSuffix(r.Path, "/reactions") && (r.Path == "/issues/1/reactions" || strings.HasPrefix(r.Path, "/issues/comments/1001/")) {
-			t.Errorf("read %s, a follow-up's or its addendum's reactions; want none", r.Path)
-		}
-	}
 }
 
 // A whole run on the daemon main builds (rig.wireAsMain), with triage as
