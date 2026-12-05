@@ -1213,7 +1213,7 @@ One pinned issue per repo, `issuedog digest`. It uses one of the repo's three pi
 
 Deterministic rules decide what needs the owner. An LLM may add items to the escalation list. It never removes one.
 
-Escalation triggers come from config (`escalate` in section 13), for example changes to dependency manifests, migrations, deployment files or payment code. A triggered PR gets the `review:high-risk` label and a "Look at these first" section listing the matched files and rules. The daemon computes the matched files from the PR's diff, read from the bare clone without renames, so a rename is a deletion and an addition: each file that matches an `escalate.paths` pattern or a review-first path of 6.3, once, sorted by path, with its change kind, added, modified or deleted, whether it's review-first, and the first `escalate.paths` pattern it matches. Only a PR to `main` is reviewed, so a story's PR is triggered by any change on its branch that matches, and a task's PR into a story branch is merged by the App as usual (7.5).
+Escalation triggers come from config (`escalate` in section 13), for example changes to dependency manifests, migrations, deployment files or payment code. A triggered PR gets the `review:high-risk` label and a "Look at these first" section listing the matched files and rules. The daemon computes the matched files from the PR's diff, read from the bare clone without renames, so a rename is a deletion and an addition: each file that matches an `escalate.paths` pattern or a review-first path of 6.3, once, sorted by path, with its change kind, added, modified, deleted or changed type, as when a file is replaced by a symlink or a symlink by a file, whether it's review-first, and the first `escalate.paths` pattern it matches. Only a PR to `main` is reviewed, so a story's PR is triggered by any change on its branch that matches, and a task's PR into a story branch is merged by the App as usual (7.5).
 
 Built for a task's PR, to `main` or into a story branch: the files come from the head's own diff, from its merge base with its target, or for a conflict bug from its conflicted merge, and the section opens the PR's body (11.5). The PR gets `review:high-risk` when the section is there, keeps it as the body is updated, and loses it once a later head of the task, the implementer's or a person's, has no such file. A head whose files don't read leaves the label as it is, and so does a person's head the verifier sent back, whose target isn't known then. Not built yet: the story's PR to `main`, which S10 builds, and an LLM's additions.
 
@@ -1527,7 +1527,7 @@ The title is `<type>: <short sentence>`, where `<type>` is one of `pr.title_type
 
 ```
 ## Look at these first   (only when escalated)
-- `<path>`, <added, modified or deleted>: <a protected path, the escalation pattern it matches, or both>
+- `<path>`, <added, modified, deleted or changed type>: <a protected path, the escalation pattern it matches, or both>
 A change to a protected path takes effect only once it's merged to `main` ...
 
 Closes #N

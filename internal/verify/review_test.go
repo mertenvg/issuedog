@@ -2,6 +2,8 @@ package verify
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -74,5 +76,51 @@ func TestReviewFirstReadError(t *testing.T) {
 	got, err := ReviewFirst(context.Background(), rr.bare, base, missing, rulesConfig(), config.Escalate{Paths: []string{"go.mod"}})
 	if err == nil || !strings.HasPrefix(err.Error(), "review first") || got != nil {
 		t.Errorf("ReviewFirst of a missing head = %+v, %v; want an error starting %q", got, err, "review first")
+	}
+}
+
+// A review-first or escalation file replaced by a symlink, or a symlink
+// replaced by a file, keeps its path, so git names the change 'T', a type
+// change, and ReviewFirst lists it with that kind.
+func TestReviewFirstTypeChange(t *testing.T) {
+	t.Parallel()
+	rr := newRulesRepo(t)
+	base := rr.commit(map[string]string{"CLAUDE.md": "rules\n", "go.mod": "module x\n", "docs/rules.md": "rules\n"})
+	replace := func(path string, with func(full string) error) {
+		t.Helper()
+		full := filepath.Join(rr.work, path)
+		if err := os.Remove(full); err != nil {
+			t.Fatal(err)
+		}
+		if err := with(full); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace("CLAUDE.md", func(full string) error { return os.Symlink("docs/rules.md", full) })
+	replace("go.mod", func(full string) error { return os.Symlink("docs/rules.md", full) })
+	link := rr.commit(nil)
+	replace("CLAUDE.md", func(full string) error { return os.WriteFile(full, []byte("rules\n"), 0o644) })
+	back := rr.commit(nil)
+	esc := config.Escalate{Paths: []string{"go.mod", "**/CLAUDE.md"}}
+
+	got, err := ReviewFirst(context.Background(), rr.bare, base, link, rulesConfig(), esc)
+	if err != nil {
+		t.Fatalf("ReviewFirst: %v", err)
+	}
+	want := []ReviewPath{
+		{Path: "CLAUDE.md", Status: 'T', Protected: true, Escalation: "**/CLAUDE.md"},
+		{Path: "go.mod", Status: 'T', Escalation: "go.mod"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("ReviewFirst of files replaced by symlinks =\n%+v\nwant\n%+v", got, want)
+	}
+
+	got, err = ReviewFirst(context.Background(), rr.bare, link, back, rulesConfig(), esc)
+	if err != nil {
+		t.Fatalf("ReviewFirst: %v", err)
+	}
+	want = []ReviewPath{{Path: "CLAUDE.md", Status: 'T', Protected: true, Escalation: "**/CLAUDE.md"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("ReviewFirst of a symlink replaced by a file =\n%+v\nwant\n%+v", got, want)
 	}
 }
