@@ -9,11 +9,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mertenvg/issuedog/internal/config"
 )
 
 // interviewerOutcomes are the interviewer's outcomes, each with its golden
 // sample of the same name.
-var interviewerOutcomes = []string{"questions", "spec", "typed", "unchanged", "plan", "task", "human"}
+var interviewerOutcomes = []string{"questions", "spec", "typed", "unchanged", "plan", "task", "human", "settings"}
 
 // interviewerTaskFields are the task template's sections (SPEC §11.2) as
 // the task outcome's body has them, and interviewerHumanFields the human
@@ -72,7 +74,7 @@ func withoutDescription(t *testing.T, s any) map[string]any {
 	return out
 }
 
-// The schema lists the seven outcomes and each one's field, and nothing
+// The schema lists the eight outcomes and each one's field, and nothing
 // else, as SPEC §12 says it holds.
 func TestInterviewerSchemaOutcomes(t *testing.T) {
 	t.Parallel()
@@ -84,7 +86,7 @@ func TestInterviewerSchemaOutcomes(t *testing.T) {
 		t.Errorf("required is %q, want %q", got, want)
 	}
 	props, ok := valueAt(t, doc, "properties").(map[string]any)
-	want := []string{"outcome", "type", "message", "questions", "spec", "task", "human"}
+	want := []string{"outcome", "type", "message", "questions", "spec", "task", "human", "settings"}
 	if !ok || len(props) != len(want) {
 		t.Errorf("the top level has properties %v, want exactly %q", props, want)
 	}
@@ -323,4 +325,76 @@ func unclassed(t *testing.T, items any) map[string]any {
 	}
 	out["required"] = req
 	return out
+}
+
+// The settings outcome's golden is its entries and a message, each entry a
+// key with a value or a reset to main's value, and the schema refuses an
+// empty list, an entry with both or neither, a reset of false, a key that
+// isn't a dotted key and a value that isn't one line (SPEC §9.1).
+func TestInterviewerSettings(t *testing.T) {
+	t.Parallel()
+	out := golden(t, "interviewer", "settings")
+	if out["outcome"] != "settings" || len(out) != 3 {
+		t.Errorf("settings: %v, want the outcome, settings and a message", out)
+	}
+	entries, ok := out["settings"].([]any)
+	if !ok || len(entries) != 3 {
+		t.Fatalf("settings: entries %v, want 3", out["settings"])
+	}
+	if reset := entries[2].(map[string]any); reset["reset"] != true || reset["value"] != nil {
+		t.Errorf("settings: the last entry is %v, want a reset with no value", reset)
+	}
+	noMessage := golden(t, "interviewer", "settings")
+	delete(noMessage, "message")
+	if err := validateOutput(t, "interviewer", noMessage); err != nil {
+		t.Errorf("settings with no message: %v", err)
+	}
+	checkBad(t, "interviewer", map[string]badOutput{
+		"no entries":          {"settings", []any{}, []any{"settings"}, "at '/settings': minItems"},
+		"value and reset":     {"settings", true, []any{"settings", 0, "reset"}, "at '/settings/0': maxProperties"},
+		"neither":             {"settings", remove, []any{"settings", 2, "reset"}, "at '/settings/2': minProperties"},
+		"reset false":         {"settings", false, []any{"settings", 2, "reset"}, "at '/settings/2/reset': value must be true"},
+		"no key":              {"settings", remove, []any{"settings", 1, "key"}, "at '/settings/1': missing property 'key'"},
+		"key not dotted":      {"settings", "stages..model", []any{"settings", 0, "key"}, "at '/settings/0/key'"},
+		"key in capitals":     {"settings", "Stages.Model.Planner", []any{"settings", 0, "key"}, "at '/settings/0/key'"},
+		"multi-line value":    {"settings", "opus\nsonnet", []any{"settings", 0, "value"}, "at '/settings/0/value'"},
+		"blank value":         {"settings", " ", []any{"settings", 1, "value"}, "at '/settings/1/value'"},
+		"another entry field": {"settings", "x", []any{"settings", 0, "why"}, "additional properties 'why' not allowed"},
+	})
+}
+
+// The shipped prompt says when an issue is a settings request, where main's
+// values are, which keys can never be changed, each of config's, to list
+// the request faithfully even when it names one, and to ask when a key or
+// a value is unclear.
+func TestInterviewerPromptSettings(t *testing.T) {
+	t.Parallel()
+	p := string(shippedPrompt(t, "interviewer"))
+	_, section, ok := strings.Cut(p, "\n## Changing the installation's settings\n")
+	if !ok {
+		t.Fatal("interviewer.md has no section on settings")
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	for _, want := range []string{
+		"A settings request asks to change how issuedog runs on this repo, such as a stage's model, effort, timeout or turn cap. It gets no spec",
+		"`key` is the dotted key as it appears in the repo's config on main",
+		"Main's values are in `.issuedog/config.yaml` in the checkout, and the overrides in force for this installation, over main's, are in the preamble.",
+		"or `reset`, `true`, to return the key to main's value. Never both.",
+		"so only a PR to main's config changes them, never a settings request",
+		"List what the owner asked for, faithfully, even when it names a key that can't be changed: issuedog refuses the request",
+		"When a key or a value is unclear, such as which stage the owner means or how long a timeout should be, ask a round of `direction` questions first.",
+		"`message`: what the change does",
+	} {
+		if !strings.Contains(section, want) {
+			t.Errorf("the settings section doesn't contain %q", want)
+		}
+	}
+	for _, k := range config.ProtectedKeys() {
+		if !strings.Contains(section, "`"+k+"`") {
+			t.Errorf("the settings section doesn't name the protected key %s", k)
+		}
+	}
+	if want := "- `settings`: `settings`, and `message` at most, only on a settings request, where the preamble allows it."; !strings.Contains(p, want) {
+		t.Errorf("interviewer.md's Output doesn't contain %q", want)
+	}
 }

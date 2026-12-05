@@ -1,13 +1,13 @@
 {
   "title": "interviewer",
-  "description": "One interviewer run: a question round, a spec, a type for a bug or task, a task's body, or, after a discussion hold, unchanged, plan or a human task's body. Set outcome, then only the fields that go with it.",
+  "description": "One interviewer run: a question round, a spec, a type for a bug or task, a task's body, a settings request's changes, or, after a discussion hold, unchanged, plan or a human task's body. Set outcome, then only the fields that go with it.",
   "type": "object",
   "required": ["outcome"],
   "additionalProperties": false,
   "properties": {
     "outcome": {
-      "description": "questions: ask a round. spec: write the spec. typed: the issue is a bug or task; set type and nothing else. unchanged: only where the preamble allows it, after a discussion hold, when nothing in the discussion changes the issue, so it goes back to the stage it came from; set message at most. plan: only where the preamble allows it, after a discussion hold from planning, plan-review or planned, when the spec stands but its plan changes, its stories or tasks, so it goes to planning; set message, which plan requires, and nothing else. task: only where the preamble allows it, on a bug or a task with nothing open that blocks it, or after a discussion hold on a task whose body the discussion changes; set task and nothing else. human: only where the preamble allows it, after a discussion hold on a human task whose body the discussion changes; set human and nothing else.",
-      "enum": ["questions", "spec", "typed", "unchanged", "plan", "task", "human"]
+      "description": "questions: ask a round. spec: write the spec. typed: the issue is a bug or task; set type and nothing else. unchanged: only where the preamble allows it, after a discussion hold, when nothing in the discussion changes the issue, so it goes back to the stage it came from; set message at most. plan: only where the preamble allows it, after a discussion hold from planning, plan-review or planned, when the spec stands but its plan changes, its stories or tasks, so it goes to planning; set message, which plan requires, and nothing else. task: only where the preamble allows it, on a bug or a task with nothing open that blocks it, or after a discussion hold on a task whose body the discussion changes; set task and nothing else. human: only where the preamble allows it, after a discussion hold on a human task whose body the discussion changes; set human and nothing else. settings: only where the preamble allows it, on a request to change how issuedog runs on this repo, which gets no spec; set settings, and message at most.",
+      "enum": ["questions", "spec", "typed", "unchanged", "plan", "task", "human", "settings"]
     },
     "type": {
       "description": "The type you set on the issue. Only where you may set one.",
@@ -24,7 +24,7 @@
       }
     },
     "message": {
-      "description": "A few lines for the owner: with a spec after revision notes, the answer to each note, or what changed; with unchanged, why the discussion changes nothing; with plan, always: what the discussion changes in the plan, written as notes for the planner.",
+      "description": "A few lines for the owner: with a spec after revision notes, the answer to each note, or what changed; with unchanged, why the discussion changes nothing; with plan, always: what the discussion changes in the plan, written as notes for the planner; with settings, what the change does, in plain words.",
       "type": "string",
       "pattern": "\\S"
     },
@@ -224,6 +224,36 @@
           "description": "Such as 5 min.",
           "type": "string",
           "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
+        }
+      }
+    },
+    "settings": {
+      "description": "With outcome settings: each setting the owner asked to change, once each, as its key appears in the repo's config.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "description": "A key and either its new value or reset, never both.",
+        "type": "object",
+        "required": ["key"],
+        "minProperties": 2,
+        "maxProperties": 2,
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "description": "The dotted key, such as stages.model.planner.",
+            "type": "string",
+            "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*$"
+          },
+          "value": {
+            "description": "The key's new value, as one line of YAML, such as opus, 30m or [a, b]. Leave it out with reset.",
+            "type": "string",
+            "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
+          },
+          "reset": {
+            "description": "true: the key goes back to main's value. Leave it out with a value.",
+            "type": "boolean",
+            "enum": [true]
+          }
         }
       }
     }

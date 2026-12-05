@@ -1,0 +1,18 @@
+{
+  "outcome": "settings",
+  "message": "The planner runs on opus with a 30 minute timeout, and the implementer's effort goes back to main's value.",
+  "settings": [
+    {
+      "key": "stages.model.planner",
+      "value": "opus"
+    },
+    {
+      "key": "stages.timeouts.planner",
+      "value": "30m"
+    },
+    {
+      "key": "stages.effort.implementer",
+      "reset": true
+    }
+  ]
+}
