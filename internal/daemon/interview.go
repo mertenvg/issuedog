@@ -69,12 +69,54 @@ type interviewType struct {
 }
 
 // interviewQuestion is one question of a round. Its options are
-// Recommended, then Others.
+// Recommended, then Others. Kind is the interviewer's and the planner's
+// class of it, kindDirection or kindImplementation (SPEC §9.1), and "" on
+// the implementer's and the verifier's, which aren't classed.
 type interviewQuestion struct {
+	Kind        string          `json:"kind,omitempty"`
 	Text        string          `json:"text"`
 	Blocks      []int           `json:"blocks"`
 	Recommended interviewOption `json:"recommended"`
 	Others      []string        `json:"others"`
+}
+
+// A question's kinds (SPEC §9.1). A direction question is what is built,
+// for whom, scope, user-visible behaviour, or a trade-off the owner cares
+// about; it's posted. An implementation question is everything else: its
+// recommended option decides it, recorded under the body's Decisions
+// heading (decidedLine), and it's never posted.
+const (
+	kindDirection      = "direction"
+	kindImplementation = "implementation"
+)
+
+// kindMeaning says what each kind is, for the preambles (SPEC §12).
+const kindMeaning = "A `direction` question is what is built, for whom, scope, user-visible behaviour, " +
+	"or a trade-off the owner cares about, such as cost or security posture; an `implementation` question is everything else."
+
+// questionKinds is the interviewer's and the planner's preamble line on
+// the kinds (SPEC §12), but on a bug or a task (ivTaskKinds).
+const questionKinds = "Each question has a `kind`. Only `direction` questions are posted; each `implementation` question is decided " +
+	"by its `recommended` option and recorded under the issue's Decisions heading with its `why`, " +
+	"so a round needs at least one `direction` question. The owner answers in plain words or with a 👍 that takes every recommended option. " +
+	kindMeaning
+
+// ivTaskKinds is questionKinds on a bug or a task, whose round is the
+// owner's direction round for the work, so it has no implementation
+// question (checkKinds).
+const ivTaskKinds = "This round is the owner's direction round for the work, so every question is `direction`; " +
+	"decide anything else yourself and write it into the task. " + kindMeaning
+
+// directionQuestions are qs's direction questions, in order: those a
+// round posts.
+func directionQuestions(qs []interviewQuestion) []interviewQuestion {
+	var dir []interviewQuestion
+	for _, q := range qs {
+		if q.Kind == kindDirection {
+			dir = append(dir, q)
+		}
+	}
+	return dir
 }
 
 // interviewOption is a question's recommended option.
@@ -139,8 +181,9 @@ type interviewFacts struct {
 	// Rounds is the question count of each round so far: Rounds[0] is
 	// round 1's. A round is asked as round len(Rounds)+1.
 	Rounds []int
-	// Trusted is the logins with trusted comments on the issue, the only
-	// ones a decision may name.
+	// Trusted is the logins with trusted comments on the issue, and those
+	// whose 👍 answered a round (roundAnswerLogins): the only ones a
+	// decision may name.
 	Trusted []string
 	Notify  []string // config's notify, for the cc line
 	// Origin is the stage the issue was at before its first discussion
@@ -178,6 +221,9 @@ type interviewFacts struct {
 	// name one of its options (#229). A question missing from it may be
 	// answered a to d, as its comment may not read back.
 	Options map[questionID]int
+	// Unclassed is set for the implementer's and the verifier's questions,
+	// which have no kind, so checkQuestions skips the kind rules.
+	Unclassed bool
 }
 
 // The rules checkInterview enforces. Each failure names one.
@@ -205,6 +251,8 @@ const (
 	ruleTask               = "task"
 	ruleSection            = "section"
 	ruleHuman              = "human"
+	ruleKind               = "kind"
+	ruleDirection          = "direction"
 )
 
 // ruleError is an output that breaks a rule.
@@ -368,9 +416,17 @@ func checkHuman(out interviewOutput, f interviewFacts, fail func(string, string,
 	}
 }
 
+// checkQuestions checks a round's questions, qs (SPEC §9.1's Checks): all
+// of them, posted or not, within f.MaxQuestions. Unless f.Unclassed, each
+// has a kind, the round has a direction question, as only those are
+// posted, and on a bug or a task every question is direction, as its
+// round is the owner's direction round for the work.
 func checkQuestions(qs []interviewQuestion, f interviewFacts, fail func(string, string, ...any)) {
 	if len(qs) > f.MaxQuestions {
 		fail(ruleQuestionCount, "%d questions, over the limit of %d", len(qs), f.MaxQuestions)
+	}
+	if !f.Unclassed {
+		checkKinds(qs, f.Class, fail)
 	}
 	for i, q := range qs {
 		at := "question " + strconv.Itoa(i+1)
@@ -386,6 +442,23 @@ func checkQuestions(qs []interviewQuestion, f interviewFacts, fail func(string, 
 				fail(ruleOneLine, "%s: %q", at, s)
 			}
 		}
+	}
+}
+
+// checkKinds checks qs's kinds on an issue of class, as checkQuestions
+// says.
+func checkKinds(qs []interviewQuestion, class state.Class, fail func(string, string, ...any)) {
+	for i, q := range qs {
+		switch {
+		case q.Kind != kindDirection && q.Kind != kindImplementation:
+			fail(ruleKind, "question %d has kind %q, not direction or implementation", i+1, q.Kind)
+		case q.Kind == kindImplementation && class&ivTaskClasses != 0:
+			fail(ruleDirection, "question %d is implementation, but a bug's or a task's round is the owner's direction round "+
+				"for the work, so every question is direction: decide the rest and write it into the task", i+1)
+		}
+	}
+	if len(qs) > 0 && len(directionQuestions(qs)) == 0 {
+		fail(ruleDirection, "a round has at least one direction question, as only those are posted")
 	}
 }
 
@@ -443,7 +516,7 @@ func checkSpec(s interviewSpec, f interviewFacts, fail func(string, string, ...a
 				fail(ruleOneLine, "%s: %q", at, d.Summary)
 			}
 			if !slices.ContainsFunc(f.Trusted, func(l string) bool { return strings.EqualFold(l, d.By) }) {
-				fail(ruleDecisionBy, "%s: %q has no trusted comment on the issue", at, d.By)
+				fail(ruleDecisionBy, "%s: %q has no trusted comment on the issue, nor a 👍 that answered a round", at, d.By)
 			}
 			if d.Round < q.round || d.Round > len(f.Rounds) {
 				fail(ruleDecisionRound, "%s: round %d isn't from %d to %d", at, d.Round, q.round, len(f.Rounds))
@@ -512,7 +585,9 @@ func renderedTexts(out interviewOutput, f interviewFacts) ([]rendered, error) {
 		return []rendered{{"body", body}}, nil
 	}
 	if out.Outcome != outcomeSpec {
-		return []rendered{{"comment", renderQuestions(out, f.Issue, len(f.Rounds)+1, f.Notify)}}, nil
+		posted := out
+		posted.Questions = directionQuestions(out.Questions)
+		return []rendered{{"comment", renderQuestions(posted, f.Issue, len(f.Rounds)+1, roundReplyThumb, f.Notify)}}, nil
 	}
 	texts := []rendered{{"revision comment", discCC(renderSpecNote(out), f.Notify)}}
 	if out.Spec != nil {
@@ -563,13 +638,23 @@ func (q questionID) askedBy(rounds []int) bool {
 
 func (q questionID) String() string { return fmt.Sprintf("Q%d.%d", q.round, q.n) }
 
+// The line a round ends with (SPEC §9.1): an interviewer's or a planner's
+// round takes a 👍 as its recommended options too (SPEC §9.2), an
+// implementer's or a verifier's plain words only.
+const (
+	roundReplyThumb = "Reply in plain words, in one comment, or react 👍 to this comment to take every recommended option."
+	roundReplyPlain = "Reply in plain words, in one comment."
+)
+
 // renderQuestions renders a question round of out, as round round on issue
 // (SPEC §9.1): the type line first when out sets a type, then the
-// questions with the recommended option first, then the cc line for
-// notify (SPEC §9). A typed output renders as the type
+// questions with the recommended option first and the reply line, then the
+// cc line for notify (SPEC §9). A typed output renders as the type
 // line and the cc line. A question's text goes inside the App's bold, so
-// it's escaped for it first (ivWordingStrong).
-func renderQuestions(out interviewOutput, issue, round int, notify []string) string {
+// it's escaped for it first (ivWordingStrong). The recommended option's
+// text holds no recommendedSep (recommendedText), so the first one on its
+// line is always the one before its why.
+func renderQuestions(out interviewOutput, issue, round int, reply string, notify []string) string {
 	var parts []string
 	if t := out.Type; t != nil {
 		parts = append(parts, renderTypeLine(*t))
@@ -582,14 +667,26 @@ func renderQuestions(out interviewOutput, issue, round int, notify []string) str
 				blocks[j] = "#" + strconv.Itoa(b)
 			}
 			lines = append(lines, "", fmt.Sprintf("**%d. %s** Blocks: %s", i+1, inline(ivWordingStrong(q.Text)), strings.Join(blocks, ", ")),
-				"   a. "+inline(q.Recommended.Text)+" (recommended): "+inline(q.Recommended.Why))
+				"   a. "+recommendedText(q.Recommended.Text)+recommendedSep+inline(q.Recommended.Why))
 			for j, o := range q.Others {
 				lines = append(lines, "   "+string(rune('b'+j))+". "+inline(o))
 			}
 		}
-		parts = append(parts, strings.Join(append(lines, "", "Reply in one comment, e.g. `1a 2c 3: free text`."), "\n"))
+		parts = append(parts, strings.Join(append(lines, "", reply), "\n"))
 	}
 	return github.Escape(strings.Join(append(parts, ccLines(notify)...), "\n\n"))
+}
+
+// recommendedSep is what a round's recommended option line has between
+// the option's text and its why (SPEC §9.1).
+const recommendedSep = " (recommended): "
+
+// recommendedText is the recommended option's text t, inline, with the "("
+// of each recommendedSep in it backslash-escaped, so it reads as typed but
+// holds no recommendedSep: AnswerByReaction cuts the line at the first one
+// (#956).
+func recommendedText(t string) string {
+	return strings.ReplaceAll(inline(t), recommendedSep, ` \`+recommendedSep[1:])
 }
 
 // renderSpec renders s as the issue body, in the SPEC §11.1 template.

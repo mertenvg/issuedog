@@ -6,6 +6,7 @@
   },
   "questions": [
     {
+      "kind": "direction",
       "text": "Where should the quote expiry be enforced?",
       "blocks": [
         123
@@ -20,6 +21,7 @@
       ]
     },
     {
+      "kind": "direction",
       "text": "Should expired quotes be deleted or kept for reporting?",
       "blocks": [
         123

@@ -162,7 +162,8 @@ func planSkipsReview(review bool, class state.Class, is state.Issue) bool {
 
 // planEntry returns the move that put is at planning: its latest
 // transition that bounds a round, looking through the planner's question
-// rounds (planRoundMove), which keep the issue at planning, and through
+// rounds (planRoundMove) and their answers by 👍 (roundAnswerMove), which
+// keep the issue at planning, and through
 // holds, as ivHoldLatest does with entries: a move into held, a held →
 // held marker, and a /resume back to the stage the issue was at, which
 // carries the round's bound (seen), keep the move from before the hold.
@@ -178,7 +179,7 @@ func planEntry(is state.Issue) github.Marker {
 		out := from == state.Held && to != state.Held
 		resume := out && m.Fields[state.FieldSeen] != "" && m.Fields["at"] == "" && m.Fields["by"] == "" &&
 			to == state.Stage(last.Fields["to"])
-		if (to == state.Held || resume || planRoundMove(m)) && last.Kind != "" {
+		if (to == state.Held || resume || planRoundMove(m) || roundAnswerMove(m)) && last.Kind != "" {
 			continue
 		}
 		last = m
@@ -197,7 +198,9 @@ func planEntry(is state.Issue) github.Marker {
 //   - A question round's move is planning → planning on plan-questions,
 //     with round= and questions=, the round the next of every stage's
 //     (#253), and its text the round in the SPEC §9.1 format, then the cc
-//     line (renderQuestions).
+//     line (renderQuestions), with the direction questions alone, which
+//     questions= counts, once each implementation question is recorded
+//     under the body's Decisions heading (recordImplementation).
 //   - A plan's move is planning → plan-review on plan-valid, or, when it
 //     skips review (planSkipsReview), which a revision never does,
 //     planning → planned on plan-no-review. It is one comment: the plan (renderPlan), the move's
@@ -239,13 +242,17 @@ func (p *Planner) Apply(ctx context.Context, a *Applier, r Result) error {
 		return wrap(err)
 	}
 	if out.Outcome == outcomeQuestions {
+		if err := a.recordImplementation(ctx, r.S, out.Questions); err != nil {
+			return wrap(err)
+		}
+		posted := directionQuestions(out.Questions)
 		m := r.Move(state.Planning, state.TriggerPlanQuestions)
 		if m.Fields == nil {
 			m.Fields = map[string]string{}
 		}
-		m.Fields["round"], m.Fields["questions"] = strconv.Itoa(f.Round), strconv.Itoa(len(out.Questions))
-		m.Text = renderQuestions(interviewOutput{Questions: out.Questions}, r.S.Number, f.Round, f.Notify)
-		logr.Infof("%s/%s#%d: posting planner round %d, of %d questions", a.Owner, a.Repo, r.S.Number, f.Round, len(out.Questions))
+		m.Fields["round"], m.Fields["questions"] = strconv.Itoa(f.Round), strconv.Itoa(len(posted))
+		m.Text = renderQuestions(interviewOutput{Questions: posted}, r.S.Number, f.Round, roundReplyThumb, f.Notify)
+		logr.Infof("%s/%s#%d: posting planner round %d, of %d questions", a.Owner, a.Repo, r.S.Number, f.Round, len(posted))
 		if err := a.Transition(ctx, r.S, r.Dirt.Has, m); err != nil {
 			return wrap(err)
 		}

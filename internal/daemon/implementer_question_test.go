@@ -52,7 +52,7 @@ func implementerRound(n, round int, run string, seen int64) string {
 		"**1. Should a quote booked at the exact second it expires be refused or accepted?** Blocks: #126\n" +
 		"   a. Refused (recommended): the expiry time is the first moment the quote is no longer valid, as the quote API documents it\n" +
 		"   b. Accepted, and refused only after that second\n\n" +
-		"Reply in one comment, e.g. `1a 2c 3: free text`.\n\n" +
+		"Reply in plain words, in one comment.\n\n" +
 		"cc @owner\n\n" +
 		fmt.Sprintf("<!-- issuedog:transition from=in-progress to=clarifying round=%d run=%s questions=1 seen=%d -->", round, run, seen)
 }

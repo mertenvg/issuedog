@@ -479,7 +479,7 @@ func TestDiscRunWhole(t *testing.T) {
 	resolved := discRunFind(t, f, 3, "from=held to=clarifying")
 	if got, want := l.added(3), []string{resolveLeaveText("`owner`", "clarifying", fmt.Sprintf("from=held to=clarifying at=clarifying origin=clarifying event=h%d resolved=%d seen=%d",
 		notice, resolveReactionAt(t, f, notice), entry)),
-		"### Questions for #3 (round 1)\n\n**1. Q1?** Blocks: #2\n   a. Yes (recommended): it's simplest\n   b. No\n\nReply in one comment, e.g. `1a 2c 3: free text`.\n\ncc @owner\n\n" +
+		"### Questions for #3 (round 1)\n\n**1. Q1?** Blocks: #2\n   a. Yes (recommended): it's simplest\n   b. No\n\nReply in plain words, in one comment, or react 👍 to this comment to take every recommended option.\n\ncc @owner\n\n" +
 			fmt.Sprintf("<!-- issuedog:transition from=clarifying to=clarifying origin=clarifying round=1 run=run3 questions=1 seen=%d -->", resolved)}; !slices.Equal(got, want) {
 		t.Errorf("#3's new comments\n%q\nwant\n%q", got, want)
 	}
@@ -1506,7 +1506,7 @@ func discRunDeletedAt(t testing.TB, f *githubtest.Fake, n int, key string) int64
 // #2.
 func discRunRound() map[string]any {
 	return map[string]any{"outcome": "questions", "questions": []map[string]any{{"text": "Q1?", "blocks": []int{2},
-		"recommended": map[string]any{"text": "Yes", "why": "it's simplest"}, "others": []string{"No"}}}}
+		"kind": "direction", "recommended": map[string]any{"text": "Yes", "why": "it's simplest"}, "others": []string{"No"}}}}
 }
 
 // discRunReplay is Replay of a whole run's loop, as a restart makes it:

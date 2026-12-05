@@ -122,10 +122,15 @@ const RewriteKind = "rewrite"
 //     access can delete it, which leaves e.Text empty: the rewrite is then
 //     not found, and the edits before it count again, which fails closed.
 //   - The App escapes "<!--" in all text it didn't write (SPEC §5.1), so
-//     any text of its own starting with an unescaped rewrite marker is one
-//     it put there. It does so only on a whole body it writes; its other
-//     body edit, the dirty note (daemon.Applier.MarkDirty), starts with
-//     the dirty marker and escapes the text it keeps.
+//     any text of its own starting with an unescaped rewrite marker is
+//     one it put there. It does so on a whole body it writes, and keeps
+//     it first when it adds decisions to such a body
+//     (daemon.Applier.RecordDecisions), only after step 1 has noted any
+//     dirty edit (MarkDirty), whose escaping removes the marker, or, for
+//     a run's result, when no one else edited the body since the run
+//     read it; its other body edit, the dirty note
+//     (daemon.Applier.MarkDirty), starts with the dirty marker and
+//     escapes the text it keeps.
 func Rewrote(e github.Edit, appSlug string) bool {
 	_, _, ok := ParseRewrite(e.Text)
 	return ok && IsApp(e.By, appSlug)

@@ -64,7 +64,8 @@ func TestImplementerSchemaShape(t *testing.T) {
 }
 
 // A question is the interviewer's own question shape, so the daemon checks
-// it as it checks the interviewer's (SPEC §9.1), not a near variant of it.
+// it as it checks the interviewer's (SPEC §9.1), not a near variant of it,
+// though it has no kind: only the interviewer's and the planner's are classed.
 func TestImplementerQuestionShapeIsTheInterviewers(t *testing.T) {
 	t.Parallel()
 	raw, err := StageSchema("interviewer")
@@ -79,6 +80,9 @@ func TestImplementerQuestionShapeIsTheInterviewers(t *testing.T) {
 	for _, k := range []string{"type", "items"} {
 		got := valueAt(t, implementer, "properties", "questions", k)
 		want := valueAt(t, interviewer, "properties", "questions", k)
+		if k == "items" {
+			want = unclassed(t, want)
+		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("questions.%s is %v, want the interviewer's %v", k, got, want)
 		}

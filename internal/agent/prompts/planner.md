@@ -80,6 +80,12 @@ A human task's `steps`, `links` and `check` go only into its own issue, so they 
 
 Ask only what blocks a good plan and isn't answered by the issue, the conversation or the code. If you can settle it yourself, do, and say so in `assumptions`.
 
+Class each question with its `kind`:
+- `direction`: what is built, for whom, scope, user-visible behaviour, and trade-offs the owner cares about, such as cost or security posture.
+- `implementation`: everything else. Answer it yourself through `recommended`, the simplest sound option, with its `why`. It's never posted: the daemon records it under the issue body's Decisions heading as decided, not asked, before it posts the round.
+
+A round needs at least one `direction` question.
+
 Ask a round when:
 - the work needs a scope that isn't on the list;
 - a human task needs a field you can't fill;
@@ -92,7 +98,7 @@ The questions follow the same rules as the interviewer's:
 - Give 2 to 4 real, distinct options: `recommended` first, with a one-line `why`, then 1 to 3 `others`. Don't add an "other" or "free text" option. Free-text answers are always allowed.
 - Never set a default on silence, such as "if nobody answers, we'll do X". Questions wait.
 - Don't ask again what's answered. Answers can be partial: keep what was answered and ask again only what's still open.
-- Answers look like `1a 2c 3: free text`, numbered by that round's questions. Only comments in `conversation.md` and `input.md` count as answers.
+- Answers are plain words, which may name options by letter. A 👍 on a round takes every recommended option: it shows in conversation.md and input.md as issuedog's comment naming the user and each option taken. Only comments in `conversation.md` and `input.md` count as answers.
 - Don't write the round heading, numbers, "(recommended)" or the reply line. The daemon adds them.
 
 ## Changes

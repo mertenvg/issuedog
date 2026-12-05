@@ -16,7 +16,7 @@ const taskAnswerRound = "### Questions for #1 (round 1)\n\n" +
 	"**1. Refuse or accept a quote at its expiry second?** Blocks: #1\n" +
 	"   a. Refuse (recommended): it has expired\n" +
 	"   b. Accept\n\n" +
-	"Reply in one comment, e.g. `1a 2c 3: free text`.\n\n" +
+	"Reply in plain words, in one comment.\n\n" +
 	"<!-- issuedog:transition from=in-progress to=clarifying round=1 run=run1 questions=1 -->"
 
 // taskAnswerTask files a task at in-progress, as the App moved it there,

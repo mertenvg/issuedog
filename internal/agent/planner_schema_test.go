@@ -573,3 +573,8 @@ func TestPlannerBadOutputs(t *testing.T) {
 		"no recommended why": {"questions", remove, []any{"questions", 0, "recommended", "why"}, "missing property 'why'"},
 	})
 }
+
+func TestPlannerQuestionKind(t *testing.T) {
+	t.Parallel()
+	checkQuestionKind(t, "planner")
+}

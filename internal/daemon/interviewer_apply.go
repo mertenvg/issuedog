@@ -223,8 +223,9 @@ func ivWordingOptions(s *github.Snapshot, appSlug string, dirty func(int64) bool
 
 // ivTrustedLogins returns the logins, each once, ignoring case, with a
 // clean comment on s by a trusted user: the people a spec's decision may
-// name, as Context lists them in the preamble. dirty is as for
-// state.Derive. The App's comments, and other bots', don't count.
+// name, as Context lists them in the preamble, then the users whose 👍
+// answered a round (roundAnswerLogins). dirty is as for state.Derive. The
+// App's comments, and other bots', don't count.
 func ivTrustedLogins(ctx context.Context, s *github.Snapshot, dirty func(int64) bool, appSlug string, tc trustCache) ([]string, error) {
 	var logins []string
 	for _, c := range s.Comments {
@@ -240,7 +241,7 @@ func ivTrustedLogins(ctx context.Context, s *github.Snapshot, dirty func(int64) 
 			logins = append(logins, c.Author.Login)
 		}
 	}
-	return logins, nil
+	return withLogins(logins, roundAnswerLogins(s, appSlug, dirty)), nil
 }
 
 // ivRoundCounts is the question count of each round in rounds, by its
@@ -292,7 +293,10 @@ func ivFactRounds(s *github.Snapshot, appSlug string, dirty func(int64) bool) []
 //     - A question round's is clarifying → clarifying on more-questions.
 //     It carries round= and questions= (SPEC §5, §9.1), and its
 //     text is the round in the SPEC §9.1 format, the type line first when
-//     it sets one, then the cc line (renderQuestions).
+//     it sets one, then the cc line (renderQuestions). It holds the
+//     direction questions alone, which questions= counts: unless the move
+//     is written already, each implementation question is recorded under
+//     the body's Decisions heading first (recordImplementation).
 //     - A typed outcome's is the same move with neither, and its text is
 //     the type line, that the next run writes it up as a task
 //     (ivTypedWaits), and the cc line.
@@ -489,10 +493,16 @@ func (iv *Interviewer) Apply(ctx context.Context, a *Applier, r Result) error {
 	// one too high, but Transition then writes no text or fields. The
 	// planner's rounds share the numbering (#253).
 	round := nextRound(allRounds(r.S, a.AppSlug, r.Dirt.Has))
+	if !moved {
+		if err := a.recordImplementation(ctx, r.S, out.Questions); err != nil {
+			return wrap(err)
+		}
+	}
+	out.Questions = directionQuestions(out.Questions)
 	m := hold.set(r.Move(to, trigger))
-	m.Text = renderQuestions(out, r.S.Number, round, notify)
+	m.Text = renderQuestions(out, r.S.Number, round, roundReplyThumb, notify)
 	if out.Outcome == outcomeTyped {
-		m.Text = strings.Join(append([]string{renderQuestions(out, r.S.Number, round, nil), ivTypedWaits}, ccLines(notify)...), "\n\n")
+		m.Text = strings.Join(append([]string{renderQuestions(out, r.S.Number, round, roundReplyThumb, nil), ivTypedWaits}, ccLines(notify)...), "\n\n")
 	} else {
 		if m.Fields == nil {
 			m.Fields = map[string]string{}

@@ -105,7 +105,7 @@ func digestRunFake(t testing.TB) *githubtest.Fake {
 // digestRunRound is the App's round comment on issue n: round round of
 // count questions, with the cc line and the round's move.
 func digestRunRound(n, round, count int, questions string) string {
-	return fmt.Sprintf("### Questions for #%d (round %d)\n\n%s\n\nReply in one comment, e.g. `1a 2c 3: free text`.\n\ncc @%s\n\n"+
+	return fmt.Sprintf("### Questions for #%d (round %d)\n\n%s\n\nReply in plain words, in one comment, or react 👍 to this comment to take every recommended option.\n\ncc @%s\n\n"+
 		"<!-- issuedog:transition from=clarifying to=clarifying run=r%d round=%d questions=%d -->", n, round, questions, digestRunOwner, round, round, count)
 }
 

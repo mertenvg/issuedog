@@ -8,7 +8,7 @@
 - **Question 1:** Where?
   - **a.** Server (recommended): one place
   - b. Client
-- Reply in one comment, e.g. `1a 2c 3: free text`.
+- Reply in plain words, or react 👍 to the round comment to take every recommended option.
 - Answer here: https://github.com/o/r/issues/3#issuecomment-301
 
 ### 2. #50: Issue 50 @​eve &lt;b>

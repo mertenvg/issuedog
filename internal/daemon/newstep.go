@@ -47,10 +47,11 @@ func RegisterStages(d *Daemon) (map[state.Stage]Stage, Stage) {
 // tr: the command and reaction handlers merged so far, /track and /ignore
 // among them, and the reaction triggers: first the end of a discussion hold
 // once a 👍 or a counter comment resolves it, on a held issue; then a 👍 on a
-// revision and a 👍 on a flag, each at its own stages, spec-review or
-// plan-review for a spec or plan revision, and intake for a flag, so at most
-// one of them acts on an issue; then a 👍 on a follow-up, or on its addendum
-// on its story, which the story's snapshot the daemon holds gives
+// revision, a 👍 on the latest interviewer or planner round and a 👍 on a
+// flag, each at its own stages, spec-review or plan-review for a spec or
+// plan revision, clarifying or planning for a round, and intake for a
+// flag, so at most one of them acts on an issue; then a 👍 on a follow-up,
+// or on its addendum on its story, which the story's snapshot the daemon holds gives
 // (Step.HeldSnap), at intake too, but with a stage label, so triage never
 // flagged it; then a 👍 on a human task itself, at needs-human, which a hold
 // the first ended may have returned it to; then a 👍 on a task's latest
@@ -70,6 +71,7 @@ func NewStep(a *Applier, tr github.Trust, models func() config.Models) *Step {
 	maps.Copy(st.Commands, SettingCommands(st.CurrentTrust(), models))
 	maps.Copy(st.Commands, FlagCommands())
 	approve, answer := ApproveByReaction(st.CurrentTrust()), FlagByReaction(st.CurrentTrust())
+	roundAnswer := AnswerByReaction(st.CurrentTrust())
 	errAck, resolved := ErrorByReaction(st.CurrentTrust()), ResolveByReaction(st.CurrentTrust())
 	done, handback := DoneByReaction(st.CurrentTrust()), HandoffByReaction(st.CurrentTrust())
 	followUp := FollowUpByReaction(st.CurrentTrust(), st.HeldSnap)
@@ -79,6 +81,9 @@ func NewStep(a *Applier, tr github.Trust, models func() config.Models) *Step {
 		}
 		if err := approve(ctx, a, s, d); err != nil {
 			return fmt.Errorf("approval by 👍: %w", err)
+		}
+		if err := roundAnswer(ctx, a, s, d); err != nil {
+			return fmt.Errorf("round answer by 👍: %w", err)
 		}
 		if err := answer(ctx, a, s, d); err != nil {
 			return fmt.Errorf("flag answer by 👍: %w", err)

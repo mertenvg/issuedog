@@ -591,7 +591,7 @@ func TestTypeErrLoopKeyedOnInputs(t *testing.T) {
 	}
 }
 
-// openErrInputs' failure to check a commenter's trust comes back wrapped,
+// trustedInputs' failure to check a commenter's trust comes back wrapped,
 // so errors.Is finds it.
 func TestTypeErrInputsTrustError(t *testing.T) {
 	t.Parallel()

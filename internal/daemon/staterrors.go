@@ -137,10 +137,10 @@ func openErrCopies(s *github.Snapshot, appSlug string, dirty func(int64) bool, k
 	return ids
 }
 
-// openErrInputs returns s's Inputs as step 1 gives them (Step.Run): the
+// trustedInputs returns s's Inputs as step 1 gives them (Step.Run): the
 // comments state.Issue.Inputs takes from those by a user trust trusts, not
 // a bot, that aren't dirty.
-func openErrInputs(ctx context.Context, trust github.Trust, s *github.Snapshot, is state.Issue, d Dirt) ([]github.Comment, error) {
+func trustedInputs(ctx context.Context, trust github.Trust, s *github.Snapshot, is state.Issue, d Dirt) ([]github.Comment, error) {
 	counts := map[int64]bool{}
 	known := map[string]bool{}
 	for _, c := range s.Comments {
@@ -193,7 +193,7 @@ func ErrorByReaction(trust github.Trust) func(ctx context.Context, a *Applier, s
 			}
 			return t, nil
 		}
-		open, err := openErrors(s, is, func() ([]github.Comment, error) { return openErrInputs(ctx, trust, s, is, d) }, a.closerErrEnded(s, d.Has, trust), a.branchesNow)
+		open, err := openErrors(s, is, func() ([]github.Comment, error) { return trustedInputs(ctx, trust, s, is, d) }, a.closerErrEnded(s, d.Has, trust), a.branchesNow)
 		if err != nil {
 			return wrap(err)
 		}

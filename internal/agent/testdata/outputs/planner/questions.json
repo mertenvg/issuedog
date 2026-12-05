@@ -2,6 +2,7 @@
   "outcome": "questions",
   "questions": [
     {
+      "kind": "direction",
       "text": "The MCP server's changes need a scope, and mcp isn't on the scopes list. Which scope should they use?",
       "blocks": [
         124
@@ -16,6 +17,7 @@
       ]
     },
     {
+      "kind": "direction",
       "text": "Should the quote lifetime be fixed at 24 hours in code, or a setting per deployment?",
       "blocks": [
         124
