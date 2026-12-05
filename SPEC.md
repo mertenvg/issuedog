@@ -610,7 +610,7 @@ The digest isn't in the pipeline and is never held by its own close or reopen: 9
 | `stage:clarifying` | interviewer | Numbered questions (section 9.1) |
 | `stage:spec-review` | interviewer | Spec written into the issue body (section 11.1) |
 | `stage:planning` | planner | Proposed stories or tasks in one comment |
-| `stage:plan-review` | none | Waiting for owner approval of the plan |
+| `stage:plan-review` | none | No longer a stage: an issue left here from before is moved on to `planned` or `planning` (7.2) |
 | `stage:planned` | story verifier when children close; implementer for a review's corrections (7.5, not built yet) | Parent of created sub-issues |
 | `stage:ready` | none | Task waiting for the scheduler |
 | `stage:in-progress` | implementer | Commits in the run clone |
@@ -625,8 +625,8 @@ The last two are the closed stages. They're valid only on a closed issue, so the
 
 The lifecycle of each type:
 
-- **Epic.** intake → clarifying → spec-review → planning → plan-review → planned → closed. An epic planned into tasks acts as its own story (section 4), so it ends as a story does, story branch included (7.5).
-- **Story.** Created from an approved epic plan, with its acceptance criteria in its body (11.6), and moved intake → planning by its first move (7.2). Then planning → plan-review (or straight to planned, see `plan.review`) → planned → closed. Not built yet: once story PRs are built (phase 4), a story with changes on its branch goes planned → pr-open → closed, closed by its PR's squash-merge into `main` (7.3, 7.5), and back from pr-open to planning or planned while a review or an open child sends it back (7.2).
+- **Epic.** intake → clarifying → spec-review → planning → planned → closed. An epic planned into tasks acts as its own story (section 4), so it ends as a story does, story branch included (7.5).
+- **Story.** Created from an approved epic plan, with its acceptance criteria in its body (11.6), and moved intake → planning by its first move (7.2). Then planning → planned → closed. Not built yet: once story PRs are built (phase 4), a story with changes on its branch goes planned → pr-open → closed, closed by its PR's squash-merge into `main` (7.3, 7.5), and back from pr-open to planning or planned while a review or an open child sends it back (7.2).
 - **Story filed by the owner.** intake → clarifying → spec-review → planning, then as a story.
 - **Task.** A task from the planner is created and moved intake → ready by its first move, or intake → needs-human for a human task (7.2, 11.3). Then ready → in-progress → verifying → pr-open → closed, with loops back through in-progress or needs-human, and from in-progress or verifying through clarifying to ready, on a question round (9.1). A task in a story closes when the App merges its PR into the story branch, and a task with no parent when its PR merges into `main` (7.5). A human task from the planner goes needs-human → closed. A follow-up (10.2) is created at intake and waits there until a trusted 👍 approves it, then moves intake → ready by its first move, its approval (7.2), and goes on as a task from the planner.
 - **Bug, or task filed by the owner.** intake → clarifying → ready, then as a task. At clarifying the interviewer asks rounds until nothing blocks it, then writes its body as a task (9.1, 11.2).
