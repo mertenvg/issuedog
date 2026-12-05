@@ -456,7 +456,7 @@ func (a *Applier) report(ctx context.Context, s *github.Snapshot, is state.Issue
 		return fmt.Errorf("report: %w", err)
 	}
 	text := fmt.Sprintf("I can't move this issue from `%s` to `%s` on %s: %s. It stays at `%s`.", is.Stage, m.To, m.Trigger, why, is.Stage)
-	if err := a.comment(ctx, s, join(github.Escape(text), marker)); err != nil {
+	if err := a.comment(ctx, s, join(github.Escape(discCC(text, a.Notify)), marker)); err != nil {
 		return fmt.Errorf("report: %w", err)
 	}
 	return nil

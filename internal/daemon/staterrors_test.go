@@ -57,6 +57,17 @@ func errAckPass(t testing.TB) func(*githubtest.Fake) error {
 	}
 }
 
+// errCC is the state error want as the App posts it with notify: its
+// text, then the cc line of notify, then its marker (discCC). With notify
+// empty there's no cc line, so it's want.
+func errCC(want string, notify ...string) string {
+	i := strings.LastIndex(want, "\n\n<!-- issuedog:error ")
+	if i < 0 || len(notify) == 0 {
+		return want
+	}
+	return want[:i] + "\n\ncc @" + strings.Join(notify, " @") + want[i:]
+}
+
 // errAckReply is the ack of the error kind/key by login's 👍 r.
 func errAckReply(login, kind, key string, r int64) string {
 	return fmt.Sprintf("Acknowledged, by `%s`'s 👍.\n\n<!-- issuedog:error kind=%s key=%s ack=r%d -->", login, kind, key, r)

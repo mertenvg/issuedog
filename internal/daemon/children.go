@@ -386,7 +386,7 @@ func (st *Step) childrenStuckReport(ctx context.Context, s *github.Snapshot, rev
 	}
 	text := fmt.Sprintf("I can't create the children of plan rev %d, as %s. "+
 		"I won't try again until this issue moves, as by `/hold` and `/resume`. The daemon's log has the error.", rev, stuck.why)
-	if err := st.comment(ctx, s, join(github.Escape(text), marker)); err != nil {
+	if err := st.comment(ctx, s, join(github.Escape(discCC(text, st.Notify)), marker)); err != nil {
 		return fmt.Errorf("report why the children can't be created: %w", err)
 	}
 	logr.Errorf("state error: %v", cause)

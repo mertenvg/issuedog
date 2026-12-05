@@ -80,6 +80,7 @@ func waitTexts(lines []waitLine) []string {
 
 // Each kind is found with its key, its link, its issue's title and
 // priority, and the lines that say what's decided and how to answer.
+// A state error's cc line, which mentioned notify on its issue, isn't one.
 func TestWaitFindKinds(t *testing.T) {
 	t.Parallel()
 	round := interviewOutput{Outcome: outcomeQuestions, Questions: []interviewQuestion{
@@ -95,7 +96,7 @@ func TestWaitFindKinds(t *testing.T) {
 		prio  int
 		lines []waitLine
 	}{
-		{"state error", waitSnap(1, []string{"Priority:P0"}, "I can't move this issue.\nIt stays.\n\n<!-- issuedog:error kind=transition key=50 -->"),
+		{"state error", waitSnap(1, []string{"Priority:P0"}, "I can't move this issue.\nIt stays.\n\ncc @owner\n\n<!-- issuedog:error kind=transition key=50 -->"),
 			waitError, "err-1-transition-50", "https://github.com/o/r/issues/1#issuecomment-101", 0, []waitLine{
 				{Text: "State error `transition`, keyed `50`."},
 				{Text: "I can't move this issue.", Copied: true}, {Text: "It stays.", Copied: true},
