@@ -84,7 +84,7 @@ func TestVerifierRoundRunThenVerdictThenChecks(t *testing.T) {
 	v.out(2, commits)
 	v.out(3, ivResult(t, verifierOutput(t, "request_changes")))
 	v.out(4, commits)
-	n := verifierRoundTask(f)
+	n := replannedVerifierRoundTask(f)
 
 	v.pass()
 	v.checkRun(1, state.InProgress, 1, "low")
@@ -144,7 +144,7 @@ func TestVerifierRoundChecksThenRunThenVerdict(t *testing.T) {
 	v.out(3, commits)
 	v.out(4, ivResult(t, verifierOutput(t, "request_changes")))
 	v.out(5, commits)
-	n := verifierRoundTask(f)
+	n := replannedVerifierRoundTask(f)
 
 	v.pass()
 	v.checkRun(1, state.InProgress, 1, "low")
@@ -237,7 +237,7 @@ func TestVerifierRoundSavedAtTheCap(t *testing.T) {
 	v.out(2, request)
 	v.out(3, commits)
 	v.out(4, request)
-	n := verifierRoundTask(f)
+	n := replannedVerifierRoundTask(f)
 	v.passes(5)
 	f.FailWrite(len(f.Writes()) + 1)
 	if err := v.d.Iterate(context.Background()); err == nil {

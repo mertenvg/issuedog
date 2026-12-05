@@ -303,7 +303,7 @@ func TestVerifierNoVerdictAtCap(t *testing.T) {
 			f := newFake(t)
 			v := newVerdictRig(t, f, 1)
 			head := v.head()
-			n, _ := verifierTask(f, head)
+			n, _ := replannedVerifierTask(f, head)
 			v.out(1, tt.out(t))
 			v.passes(2)
 			if got := pickStage(f, n); got != "stage:needs-human" {
@@ -495,7 +495,7 @@ func TestVerifierCrashAfterTheMove(t *testing.T) {
 				f := newFake(t)
 				v := newVerdictRig(t, f, tt.limit)
 				head := v.head()
-				verifierReplayTask(f, tt.attempt, head)
+				replannedReplayTask(f, tt.attempt, head)
 				n := 1
 				v.out(1, failOut)
 				v.out(2, ivResult(t, verifierOutput(t, "request_changes")))
@@ -549,7 +549,7 @@ func TestVerifierCapHandsOff(t *testing.T) {
 	f := newFake(t)
 	v := newVerdictRig(t, f, 1)
 	head := v.head()
-	n, move := verifierTask(f, head)
+	n, move := replannedVerifierTask(f, head)
 	f.AddLabel(n, "owner", "verifier-model:opus")
 	v.out(1, verifierRan(t, verifierOutput(t, "request_changes"), "claude-opus-5-5"))
 	v.passes(2)

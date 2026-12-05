@@ -245,7 +245,7 @@ func TestVerifierFailedRunOnTheLastAttempt(t *testing.T) {
 	head := v.head()
 	n := f.AddIssue("owner", "Refuse an expired quote", "Booking an expired quote returns 410.", "type:task", "priority:p1", "scope:booking")
 	f.AddLabel(n, app, "stage:verifying")
-	f.AddComment(n, app, "The implementer committed.\n\n<!-- issuedog:transition from=in-progress to=verifying attempt=2 run=r1 head="+head+" -->")
+	f.AddComment(n, app, "The implementer committed.\n\n"+replannedBefore+"\n<!-- issuedog:transition from=in-progress to=verifying attempt=2 run=r1 head="+head+" -->")
 	v.out(1, failOut)
 	v.out(2, ivResult(t, verifierOutput(t, "request_changes")))
 	v.passes(2)

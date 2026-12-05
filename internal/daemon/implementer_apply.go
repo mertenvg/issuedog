@@ -299,6 +299,7 @@ var verifierTriggers = map[state.Stage]state.Trigger{
 	state.InProgress: state.TriggerFindings,
 	state.NeedsHuman: state.TriggerAttemptCap,
 	state.Clarifying: state.TriggerVerifierQuestion,
+	state.Planning:   state.TriggerReplan,
 	state.PROpen:     state.TriggerVerified,
 }
 

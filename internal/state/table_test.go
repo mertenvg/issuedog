@@ -48,8 +48,10 @@ func TestLookupFindsEveryRow(t *testing.T) {
 		{InProgress, Verifying, ClassTask, TriggerImplemented},
 		{InProgress, NeedsHuman, ClassOwnerTask, TriggerImplementerBlocked},
 		{InProgress, NeedsHuman, ClassBug, TriggerAttemptCap},
+		{InProgress, Planning, ClassTask, TriggerReplan},
 		{Verifying, InProgress, ClassTask, TriggerFindings},
 		{Verifying, NeedsHuman, ClassTask, TriggerAttemptCap},
+		{Verifying, Planning, ClassBug, TriggerReplan},
 		{Verifying, Clarifying, ClassTask, TriggerVerifierQuestion},
 		{Verifying, PROpen, ClassBug, TriggerVerified},
 		{Verifying, PROpen, ClassTask, TriggerPersonPushed},
@@ -129,6 +131,9 @@ func TestLookupMissing(t *testing.T) {
 		{"placeholder as input", Held, PreviousAt, ClassTask, TriggerResume},
 		{"closed is not open", Closed, Held, ClassTask, TriggerHold},
 		{"nothing to merge hands off no more", Verifying, NeedsHuman, ClassTask, TriggerNothingToMerge},
+		{"human task re-planned", InProgress, Planning, ClassHumanTask, TriggerReplan},
+		{"re-plan to anywhere but planning", Verifying, Ready, ClassTask, TriggerReplan},
+		{"re-plan from pr-open", PROpen, Planning, ClassTask, TriggerReplan},
 	} {
 		if _, err := Lookup(c.from, c.to, c.class, c.trigger); !errors.Is(err, ErrNoTransition) {
 			t.Errorf("%s: got %v, want ErrNoTransition", c.name, err)
@@ -390,6 +395,8 @@ func TestFits(t *testing.T) {
 		{"a new bug at in-progress", InProgress, fitsItems["new-bug"], false},
 		{"a human task at in-progress", InProgress, fitsItems["human-task"], false},
 		{"an untyped issue at planning", Planning, fitsItems["untyped"], false},
+		{"a task at planning, as a re-plan moves it", Planning, fitsItems["task"], true},
+		{"a human task at planning", Planning, fitsItems["human-task"], false},
 		{"an untyped issue at closed", Closed, fitsItems["untyped"], true},
 		{"feature at closed", Closed, fitsItems["feature"], false},
 		{"a placeholder from", AnyOpen, fitsItems["epic"], false},
@@ -410,7 +417,7 @@ func TestFits(t *testing.T) {
 func TestFitsEveryClass(t *testing.T) {
 	always := []Stage{Intake, Clarifying, Held}
 	story := []Stage{Planning, PlanReview, Planned, Closed}
-	task := []Stage{Ready, InProgress, Verifying, PROpen, NeedsHuman, Closed}
+	task := []Stage{Ready, InProgress, Verifying, PROpen, NeedsHuman, Planning, Closed}
 	want := map[string][]Stage{
 		"epic":           append([]Stage{SpecReview}, story...),
 		"story":          story,
@@ -515,7 +522,7 @@ func TestOriginInACommentKeepsTheClass(t *testing.T) {
 	}{
 		{"a plan task", edited(task), clean, ClassTask, InProgress, SpecReview},
 		{"a human task", edited(human), clean, ClassHumanTask, NeedsHuman, InProgress},
-		{"a plan task whose comment is dirty", edited(task), dirtyIDs(1), ClassOwnerTask, InProgress, Planning},
+		{"a plan task whose comment is dirty", edited(task), dirtyIDs(1), ClassOwnerTask, InProgress, PlanReview},
 	} {
 		it := Derive(tt.s, slug, tt.dirty).Item
 		if c, err := ClassOf(it); err != nil || c != tt.want {

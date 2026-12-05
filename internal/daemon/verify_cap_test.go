@@ -18,7 +18,8 @@ import (
 // → needs-human on attempt-cap, keyed as the findings move would be, with
 // a hand-off giving the findings, never back to in-progress. /done or a
 // trusted 👍 on it starts a new round, and while it waits, the digest
-// lists it and notify is assigned.
+// lists it and notify is assigned. Its tasks were re-planned before
+// (replannedTask), as a first cap re-plans the task instead (replan_test.go).
 
 // verifyCapFields is the verify cap's hand-off on task 1 from its fields
 // on, with the cc line for owner.
@@ -67,7 +68,7 @@ func TestVerifyCapHandsOff(t *testing.T) {
 		t.Run("max_attempts "+strconv.Itoa(limit), func(t *testing.T) {
 			t.Parallel()
 			f := newFake(t)
-			n := implementerTask(f)
+			n := replannedTask(f)
 			commits := ivResult(t, implementerOutput(t, "commits"))
 			outs := slices.Repeat([]string{commits}, limit+1)
 			g := roundRig(t, f, roundConfig(limit, "high"), outs...)
@@ -136,7 +137,7 @@ func TestVerifyCapHandsOff(t *testing.T) {
 func TestVerifyCapAfterFailedRun(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
-	n := implementerTask(f)
+	n := replannedTask(f)
 	g := roundRig(t, f, roundConfig(2, "high"), failOut, ivResult(t, implementerOutput(t, "commits")))
 	g.pass()
 	g.pass()
@@ -171,7 +172,7 @@ func TestVerifyCapReplay(t *testing.T) {
 	moves := map[*githubtest.Fake]int64{}
 	githubtest.Replay(t, func(tb testing.TB) *githubtest.Fake {
 		f := newFake(tb)
-		moves[f] = roundVerifying(f, head)
+		moves[f] = replannedVerifying(f, head)
 		return f
 	}, func(f *githubtest.Fake) error {
 		g := verifyRig(t, f, o)

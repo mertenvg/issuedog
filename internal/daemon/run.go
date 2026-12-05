@@ -1584,6 +1584,13 @@ func (r *Runs) atCap(ctx context.Context, st Stage, l Lease) error {
 // That releases the worker (SPEC §8.1), and /done or a trusted 👍 on the
 // hand-off sends the task back to ready, a new round (handback.go).
 //
+// On a task not re-planned before (replannedBefore), the move is to
+// planning on replan instead, keyed the same, with replan=1 and seen=:
+// the task is re-planned once before any hand-off (SPEC §8.3). Its
+// comment is renderReplanNotice's, with the round's account since
+// taskRoundBound (roundAccount), which quotes why each failed run failed
+// (roundFailures). It hands nothing off, so it has no cc line.
+//
 // With l.Stage verifying, it's the verifier's cap: l's run was the last of
 // loop.max_attempts failed in a row on the head, so the task moves
 // verifying → needs-human the same way, keyed and with seen= the same, but
@@ -1628,6 +1635,17 @@ func (r *Runs) capHandoff(ctx context.Context, st Stage, l Lease) error {
 		return nil
 	}
 	attempts := max(r.limit(), l.Attempt)
+	if l.Stage == state.InProgress && !replannedBefore(is) {
+		account := roundAccount(s, is, taskRoundBound(is), roundFailures(l, r.failures), "")
+		m := Move{To: state.Planning, Trigger: state.TriggerReplan, Key: capHandoffKey(l.AttemptKey), Fields: replanFields(l.Seen),
+			Text: renderReplanNotice(attempts, account)}
+		if err := a.Transition(ctx, s, d.Has, m); err != nil {
+			return wrap(err)
+		}
+		logr.Warnf("%s/%s#%d: the task's %d attempts in its round failed, %s runs and verifies, so it's re-planned once at %s",
+			a.Owner, a.Repo, l.Issue, attempts, st.Agent(), state.Planning)
+		return nil
+	}
 	text := renderCapHandoff(attempts, l.PublicFailure, l.Issue, r.Daemon.Config.Notify)
 	failed := fmt.Sprintf("the task's %d attempts in its round failed, %s runs and verifies", attempts, st.Agent())
 	if l.Stage == state.Verifying {

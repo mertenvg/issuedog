@@ -221,7 +221,11 @@ func TestCheckVerifier(t *testing.T) {
 	const hostile = "/work/run1 @alice"
 	f := verifierFacts{Head: "abc", Attempt: 1, Limit: 3, Issue: 7, Notify: []string{"owner"}, Scopes: []string{"booking", "tooling"}, MaxQuestions: 2, Round: 1}
 	cap := f
-	cap.Attempt = 3
+	cap.Attempt, cap.Replanned = 3, true
+	// replan is cap on a task not re-planned before: its comment is the
+	// re-plan's notice, whose account cuts the findings, so it always fits.
+	replan := cap
+	replan.Replanned = false
 	finding := verifierFinding{Criterion: "c", Class: "criterion", Detail: "d"}
 	question := interviewQuestion{Text: hostile, Blocks: []int{7}, Recommended: interviewOption{Text: "a", Why: "w"}, Others: []string{"b"}}
 	// asked is question with change made to it, as a round's only question.
@@ -280,6 +284,7 @@ func TestCheckVerifier(t *testing.T) {
 		{"a hand-off past the limit", withDetail(roomFor(cap) + 1), cap,
 			[]string{fmt.Sprintf("rule length: the comment is %d characters, over %d", maxText-textRoom+1, maxText-textRoom)}},
 		{"findings that fit, but wouldn't as a hand-off", withDetail(roomFor(f)), f, nil},
+		{"a re-plan with findings past the hand-off's limit", withDetail(roomFor(cap) + 1), replan, nil},
 		{"a question", verifierOutput{Verdict: verdictQuestion, Questions: []interviewQuestion{question}}, f, nil},
 		{"a question with empty findings", verifierOutput{Verdict: verdictQuestion, Questions: []interviewQuestion{question}, Findings: []verifierFinding{}}, f, nil},
 		{"a question with none", verifierOutput{Verdict: verdictQuestion}, f, []string{"rule outcome: question has questions"}},
@@ -323,15 +328,16 @@ func TestCheckVerifier(t *testing.T) {
 	}
 }
 
-// With the stand-in's cause at its longest, the findings comment and the
-// hand-off both fit, with notify at its longest too, as neither can fail the
-// check that a run's own verdict must pass.
+// With the stand-in's cause at its longest, the findings comment, the
+// re-plan's notice and the hand-off all fit, with notify at its longest
+// too, as none can fail the check that a run's own verdict must pass.
 func TestNoVerdictWorstCaseFits(t *testing.T) {
 	t.Parallel()
 	out := verifierOutput{Verdict: verdictRequestChanges, NoVerdict: strings.Repeat("x", maxLastFailure)}
 	for _, f := range []verifierFacts{
 		{Head: strings.Repeat("a", 64), Attempt: 1, Limit: 3, Issue: 1},
-		{Head: strings.Repeat("a", 64), Attempt: 3, Limit: 3, Issue: 1, Notify: []string{strings.Repeat("o", 39)}},
+		{Head: strings.Repeat("a", 64), Attempt: 3, Limit: 3, Issue: 1, Notify: []string{strings.Repeat("o", 39)}, Replanned: true},
+		{Head: strings.Repeat("a", 64), Attempt: 3, Limit: 3, Issue: 1},
 	} {
 		if n := textLen(changesComment(out, f)); n > maxText-textRoom {
 			t.Errorf("the comment is %d characters, over %d", n, maxText-textRoom)
@@ -341,22 +347,32 @@ func TestNoVerdictWorstCaseFits(t *testing.T) {
 
 // changesComment is the findings below the round's last attempt, and from
 // it on the hand-off, past a loop.max_attempts lowered since too, whose
-// opening counts the attempts the findings name.
+// opening counts the attempts the findings name, on a task re-planned
+// before. On one that wasn't, it's the re-plan's comment from Replan, with
+// the findings as the last attempt's, or with no Replan, the notice with
+// the findings alone, fenced and escaped.
 func TestChangesComment(t *testing.T) {
 	t.Parallel()
-	out := verifierOutput{Verdict: verdictRequestChanges, Findings: []verifierFinding{{Criterion: "c", Class: "trust", Detail: "d"}}}
+	out := verifierOutput{Verdict: verdictRequestChanges, Findings: []verifierFinding{{Criterion: "c", Class: "trust", Detail: "d @alice"}}}
+	verdict := verdictText("abc", 3, 3, out)
+	replan := func(attempts int, last string) string { return fmt.Sprintf("re-plan of %d, last %q", attempts, last) }
 	for _, tt := range []struct {
 		name           string
 		attempt, limit int
+		replanned      bool
+		replan         func(int, string) string
 		want           string
+		whole          bool
 	}{
-		{"below the cap", 2, 3, "The verifier asked for changes on attempt 2 of 3,"},
-		{"no attempt", 0, 3, "The verifier asked for changes at"},
-		{"at the cap", 3, 3, "This task's 3 attempts in this round failed,"},
-		{"past a lowered cap", 3, 2, "This task's 3 attempts in this round failed,"},
+		{"below the cap", 2, 3, true, nil, "The verifier asked for changes on attempt 2 of 3,", false},
+		{"no attempt", 0, 3, false, nil, "The verifier asked for changes at", false},
+		{"at the cap", 3, 3, true, nil, "This task's 3 attempts in this round failed,", false},
+		{"past a lowered cap", 3, 2, true, nil, "This task's 3 attempts in this round failed,", false},
+		{"at the cap, not re-planned before", 3, 3, false, replan, replan(3, verdict), true},
+		{"at the cap, with no Replan", 3, 3, false, nil, renderReplanNotice(3, github.Escape(ivFenced(verdict))), true},
 	} {
-		got := changesComment(out, verifierFacts{Head: "abc", Attempt: tt.attempt, Limit: tt.limit, Issue: 7})
-		if !strings.HasPrefix(got, tt.want) {
+		got := changesComment(out, verifierFacts{Head: "abc", Attempt: tt.attempt, Limit: tt.limit, Issue: 7, Replanned: tt.replanned, Replan: tt.replan})
+		if tt.whole && got != tt.want || !tt.whole && !strings.HasPrefix(got, tt.want) {
 			t.Errorf("%s: changesComment =\n%s\nwant it to start %q", tt.name, got, tt.want)
 		}
 	}

@@ -30,7 +30,8 @@ func TestTypeErrCause(t *testing.T) {
 		{state.SpecReview, "bug", true},
 		{state.SpecReview, "", true},
 		{state.Planning, "story", false},
-		{state.Planning, "task", true},
+		{state.Planning, "task", false}, // a re-plan on its attempt cap moves it there
+		{state.PlanReview, "task", true},
 		{state.Ready, "task", false},
 		{state.Ready, "bug", false},
 		{state.Ready, "epic", true},

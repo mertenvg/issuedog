@@ -131,6 +131,12 @@ type verifierFacts struct {
 	// MaxQuestions is loop.max_questions_per_round, and Round the number a
 	// question round takes, the next of every stage's (SPEC §9.1).
 	MaxQuestions, Round int
+	// Replanned is whether the task was re-planned on an attempt cap
+	// before (replannedBefore), so its cap hands it off, and Replan the
+	// comment of its move to planning in its place, with last the last
+	// attempt's findings (replanText), or nil for none.
+	Replanned bool
+	Replan    func(attempts int, last string) string
 }
 
 // facts are what checkVerifier holds r's output to, on an issue in state is
@@ -138,8 +144,13 @@ type verifierFacts struct {
 func (v *Verifier) facts(r Result, is state.Issue, appSlug string) verifierFacts {
 	c := v.Daemon.Config
 	return verifierFacts{Head: r.Start, Attempt: verifyAttempt(is), Limit: int(c.Loop.MaxAttempts), Issue: r.S.Number, Notify: c.Notify, Scopes: c.Scopes,
-		MaxQuestions: int(c.Loop.MaxQuestionsPerRound), Round: nextRound(allRounds(r.S, appSlug, r.Dirt.Has))}
+		MaxQuestions: int(c.Loop.MaxQuestionsPerRound), Round: nextRound(allRounds(r.S, appSlug, r.Dirt.Has)),
+		Replanned: replannedBefore(is), Replan: func(attempts int, last string) string { return replanText(r.S, is, attempts, last) }}
 }
+
+// replans reports whether a request_changes re-plans the task in place of
+// the verify cap's hand-off: at the cap, on a task not re-planned before.
+func (f verifierFacts) replans() bool { return f.atCap() && !f.Replanned }
 
 // atCap reports whether the head judged is the round's last attempt's, or
 // one past a loop.max_attempts lowered since (SPEC §8.3). A move into
@@ -154,9 +165,17 @@ func questionComment(out verifierOutput, f verifierFacts) string {
 }
 
 // changesComment is the comment request_changes posts: the findings
-// (renderVerdict), or on the round's last attempt, the verify cap's hand-off
-// with them (renderVerifyCapHandoff).
+// (renderVerdict), or on the round's last attempt, the re-plan's notice with
+// them (verifierFacts.Replan), on a task not re-planned before, or else the
+// verify cap's hand-off with them (renderVerifyCapHandoff).
 func changesComment(out verifierOutput, f verifierFacts) string {
+	if f.replans() {
+		last := verdictText(f.Head, f.Attempt, f.Limit, out)
+		if f.Replan == nil {
+			return renderReplanNotice(f.Attempt, github.Escape(ivFenced(firstChars(last, findingChars))))
+		}
+		return f.Replan(f.Attempt, last)
+	}
 	if f.atCap() {
 		return renderVerifyCapHandoff(f.Attempt, verdictText(f.Head, f.Attempt, f.Limit, out), f.Issue, f.Notify)
 	}
@@ -441,10 +460,31 @@ func applyQuestion(ctx context.Context, a *Applier, r Result, out verifierOutput
 //     and its comment the verify cap's hand-off, with the findings in it,
 //     which ends in the cc line for notify. That releases the worker
 //     (SPEC §8.1), and /done or a trusted 👍 on the hand-off sends the task
-//     back to ready, a new round (handback.go).
+//     back to ready, a new round (handback.go). On a task not re-planned
+//     before, it's verifying → planning on replan instead, with head= and
+//     replan=1, and its comment the re-plan's notice with the round's
+//     account, the findings last (changesComment), with no cc line.
 //
-// Either move carries the run's decisions marker, if it has decisions.
+// Each move carries the run's decisions marker, if it has decisions.
 func applyChanges(ctx context.Context, a *Applier, r Result, out verifierOutput, f verifierFacts) error {
+	if f.replans() {
+		m := r.Move(state.Planning, state.TriggerReplan)
+		if m.Fields == nil {
+			m.Fields = map[string]string{}
+		}
+		m.Fields["head"], m.Fields[fieldReplan] = f.Head, "1"
+		m.Text = changesComment(out, f)
+		var err error
+		if m.Markers, err = withDecisions(m.Markers, out.Decisions); err != nil {
+			return fmt.Errorf("re-plan on the verify cap: %w", err)
+		}
+		if err := a.Transition(ctx, r.S, r.Dirt.Has, m); err != nil {
+			return fmt.Errorf("re-plan on the verify cap: %w", err)
+		}
+		logr.Warnf("%s/%s#%d: run %s fails its head %s on attempt %d of %d, so it's re-planned once at %s",
+			a.Owner, a.Repo, r.S.Number, r.RunID, f.Head, f.Attempt, f.Limit, state.Planning)
+		return nil
+	}
 	if f.atCap() {
 		m := r.Move(state.NeedsHuman, state.TriggerAttemptCap)
 		m.Text = changesComment(out, f)
