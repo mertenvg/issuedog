@@ -850,3 +850,42 @@ func TestPersonHeadReviewFirst(t *testing.T) {
 		t.Errorf("the PR's labels = %q; want no %s", got, prHighRiskLabel)
 	}
 }
+
+// A person's head that changes CLAUDE.md, an agent-config path, passes the
+// checks, and the verifier asks for changes: its PR's body, naming it as
+// failing, opens with Look at these first, listing CLAUDE.md, read against
+// its target, main, as the checks' failure reads it, and the PR gets
+// review:high-risk (SPEC §9.5, §11.5). A later person's head that removes
+// it again, which the verifier sends back too, has no such section, and
+// the PR loses the label, so body and label agree on each head.
+func TestPersonHeadVerifierFailsReviewFirst(t *testing.T) {
+	t.Parallel()
+	f, v, head := personRig(t)
+	pr := f.State().PRs[0].Number
+	tip := v.personCommit(head, map[string]string{"CLAUDE.md": "Be terse.\n"})
+	v.pass()
+	v.out(1, ivResult(t, verifierOutput(t, "request_changes")))
+	v.pass()
+	personBack(t, f, tip)
+	section := "## Look at these first\n\n- `CLAUDE.md`, added: a protected path\n\n" + prReviewFirstMain
+	if got, want := f.State().PRs[0].Body, section+"\n\n"+personFailedBody(tip); got != want {
+		t.Errorf("the PR's body =\n%s\nwant\n%s", got, want)
+	}
+	if got := f.State().Issues[pr-1].Labels; !slices.Contains(got, prHighRiskLabel) {
+		t.Errorf("the PR's labels = %q; want %s among them", got, prHighRiskLabel)
+	}
+
+	v.passes(2)
+	fixed := v.personCommit(tip, nil, "CLAUDE.md")
+	v.pass()
+	v.out(2, ivResult(t, verifierOutput(t, "request_changes")))
+	v.pass()
+	personBack(t, f, fixed)
+	if got, want := f.State().PRs[0].Body, personFailedBody(fixed); got != want {
+		t.Errorf("the PR's body =\n%s\nwant\n%s", got, want)
+	}
+	if got := f.State().Issues[pr-1].Labels; slices.Contains(got, prHighRiskLabel) {
+		t.Errorf("the PR's labels = %q; want no %s", got, prHighRiskLabel)
+	}
+	personNever(t, f)
+}

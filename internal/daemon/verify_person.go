@@ -69,28 +69,41 @@ type personResult struct {
 	Text                      func(pr int) string
 }
 
-// prBaseOf is the base of task s's PR (SPEC §7.5), as the bare clone's
-// branches name it as the pass's sync left them, so at no request, and
-// true: prBase for a task with no parent, or else the branch with its
-// parent's prefix, its story branch, as its checks named it
-// (storyTarget). Its parent with no branch, or two branches with that
-// prefix, give false, as no PR into either can be told apart.
-func (d *Daemon) prBaseOf(ctx context.Context, s *github.Snapshot) (string, bool, error) {
+// prTargetOf is the target task s's head was checked against (SPEC §7.5,
+// §10.1), as the bare clone's branches name it as the pass's sync left
+// them, so at no request, and true: main's commit main for a task with no
+// parent (mainTarget), or else the branch with its parent's prefix, its
+// story branch, as its checks named it (storyTarget), at its tip, and for
+// a conflict bug (conflictMain), with Base its conflicted merge of the
+// main commit it names and that tip, built in the bare repo, where its
+// own diff starts. Its branch, or prBase, is its PR's base (targetBase).
+// Its parent with no branch, or two branches with that prefix, give
+// false, as no PR into either can be told apart.
+func (d *Daemon) prTargetOf(ctx context.Context, s *github.Snapshot, main string) (VerifyTarget, bool, error) {
 	if s.Parent == 0 {
-		return prBase, true, nil
+		return mainTarget(main), true, nil
 	}
 	branches, err := d.Clone.Branches(ctx, taskBranchPrefix(s.Parent))
 	if err != nil {
-		return "", false, fmt.Errorf("list the story's branches: %w", err)
+		return VerifyTarget{}, false, fmt.Errorf("list the story's branches: %w", err)
 	}
 	branch, tip, err := taskBranch(s.Parent, "", branches)
 	switch {
 	case errors.Is(err, errTwoBranches):
-		return "", false, nil
+		return VerifyTarget{}, false, nil
 	case err != nil:
-		return "", false, fmt.Errorf("name the story's branch: %w", err)
+		return VerifyTarget{}, false, fmt.Errorf("name the story's branch: %w", err)
+	case tip == "":
+		return VerifyTarget{}, false, nil
 	}
-	return branch, tip != "", nil
+	t := VerifyTarget{Branch: branch, SHA: tip}
+	if conflict := d.conflictMain(s); conflict != "" {
+		if t.Base, t.Conflicts, err = d.Clone.ConflictMerge(ctx, s.Number, conflict, tip); err != nil {
+			return VerifyTarget{}, false, fmt.Errorf("build the conflicted merge of main's %s and the tip %s: %w", conflict, tip, err)
+		}
+		t.Baseline = conflict
+	}
+	return t, true, nil
 }
 
 // targetBase is the base of the PR of a task whose head was checked
@@ -260,32 +273,37 @@ func (r *Runs) personPass(ctx context.Context, rd Ready, is state.Issue, head st
 // by the run, with its seen=, model=, effort= and ran=, and no attempt=,
 // with issuedog/verify failure on the head, the verdict as verdictText
 // gives it (personBack, personFailed). Its PR is found among those to its
-// base, main, or for a task in a story its story branch (prBaseOf). Its
-// notes and candidates are dropped, as any request_changes' are.
+// base, main, or for a task in a story its story branch, and its body
+// opens with the head's review-first and escalation paths against that
+// target, which review:high-risk follows (prTargetOf, prReviewOf), as a
+// failure of the checks has it (personFindings). Its notes and candidates
+// are dropped, as any request_changes' are.
 func (v *Verifier) personChanges(ctx context.Context, r Result, is state.Issue, out verifierOutput, f verifierFacts) error {
 	m := r.Move(state.PROpen, state.TriggerPersonPushed)
 	if m.Fields == nil {
 		m.Fields = map[string]string{}
 	}
-	base, named, err := v.Daemon.prBaseOf(ctx, r.S)
-	if err != nil {
-		return fmt.Errorf("move a person's head back on the verifier's findings: %w", err)
-	}
-	if !named {
-		base = ""
-	}
-	res := v.Daemon.personFailed(r.S, is, f.Head, base, verdictText(f.Head, f.Attempt, f.Limit, out), reviewFirst{})
 	// The verifier ran on a head whose checks passed against its target as
 	// the pass's sync left it (startAfterChecks): main's commit, or for a
 	// task in a story its story branch's tip, with the story's baseline.
 	// The check names the newest main commit in the head's history
 	// (checkedMain), read from this pass's main: the run's, unless main
 	// moved during it, or for a head on its story branch, the story's
-	// baseline.
+	// baseline. The target is read again from this pass's main and story
+	// branch too (prTargetOf), as a restart forgets the checks' pass.
 	main, err := v.Daemon.Clone.Resolve(ctx, "main")
 	if err != nil {
 		return fmt.Errorf("move a person's head back on the verifier's findings: read main: %w", err)
 	}
+	t, named, err := v.Daemon.prTargetOf(ctx, r.S, main)
+	if err != nil {
+		return fmt.Errorf("move a person's head back on the verifier's findings: %w", err)
+	}
+	base, rv := "", reviewFirst{}
+	if named {
+		base, rv = targetBase(t), v.Daemon.prReviewOf(ctx, r.S.Number, f.Head, t, logr.Warnf)
+	}
+	res := v.Daemon.personFailed(r.S, is, f.Head, base, verdictText(f.Head, f.Attempt, f.Limit, out), rv)
 	res.Main = main
 	if err := v.Daemon.personBack(ctx, r.S, r.Dirt, m, f.Head, res); err != nil {
 		return fmt.Errorf("move a person's head back on the verifier's findings: %w", err)
@@ -296,7 +314,7 @@ func (v *Verifier) personChanges(ctx context.Context, r Result, is state.Issue, 
 // personFailed is what a person's head that fails verify goes back to
 // pr-open with, task s's, whose state is is, and whose PR's base is base,
 // prBase, or for a task in a story its story branch, or "" when that
-// can't be named (prBaseOf): its PR's body naming head as failing, with
+// can't be named (prTargetOf): its PR's body naming head as failing, with
 // the implementer's summary (prSummary, prSource.Failed), and for a task
 // in a story, its first line naming the task and the story, s's parent,
 // and issuedog/verify failure, whose summary is findings, the checks' as
@@ -330,7 +348,7 @@ func renderPersonCheck(n int, head, findings string) string {
 //   - the PR's body becomes res.Body, unless it's that already. The PR is
 //     found by the task's branch and res.Base (prFind), its title left as
 //     it is. No PR, or a branch or base the daemon can't name (prTip,
-//     prBaseOf), updates none.
+//     prTargetOf), updates none.
 //   - the PR found carries review:high-risk while res.Review has any
 //     paths, and loses it while it has none, unless they weren't read
 //     (prRiskLabel).
