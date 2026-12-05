@@ -488,7 +488,7 @@ func TestChildrenRun(t *testing.T) {
 		t.Errorf("the tasks closed: the digest's new comments %q; want the announcement\n%s", added, news)
 	}
 	finished := "**Finished story**, priority p1, unblocks 2 open issues (itself included)\n\n" +
-		"- Every child of this story is closed, so it waits for story verification, which runs by hand for now. Close it once that passes.\n" +
+		"- Every child of this story is closed, so it waits for story verification, which issuedog runs on its story branch's tip, or on `main` with no branch.\n" +
 		"- Its children: #5, #6.\n"
 	if body := f.State().Issues[1].Body; !strings.Contains(body, finished) {
 		t.Errorf("the tasks closed: the digest =\n%s\nwant S1's item\n%s", body, finished)

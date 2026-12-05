@@ -133,6 +133,12 @@ type Origin struct {
 	// Item is the item's ID in the plan, such as S2 or T4, from item=, or
 	// a follow-up's place in its passing verdict, such as F1.
 	Item string
+	// Finding is true for a story verification's finding's task (SPEC
+	// §10.3), whose origin is a follow-up's with tip= too, which no
+	// follow-up's has (SPEC §5, Follow-ups). It's a task the daemon filed,
+	// as a follow-up is, but no follow-up: its first move, not a 👍, takes
+	// it from intake. It's false for any other origin.
+	Finding bool
 	// Comment is the ID of the comment that holds the marker, or BodyID
 	// for the body.
 	Comment int64
@@ -168,7 +174,8 @@ type Origin struct {
 // follow-up's whole one (FollowUpOf), or else a story branch failure's
 // (FailureOf). A plan's human and check fields are read too, and its other
 // fields ignored. A follow-up is never a human task, so its human and
-// check fields are ignored, as are its others. A failure's human field is
+// check fields are ignored, as are its others but tip=, which makes it a
+// finding's task (Origin.Finding). A failure's human field is
 // read, and its check is the one checkOf gives a failure's: the tip check
 // on its human task, whatever its check fields say.
 func originOf(m github.Marker, id int64) (Origin, bool) {
@@ -178,7 +185,7 @@ func originOf(m github.Marker, id int64) (Origin, bool) {
 	item := m.Fields["item"]
 	if m.Kind != "origin" || !hash || perr != nil || plan <= 0 || rerr != nil || rev <= 0 || item == "" {
 		if verify, run, item, ok := FollowUpOf(m); ok {
-			return Origin{Verify: verify, Run: run, Item: item, Comment: id}, true
+			return Origin{Verify: verify, Run: run, Item: item, Comment: id, Finding: m.Fields["tip"] != ""}, true
 		}
 		if story, tip, main, ok := FailureOf(m); ok {
 			o := Origin{Story: story, Tip: tip, Main: main, Comment: id, Human: m.Fields["human"] == "1"}

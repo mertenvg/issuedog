@@ -385,6 +385,31 @@ func TestFollowUpPlanTaskAtIntake(t *testing.T) {
 	}
 }
 
+// A story verification's finding's task (SPEC §10.3), at intake before its
+// first move, as after a crash between filing it and that move, has a
+// follow-up's origin with tip= too, but is no follow-up: a trusted 👍 on it
+// approves nothing, and its reactions aren't read. Nothing is written, and
+// it stays at intake for its run-keyed first move.
+func TestFollowUpFindingTaskAtIntake(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.AddIssue(app, "Refuse an expired quote", "Refuse it.\n\n<!-- issuedog:origin verify=#9 run=sv1 item=F1 tip="+strings.Repeat("a", 40)+" -->")
+	f.SetType(1, "task")
+	f.AddLabel(1, app, "priority:p3")
+	f.AddLabel(1, app, "stage:intake")
+	f.AddIssueReaction(1, "owner", "+1")
+	d := approvalDaemon(t, f, newOrigin(t))
+	iterate(t, d)
+	iterate(t, d)
+	if w := f.Writes(); len(w) != 0 {
+		t.Errorf("writes %+v, want none", w)
+	}
+	if n := thumbReads(f, 0); n != 0 {
+		t.Errorf("read the finding task's reactions %d times, want none", n)
+	}
+	approvalState(t, f, []string{"priority:p3", "stage:intake"}, nil)
+}
+
 // A follow-up someone retyped as a bug isn't a task the daemon filed any
 // more, so a 👍 on it approves nothing, and its reactions aren't read: the
 // type check (SPEC §5.3) is what speaks to a type change. Nothing is

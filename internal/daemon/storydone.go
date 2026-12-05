@@ -67,7 +67,7 @@ func storyDonePosted(s *github.Snapshot, appSlug, key string) bool {
 }
 
 // storyDonePost posts the finished comment of it on s: its item's lines
-// (waitDoneLines), then the cc line, then its marker.
+// (waitItem.Lines, from waitDoneLines), then the cc line, then its marker.
 func (d *Daemon) storyDonePost(ctx context.Context, s *github.Snapshot, it waitItem) error {
 	a := d.Step.Applier
 	marker, err := github.FormatMarker(github.Marker{Kind: "finished", Fields: map[string]string{"key": storyDoneKey(it.Moved)}})
@@ -75,7 +75,7 @@ func (d *Daemon) storyDonePost(ctx context.Context, s *github.Snapshot, it waitI
 		return fmt.Errorf("say %s/%s#%d is finished: %w", a.Owner, a.Repo, s.Number, err)
 	}
 	var lines []string
-	for _, l := range waitDoneLines(it.Children) {
+	for _, l := range it.Lines {
 		lines = append(lines, l.Text)
 	}
 	if err := a.comment(ctx, s, join(github.Escape(discCC(strings.Join(lines, " "), a.Notify)), marker)); err != nil {

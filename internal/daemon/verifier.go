@@ -117,26 +117,8 @@ func (v *Verifier) Context(ctx context.Context, in Input) (map[string][]byte, er
 		logr.Debugf("%s/%s#%d: the verifier runs with %s/%s.md from main", a.Owner, a.Repo, s.Number, agent.PromptDir, verifierAgent)
 	}
 	tc := trustCache{st: d.Step, verdicts: map[string]bool{}}
-	titleBy, bodyBy, _, err := contextAdmission(ctx, a, s, in.Dirt, tc, &ivTimeline{a: a, number: s.Number})
+	text, all, err := verifierText(ctx, d, s, in.Dirt, tc)
 	if err != nil {
-		return nil, wrap(err)
-	}
-	all := allRounds(s, a.AppSlug, in.Dirt.Has)
-	text, err := contextSort(ctx, s, a.AppSlug, in.Dirt, tc, titleBy, bodyBy, contextStage{
-		App: func(c github.Comment) string { return verifierAppLabel(c, all) },
-		// A move that matches roundMove may carry no round, as the typing
-		// of a task does, so a round is only one allRounds found.
-		AppLeftOut: func(c github.Comment) bool {
-			return !slices.ContainsFunc(all, func(r interviewerRound) bool { return r.Comment == c.ID })
-		},
-		Trusted: func(c github.Comment) string { return ivRoundLabel(ivRoundOf(all, c.ID)) },
-	})
-	if err != nil {
-		return nil, wrap(err)
-	}
-	// s is as step 1 read it, whose CheckLabels set its renames from the
-	// timeline it reads anyway, so this costs no request (#312).
-	if err := plannerTrustedTitleNote(ctx, a.AppSlug, tc, s, false, &text); err != nil {
 		return nil, wrap(err)
 	}
 	base := in.Against.Base
@@ -167,11 +149,45 @@ func (v *Verifier) Context(ctx context.Context, in Input) (map[string][]byte, er
 		"conversation.md": []byte(ivFile("Conversation on #"+strconv.Itoa(s.Number), verifierConversationIntro, text.Conversation, "None yet.")),
 		"diff.patch":      patch,
 		"checks.md":       []byte(verifierChecks(in.Checks, in.Against)),
-		"followups.md":    []byte(verifierFollowUpList(s.Number, filed, waiting)),
+		"followups.md":    []byte(verifierFollowUpList(s.Number, verifierFollowUpsIntro, filed, waiting)),
 		"prompt.md":       []byte(verifierTask(s.Number, in.ContextDir)),
 		"system.md":       []byte(verifierPreamble(d.Config, all, in.Head) + "\n\n" + string(prompt)),
 	}
 	return files, nil
+}
+
+// verifierText is s's title, body and comments sorted for the verifier's
+// issue.md and conversation.md, with every stage's question rounds on s
+// (allRounds): the title and body as contextAdmission and
+// plannerTrustedTitleNote judge them, and in the conversation only the
+// rounds, each under verifierAppLabel, and the trusted, clean comments,
+// with no untrusted input. The story verifier's are the same
+// (storyVerifierContext).
+func verifierText(ctx context.Context, d *Daemon, s *github.Snapshot, dirt Dirt, tc trustCache) (contextText, []interviewerRound, error) {
+	a := d.Step.Applier
+	titleBy, bodyBy, _, err := contextAdmission(ctx, a, s, dirt, tc, &ivTimeline{a: a, number: s.Number})
+	if err != nil {
+		return contextText{}, nil, err
+	}
+	all := allRounds(s, a.AppSlug, dirt.Has)
+	text, err := contextSort(ctx, s, a.AppSlug, dirt, tc, titleBy, bodyBy, contextStage{
+		App: func(c github.Comment) string { return verifierAppLabel(c, all) },
+		// A move that matches roundMove may carry no round, as the typing
+		// of a task does, so a round is only one allRounds found.
+		AppLeftOut: func(c github.Comment) bool {
+			return !slices.ContainsFunc(all, func(r interviewerRound) bool { return r.Comment == c.ID })
+		},
+		Trusted: func(c github.Comment) string { return ivRoundLabel(ivRoundOf(all, c.ID)) },
+	})
+	if err != nil {
+		return contextText{}, nil, err
+	}
+	// s is as step 1 read it, whose CheckLabels set its renames from the
+	// timeline it reads anyway, so this costs no request (#312).
+	if err := plannerTrustedTitleNote(ctx, a.AppSlug, tc, s, false, &text); err != nil {
+		return contextText{}, nil, err
+	}
+	return text, all, nil
 }
 
 // verifierAppLabel is the heading of question round c in the verifier's
@@ -269,21 +285,31 @@ func verifierFollowUps(ctx context.Context, a *Applier, s *github.Snapshot, is s
 	if err != nil {
 		return nil, fmt.Errorf("read the follow-ups: %w", err)
 	}
+	return followUpsIn(a, listed, s.Parent != 0, func(verified int, _ string) bool { return s.Parent != 0 || verified == s.Number }), nil
+}
+
+// followUpsIn are the follow-ups among listed whose origin the App wrote
+// (github.TrustedMarkers) and names a verify of an issue that of reports
+// true for, given the origin's tip=, which only a story finding's task has
+// (SPEC §5), or "". A pull request is skipped, as a listing has those too,
+// and with subIssues, for a listing of sub-issues, so is one in another
+// repo, whose number isn't this repo's.
+func followUpsIn(a *Applier, listed []*gogithub.Issue, subIssues bool, of func(verified int, tip string) bool) []followUp {
 	var found []followUp
 	for _, l := range listed {
-		if l.IsPullRequest() || s.Parent != 0 && !a.inRepo(l.GetRepositoryURL()) {
+		if l.IsPullRequest() || subIssues && !a.inRepo(l.GetRepositoryURL()) {
 			continue
 		}
 		author := github.Author{Login: l.GetUser().GetLogin(), Type: l.GetUser().GetType()}
 		for _, m := range github.TrustedMarkers(author, l.GetBody(), a.AppSlug) {
-			verify, run, item, ok := state.FollowUpOf(m)
-			if ok && (s.Parent != 0 || verify == s.Number) {
+			verified, run, item, ok := state.FollowUpOf(m)
+			if ok && of(verified, m.Fields["tip"]) {
 				found = append(found, followUp{Number: l.GetNumber(), Title: l.GetTitle(), State: l.GetState(), Reason: l.GetStateReason(), Run: run, Item: item})
 				break
 			}
 		}
 	}
-	return found, nil
+	return found
 }
 
 // firstVerifying is when is's first clean move to verifying was posted, or
@@ -350,13 +376,14 @@ func verifierCandidates(a *Applier, s *github.Snapshot, is state.Issue) []passCa
 	return all
 }
 
-// verifierFollowUpList is followups.md: each of filed, with its number,
-// title, state and, once closed, its close reason, then each of waiting, with
+// verifierFollowUpList is followups.md, intro under its title: each of
+// filed, with its number, title, state and, once closed, its close reason,
+// then each of waiting, with
 // its fields, each fenced so nothing in it can close the fence (ivSection).
 // A candidate whose run and item a filed one's origin names is that one, so
 // it's listed once, as filed (SPEC §10.2). A follow-up's title is the agent's
 // and anyone's who edits it, and a candidate's fields are the agent's.
-func verifierFollowUpList(number int, filed []followUp, candidates []passCandidate) string {
+func verifierFollowUpList(number int, intro string, filed []followUp, candidates []passCandidate) string {
 	var sections []string
 	for _, f := range filed {
 		text := "Title: " + f.Title + "\nState: " + f.State
@@ -372,7 +399,7 @@ func verifierFollowUpList(number int, filed []followUp, candidates []passCandida
 		sections = append(sections, ivSection(fmt.Sprintf("candidate %d of %d, not filed yet", i+1, len(waiting)),
 			strings.Join([]string{"Title: " + c.Title, "Scope: " + c.Scope, "Scenario: " + c.Scenario, "Likelihood: " + c.Likelihood, "Impact: " + c.Impact}, "\n")))
 	}
-	return ivFile("Follow-ups of #"+strconv.Itoa(number), verifierFollowUpsIntro, sections, "None yet.")
+	return ivFile("Follow-ups of #"+strconv.Itoa(number), intro, sections, "None yet.")
 }
 
 // verifierTask is prompt.md: the task, and where the context files are.

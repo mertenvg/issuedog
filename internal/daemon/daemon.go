@@ -145,6 +145,9 @@ type Daemon struct {
 	// closedListed are the issues the poll last listed closed, never a
 	// pull request, for a finished story's children (digestDoneStands).
 	closedListed map[int]bool
+	// closedBelow are the issues among closedListed below a parent, with
+	// that parent, for a due story's key (storyClosedKey).
+	closedBelow map[int]int
 	// closerErrOn are the closed issues whose close stays unjudged while a
 	// closer state error stands on them, for the digest (closererr.go).
 	closerErrOn map[int]closerErrClosedOn
@@ -250,6 +253,12 @@ type Daemon struct {
 	// task in one, by issue number, so a wait that lasts is warned of once
 	// (storyWarnOnce). A closed issue's is pruned (Runs.pruneClosed).
 	storyWarned map[int]string
+	// storyStands is, by story, the tip and sub-issue list a clean
+	// story-verify marker on it names, as of what storyVerifyDue judged it
+	// due with, so a pass where none of that changed reads no sub-issue
+	// list for it (Runs.storyVerify). A closed story's is pruned
+	// (Runs.pruneClosed).
+	storyStands map[int]storyStand
 	// storyMainLogged is the key of the last log of why main isn't merged
 	// into each story's branch, by story, so a wait that lasts, as on a
 	// stale lease, is logged once (storyMainOnce).
@@ -364,8 +373,10 @@ func (d *Daemon) Run(ctx context.Context) {
 // (AnswerByReaction). Each visit ends with
 // ChildrenVisit, which creates the children of a plan approved on the
 // issue (children.go); the children it writes to are touched. Then
-// FollowUpsVisit files the follow-ups of a task's passes
-// (followup_file.go); the task is touched once it writes to it. On each
+// FollowUpsVisit files the follow-ups of a task's or a story's passes
+// (followup_file.go); the issue is touched once it writes to it. Then
+// StoryFindingsVisit files a story's verification findings as tasks under
+// it (story_findings_file.go), touching the story the same way. On each
 // issue step 1 succeeds on, it caches what waits on the owner
 // (digestCacheSet), with the issue's dirty content, which
 // openErrAny takes too; an issue whose read or step 1 fails keeps its last
@@ -561,11 +572,16 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 		if err == nil {
 			err = d.Step.ChildrenVisit(ctx, s)
 		}
-		// FollowUpsVisit files the follow-ups of a task's passes, after its
-		// commands and reactions too. The task is Touched once it writes to
-		// it.
+		// FollowUpsVisit files the follow-ups of a task's or a story's passes,
+		// after its commands and reactions too. The issue is Touched once it
+		// writes to it.
 		if err == nil {
 			err = d.Step.FollowUpsVisit(ctx, s)
+		}
+		// StoryFindingsVisit files a story's verification findings as tasks
+		// under it. The story is Touched once it writes to it.
+		if err == nil {
+			err = d.Step.StoryFindingsVisit(ctx, s)
 		}
 		// DecisionsVisit writes the plan's and the runs' decisions into the
 		// body's Decisions section, after every move above (decisions.go).
@@ -785,7 +801,8 @@ func (d *Daemon) reload(ctx context.Context) {
 // is kept for closingPass (closingList), and an open one forgets its close.
 // Which issues it last listed closed it keeps too (closedListed), adding
 // each one listed closed and dropping each one listed open, for a finished
-// story's children (#278): a start's first poll lists every issue, and
+// story's children (#278), with the parent each closed one is below
+// (closedBelowSet): a start's first poll lists every issue, and
 // each later one every issue that changed, so a close or reopen is never
 // missed. The issues it lists open, it keeps for this pass alone
 // (transferUnlistedPolled). One it lists updated after its cursor, open or
@@ -818,12 +835,14 @@ func (d *Daemon) poll(ctx context.Context) error {
 			case is.IsPullRequest():
 			case is.GetState() == "open":
 				delete(d.closedListed, n)
+				delete(d.closedBelow, n)
 				d.transferUnlistedPolled[n] = true
 			default:
 				if d.closedListed == nil {
 					d.closedListed = map[int]bool{}
 				}
 				d.closedListed[n] = true
+				d.closedBelowSet(n, d.snaps[n], parentOf(is.GetParentIssueURL()))
 			}
 			switch {
 			case is.IsPullRequest():

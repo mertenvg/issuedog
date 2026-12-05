@@ -158,7 +158,7 @@ func TestDoneStory(t *testing.T) {
 	}
 	doneFinished(t, f, 1, "after the last child closed")
 	if c := f.State().Issues[0].Comments; !strings.HasPrefix(c[len(c)-1].Body, "Every child of this story is closed, so it waits for story verification, "+
-		"which runs by hand for now. Close it once that passes. Its children: #2, #3, #4.\n\ncc @owner\n\n<!-- issuedog:finished key=") {
+		"which issuedog runs on its story branch's tip, or on `main` with no branch. Its children: #2, #3, #4.\n\ncc @owner\n\n<!-- issuedog:finished key=") {
 		t.Errorf("the story's newest comment is\n%s\nwant it to say it's finished, ending in the cc line", c[len(c)-1].Body)
 	}
 	doneStep(t, f, d, "a pass that reads the closed children's judged closes")
