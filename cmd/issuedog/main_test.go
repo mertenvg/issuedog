@@ -317,8 +317,11 @@ func TestNewStepModels(t *testing.T) {
 }
 
 // NewStep approves a plan at plan-review, by a 👍 on the plan revision on
-// one epic and by /approve on another. Each plan comment is posted as the
-// planner's run posts it, by a move with PlanRev.
+// one epic and by /approve on another. Each epic is left at plan-review
+// from before plan review ended, its plan comment as the planner's run
+// posted it then: the move to plan-review with rev, then the plan
+// revision marker, with the hash of everything above it. No move leads
+// to plan-review now, but step 1 still approves a plan left there.
 func TestNewStepApprovesPlan(t *testing.T) {
 	const app = "issuedog-dev[bot]"
 	f := githubtest.New(t, "o/r", "issuedog-dev")
@@ -336,14 +339,10 @@ func TestNewStepApprovesPlan(t *testing.T) {
 	for range 2 {
 		n := f.AddIssue("owner", "Epic", "body")
 		f.SetType(n, "Epic")
-		f.AddLabel(n, app, "stage:planning")
+		f.AddLabel(n, app, "stage:plan-review")
 		f.AddComment(n, app, "<!-- issuedog:transition from=spec-review to=planning rev=1 body="+state.BodyHash("body")+" cmd=r9 -->")
-		s := snap(n)
-		m := daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1, Text: "Plan."}
-		if err := a.Transition(context.Background(), s, func(int64) bool { return false }, m); err != nil {
-			t.Fatal(err)
-		}
-		plans = append(plans, s.Comments[len(s.Comments)-1].ID)
+		above := "Plan.\n\n<!-- issuedog:transition from=planning to=plan-review rev=1 run=p1 -->"
+		plans = append(plans, f.AddComment(n, app, above+"\n<!-- issuedog:revision kind=plan rev=1 body="+state.BodyHash(above)+" -->"))
 	}
 	f.AddReaction(plans[0], "owner", "+1")
 	f.AddComment(2, "owner", "/approve")

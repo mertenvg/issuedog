@@ -177,8 +177,10 @@ func plRevision(t *testing.T, g *rig, n, rev int) {
 // TestPlannerEpicPlan: a valid epic plan posts one comment, the plan in
 // the 11.4 format, then its transition marker, with rev and the run's
 // fields, the plan-data marker holding the plan, which reads back exactly,
-// and the plan revision marker, whose hash matches; the issue moves to
-// plan-review. A plan revision posted before makes this one rev 2.
+// and the plan revision marker, whose hash matches; the issue moves
+// straight to planned on plan-valid, with no approval asked. A plan
+// revision posted before, and sent back from plan-review as before plan
+// review ended, makes this one rev 2.
 func TestPlannerEpicPlan(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -223,7 +225,7 @@ func TestPlannerEpicPlan(t *testing.T) {
 			for _, want := range []string{
 				fmt.Sprintf("### Plan for #%d (rev %d)\n\n", n, tt.rev),
 				"Validation (11.3): 3 stories, with no tasks; no dependency cycles; 3 sub-issues in all, within 100;",
-				"\n\ncc @owner\n\n**To approve this plan, react 👍 to this comment.**",
+				fmt.Sprintf("\n\ncc @owner\n\nThis plan is being worked: #%d moves to `planned`, and its items are created in the next pass. ", n),
 			} {
 				if !strings.Contains(text, want) {
 					t.Errorf("the plan text lacks %q:\n%s", want, text)
@@ -232,10 +234,13 @@ func TestPlannerEpicPlan(t *testing.T) {
 			if !strings.HasPrefix(text, fmt.Sprintf("### Plan for #%d (rev %d)", n, tt.rev)) {
 				t.Errorf("the plan text doesn't start with its heading:\n%s", text)
 			}
+			if strings.Contains(text, "To approve this plan") {
+				t.Errorf("the plan text asks for an approval:\n%s", text)
+			}
 			if len(markers) != 3 {
 				t.Fatalf("markers %q, want the transition, the plan data and the revision", markers)
 			}
-			want := fmt.Sprintf("<!-- issuedog:transition from=planning to=plan-review rev=%d run=run1 effort=high model=opus seen=%d -->", tt.rev, seen)
+			want := fmt.Sprintf("<!-- issuedog:transition from=planning to=planned rev=%d run=run1 effort=high model=opus seen=%d -->", tt.rev, seen)
 			if markers[0] != want {
 				t.Errorf("the transition marker = %s, want %s", markers[0], want)
 			}
@@ -246,8 +251,8 @@ func TestPlannerEpicPlan(t *testing.T) {
 				t.Errorf("the last line = %s, want plan revision %d's marker", markers[2], tt.rev)
 			}
 			plRevision(t, g, n, tt.rev)
-			if labels := ivLabels(f, n); !slices.Equal(labels, []string{"stage:plan-review", "type:epic"}) {
-				t.Errorf("labels %v, want stage:plan-review", labels)
+			if labels := ivLabels(f, n); !slices.Equal(labels, []string{"stage:planned", "type:epic"}) {
+				t.Errorf("labels %v, want stage:planned", labels)
 			}
 			writes := len(f.Writes())
 			if err := g.work(n); err != nil || len(f.Writes()) != writes || g.runs() != 1 {
@@ -257,12 +262,13 @@ func TestPlannerEpicPlan(t *testing.T) {
 	}
 }
 
-// TestPlannerReview: a story's plan skips review, moving straight to
-// planned on plan-no-review with a line saying so, only when plan.review
-// is false and the move that put it at planning carries no origin, looking
-// through the planner's rounds and an owner's hold. After a discussion
-// hold, whose moves carry origin, it goes to plan-review, and so does an
-// epic's plan, and any plan with plan.review true.
+// TestPlannerReview: plan review is no longer a stage, so every valid
+// first plan moves straight to planned on plan-valid, ending with the line
+// that it's being worked, never asking for an approval, whatever
+// plan.review says: a story's, with or without a parent, with plan.review
+// true or false, an epic's, after the planner's rounds, after a discussion
+// hold from planning, whose moves carry origin, and after an owner's hold.
+// No comment moves the issue to plan-review.
 func TestPlannerReview(t *testing.T) {
 	t.Parallel()
 	const (
@@ -277,17 +283,18 @@ func TestPlannerReview(t *testing.T) {
 		review bool
 		moves  []string
 		round  bool // a planner round and its answer before the plan
-		to     string
 	}{
-		{"a story with a parent", "story", true, false, []string{plEntry}, false, "planned"},
-		{"a story without a parent", "story", false, false, []string{plEntry}, false, "planned"},
-		{"a story with review on", "story", true, true, []string{plEntry}, false, "plan-review"},
-		{"an epic", "epic", false, false, []string{plEntry}, false, "plan-review"},
-		{"a story after a discussion hold", "story", true, false, []string{plEntry, fromHold}, false, "plan-review"},
-		{"a story after a discussion hold and a round", "story", true, false, []string{plEntry, fromHold}, true, "plan-review"},
-		{"a story after a round", "story", true, false, []string{plEntry}, true, "planned"},
-		{"a story after a discussion hold, then an owner's", "story", true, false, []string{plEntry, fromHold, hold, resume}, false, "plan-review"},
-		{"a story after an owner's hold", "story", true, false, []string{plEntry, hold, resume}, false, "planned"},
+		{"a story with a parent", "story", true, false, []string{plEntry}, false},
+		{"a story without a parent", "story", false, false, []string{plEntry}, false},
+		{"a story with review on", "story", true, true, []string{plEntry}, false},
+		{"an epic", "epic", false, false, []string{plEntry}, false},
+		{"an epic with review on", "epic", false, true, []string{plEntry}, false},
+		{"a story after a discussion hold", "story", true, false, []string{plEntry, fromHold}, false},
+		{"a story with review on after a discussion hold", "story", true, true, []string{plEntry, fromHold}, false},
+		{"a story after a discussion hold and a round", "story", true, false, []string{plEntry, fromHold}, true},
+		{"a story after a round", "story", true, false, []string{plEntry}, true},
+		{"a story after a discussion hold, then an owner's", "story", true, false, []string{plEntry, fromHold, hold, resume}, false},
+		{"a story after an owner's hold", "story", true, false, []string{plEntry, hold, resume}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -303,17 +310,23 @@ func TestPlannerReview(t *testing.T) {
 				t.Fatal(err)
 			}
 			text, markers := plComment(t, f, n)
-			want := fmt.Sprintf("<!-- issuedog:transition from=planning to=%s rev=1 run=run1 effort=high model=opus seen=%d -->", tt.to, seen)
+			want := fmt.Sprintf("<!-- issuedog:transition from=planning to=planned rev=1 run=run1 effort=high model=opus seen=%d -->", seen)
 			if len(markers) != 3 || markers[0] != want {
 				t.Fatalf("markers %q, want %s first, then the plan data and the revision", markers, want)
 			}
-			skips := fmt.Sprintf("This plan skips review, as `plan.review` is false: #%d moves straight to `planned`.", n)
-			if strings.HasSuffix(text, skips) != (tt.to == "planned") || strings.Contains(text, "To approve this plan") == (tt.to == "planned") {
-				t.Errorf("the plan text ends\n%s\nwant the skip line alone only for a plan that skips review", text[max(0, len(text)-300):])
+			worked := fmt.Sprintf("\n\nThis plan is being worked: #%d moves to `planned`, and its items are created in the next pass. "+
+				"To overrule a decision in it, comment on this issue naming the decision. To pause the work, post `/hold`.", n)
+			if !strings.HasSuffix(text, worked) || strings.Contains(text, "To approve this plan") || strings.Contains(text, "skips review") {
+				t.Errorf("the plan text ends\n%s\nwant the line that it's being worked, and no approval or skip line", text[max(0, len(text)-300):])
 			}
 			plRevision(t, g, n, 1)
-			if labels := ivLabels(f, n); !slices.Equal(labels, []string{"stage:" + tt.to, "type:" + tt.typ}) {
-				t.Errorf("labels %v, want stage:%s", labels, tt.to)
+			if labels := ivLabels(f, n); !slices.Equal(labels, []string{"stage:planned", "type:" + tt.typ}) {
+				t.Errorf("labels %v, want stage:planned", labels)
+			}
+			for _, b := range commentBodies(f, n) {
+				if strings.Contains(b, "to=plan-review") {
+					t.Errorf("a comment moves the issue to plan-review:\n%s", b)
+				}
 			}
 		})
 	}
@@ -373,7 +386,7 @@ func TestPlannerRound(t *testing.T) {
 			t.Errorf("run 2's input.md lacks\n%s\nin\n%s", want, input)
 		}
 	}
-	if _, markers := plComment(t, f, n); g.runs() != 2 || len(markers) != 3 || !strings.Contains(markers[0], "to=plan-review rev=1 run=run2 ") {
+	if _, markers := plComment(t, f, n); g.runs() != 2 || len(markers) != 3 || !strings.Contains(markers[0], "to=planned rev=1 run=run2 ") {
 		t.Errorf("after the answers: %d runs, newest markers %q; want run2's plan applied", g.runs(), markers)
 	}
 }
@@ -517,7 +530,7 @@ func TestPlannerCheckReadFails(t *testing.T) {
 	if err := g.work(n); err != nil {
 		t.Fatal(err)
 	}
-	if _, markers := plComment(t, f, n); g.runs() != 1 || len(markers) != 3 || !strings.Contains(markers[0], "to=plan-review rev=1 run=run1 ") {
+	if _, markers := plComment(t, f, n); g.runs() != 1 || len(markers) != 3 || !strings.Contains(markers[0], "to=planned rev=1 run=run1 ") {
 		t.Errorf("after the read works: %d runs, newest markers %q; want run1's plan applied, with no second run", g.runs(), markers)
 	}
 }
@@ -557,19 +570,21 @@ func TestPlannerApplyChecksFirst(t *testing.T) {
 	}
 }
 
-// TestPlannerApplyReplay: a plan's writes, to plan-review and to planned,
-// and a round's, are safe to replay after a crash at any of them: the
-// comment, the stage label, and the old label's removal. Once the comment
-// is posted, a restart only finishes the labels, with no second comment.
+// TestPlannerApplyReplay: a plan's writes, an epic's or a story's, with
+// plan.review true or false, each to planned, and a round's, are safe to
+// replay after a crash at any of them: the comment, the stage label, and
+// the old label's removal. Once the comment is posted, a restart only
+// finishes the labels, with no second comment.
 func TestPlannerApplyReplay(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
 		typ, golden string
 		review      bool
 	}{
-		"an epic's plan, to plan-review": {"epic", "epic-plan", true},
-		"a story's plan, to planned":     {"story", "story-plan", false},
-		"a question round":               {"story", "questions", true},
+		"an epic's plan, with review on":  {"epic", "epic-plan", true},
+		"a story's plan, with review off": {"story", "story-plan", false},
+		"a story's plan, with review on":  {"story", "story-plan", true},
+		"a question round":                {"story", "questions", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -585,39 +600,52 @@ func TestPlannerApplyReplay(t *testing.T) {
 
 // TestPlannerRestartAfterComment: a restart after the plan comment was
 // posted, before its labels, applies the saved result again: it moves the
-// labels, with no second comment and no check of the result.
+// labels to planned, an epic's or a story's, with plan.review true or
+// false, with no second comment and no check of the result.
 func TestPlannerRestartAfterComment(t *testing.T) {
 	t.Parallel()
-	f := newFake(t)
-	n, _ := plFiled(f, "story", false, plEntry)
-	root := t.TempDir()
-	g := newRig(t, f, newOrigin(t), root)
-	g.planner(false)
-	g.claude(ivResult(t, plGolden(t, "story-plan")), 0)
-	// The label's write fails, as a crash just before it would leave it.
-	f.AnswerOnce(func(r githubtest.Request) bool {
-		return r.Method == http.MethodPost && r.Path == fmt.Sprintf("/issues/%d/labels", n)
-	}, http.StatusInternalServerError)
-	if err := g.work(n); err == nil {
-		t.Fatal("work = nil, want the label's error")
-	}
-	comments := len(f.State().Issues[n-1].Comments)
-	if labels := ivLabels(f, n); !slices.Equal(labels, []string{"stage:planning", "type:story"}) {
-		t.Fatalf("labels %v after the failed label, want stage:planning still", labels)
-	}
-	// The scopes change, so the result would fail a check now: it isn't
-	// checked again, as its move is written.
-	restarted := newRig(t, f, newOrigin(t), root)
-	restarted.planner(false)
-	restarted.d.Config.Scopes = nil
-	if err := restarted.work(n); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(f.State().Issues[n-1].Comments); got != comments || g.runs() != 1 {
-		t.Errorf("%d comments posted and %d runs after the restart; want none and 1", got-comments, g.runs())
-	}
-	if labels := ivLabels(f, n); !slices.Equal(labels, []string{"stage:planned", "type:story"}) {
-		t.Errorf("labels %v after the restart, want stage:planned", labels)
+	for _, tt := range []struct {
+		typ, golden string
+		review      bool
+	}{
+		{"story", "story-plan", false},
+		{"story", "story-plan", true},
+		{"epic", "epic-plan", true},
+	} {
+		t.Run(fmt.Sprintf("%s, review %t", tt.typ, tt.review), func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			n, _ := plFiled(f, tt.typ, false, plEntry)
+			root := t.TempDir()
+			g := newRig(t, f, newOrigin(t), root)
+			g.planner(tt.review)
+			g.claude(ivResult(t, plGolden(t, tt.golden)), 0)
+			// The label's write fails, as a crash just before it would leave it.
+			f.AnswerOnce(func(r githubtest.Request) bool {
+				return r.Method == http.MethodPost && r.Path == fmt.Sprintf("/issues/%d/labels", n)
+			}, http.StatusInternalServerError)
+			if err := g.work(n); err == nil {
+				t.Fatal("work = nil, want the label's error")
+			}
+			comments := len(f.State().Issues[n-1].Comments)
+			if labels := ivLabels(f, n); !slices.Equal(labels, []string{"stage:planning", "type:" + tt.typ}) {
+				t.Fatalf("labels %v after the failed label, want stage:planning still", labels)
+			}
+			// The scopes change, so the result would fail a check now: it isn't
+			// checked again, as its move is written.
+			restarted := newRig(t, f, newOrigin(t), root)
+			restarted.planner(tt.review)
+			restarted.d.Config.Scopes = nil
+			if err := restarted.work(n); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(f.State().Issues[n-1].Comments); got != comments || g.runs() != 1 {
+				t.Errorf("%d comments posted and %d runs after the restart; want none and 1", got-comments, g.runs())
+			}
+			if labels := ivLabels(f, n); !slices.Equal(labels, []string{"stage:planned", "type:" + tt.typ}) {
+				t.Errorf("labels %v after the restart, want stage:planned", labels)
+			}
+		})
 	}
 }
 

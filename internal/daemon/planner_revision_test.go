@@ -23,7 +23,10 @@ import (
 // Revised plans (#195, SPEC §11.3), through the harness with the real Planner:
 // an issue planned before gets a planner run again once it's back at
 // planning, its context has the children of its approved plan, and its
-// revision is checked against them and waits at plan-review.
+// revision is checked against them and moves the issue straight to
+// planned, as plan review is no longer a stage. The fixtures' first plan
+// went through plan-review, as an issue planned before plan review ended
+// did (legacyPlanMove).
 
 // revIDs are the issues and comments revStory files.
 type revIDs struct {
@@ -39,7 +42,7 @@ type revIDs struct {
 // back by the interviewer's plan outcome (#294) instead.
 const (
 	revByOwner    = "from=planned to=planning event=31 by=owner"
-	revPlanReview = false // plan.review, which a revision doesn't follow
+	revPlanReview = false // plan.review, which no plan follows now
 )
 
 // revMove applies m to issue n from a fresh client, as a run's move would,
@@ -149,9 +152,12 @@ func TestPlannerContextRevision(t *testing.T) {
 // owner's hand, gets a planner run again. Its revision posts one comment, plan
 // revision 2: each item's status in its item line, kept and dropped items
 // on one line, the validation line from the revision's counts, and the
-// plan-data marker keeping the statuses. It moves to plan-review, though
-// plan.review is false (SPEC §7.2). The children are read once for the
-// context, and once for the check, which Apply takes.
+// plan-data marker keeping the statuses. It moves straight to planned on
+// plan-valid, asking for no approval (SPEC §7.2). The children are read
+// once for the context, and once for the check, which Apply takes. The
+// pass after applies the revision, with no approval: it files T4's child
+// alone, keyed by the plan comment, closes the dropped T3's child as not
+// planned, and records revision 2's children.
 func TestPlannerRevision(t *testing.T) {
 	t.Parallel()
 	for name, back := range map[string][]string{
@@ -193,15 +199,18 @@ func TestPlannerRevision(t *testing.T) {
 				"\n\nValidation (11.3): 2 open and new tasks, within `plan.max_tasks` of 10, each with one scope from the list; " +
 					"every child listed once, kept, changed or dropped, and each closed one kept; no dependency cycles; " +
 					"4 sub-issues in all, within 100; at most 2 dependency links of one type per issue, within 50.\n\n",
-				"\n\ncc @owner\n\n**To approve this plan, react 👍 to this comment.**",
+				"\n\ncc @owner\n\nThis plan is being worked: #1 moves to `planned`, and its items are created in the next pass. ",
 			} {
 				if !strings.Contains(text, want) {
 					t.Errorf("the revision's text lacks %q:\n%s", want, text)
 				}
 			}
-			if len(markers) != 3 || !strings.HasPrefix(markers[0], "<!-- issuedog:transition from=planning to=plan-review rev=2 run=run1 ") ||
+			if strings.Contains(text, "To approve this plan") {
+				t.Errorf("the revision's text asks for an approval:\n%s", text)
+			}
+			if len(markers) != 3 || !strings.HasPrefix(markers[0], "<!-- issuedog:transition from=planning to=planned rev=2 run=run1 ") ||
 				!strings.HasPrefix(markers[2], "<!-- issuedog:revision kind=plan rev=2 body=") {
-				t.Fatalf("markers %q, want the move to plan-review with rev 2, the plan data, and plan revision 2", markers)
+				t.Fatalf("markers %q, want the move to planned with rev 2, the plan data, and plan revision 2", markers)
 			}
 			plan, ok := plData(t, markers[1]).(map[string]any)
 			if !ok {
@@ -223,12 +232,37 @@ func TestPlannerRevision(t *testing.T) {
 				t.Errorf("the plan data keeps %q, want %q", statuses, want)
 			}
 			plRevision(t, g, r.n, 2)
-			if labels := ivLabels(f, r.n); !slices.Equal(labels, []string{"stage:plan-review", "type:story"}) {
-				t.Errorf("labels %v, want stage:plan-review though plan.review is false", labels)
+			if labels := ivLabels(f, r.n); !slices.Equal(labels, []string{"stage:planned", "type:story"}) {
+				t.Errorf("labels %v, want stage:planned", labels)
 			}
+			cs := g.snapshot(r.n).Comments
+			planID := cs[len(cs)-1].ID
 			writes := len(f.Writes())
 			if err := g.work(r.n); err != nil || len(f.Writes()) != writes || g.runs() != 1 {
 				t.Errorf("the pass after = %v, with writes %v and %d runs; want no run and no write", err, f.Writes()[writes:], g.runs())
+			}
+			if err := childrenPass(t, revisionPlan)(f); err != nil {
+				t.Fatal(err)
+			}
+			issues := f.State().Issues
+			if len(issues) != 6 {
+				t.Fatalf("%d issues after the children's pass; want one filed, for T4", len(issues))
+			}
+			t4 := issues[5]
+			if move := firstMoveUnder(r.n, 2, wantChild{item: "T4", stage: state.Ready}, planID); len(t4.Comments) == 0 || t4.Comments[0].Body != move ||
+				!strings.Contains(t4.Body, "<!-- issuedog:origin plan=#1 rev=2 item=T4 -->") {
+				t.Errorf("T4's child has body\n%s\nand comments %+v; want revision 2's T4, with its first move\n%s", t4.Body, t4.Comments, move)
+			}
+			if t3 := issues[r.t3-1]; !t3.Closed || droppedReason(t, f, r.t3) != "not_planned" {
+				t.Errorf("the dropped T3's child #%d is closed %t; want it closed as not planned", r.t3, t3.Closed)
+			}
+			if c := newestComment(f, r.n); !strings.HasPrefix(c, "I've applied plan rev 2 to the children") {
+				t.Errorf("the story's newest comment =\n%s\nwant the record of revision 2's children", c)
+			}
+			for _, b := range commentBodies(f, r.n)[comments:] {
+				if strings.Contains(b, "to=plan-review") {
+					t.Errorf("a comment since the revision moves the story to plan-review:\n%s", b)
+				}
 			}
 		})
 	}
@@ -239,8 +273,8 @@ func TestPlannerRevision(t *testing.T) {
 // approves, goes to clarifying when the discussion ends. The interviewer's
 // plan outcome (#294) sends it to planning, and the planner's run that
 // follows is a revision: its context has the interviewer's notes and the
-// children of the approved plan, and revision 2 waits at plan-review,
-// though plan.review is false.
+// children of the approved plan, and revision 2, after the discussion
+// hold, moves the story straight to planned, asking for no approval.
 func TestPlannerRevisionAfterPlanOutcome(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -273,16 +307,17 @@ func TestPlannerRevisionAfterPlanOutcome(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if l := ivLabels(f, r.n); !slices.Equal(l, []string{"stage:plan-review", "type:story"}) || g.runs() != 2 {
-		t.Fatalf("labels %q after %d runs; want plan-review after the interviewer's run and the planner's", l, g.runs())
+	if l := ivLabels(f, r.n); !slices.Equal(l, []string{"stage:planned", "type:story"}) || g.runs() != 2 {
+		t.Fatalf("labels %q after %d runs; want planned after the interviewer's run and the planner's", l, g.runs())
 	}
 	if move := newestMarker(t, f, r.n, "from=clarifying to=planning"); !strings.Contains(move, " origin=planned") || !strings.Contains(move, " run=run1") {
 		t.Errorf("the interviewer's move is %q, want run1's, with origin=planned", move)
 	}
 	text, markers := plComment(t, f, r.n)
-	if len(markers) != 3 || !strings.Contains(markers[0], "from=planning to=plan-review rev=2 run=run2 ") ||
-		!strings.Contains(text, "\n\n**T1. Record when each quote expires** · kept\n\n") || !strings.Contains(text, "To approve this plan") {
-		t.Errorf("the revision's markers %q, want rev 2 at plan-review, and text\n%s", markers, text)
+	if len(markers) != 3 || !strings.Contains(markers[0], "from=planning to=planned rev=2 run=run2 ") ||
+		!strings.Contains(text, "\n\n**T1. Record when each quote expires** · kept\n\n") || strings.Contains(text, "To approve this plan") ||
+		!strings.Contains(text, "This plan is being worked: #1 moves to `planned`") {
+		t.Errorf("the revision's markers %q, want rev 2 moving to planned, and text\n%s\nsaying it's being worked", markers, text)
 	}
 	if in := g.file("ctx.2/input.md"); !strings.Contains(in, "the interviewer's move to planning after a discussion hold") {
 		t.Errorf("the planner's input.md lacks the interviewer's notes:\n%s", in)
@@ -292,7 +327,7 @@ func TestPlannerRevisionAfterPlanOutcome(t *testing.T) {
 	}
 	writes := len(f.Writes())
 	if err := g.work(r.n); err != nil || len(f.Writes()) != writes || g.runs() != 2 {
-		t.Errorf("a pass at plan-review = %v, writing %+v, after %d runs; want nothing", err, f.Writes()[writes:], g.runs())
+		t.Errorf("a pass at planned = %v, writing %+v, after %d runs; want nothing", err, f.Writes()[writes:], g.runs())
 	}
 }
 
@@ -343,8 +378,8 @@ func TestPlannerRevisionReposted(t *testing.T) {
 	if err := g.work(r.n); err != nil {
 		t.Fatal(err)
 	}
-	if _, markers := plComment(t, f, r.n); len(markers) != 3 || !strings.Contains(markers[0], "from=planning to=plan-review rev=2 ") {
-		t.Fatalf("markers %q, want revision 2 at plan-review", markers)
+	if _, markers := plComment(t, f, r.n); len(markers) != 3 || !strings.Contains(markers[0], "from=planning to=planned rev=2 ") {
+		t.Fatalf("markers %q, want revision 2 moving to planned", markers)
 	}
 
 	f = newFake(t)
@@ -464,7 +499,7 @@ func TestPlannerRevisionCheckFails(t *testing.T) {
 
 // TestPlannerRevisionReplay: the revision's writes, the comment, the stage
 // label and the old label's removal, are safe to replay after a crash at
-// any of them, and it reaches plan-review with plan.review false.
+// any of them, and it reaches planned, with plan.review false.
 func TestPlannerRevisionReplay(t *testing.T) {
 	t.Parallel()
 	replayRuns(t, func(tb testing.TB, f *githubtest.Fake, _ string) {
@@ -497,10 +532,10 @@ func revKeptOut(t testing.TB) map[string]any {
 
 // revKeptTwice is revStory with T3's child linked, set back by the owner,
 // and revised by the real Planner as plan revision 2, which keeps all
-// three children (revKeptOut), approved into planned, then set back to
-// planning by the owner again. So its next plan is its third, and T2,
-// which depends on T1 and T3 in revision 1, is kept twice. Revision 2's
-// run is second1, so another rig's first run, run1, isn't it.
+// three children (revKeptOut), which moves it straight to planned, then
+// set back to planning by the owner again. So its next plan is its third,
+// and T2, which depends on T1 and T3 in revision 1, is kept twice.
+// Revision 2's run is second1, so another rig's first run, run1, isn't it.
 func revKeptTwice(t *testing.T, tb testing.TB, f *githubtest.Fake) revIDs {
 	tb.Helper()
 	r := revStory(tb, f, revByOwner)
@@ -514,12 +549,11 @@ func revKeptTwice(t *testing.T, tb testing.TB, f *githubtest.Fake) revIDs {
 	}
 	cs := f.State().Issues[r.n-1].Comments
 	ms := github.ParseMarkers(cs[len(cs)-1].Body)
-	if len(ms) != 3 || ms[2].Kind != "revision" || ms[2].Fields["rev"] != "2" {
-		tb.Fatalf("the newest comment's markers are %+v, want plan revision 2's", ms)
+	if len(ms) != 3 || ms[0].Fields["to"] != "planned" || ms[2].Kind != "revision" || ms[2].Fields["rev"] != "2" {
+		tb.Fatalf("the newest comment's markers are %+v, want plan revision 2's, moving to planned", ms)
 	}
-	f.AddComment(r.n, app, fmt.Sprintf("Approved.\n\n<!-- issuedog:transition from=plan-review to=planned cmd=r19 rev=2 body=%s -->", ms[2].Fields["body"]))
 	f.AddComment(r.n, app, "Moved.\n\n<!-- issuedog:transition from=planned to=planning event=32 by=owner -->")
-	f.RemoveLabel(r.n, app, "stage:plan-review")
+	f.RemoveLabel(r.n, app, "stage:planned")
 	f.AddLabel(r.n, app, "stage:planning")
 	return r
 }
@@ -608,8 +642,8 @@ func TestPlannerRevisionKeptTwiceReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, markers := plComment(t, f, r.n)
-	if len(markers) != 3 || !strings.HasPrefix(markers[0], "<!-- issuedog:transition from=planning to=plan-review rev=3 run=run1 ") {
-		t.Fatalf("markers %q, want the move to plan-review with rev 3, the plan data, and plan revision 3", markers)
+	if len(markers) != 3 || !strings.HasPrefix(markers[0], "<!-- issuedog:transition from=planning to=planned rev=3 run=run1 ") {
+		t.Fatalf("markers %q, want the move to planned with rev 3, the plan data, and plan revision 3", markers)
 	}
 	plan, ok := plData(t, markers[1]).(map[string]any)
 	if !ok {
@@ -633,8 +667,9 @@ func TestPlannerRevisionKeptTwiceReplay(t *testing.T) {
 
 // revApproved is revStory with the planner's revision posted as plan
 // revision 2, the golden revision (T1 kept, T2 changed, T3 dropped, T4
-// new), at plan-review, and the owner's 👍 on it, with the writes
-// forgotten.
+// new), at plan-review, as before plan review ended (legacyPlanMove), and
+// the owner's 👍 on it, with the writes forgotten. TestPlannerRevision has
+// a revision that moves straight to planned.
 func revApproved(t testing.TB) *githubtest.Fake {
 	return revApprovedWith(t, planData(t, revisionPlan))
 }

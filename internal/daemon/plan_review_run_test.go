@@ -26,7 +26,10 @@ import (
 // the origin: mertenvg owns CODEOWNERS and is notify, mallory is a write
 // collaborator CODEOWNERS doesn't trust, and helper[bot] is another App.
 // Then the cases #268's verify left to this run (on #272), each on a loop
-// of its own.
+// of its own. Plan review is no longer a stage: the planner's plan moves
+// its issue straight to planned, and an issue left at plan-review from
+// before (legacyPlanMove) is moved on by PlanReviewEndedVisit, after step
+// 1, which still handles its commands and reactions there.
 
 // The run's people and text.
 const (
@@ -243,8 +246,8 @@ func planReviewRunEpic(f *githubtest.Fake) (int, int64) {
 }
 
 // planReviewRunParent files mertenvg's epic "Bookings" at planned, as the
-// App moved it there, approving its plan, which filed the stories. It
-// returns its number.
+// App moved it there before plan review ended, approving its plan, which
+// filed the stories. It returns its number.
 func planReviewRunParent(f *githubtest.Fake) int {
 	n := f.AddIssue(planReviewRunOwner, "Bookings", "Bookings should be simpler.", "type:epic")
 	f.AddLabel(n, app, "stage:planned")
@@ -256,7 +259,8 @@ func planReviewRunParent(f *githubtest.Fake) int {
 // which item of parent's plan revision 1 is, as its origin marker says,
 // with priority, if set, at planning, then posts its plan revision 1
 // (planText) with the planner's move to plan-review, as the planner
-// posts it. It returns the story's number and its plan comment's ID.
+// posted it before plan review ended, so the story is left at
+// plan-review. It returns the story's number and its plan comment's ID.
 func planReviewRunStory(t testing.TB, f *githubtest.Fake, parent int, item, priority string) (int, int64) {
 	t.Helper()
 	n := f.AddIssue(app, "Story "+item, fmt.Sprintf("The story.\n\n<!-- issuedog:origin plan=#%d rev=1 item=%s -->", parent, item))
@@ -271,29 +275,25 @@ func planReviewRunStory(t testing.TB, f *githubtest.Fake, parent int, item, prio
 }
 
 // planReviewRunPlan posts plan revision 1 (planText) on issue n, with the
-// planner's move from planning to plan-review, keyed run=p1, and returns
-// its comment's ID.
+// planner's move from planning to plan-review, keyed run=p1, as it was
+// written before plan review ended (legacyPlanMove), and returns its
+// comment's ID.
 func planReviewRunPlan(t testing.TB, f *githubtest.Fake, n int) int64 {
 	t.Helper()
-	c := f.Client(t)
-	s, err := c.Snapshot(context.Background(), "o", "r", n)
+	s, err := f.Client(t).Snapshot(context.Background(), "o", "r", n)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: slug}
 	m := daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1, Text: planText(n, 1)}
-	if err := a.Transition(context.Background(), s, clean, m); err != nil {
-		t.Fatal(err)
-	}
-	return s.Comments[len(s.Comments)-1].ID
+	return legacyPlanMove(t, f, s, m)
 }
 
 // planComment checks that c, on issue n, is plan revision rev, posted by
 // claude run k, run<k>, having seen comment seen: the plan's text, with
-// its cc line and how to approve it, then the move's transition marker,
-// the plan-data marker, which reads back as out's plan, and the plan
-// revision marker, whose hash is of everything above it. It returns the
-// hash.
+// its cc line and the line that it's being worked, asking for no
+// approval, then the move's transition marker, straight to planned, the
+// plan-data marker, which reads back as out's plan, and the plan revision
+// marker, whose hash is of everything above it. It returns the hash.
 func (l *planReviewRunLoop) planComment(step string, c github.Comment, n, rev, k int, seen int64, out map[string]any) string {
 	l.t.Helper()
 	text, rest, ok := strings.Cut(c.Body, "\n\n<!-- issuedog:")
@@ -301,14 +301,16 @@ func (l *planReviewRunLoop) planComment(step string, c github.Comment, n, rev, k
 		l.t.Fatalf("%s: comment %d, by %s, has no markers, or isn't the App's: %q", step, c.ID, c.Author.Login, c.Body)
 	}
 	markers := strings.Split("<!-- issuedog:"+rest, "\n")
+	worked := fmt.Sprintf("This plan is being worked: #%d moves to `planned`, and its items are created in the next pass. "+
+		"To overrule a decision in it, comment on this issue naming the decision. To pause the work, post `/hold`.", n)
 	if !strings.HasPrefix(text, fmt.Sprintf("### Plan for #%d (rev %d)\n\n", n, rev)) ||
-		!strings.HasSuffix(text, "\n\ncc @"+planReviewRunOwner+"\n\n**To approve this plan, react 👍 to this comment.** Any other comment sends it back for revision.") {
-		l.t.Errorf("%s: plan revision %d's text =\n%s\nwant its heading, then the plan, ending in the cc line and how to approve it", step, rev, text)
+		!strings.HasSuffix(text, "\n\ncc @"+planReviewRunOwner+"\n\n"+worked) || strings.Contains(text, "To approve this plan") {
+		l.t.Errorf("%s: plan revision %d's text =\n%s\nwant its heading, then the plan, ending in the cc line and that it's being worked", step, rev, text)
 	}
 	if len(markers) != 3 {
 		l.t.Fatalf("%s: plan revision %d's markers %q; want the transition, the plan data and the revision", step, rev, markers)
 	}
-	if want := fmt.Sprintf("<!-- issuedog:transition from=planning to=plan-review rev=%d run=run%d seen=%d -->", rev, k, seen); markers[0] != want {
+	if want := fmt.Sprintf("<!-- issuedog:transition from=planning to=planned rev=%d run=run%d seen=%d -->", rev, k, seen); markers[0] != want {
 		l.t.Errorf("%s: plan revision %d's move = %s; want %s", step, rev, markers[0], want)
 	}
 	if got := plData(l.t, markers[1]); !reflect.DeepEqual(got, out["plan"]) {
@@ -319,22 +321,6 @@ func (l *planReviewRunLoop) planComment(step string, c github.Comment, n, rev, k
 		l.t.Errorf("%s: plan revision %d's last line = %s; want %s", step, rev, markers[2], want)
 	}
 	return hash
-}
-
-// planItem checks that the digest, issue 5, lists the epic's plan
-// approval third, after the stories', for revision rev with hash, in
-// comment id, approvable as it stands, with no mention.
-func (l *planReviewRunLoop) planItem(step string, rev int, hash string, id int64) {
-	l.t.Helper()
-	body := l.f.State().Issues[4].Body
-	want := fmt.Sprintf("### 3. #1: Quote expiry\n\n**Plan approval**, priority p2, unblocks 1 open issue (itself included)\n\n"+
-		"- Revision %d of the plan, `%s`, waits for approval.\n"+
-		"- React 👍 to the plan comment, or post `/approve`, to approve it.\n"+
-		"- Post `/revise <notes>`, or any other comment, to send it back.\n"+
-		"- Answer here: https://github.com/o/r/issues/1#issuecomment-%d\n", rev, hash, id)
-	if !strings.Contains(body, want) || strings.Contains(body, "@"+planReviewRunOwner) {
-		l.t.Errorf("%s: the digest =\n%s\nwant the epic's item\n%s\nand no mention", step, body, want)
-	}
 }
 
 // labels checks issue n's labels, sorted.
@@ -392,25 +378,30 @@ func planReviewRunData(t *testing.T, c github.Comment) any {
 	return nil
 }
 
-// TestPlanReviewRun is the whole run (#272's acceptance criteria). The fake
-// holds, by number:
+// TestPlanReviewRun is the whole run (#272's acceptance criteria), now
+// that plan review is no longer a stage. The fake holds, by number:
 //  1. mertenvg's epic at planning, its spec approved;
 //  2. mertenvg's epic "Bookings" at planned, whose plan filed 3 and 4;
-//  3. the App's story S2 of 2's plan, at priority:p1, at plan-review with
-//     plan revision 1;
-//  4. the App's story S1 of 2's plan, with no priority, at plan-review
-//     with plan revision 1.
+//  3. the App's story S2 of 2's plan, at priority:p1, left at plan-review
+//     with plan revision 1 from before plan review ended;
+//  4. the App's story S1 of 2's plan, with no priority, left there too,
+//     with mertenvg's /hold on it.
 //
-// The first pass creates the digest, 5, and the planner posts the epic's
-// plan revision 1, which the next pass lists and assigns. Then mertenvg's
-// comment sends it back, the planner gets it as its notes and posts
-// revision 2, 👍s on revision 1, and by mallory, the App and helper[bot],
-// approve nothing, and mertenvg's 👍 on revision 2 moves the epic to
-// planned, which ends its item and its assignment. The same pass files
-// revision 2's three stories, 6 to 8, each linked under the epic and moved
-// to planning (#276), and the planner then asks each its round 1, one a
-// pass, which waits in the digest with mertenvg assigned. A /hold, an
-// /approve and a /resume on story S1, and a restart, end the run. The writes are
+// The first pass visits each issue in turn: PlanReviewEndedVisit moves S2
+// on to planned, as its plan revision 1 is clean; step 1 holds S1 from
+// plan-review, by the /hold, so PlanReviewEndedVisit leaves it alone. It
+// creates the digest, 5, and the planner posts the epic's plan revision
+// 1, which moves it
+// straight to planned: nothing waits on mertenvg, and nothing is listed.
+// 👍s on the plan comment, by mallory, the App and helper[bot], approve
+// nothing, as nothing waits for approval. The pass after files the plan's
+// three stories, 6 to 8, each linked under the epic and moved to
+// planning, keyed by the plan comment (#276), and the planner then asks
+// each its round 1, one a pass, which waits in the digest with mertenvg
+// assigned. An /approve on S1 during its hold waits, and its /resume
+// takes it back to plan-review, where the /approve approves its plan
+// revision 1 in step 1, in the same pass, before PlanReviewEndedVisit,
+// which then finds it at planned. A restart ends the run. The writes are
 // checked at each step, and every unchanged pass costs no rate limit.
 func TestPlanReviewRun(t *testing.T) {
 	t.Parallel()
@@ -418,230 +409,134 @@ func TestPlanReviewRun(t *testing.T) {
 	f.SetPermission(planReviewRunOwner, "admin")
 	epic, entry := planReviewRunEpic(f)
 	parent := planReviewRunParent(f)
-	s2, _ := planReviewRunStory(t, f, parent, "S2", "p1")
+	s2, plan2 := planReviewRunStory(t, f, parent, "S2", "p1")
 	s1, plan1 := planReviewRunStory(t, f, parent, "S1", "")
 	if epic != 1 || parent != 2 || s2 != 3 || s1 != 4 {
 		t.Fatalf("issues %d, %d, %d and %d; want 1 to 4, which the writes' paths name", epic, parent, s2, s1)
 	}
-	rev1Out := planReviewRunOutput(t, nil)
-	rev2Out := planReviewRunOutput(t, func(plan map[string]any) {
-		items, ok := plan["items"].([]any)
-		if !ok || len(items) == 0 {
-			t.Fatalf("the plan has no items: %v", plan)
-		}
-		first, ok := items[0].(map[string]any)
-		if !ok {
-			t.Fatalf("item S1 is %T", items[0])
-		}
-		first["title"] = "The booking API refuses expired quotes"
-	})
-	l := newPlanReviewRunLoop(t, f, rev1Out, rev2Out)
+	hold := f.AddComment(s1, planReviewRunOwner, "/hold")
+	out := planReviewRunOutput(t, nil)
+	l := newPlanReviewRunLoop(t, f, out)
 	owner := []string{planReviewRunOwner}
-	stories := []string{"#4 Plan approval p2 1", "#3 Plan approval p1 1"} // S1, then S2, whatever their priorities
-	withEpic := append(slices.Clone(stories), "#1 Plan approval p2 1")
 
-	// 1. The first pass creates and pins the digest, which lists the
-	// stories in their plan's order and announces nothing, as each plan
-	// comment ends in a cc line, and assigns them. Then the planner's
-	// first run posts the epic's plan revision 1, at plan-review.
-	l.step("the first pass", 1, "POST /issues", "POST /graphql", "PATCH /issues/5", "POST /issues/3/assignees", "POST /issues/4/assignees",
+	// 1. The first pass: S2, left at plan-review, moves on to planned with
+	// its clean plan revision 1, keyed by the move that left it there.
+	// S1's /hold, in step 1, gets a 👍, and holds it from plan-review.
+	// The digest is created and pinned, listing nothing, as nothing waits
+	// on anyone, and the planner's first run posts the epic's plan
+	// revision 1, which moves it straight to planned.
+	l.step("the first pass", 1, "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:plan-review",
+		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:plan-review", discRunReact(hold),
+		"POST /issues", "POST /graphql", "PATCH /issues/5",
 		"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning")
-	if got := l.digest(5); !slices.Equal(got, stories) || len(digestComments(f, 5)) != 0 {
-		t.Errorf("the first pass: items %q, announcements %q; want %q, and none", got, digestComments(f, 5), stories)
+	held := fmt.Sprintf("On hold by `/hold`, from `plan-review`.\n\n"+
+		"<!-- issuedog:transition from=plan-review to=held at=plan-review reason=owner cmd=%d seen=%d -->", hold, plan1)
+	if added := l.added(s1); !slices.Equal(added, []string{held}) {
+		t.Errorf("the first pass: S1's added %q; want\n%s", added, held)
 	}
-	assignWant(t, f, "the first pass", map[int][]string{3: owner, 4: owner})
+	l.labels("the first pass", s1, "stage:held", "type:story")
+	ended := fmt.Sprintf("Plan review is no longer a stage: revision 1 of the plan is being worked, so this issue moves to `planned`.\n\n"+
+		"<!-- issuedog:transition from=plan-review to=planned rev=1 body=%s event=o%d seen=%d -->", planHash(s2, 1), plan2, plan2)
+	if added := l.added(s2); !slices.Equal(added, []string{ended}) {
+		t.Errorf("the first pass: S2's added %q; want\n%s", added, ended)
+	}
+	l.labels("the first pass", s2, "priority:p1", "stage:planned", "type:story")
+	if got := l.digest(5); len(got) != 0 || len(digestComments(f, 5)) != 0 {
+		t.Errorf("the first pass: items %q, announcements %q; want none", got, digestComments(f, 5))
+	}
+	assignWant(t, f, "the first pass", nil)
 	files := l.context(1, epic, state.Planning)
 	if !strings.Contains(files["input.md"], "\nnone: first run\n") {
 		t.Errorf("planner run 1: input.md =\n%s\nwant none: the first run", files["input.md"])
 	}
 	rev1 := l.newest("plan revision 1", epic)
-	hash1 := l.planComment("plan revision 1", rev1, epic, 1, 1, entry, rev1Out)
-	l.labels("plan revision 1", epic, "stage:plan-review", "type:epic")
+	l.planComment("plan revision 1", rev1, epic, 1, 1, entry, out)
+	l.labels("plan revision 1", epic, "stage:planned", "type:epic")
 
-	// 2. The next pass lists the epic's plan, ranked on its own, and
-	// assigns it. The stories' group sits where S2, at p1, ranks.
-	l.step("the epic's plan listed", 1, "PATCH /issues/5", "POST /issues/1/assignees")
-	if got := l.digest(5); !slices.Equal(got, withEpic) || len(digestComments(f, 5)) != 0 {
-		t.Errorf("the epic's plan listed: items %q, announcements %q; want %q, and none", got, digestComments(f, 5), withEpic)
-	}
-	l.planItem("the epic's plan listed", 1, hash1, rev1.ID)
-	assignWant(t, f, "the epic's plan listed", map[int][]string{1: owner, 3: owner, 4: owner})
-	l.quiet("plan revision 1")
-
-	// 3. 👍s on revision 1 by mallory, whom CODEOWNERS doesn't trust, by
-	// the App and by helper[bot] approve nothing.
-	f.AddReaction(rev1.ID, "mallory", "+1")
-	f.AddReaction(rev1.ID, app, "+1")
-	f.AddReaction(rev1.ID, planReviewRunBot, "+1")
-	l.step("untrusted 👍s on revision 1", 1)
-	l.labels("untrusted 👍s on revision 1", epic, "stage:plan-review", "type:epic")
-
-	// 4. mertenvg's comment sends the plan back, with a 👍 on it, which
-	// ends the epic's item for the pass. The planner's second run gets the
-	// comment as its notes, labelled so, and posts plan revision 2 in the
-	// same pass, which waits on mertenvg again, so he stays assigned with
-	// no write (SPEC §9.6, #333).
-	notes := f.AddComment(epic, planReviewRunOwner, planReviewRunNotes)
-	l.step("the comment", 2, "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review",
-		discRunReact(notes), "PATCH /issues/5",
-		"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning")
-	added := l.added(epic)
-	sentBack := fmt.Sprintf("The plan is sent back for revision, with %s's comment as the notes.\n\n"+
-		"<!-- issuedog:transition from=plan-review to=planning cmd=%d seen=%d -->", planReviewRunOwner, notes, notes)
-	if len(added) != 2 || added[0] != sentBack {
-		t.Fatalf("the comment: added %q; want the move back to planning\n%s\nthen plan revision 2", added, sentBack)
-	}
-	l.reactions("the comment", epic, notes, app+" +1")
-	cs := l.comments(epic)
-	back, rev2 := cs[len(cs)-2], cs[len(cs)-1]
-	hash2 := l.planComment("plan revision 2", rev2, epic, 2, 2, back.ID, rev2Out)
-	l.labels("plan revision 2", epic, "stage:plan-review", "type:epic")
-	if got := l.digest(5); !slices.Equal(got, stories) {
-		t.Errorf("the comment: items %q; want %q, with the epic's gone", got, stories)
-	}
-	assignWant(t, f, "the comment", map[int][]string{1: owner, 3: owner, 4: owner})
-	files = l.context(2, epic, state.Planning)
-	input := files["input.md"]
-	if heading := fmt.Sprintf("## Comment %d by %s: the revision notes that sent the plan back\n", notes, planReviewRunOwner); !strings.Contains(input, heading) ||
-		!strings.Contains(input, "```text\n"+planReviewRunNotes+"\n```") || strings.Count(input, "## Comment ") != 1 {
-		t.Errorf("planner run 2: input.md =\n%s\nwant the comment alone, fenced, under %q", input, heading)
-	}
-	if !strings.Contains(files["conversation.md"], fmt.Sprintf("## Comment %d by issuedog", rev1.ID)) {
-		t.Errorf("planner run 2: conversation.md =\n%s\nwant plan revision 1 in it", files["conversation.md"])
-	}
-
-	// 5. The next pass lists revision 2, and the epic keeps its assignee.
-	l.step("plan revision 2 listed", 2, "PATCH /issues/5")
-	if got := l.digest(5); !slices.Equal(got, withEpic) {
-		t.Errorf("plan revision 2 listed: items %q; want %q", got, withEpic)
-	}
-	l.planItem("plan revision 2 listed", 2, hash2, rev2.ID)
-	assignWant(t, f, "plan revision 2 listed", map[int][]string{1: owner, 3: owner, 4: owner})
-	l.quiet("plan revision 2")
-
-	// 6. mertenvg's 👍 on revision 1, now an earlier revision, approves
-	// nothing, and nor do helper[bot]'s, mallory's and the App's on
-	// revision 2, though the bot's is the earliest.
-	f.AddReaction(rev1.ID, planReviewRunOwner, "+1")
-	f.AddReaction(rev2.ID, planReviewRunBot, "+1")
-	f.AddReaction(rev2.ID, "mallory", "+1")
-	f.AddReaction(rev2.ID, app, "+1")
-	l.step("👍s that approve nothing", 2)
-	l.labels("👍s that approve nothing", epic, "stage:plan-review", "type:epic")
-
-	// 7. mertenvg's 👍 on revision 2 moves the epic to planned, with
-	// rev=2, and the same pass files revision 2's three stories as #6 to
-	// #8, in plan order, each created, linked under the epic and moved to
-	// planning, keyed by the approval (#276). Then S2 and S3, which depend
-	// on S1, are blocked by it, and the record of the stories is posted on
-	// the epic, last (#277). Then the epic's item and its assignment end.
+	// 2. 👍s on the plan comment by mallory, whom CODEOWNERS doesn't
+	// trust, by the App and by helper[bot] approve nothing, as nothing
+	// waits for approval: the pass after files the plan's three stories
+	// as #6 to #8, in plan order, each created, linked under the epic and
+	// moved to planning, keyed by the plan comment's move into planned
+	// (#276). Then S2 and S3, which depend on S1, are blocked by it, and
+	// the record of the stories is posted on the epic, last (#277). The
+	// epic's body is mertenvg's, so its Decisions aren't written.
 	//
-	// The stories are revision 2's, S1 with its new title, at the
-	// priority each item names, else the epic's p2, and with the effort:*
-	// label of each item's effort (#344), S1's high and S3's medium. The
-	// items name no model (planReviewRunOutput), so none has a model:*
-	// label.
+	// The stories are at the priority each item names, else the epic's
+	// p2, and with the effort:* label of each item's effort (#344), S1's
+	// high and S3's medium. The items name no model
+	// (planReviewRunOutput), so none has a model:* label.
 	epicStories := []wantChild{
-		{"S1", "S1. The booking API refuses expired quotes", "", []string{"effort:high", "priority:p1", "stage:planning", "type:story"}, state.Planning},
+		{"S1", "S1. Quotes expire after 24 hours", "", []string{"effort:high", "priority:p1", "stage:planning", "type:story"}, state.Planning},
 		{"S2", "S2. Customers see when a quote expires", "", []string{"priority:p2", "stage:planning", "type:story"}, state.Planning},
 		{"S3", "S3. Expired quotes in the monthly report", "", []string{"effort:medium", "priority:p2", "stage:planning", "type:story"}, state.Planning},
 	}
-	up := f.AddReaction(rev2.ID, planReviewRunOwner, "+1")
-	upFrom := len(f.Requests())
-	l.step("the approval", 2, slices.Concat(
-		[]string{"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review"},
-		childWrites(epic, 6, 7, 8), blockWrites(7, 8), []string{recordWrite(epic)},
-		[]string{"PATCH /issues/5", "DELETE /issues/1/assignees"})...)
-	approval := fmt.Sprintf("Revision 2 of the plan is approved, by %s's 👍.\n\n"+
-		"<!-- issuedog:transition from=plan-review to=planned rev=2 body=%s cmd=r%d seen=%d -->", planReviewRunOwner, hash2, up, rev2.ID)
-	if added, want := l.added(epic), []string{approval, recordOf(2, 6, epicStories)}; !slices.Equal(added, want) {
-		t.Errorf("the approval: added %q; want the approval, then the record:\n%q", added, want)
+	f.AddReaction(rev1.ID, "mallory", "+1")
+	f.AddReaction(rev1.ID, app, "+1")
+	f.AddReaction(rev1.ID, planReviewRunBot, "+1")
+	childFrom := len(f.Requests())
+	l.step("the stories", 1, slices.Concat(childWrites(epic, 6, 7, 8), blockWrites(7, 8), []string{recordWrite(epic)})...)
+	if added, want := l.added(epic), []string{recordOf(1, 6, epicStories)}; !slices.Equal(added, want) {
+		t.Errorf("the stories: added %q; want the record alone:\n%q", added, want)
 	}
-	l.labels("the approval", epic, "stage:planned", "type:epic")
-	if got := l.digest(5); !slices.Equal(got, stories) {
-		t.Errorf("the approval: items %q; want %q", got, stories)
-	}
-	assignWant(t, f, "the approval", map[int][]string{3: owner, 4: owner})
-	// The approved revision reads back as revision 2, with the plan data
-	// the planner's second run gave.
+	l.labels("the stories", epic, "stage:planned", "type:epic")
+	// The plan that's worked reads back as revision 1, in the plan comment
+	// itself, with the plan data the planner gave.
 	got, c, ok := state.ApprovedPlan(l.g.snapshot(epic), slug, clean)
-	if want := (state.Revision{Kind: state.PlanRevision, Rev: 2, Hash: hash2, Comment: rev2.ID, Seen: back.ID}); !ok || got != want || c.Body != rev2.Body {
-		t.Fatalf("ApprovedPlan = %+v, %v; want %+v, in plan revision 2's comment", got, ok, want)
+	if !ok || got.Rev != 1 || got.Comment != rev1.ID || c.ID != rev1.ID {
+		t.Fatalf("ApprovedPlan = %+v in comment %d (found %t); want plan revision 1, in comment %d", got, c.ID, ok, rev1.ID)
 	}
-	if plan := planReviewRunData(t, c); !reflect.DeepEqual(plan, rev2Out["plan"]) || reflect.DeepEqual(plan, rev1Out["plan"]) {
-		t.Errorf("the approved plan's data =\n%v\nwant the planner's second\n%v", plan, rev2Out["plan"])
+	if plan := planReviewRunData(t, c); !reflect.DeepEqual(plan, out["plan"]) {
+		t.Errorf("the worked plan's data =\n%v\nwant the planner's\n%v", plan, out["plan"])
 	}
-	// The newest comment is the record, and the approval, which keys the
-	// stories' first moves, is just before it.
-	l.newest("the approval", epic)
-	cs = l.comments(epic)
-	approvedBy := cs[len(cs)-2]
-	runChildren(t, f, "the approval", epic, 2, approvedBy.ID, 6, epicStories)
-	runRecord(t, f, "the approval", epic, 2, 6, epicStories, map[int][]int{7: {6}, 8: {6}})
-	if !childrenLooked(f, upFrom, approvedBy.CreatedAt) {
-		t.Errorf("the approval: the pass didn't look for the epic's children in the issues listed since its approval")
+	runChildren(t, f, "the stories", epic, 1, rev1.ID, 6, epicStories)
+	runRecord(t, f, "the stories", epic, 1, 6, epicStories, map[int][]int{7: {6}, 8: {6}})
+	if !childrenLooked(f, childFrom, rev1.CreatedAt) {
+		t.Errorf("the stories: the pass didn't look for the epic's children in the issues listed since its move into planned")
 	}
 
-	// 8. The planner runs on each new story in turn, one a pass, in plan
+	// 3. The planner runs on each new story in turn, one a pass, in plan
 	// order, as the stories skipped the rest of the pass that filed them.
 	// A story's effort:* label sets its run's --effort (SPEC §3.3): S1's
 	// high, S2's none and S3's medium. Each run asks the story's round 1,
 	// which the pass after lists in the digest, S1's first, as it blocks S2
-	// and S3, and S2's and S3's after the stories of 2's plan, assigning
-	// mertenvg on the story. The epic, read again as the approval and its
+	// and S3, assigning mertenvg on the story. The epic, read again as its
 	// record changed it, makes no request for creation: its record stands
 	// (#277).
 	ask := plGolden(t, "questions")
 	l.outs(ask, ask, ask)
 	from := len(f.Requests())
-	l.step("S1's round", 3, "POST /issues/6/comments")
-	recordStands(t, f, "S1's round", from, epic, approvedBy.CreatedAt, []int{7, 8}, true)
-	l.storyRound("S1's round", 6, 3, "high")
-	l.step("S2's round", 4, "PATCH /issues/5", "POST /issues/6/assignees", "POST /issues/7/comments")
-	l.storyRound("S2's round", 7, 4, "")
-	l.step("S3's round", 5, "PATCH /issues/5", "POST /issues/7/assignees", "POST /issues/8/comments")
-	l.storyRound("S3's round", 8, 5, "medium")
-	l.step("S3's round listed", 5, "PATCH /issues/5", "POST /issues/8/assignees")
-	// S1, #6, blocks S2 and S3, so it scores 3 and comes first, above the
-	// plan approvals (SPEC §9.4, The order).
-	first := []string{"#6 Question round p1 3"}
-	rounds := []string{"#7 Question round p2 1", "#8 Question round p2 1"}
-	if got, want := l.digest(5), slices.Concat(first, stories, rounds); !slices.Equal(got, want) {
-		t.Errorf("the stories' rounds: items %q; want %q", got, want)
+	l.step("S1's round", 2, "POST /issues/6/comments")
+	recordStands(t, f, "S1's round", from, epic, rev1.CreatedAt, []int{7, 8}, true)
+	l.storyRound("S1's round", 6, 2, "high")
+	l.step("S2's round", 3, "PATCH /issues/5", "POST /issues/6/assignees", "POST /issues/7/comments")
+	l.storyRound("S2's round", 7, 3, "")
+	l.step("S3's round", 4, "PATCH /issues/5", "POST /issues/7/assignees", "POST /issues/8/comments")
+	l.storyRound("S3's round", 8, 4, "medium")
+	l.step("S3's round listed", 4, "PATCH /issues/5", "POST /issues/8/assignees")
+	// S1, #6, blocks S2 and S3, so it scores 3 and comes first (SPEC
+	// §9.4, The order).
+	rounds := []string{"#6 Question round p1 3", "#7 Question round p2 1", "#8 Question round p2 1"}
+	if got := l.digest(5); !slices.Equal(got, rounds) {
+		t.Errorf("the stories' rounds: items %q; want %q", got, rounds)
 	}
-	assignWant(t, f, "the stories' rounds", map[int][]string{3: owner, 4: owner, 6: owner, 7: owner, 8: owner})
+	assignWant(t, f, "the stories' rounds", map[int][]string{6: owner, 7: owner, 8: owner})
 	l.quiet("planned")
-	recordStands(t, f, "the stories' rounds", from, epic, approvedBy.CreatedAt, []int{7, 8}, true)
+	recordStands(t, f, "the stories' rounds", from, epic, rev1.CreatedAt, []int{7, 8}, true)
 
-	// 9. mertenvg's /hold on S1 holds it from plan-review, which ends its
-	// item and its assignment.
-	hold := f.AddComment(s1, planReviewRunOwner, "/hold")
-	l.step("the /hold", 5, "POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:plan-review",
-		discRunReact(hold), "PATCH /issues/5", "DELETE /issues/4/assignees")
-	held := fmt.Sprintf("On hold by `/hold`, from `plan-review`.\n\n"+
-		"<!-- issuedog:transition from=plan-review to=held at=plan-review reason=owner cmd=%d seen=%d -->", hold, plan1)
-	if added := l.added(s1); !slices.Equal(added, []string{held}) {
-		t.Errorf("the /hold: added %q; want\n%s", added, held)
-	}
-	l.labels("the /hold", s1, "stage:held", "type:story")
-	if got, want := l.digest(5), slices.Concat(first, stories[1:], rounds); !slices.Equal(got, want) {
-		t.Errorf("the /hold: items %q; want %q", got, want)
-	}
-	assignWant(t, f, "the /hold", map[int][]string{3: owner, 6: owner, 7: owner, 8: owner})
-	l.quiet("held")
-
-	// 10. An /approve posted during the hold waits: no write, no reaction.
+	// 4. An /approve posted during S1's hold waits: no write, no reaction.
 	approve := f.AddComment(s1, planReviewRunOwner, "/approve")
-	l.step("the /approve during the hold", 5)
+	l.step("the /approve during the hold", 4)
 	l.reactions("the /approve during the hold", s1, approve)
 	l.labels("the /approve during the hold", s1, "stage:held", "type:story")
 	l.quiet("the /approve waits")
 
-	// 11. /resume takes S1 back to plan-review, and the /approve then
-	// approves its plan revision 1, in the same pass. That revision
-	// (planText) holds no plan data, so it files no children.
+	// 5. /resume takes S1 back to plan-review, and the /approve then
+	// approves its plan revision 1, in step 1 of the same pass, so
+	// PlanReviewEndedVisit finds it at planned, and writes nothing. That
+	// revision (planText) holds no plan data, so it files no children.
 	resume := f.AddComment(s1, planReviewRunOwner, "/resume")
-	l.step("the /resume", 5, "POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:held", discRunReact(resume),
+	l.step("the /resume", 4, "POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:held", discRunReact(resume),
 		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:plan-review", discRunReact(approve))
 	want := []string{
 		fmt.Sprintf("Resumed by `/resume`, back to `plan-review`.\n\n<!-- issuedog:transition from=held to=plan-review cmd=%d seen=%d -->", resume, plan1),
@@ -653,31 +548,40 @@ func TestPlanReviewRun(t *testing.T) {
 	}
 	l.labels("the /resume", s1, "stage:planned", "type:story")
 	l.reactions("the /resume", s1, approve, app+" +1")
-	if got, want := l.digest(5), slices.Concat(first, stories[1:], rounds); !slices.Equal(got, want) {
-		t.Errorf("the /resume: items %q; want %q", got, want)
+	if got := l.digest(5); !slices.Equal(got, rounds) {
+		t.Errorf("the /resume: items %q; want %q", got, rounds)
 	}
-	assignWant(t, f, "the /resume", map[int][]string{3: owner, 6: owner, 7: owner, 8: owner})
+	assignWant(t, f, "the /resume", map[int][]string{6: owner, 7: owner, 8: owner})
 	l.quiet("resumed")
 
-	// 12. A restart writes nothing, starts no run, announces nothing,
-	// creates no other digest and files no story again.
+	// 6. A restart writes nothing, starts no run, announces nothing,
+	// creates no other digest and files no story again. No comment moves
+	// an issue to plan-review.
 	from = len(f.Requests())
 	l.restart("the end")
-	if n, news := len(f.State().Issues), digestComments(f, 5); n != 8 || len(news) != 0 || l.g.runs() != 5 {
-		t.Errorf("%d issues, announcements %q, %d runs; want 8, none, and the planner's 2 on the epic and 3 on its stories", n, news, l.g.runs())
+	if n, news := len(f.State().Issues), digestComments(f, 5); n != 8 || len(news) != 0 || l.g.runs() != 4 {
+		t.Errorf("%d issues, announcements %q, %d runs; want 8, none, and the planner's 1 on the epic and 3 on its stories", n, news, l.g.runs())
 	}
-	recordStands(t, f, "the end", from, epic, approvedBy.CreatedAt, []int{7, 8}, true)
-	runChildren(t, f, "the end", epic, 2, approvedBy.ID, 6, epicStories)
-	runRecord(t, f, "the end", epic, 2, 6, epicStories, map[int][]int{7: {6}, 8: {6}})
+	recordStands(t, f, "the end", from, epic, rev1.CreatedAt, []int{7, 8}, true)
+	runChildren(t, f, "the end", epic, 1, rev1.ID, 6, epicStories)
+	runRecord(t, f, "the end", epic, 1, 6, epicStories, map[int][]int{7: {6}, 8: {6}})
+	for _, n := range []int{epic, 6, 7, 8} {
+		for _, c := range l.comments(n) {
+			if strings.Contains(c.Body, " to=plan-review ") {
+				t.Errorf("the end: #%d has a move to plan-review:\n%s", n, c.Body)
+			}
+		}
+	}
 }
 
 // planReviewRunAlone is a loop on a fake holding only mertenvg's epic, 1,
 // at planning (planReviewRunEpic), whose fake claude prints the golden
 // epic plan (planReviewRunOutput), then more, one a run. Its first pass
-// creates the digest, 2, and the planner posts plan revision 1, which the
-// second pass lists and assigns. It returns the loop, plan revision 1's
-// comment, and the ID of the spec's approval, which put the epic at
-// planning.
+// creates the digest, 2, and the planner posts plan revision 1, which
+// moves the epic straight to planned, waiting on no one: plan review is
+// no longer a stage. The pass after, which the caller runs, files the
+// plan's stories from it. It returns the loop, plan revision 1's comment,
+// and the ID of the spec's approval, which put the epic at planning.
 func planReviewRunAlone(t *testing.T, more ...map[string]any) (*planReviewRunLoop, github.Comment, int64) {
 	t.Helper()
 	f := newFake(t)
@@ -689,44 +593,79 @@ func planReviewRunAlone(t *testing.T, more ...map[string]any) (*planReviewRunLoo
 		"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning")
 	rev1 := l.newest("plan revision 1", epic)
 	l.planComment("plan revision 1", rev1, epic, 1, 1, entry, out)
-	l.step("the epic's plan listed", 1, "PATCH /issues/2", "POST /issues/1/assignees")
-	if got, want := l.digest(2), []string{"#1 Plan approval p2 1"}; !slices.Equal(got, want) {
-		t.Errorf("the epic's plan listed: items %q; want %q", got, want)
+	l.labels("plan revision 1", epic, "stage:planned", "type:epic")
+	if got := l.digest(2); len(got) != 0 {
+		t.Errorf("plan revision 1: items %q; want none", got)
 	}
-	l.quiet("plan revision 1")
+	assignWant(t, f, "plan revision 1", nil)
 	return l, rev1, entry
 }
 
+// planReviewRunLeft is a loop on a fake holding only mertenvg's epic, 1,
+// left at plan-review from before plan review ended: at planning
+// (planReviewRunEpic), then plan revision 1 of the golden epic plan, with
+// its data, posted with the planner's move to plan-review, as it was
+// written then (legacyPlanMove), having seen the spec's approval. Its fake
+// claude prints outs, one a run, and it has run no pass yet: the first
+// creates the digest, and moves the epic on (PlanReviewEndedVisit) unless
+// step 1 moves it first. It returns the loop, plan revision 1's comment,
+// and the ID of the spec's approval.
+func planReviewRunLeft(t *testing.T, outs ...map[string]any) (*planReviewRunLoop, github.Comment, int64) {
+	t.Helper()
+	f := newFake(t)
+	f.SetPermission(planReviewRunOwner, "admin")
+	epic, entry := planReviewRunEpic(f)
+	s, err := f.Client(t).Snapshot(context.Background(), "o", "r", epic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPlanMove(t, f, s, daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "run0"},
+		Fields: map[string]string{state.FieldSeen: strconv.FormatInt(entry, 10)}, PlanRev: 1, Text: planText(epic, 1),
+		Markers: []github.Marker{planData(t, childPlan{"Epic", "epic-plan", 3, false})}})
+	l := newPlanReviewRunLoop(t, f, outs...)
+	cs := l.comments(epic)
+	return l, cs[len(cs)-1], entry
+}
+
 // At spec-review, after a discussion hold from plan-review, a 👍 on the
-// old plan comment approves nothing (#268's verify, on #272). mallory's
-// comment holds the epic from plan-review, and mertenvg's 👍 on plan
-// revision 1, given during the hold, waits. His 👍 on mallory's comment
-// ends the hold for clarifying, where the interviewer writes spec
-// revision 2, at spec-review, in the same pass. There the 👍 on the plan
-// approves nothing, on any pass, and only his 👍 on spec revision 2 moves
-// the epic on, to planning, where the planner posts plan revision 2.
-// mertenvg stays assigned throughout, with no write, as each of those
-// passes' stage work leaves the epic waiting on him again (SPEC §9.6). A
-// restart writes nothing.
+// old plan comment approves nothing (#268's verify, on #272). The epic is
+// left at plan-review from before plan review ended (planReviewRunLeft),
+// and mallory's comment holds it from there in the first pass's step 1,
+// before PlanReviewEndedVisit, which then leaves the held epic alone.
+// mertenvg's 👍 on plan revision 1, given during the hold, waits. His 👍
+// on mallory's comment ends the hold for clarifying, where the
+// interviewer writes spec revision 2, at spec-review, in the same pass.
+// There the 👍 on the plan approves nothing, on any pass, and only his 👍
+// on spec revision 2 moves the epic on, to planning, where the planner
+// posts plan revision 2, which moves it straight to planned. The pass
+// after files the stories of plan revision 2, keyed by its comment, and
+// revision 1 is never approved.
 func TestPlanReviewRunOldPlanAtSpecReview(t *testing.T) {
 	t.Parallel()
-	l, rev1, _ := planReviewRunAlone(t, ivSpec(), planReviewRunOutput(t, nil))
+	l, rev1, _ := planReviewRunLeft(t, ivSpec(), planReviewRunOutput(t, nil))
 	f := l.f
 	m := f.AddComment(1, "mallory", "Should S3 wait for S2?")
-	l.step("mallory's comment", 1, "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review", "PATCH /issues/2")
+	// The hold comes first, in step 1, then the digest is created, listing
+	// it, and mertenvg is assigned.
+	l.step("mallory's comment", 0, "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review",
+		"POST /issues", "POST /graphql", "PATCH /issues/2", "POST /issues/1/assignees")
 	l.labels("mallory's comment", 1, "stage:held", "type:epic")
 	hold := l.newest("mallory's comment", 1)
+	if !strings.Contains(hold.Body, " from=plan-review to=held at=plan-review ") {
+		t.Errorf("mallory's comment: the newest comment =\n%s\nwant the hold from plan-review", hold.Body)
+	}
 	if got, want := l.digest(2), []string{"#1 Discussion hold p2 1"}; !slices.Equal(got, want) {
 		t.Errorf("mallory's comment: items %q; want %q", got, want)
 	}
+	assignWant(t, f, "mallory's comment", map[int][]string{1: {planReviewRunOwner}})
 	l.quiet("held")
 
 	f.AddReaction(rev1.ID, planReviewRunOwner, "+1")
-	l.step("a 👍 on the plan during the hold", 1)
+	l.step("a 👍 on the plan during the hold", 0)
 	l.labels("a 👍 on the plan during the hold", 1, "stage:held", "type:epic")
 
 	f.AddReaction(m, planReviewRunOwner, "+1")
-	l.step("the discussion resolved", 2, "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:held",
+	l.step("the discussion resolved", 1, "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:held",
 		"PATCH /issues/2", "PATCH /issues/1", "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:clarifying")
 	added := l.added(1)
 	if len(added) != 2 || !strings.HasPrefix(added[0], "The discussion is resolved, by `mertenvg`, so this issue leaves its hold from `plan-review` for `clarifying`.") {
@@ -736,7 +675,7 @@ func TestPlanReviewRunOldPlanAtSpecReview(t *testing.T) {
 	cs := l.comments(1)
 	leave, spec := cs[len(cs)-2], cs[len(cs)-1]
 	hash := state.BodyHash(f.State().Issues[0].Body)
-	if want := fmt.Sprintf("<!-- issuedog:transition from=clarifying to=spec-review origin=plan-review rev=2 body=%s run=run2 seen=%d -->\n"+
+	if want := fmt.Sprintf("<!-- issuedog:transition from=clarifying to=spec-review origin=plan-review rev=2 body=%s run=run1 seen=%d -->\n"+
 		"<!-- issuedog:revision rev=2 body=%s -->", hash, leave.ID, hash); !strings.HasSuffix(spec.Body, want) {
 		t.Errorf("the discussion resolved: the newest comment =\n%s\nwant spec revision 2, ending\n%s", spec.Body, want)
 	}
@@ -744,31 +683,53 @@ func TestPlanReviewRunOldPlanAtSpecReview(t *testing.T) {
 		t.Errorf("the hold, %d, isn't before the move out of it, %d", hold.ID, leave.ID)
 	}
 
-	l.step("spec revision 2 listed", 2, "PATCH /issues/2")
+	l.step("spec revision 2 listed", 1, "PATCH /issues/2")
 	if got, want := l.digest(2), []string{"#1 Approval p2 1"}; !slices.Equal(got, want) {
 		t.Errorf("spec revision 2 listed: items %q; want %q", got, want)
 	}
 	l.quiet("spec revision 2")
 	l.labels("spec revision 2", 1, "stage:spec-review", "type:epic")
 
+	// The spec's approval moves the epic to planning, where the planner
+	// posts plan revision 2, a first plan, as the epic was never planned,
+	// which moves it straight to planned: nothing waits on mertenvg, so
+	// he's unassigned.
 	up := f.AddReaction(spec.ID, planReviewRunOwner, "+1")
-	l.step("the spec approved", 3, "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:spec-review",
-		"PATCH /issues/2", "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning")
+	l.step("the spec approved", 2, "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:spec-review",
+		"PATCH /issues/2", "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning", "DELETE /issues/1/assignees")
 	cs = l.comments(1)
 	approval, rev2 := cs[len(cs)-2], cs[len(cs)-1]
 	if want := fmt.Sprintf("Revision 2 of the spec is approved, by %s's 👍.\n\n"+
 		"<!-- issuedog:transition from=spec-review to=planning rev=2 body=%s cmd=r%d seen=%d -->", planReviewRunOwner, hash, up, spec.ID); approval.Body != want {
 		t.Errorf("the spec approved: the approval =\n%s\nwant\n%s", approval.Body, want)
 	}
-	hash2 := l.planComment("plan revision 2", rev2, 1, 2, 3, approval.ID, planReviewRunOutput(t, nil))
-	l.step("plan revision 2 listed", 3, "PATCH /issues/2")
-	if got, want := l.digest(2), []string{"#1 Plan approval p2 1"}; !slices.Equal(got, want) || !strings.Contains(f.State().Issues[1].Body, "`"+hash2+"`") {
-		t.Errorf("plan revision 2 listed: items %q; want %q, for plan revision 2", got, want)
+	l.planComment("plan revision 2", rev2, 1, 2, 2, approval.ID, planReviewRunOutput(t, nil))
+	l.labels("plan revision 2", 1, "stage:planned", "type:epic")
+	if got := l.digest(2); len(got) != 0 {
+		t.Errorf("plan revision 2: items %q; want none", got)
 	}
-	// The 👍 on plan revision 1 approves revision 2 no more than the spec.
-	l.quiet("plan revision 2")
-	l.labels("plan revision 2", 1, "stage:plan-review", "type:epic")
-	l.restart("the end")
+	assignWant(t, f, "plan revision 2", nil)
+
+	// The 👍 on plan revision 1 approves it no more than the spec: the
+	// plan that's worked is revision 2, from its own comment, whose move
+	// keys the stories the pass after files, #3 to #5, before it writes
+	// the plan's assumptions under the spec's Decisions.
+	got, c, ok := state.ApprovedPlan(l.g.snapshot(1), slug, clean)
+	if !ok || got.Rev != 2 || c.ID != rev2.ID {
+		t.Errorf("ApprovedPlan = %+v in comment %d (found %t); want plan revision 2, in comment %d", got, c.ID, ok, rev2.ID)
+	}
+	l.step("the stories", 2, slices.Concat(childWrites(1, 3, 4, 5), blockWrites(4, 5), []string{recordWrite(1), "PATCH /issues/1"})...)
+	stories := []wantChild{
+		{"S1", "S1. Quotes expire after 24 hours", "", []string{"effort:high", "priority:p1", "stage:planning", "type:story"}, state.Planning},
+		{"S2", "S2. Customers see when a quote expires", "", []string{"priority:p2", "stage:planning", "type:story"}, state.Planning},
+		{"S3", "S3. Expired quotes in the monthly report", "", []string{"effort:medium", "priority:p2", "stage:planning", "type:story"}, state.Planning},
+	}
+	runChildren(t, f, "the stories", 1, 2, rev2.ID, 3, stories)
+	for _, c := range l.comments(1) {
+		if strings.Contains(c.Body, " to=planned rev=1 ") {
+			t.Errorf("plan revision 1 was approved:\n%s", c.Body)
+		}
+	}
 }
 
 // An /approve rejected while several reasons hold names the first, in
@@ -778,13 +739,17 @@ func TestPlanReviewRunOldPlanAtSpecReview(t *testing.T) {
 // the App's hold comment, after plan revision 1, hides that revision. The
 // App's comment of plan revision 1 changes, so it no longer matches its
 // hash, as no one else's edit can make it (a trusted user's edit of an
-// App comment makes it dirty). Then mertenvg's /resume takes the epic back
-// to plan-review, and his /approve, after it, is rejected there, naming
-// the first reason, then the dirty body, with what clears it, a move to
-// `stage:clarifying`, in place of how to get a new plan, as that gets one
-// too (#525). The digest's item names each reason, in the same order,
-// then that a move to `stage:clarifying` clears the dirty body (#331). A
-// restart writes nothing.
+// App comment makes it dirty). The epic is left at plan-review from
+// before plan review ended (planReviewRunLeft), and the hold comes in
+// the first pass's step 1, before PlanReviewEndedVisit, which leaves a
+// held epic alone. Then mertenvg's /resume takes the epic back to
+// plan-review, and his /approve, after it, is rejected there, in step 1,
+// naming the first reason, then the dirty body, with what clears it, a
+// move to `stage:clarifying`, in place of how to get a new plan, as that
+// gets one too (#525). In the same pass, PlanReviewEndedVisit moves the
+// epic on from plan-review, to planning, as it has no clean plan revision
+// to work, where the planner asks its round 1: the digest lists the round,
+// and no plan approval. A restart writes nothing.
 func TestPlanReviewRunApproveReasons(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -796,66 +761,71 @@ func TestPlanReviewRunApproveReasons(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			l, rev1, entry := planReviewRunAlone(t)
+			l, rev1, entry := planReviewRunLeft(t, plGolden(t, "questions"))
 			f := l.f
 			hash := state.BodyHash(rev1.Body[:strings.LastIndex(rev1.Body, "\n")])
 			f.EditBody(1, "mallory", planReviewRunBody+" Or never.")
-			l.step("mallory's edit of the body", 1, "PATCH /issues/1", "POST /issues/1/comments", "POST /issues/1/labels",
-				"DELETE /issues/1/labels/stage:plan-review", "PATCH /issues/2")
+			l.step("mallory's edit of the body", 0, "PATCH /issues/1", "POST /issues/1/comments", "POST /issues/1/labels",
+				"DELETE /issues/1/labels/stage:plan-review", "POST /issues", "POST /graphql", "PATCH /issues/2", "POST /issues/1/assignees")
 			l.labels("mallory's edit of the body", 1, "stage:held", "type:epic")
 			hold := l.newest("mallory's edit of the body", 1)
 			if !strings.HasPrefix(hold.Body, "On hold for discussion, from `plan-review`: `mallory` edited the issue description") {
 				t.Fatalf("mallory's edit of the body: the newest comment =\n%s\nwant the hold", hold.Body)
 			}
-			var why []string
 			if tt.hide {
 				f.EditComment(hold.ID, "mallory", hold.Body+" Or never.")
-				l.step("mallory's edit of the hold", 1, "POST /issues/1/comments", fmt.Sprintf("PATCH /issues/comments/%d", hold.ID),
+				l.step("mallory's edit of the hold", 0, "POST /issues/1/comments", fmt.Sprintf("PATCH /issues/comments/%d", hold.ID),
 					"POST /issues/2/comments", "PATCH /issues/2")
-				why = append(why, "a comment of mine after plan revision 1 was edited without approval or deleted, so it may hide a newer revision")
 			}
-			why = append(why, fmt.Sprintf("the comment of plan revision 1 changed after it was posted, so it no longer matches `%s`", hash),
-				"the issue description has an edit that wasn't approved (see the note on it)")
-			f.EditComment(rev1.ID, app, strings.Replace(rev1.Body, "**Order:**", "**Order, as agreed:**", 1))
-			l.step("the App's edit of the plan", 1)
+			f.EditComment(rev1.ID, app, strings.Replace(rev1.Body, "T1. Do it.", "T1. Do it, as agreed.", 1))
+			l.step("the App's edit of the plan", 0)
 
 			resume := f.AddComment(1, planReviewRunOwner, "/resume")
 			approve := f.AddComment(1, planReviewRunOwner, "/approve")
 			l.step("the /resume and the /approve", 1, "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:held",
-				discRunReact(resume), discRunReact(approve), "POST /issues/1/comments", "PATCH /issues/2")
+				discRunReact(resume), discRunReact(approve), "POST /issues/1/comments",
+				"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review", "PATCH /issues/2",
+				"POST /issues/1/comments")
 			reason := fmt.Sprintf("the comment of plan revision 1 was edited after I posted it, so it no longer matches that revision's hash, `%s`", hash)
 			if tt.hide {
 				reason = "a comment of mine after plan revision 1 was edited without approval or deleted, so it may hide a newer plan revision"
 			}
 			reason += ", and the issue description has an edit by `mallory` that wasn't approved. " + planDirtyEpic
 			a := strconv.FormatInt(approve, 10)
+			cs := l.comments(1)
+			resumed := cs[len(cs)-4]
 			want := []string{
 				fmt.Sprintf("Resumed by `/resume`, back to `plan-review`.\n\n<!-- issuedog:transition from=held to=plan-review cmd=%d seen=%d -->", resume, entry),
 				final("/approve", "I didn't apply this command", reason, a),
+				"Plan review is no longer a stage: there's no clean plan revision, so the planner writes a new plan.\n\n" +
+					fmt.Sprintf("<!-- issuedog:transition from=plan-review to=planning event=o%d -->", resumed.ID),
 			}
-			if added := l.added(1); !slices.Equal(added, want) {
-				t.Errorf("the /resume and the /approve: added %q; want %q", added, want)
+			// The planner runs at planning in the same pass, and asks its
+			// round 1 (the golden questions), last.
+			added := l.added(1)
+			if len(added) != 4 || !slices.Equal(added[:3], want) || !strings.HasPrefix(added[3], "### Questions for #1 (round 1)\n\n") {
+				t.Errorf("the /resume and the /approve: added %q; want %q, then the planner's round 1", added, want)
 			}
-			l.labels("the /resume and the /approve", 1, "stage:plan-review", "type:epic")
+			l.labels("the /resume and the /approve", 1, "stage:planning", "type:epic")
 			l.reactions("the /resume and the /approve", 1, approve, app+" -1")
-			lines := make([]string, len(why))
-			for i, w := range why {
-				lines[i] = "- It can't be approved yet: " + w + ".\n"
+			// The pass after lists the round, which waits on mertenvg, and no
+			// plan approval: nothing waits at plan-review.
+			l.step("the round listed", 1, "PATCH /issues/2")
+			if got, want := l.digest(2), []string{"#1 Question round p2 1"}; !slices.Equal(got, want) {
+				t.Errorf("the round listed: items %q; want %q", got, want)
 			}
-			// Then, as the body is dirty, what clears it (#331).
-			lines = append(lines, "- Move the issue to `stage:clarifying` to clear the edit: that gets a new spec from the interviewer, "+
-				"which replaces it, and then a new plan. Sending the plan back won't clear it.\n")
-			if body := f.State().Issues[1].Body; !strings.Contains(body, strings.Join(lines, "")) {
-				t.Errorf("the /resume and the /approve: the digest =\n%s\nwant the reasons, in order, then what clears the edit:\n%s", body, strings.Join(lines, ""))
-			}
+			assignWant(t, f, "the round listed", map[int][]string{1: {planReviewRunOwner}})
 			l.quiet("rejected")
 			l.restart("the end")
 		})
 	}
 }
 
-// Another bot's 👍 on the latest plan revision is ignored because it's a
-// bot, not only because it isn't trusted (#268's verify, on #272): with
+// Another bot's 👍 on the latest plan revision of an epic left at
+// plan-review from before plan review ended (planReviewRunPlan) is ignored
+// because it's a bot, not only because it isn't trusted (#268's verify, on
+// #272): step 1 alone, with no PlanReviewEndedVisit after it, so the epic
+// waits at plan-review between the passes. With
 // the daemon built as startDaemon builds it, daemon.New, and a Trust that
 // trusts helper[bot] by name, its 👍, the earliest, approves nothing, and
 // mertenvg's after it approves. The loop's trust, loaded from main, never
