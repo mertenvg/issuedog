@@ -62,7 +62,7 @@ type planFacts struct {
 // on which day (renderDecision), escaped.
 func (f planFacts) replanBody(t planReplanTask) string {
 	line := renderDecision(decision{By: f.By, Where: f.Date, Reason: t.Reason,
-		Choice: fmt.Sprintf("Re-planned after the round's %d failed attempts", f.Attempts)})
+		Choice: replanChoicePrefix + fmt.Sprintf("%d failed attempts", f.Attempts)})
 	return renderTask(t.interviewTask, f.Parent, f.Priority) + "\n\n" + decisionsHeading + "\n\n- " + line
 }
 

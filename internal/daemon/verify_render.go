@@ -167,10 +167,15 @@ var verifyCapFields = implementerHandoffFields{
 // attempt's number, loop.max_attempts or more: more when loop.max_attempts
 // was lowered since the round's runs began. It quotes no run's failure, as
 // the last attempt's run didn't fail: the failed runs' hand-off is
-// renderCapHandoff's.
-func renderVerifyCapHandoff(attempts int, findings string, n int, notify []string) string {
-	intro := fmt.Sprintf("This task's %d attempts in this round failed, so I've stopped running the implementer here.\n\n%s", attempts, findings)
-	return renderHandoff(intro, verifyCapFields, n, notify)
+// renderCapHandoff's. On a task re-planned before, history, the account
+// of each round and the re-plan (renderReplanHistory), comes between the
+// opening and the findings; with none, it's "".
+func renderVerifyCapHandoff(attempts int, history, findings string, n int, notify []string) string {
+	intro := fmt.Sprintf("This task's %d attempts in this round failed, so I've stopped running the implementer here.", attempts)
+	if history != "" {
+		intro += "\n\n" + history
+	}
+	return renderHandoff(intro+"\n\n"+findings, verifyCapFields, n, notify)
 }
 
 // verifyCapMove reports whether m is the verify cap's move of a task to

@@ -137,6 +137,10 @@ type verifierFacts struct {
 	// attempt's findings (replanText), or nil for none.
 	Replanned bool
 	Replan    func(attempts int, last string) string
+	// History is, on a task re-planned before, the account of each round
+	// and the re-plan its cap's hand-off gives, with last the last
+	// attempt's findings (replanHistory), or nil for none.
+	History func(last string) string
 }
 
 // facts are what checkVerifier holds r's output to, on an issue in state is
@@ -145,7 +149,8 @@ func (v *Verifier) facts(r Result, is state.Issue, appSlug string) verifierFacts
 	c := v.Daemon.Config
 	return verifierFacts{Head: r.Start, Attempt: verifyAttempt(is), Limit: int(c.Loop.MaxAttempts), Issue: r.S.Number, Notify: c.Notify, Scopes: c.Scopes,
 		MaxQuestions: int(c.Loop.MaxQuestionsPerRound), Round: nextRound(allRounds(r.S, appSlug, r.Dirt.Has)),
-		Replanned: replannedBefore(is), Replan: func(attempts int, last string) string { return replanText(r.S, is, attempts, last) }}
+		Replanned: replannedBefore(is), Replan: func(attempts int, last string) string { return replanText(r.S, is, attempts, last) },
+		History: func(last string) string { return replanHistory(r.S, is, roundAccount(r.S, is, taskRoundBound(is), nil, last)) }}
 }
 
 // replans reports whether a request_changes re-plans the task in place of
@@ -167,7 +172,8 @@ func questionComment(out verifierOutput, f verifierFacts) string {
 // changesComment is the comment request_changes posts: the findings
 // (renderVerdict), or on the round's last attempt, the re-plan's notice with
 // them (verifierFacts.Replan), on a task not re-planned before, or else the
-// verify cap's hand-off with them (renderVerifyCapHandoff).
+// verify cap's hand-off with them (renderVerifyCapHandoff), after the
+// account of each round and the re-plan (verifierFacts.History).
 func changesComment(out verifierOutput, f verifierFacts) string {
 	if f.replans() {
 		last := verdictText(f.Head, f.Attempt, f.Limit, out)
@@ -177,7 +183,11 @@ func changesComment(out verifierOutput, f verifierFacts) string {
 		return f.Replan(f.Attempt, last)
 	}
 	if f.atCap() {
-		return renderVerifyCapHandoff(f.Attempt, verdictText(f.Head, f.Attempt, f.Limit, out), f.Issue, f.Notify)
+		last, history := verdictText(f.Head, f.Attempt, f.Limit, out), ""
+		if f.Replanned && f.History != nil {
+			history = f.History(last)
+		}
+		return renderVerifyCapHandoff(f.Attempt, history, last, f.Issue, f.Notify)
 	}
 	return renderVerdict(f.Head, f.Attempt, f.Limit, out)
 }

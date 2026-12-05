@@ -544,7 +544,10 @@ func commandsFailed(results []verify.CommandResult) int {
 // replan=1 and seen=, and its comment the re-plan's notice, with the
 // round's account, these findings as the last attempt's (replanText),
 // and no cc line (SPEC §8.3). A move to verifying that names no attempt,
-// as one by hand, never reaches the cap.
+// as one by hand, never reaches the cap. The hand-off, on a task re-planned before, as
+// any here is, gives, after its opening, round one's
+// account, the re-plan's reason and round two's account, these findings
+// as its last attempt's (replanHistory).
 //
 // Before the move, it reads the issue again, and runs CheckLabels and the
 // look for discussion triggers on it, as a run's apply does (SPEC §8.2).
@@ -605,8 +608,10 @@ func (r *Runs) verifyFindings(ctx context.Context, rd Ready, is state.Issue, hea
 		return nil
 	}
 	if attempt >= r.limit() {
+		last := findingsText(head, t.label(), attempt, r.limit(), fs, cmds)
+		history := replanHistory(s, now, roundAccount(s, now, taskRoundBound(now), nil, last))
 		m := Move{To: state.NeedsHuman, Trigger: state.TriggerAttemptCap, Key: verifyKey(is.TransitionComment),
-			Text: renderVerifyCapHandoff(attempt, findingsText(head, t.label(), attempt, r.limit(), fs, cmds), n, r.Daemon.Config.Notify)}
+			Text: renderVerifyCapHandoff(attempt, history, last, n, r.Daemon.Config.Notify)}
 		if seen > 0 {
 			m.Fields = map[string]string{state.FieldSeen: strconv.FormatInt(seen, 10)}
 		}

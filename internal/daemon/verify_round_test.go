@@ -258,7 +258,7 @@ func TestVerifyRoundFindingsAtCap(t *testing.T) {
 
 	g.pass()
 	cs := implementerComments(t, f, 1)
-	want := "This task's 2 attempts in this round failed, so I've stopped running the implementer here.\n\n**Goal:**"
+	want := "This task's 2 attempts in this round failed, so I've stopped running the implementer here.\n\n" + replannedHistoryStart
 	if g.runs() != 0 || !strings.HasPrefix(cs[len(cs)-1].Body, want) ||
 		!strings.HasSuffix(cs[len(cs)-1].Body, fmt.Sprintf("<!-- issuedog:transition from=in-progress to=needs-human event=a%s seen=%d -->", key, cs[len(cs)-2].ID)) {
 		t.Errorf("%d runs, the newest comment =\n%s\nwant none, and the cap's hand-off keyed by %s, starting\n%s", g.runs(), cs[len(cs)-1].Body, key, want)

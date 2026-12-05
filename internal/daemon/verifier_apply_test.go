@@ -310,8 +310,10 @@ func TestVerifierNoVerdictAtCap(t *testing.T) {
 				t.Fatalf("the task is at %s, want needs-human", got)
 			}
 			verifierNoVerdictChecks(t, verifierNewest(f, n),
-				"This task's 1 attempts in this round failed, so I've stopped running the implementer here.\n\n"+
-					"The verifier gave no verdict on attempt 1 of 1, at `"+head+"`.\n\n", tt.cause)
+				"This task's 1 attempts in this round failed, so I've stopped running the implementer here.\n\n"+replannedHistoryStart, tt.cause)
+			if body := verifierNewest(f, n); !strings.Contains(body, "\n\nThe verifier gave no verdict on attempt 1 of 1, at `"+head+"`.\n\n") {
+				t.Errorf("the comment =\n%s\nwant the findings after the accounts", body)
+			}
 		})
 	}
 }
@@ -567,7 +569,8 @@ func TestVerifierCapHandsOff(t *testing.T) {
 	}
 	body := verifierNewest(f, n)
 	for _, part := range []string{
-		"This task's 1 attempts in this round failed, so I've stopped running the implementer here.\n\n" +
+		"This task's 1 attempts in this round failed, so I've stopped running the implementer here.\n\n" + replannedHistoryStart,
+		"\n\n" +
 			"The verifier asked for changes on attempt 1 of 1, at `" + head + "`.\n\n### A quote past its expiry time can't be booked\n\nClass: `criterion`\n\n",
 		"**Goal:** Set what only you hold that this task's head is verified by: the attempt cap, `loop.max_attempts`, the verify commands, `verify.commands`, and the effort limit, `stages.max_effort`, in `.issuedog/config.yaml` on `main`, this task's criteria, and the Claude account's limits.\n**Kind:** settings",
 		"\n\ncc @" + wholeRunOwner + "\n\n<!-- issuedog:transition ",

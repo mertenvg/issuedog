@@ -25,10 +25,11 @@ const (
 type Trigger string
 
 // The §7.2 triggers, one per row and in table order, TriggerCreated once
-// for its four rows, TriggerAttemptCap once for its two: a task's move to
+// for its four rows, TriggerAttemptCap once for its three: a task's move to
 // needs-human with a hand-off once its runs reach the cap (SPEC §8.3), from
-// in-progress for the implementer's failed runs, and from verifying for the
-// verify loop's findings, TriggerReplan once for its two: the same caps'
+// planning for the planner's failed runs on a task re-planned at its cap,
+// from in-progress for the implementer's failed runs, and from verifying
+// for the verify loop's findings, TriggerReplan once for its two: the same caps'
 // move to planning in place of that hand-off, on a task not re-planned
 // before, from in-progress or verifying, TriggerMerged once for its two, a
 // task's close once its PR merged, from pr-open or needs-human,
@@ -157,6 +158,7 @@ var table = []Row{
 	{Planning, PlanReview, ClassEpic | AnyStory, TriggerPlanValid},
 	{Planning, Planned, AnyStory, TriggerPlanNoReview},
 	{Planning, Ready, AnyTask, TriggerReplanned},
+	{Planning, NeedsHuman, AnyTask, TriggerAttemptCap},
 	{PlanReview, Planning, ClassEpic | AnyStory, TriggerPlanRevise},
 	{PlanReview, Planned, ClassEpic | AnyStory, TriggerPlanApproved},
 	{AnyOpen, Ready, AnyTask, TriggerParentChangedTask},

@@ -1554,14 +1554,17 @@ func (r *Runs) failed(ctx context.Context, st Stage, l Lease, cause error) error
 // atCap is what the attempt cap does once l's run is the last of
 // loop.max_attempts failed in a row, or for a task, the last attempt of its
 // round (SPEC §8.3). For a Committer's run at in-progress, the
-// implementer's on a task, or an AfterChecks Stage's at verifying, the
-// verifier's, it's a hand-off at needs-human (capHandoff), which releases the worker. For every other stage, it's
-// the kind=attempts state error (reportCap), and the stage runs no more
-// until the round changes.
+// implementer's on a task, an AfterChecks Stage's at verifying, the
+// verifier's, or the planner's at planning, on a task re-planned at its
+// cap, it's a hand-off at needs-human (capHandoff), which releases
+// the worker. For every other stage, and the planner's on an epic or a
+// story, it's the kind=attempts state error (reportCap), and the stage
+// runs no more until the round changes.
 func (r *Runs) atCap(ctx context.Context, st Stage, l Lease) error {
 	_, commits := st.(Committer)
 	_, after := st.(AfterChecks)
-	if commits && l.Stage == state.InProgress || after && l.Stage == state.Verifying {
+	plans := st.Agent() == plannerAgent
+	if commits && l.Stage == state.InProgress || after && l.Stage == state.Verifying || plans && l.Stage == state.Planning {
 		return r.capHandoff(ctx, st, l)
 	}
 	return r.reportCap(ctx, nil, st, l)
@@ -1590,6 +1593,9 @@ func (r *Runs) atCap(ctx context.Context, st Stage, l Lease) error {
 // comment is renderReplanNotice's, with the round's account since
 // taskRoundBound (roundAccount), which quotes why each failed run failed
 // (roundFailures). It hands nothing off, so it has no cc line.
+// On a task re-planned before, it hands off, and the comment gives,
+// after its opening, round one's account, the re-plan's reason and this
+// round's account (replanHistory).
 //
 // With l.Stage verifying, it's the verifier's cap: l's run was the last of
 // loop.max_attempts failed in a row on the head, so the task moves
@@ -1597,6 +1603,11 @@ func (r *Runs) atCap(ctx context.Context, st Stage, l Lease) error {
 // its text and fields are the verifier's (renderVerifierCapHandoff): they
 // count the verifier's runs on the head, not the task's round, which none
 // of them is an attempt of.
+//
+// With l.Stage planning, it's the planner's cap on a task re-planned at
+// its cap: its runs re-planning it failed, so the task moves planning →
+// needs-human the same way, with the planner's text and fields and round
+// one's account (renderReplanCapHandoff, replanAccount).
 //
 // It reads the issue again, and runs CheckLabels on it before its move,
 // as a run's apply does. Like reportCap, it moves nothing on an issue
@@ -1646,11 +1657,19 @@ func (r *Runs) capHandoff(ctx context.Context, st Stage, l Lease) error {
 			a.Owner, a.Repo, l.Issue, attempts, st.Agent(), state.Planning)
 		return nil
 	}
-	text := renderCapHandoff(attempts, l.PublicFailure, l.Issue, r.Daemon.Config.Notify)
-	failed := fmt.Sprintf("the task's %d attempts in its round failed, %s runs and verifies", attempts, st.Agent())
-	if l.Stage == state.Verifying {
-		text = renderVerifierCapHandoff(attempts, l.PublicFailure, l.Issue, r.Daemon.Config.Notify)
+	var text, failed string
+	switch notify := r.Daemon.Config.Notify; l.Stage {
+	case state.Verifying:
+		text = renderVerifierCapHandoff(attempts, l.PublicFailure, l.Issue, notify)
 		failed = fmt.Sprintf("the %s's %d runs on the task's head failed", st.Agent(), attempts)
+	case state.Planning:
+		round1, _ := replanAccount(s, is)
+		text = renderReplanCapHandoff(attempts, l.PublicFailure, round1, l.Issue, notify)
+		failed = fmt.Sprintf("the %s's %d runs re-planning the task failed", st.Agent(), attempts)
+	default:
+		history := replanHistory(s, is, roundAccount(s, is, taskRoundBound(is), roundFailures(l, r.failures), ""))
+		text = renderCapHandoff(attempts, l.PublicFailure, history, l.Issue, notify)
+		failed = fmt.Sprintf("the task's %d attempts in its round failed, %s runs and verifies", attempts, st.Agent())
 	}
 	m := Move{To: state.NeedsHuman, Trigger: state.TriggerAttemptCap, Key: capHandoffKey(l.AttemptKey), Text: text}
 	if l.Seen > 0 {

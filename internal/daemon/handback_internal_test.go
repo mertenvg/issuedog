@@ -302,7 +302,7 @@ func TestRenderCapHandoff(t *testing.T) {
 		{"a cause in the log", publicCauseLogged, "\n\nThe last attempt, a run, failed; see the daemon's log for why."},
 		{"no cause kept", "", ""},
 	} {
-		got := renderCapHandoff(4, tt.failure, 7, []string{"owner"})
+		got := renderCapHandoff(4, tt.failure, "", 7, []string{"owner"})
 		if want := opening + tt.why + "\n\n" + fields; got != want {
 			t.Errorf("%s: renderCapHandoff =\n%q\nwant\n%q", tt.name, got, want)
 		}
@@ -318,7 +318,7 @@ func TestRenderCapHandoff(t *testing.T) {
 // the comment.
 func TestWaitFindCapHandoff(t *testing.T) {
 	t.Parallel()
-	body := renderCapHandoff(3, "run failed with subtype \"error_max_turns\"", 1, nil) +
+	body := renderCapHandoff(3, "run failed with subtype \"error_max_turns\"", "", 1, nil) +
 		"\n\n<!-- issuedog:transition from=in-progress to=needs-human event=ain-progress-101 -->"
 	it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
 	want := []string{"A hand-off waits for you: the task's `loop.max_attempts` attempts in its round failed, the last a failed implementer run, and the hand-off says why.",
