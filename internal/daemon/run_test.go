@@ -162,6 +162,7 @@ func newRig(t *testing.T, f *githubtest.Fake, o *origin, root string) *rig {
 	}
 	g.d = newDaemon(t, f, o, nil)
 	g.d.Step.Trust = trusted{"owner": true}
+	g.d.Spend = &daemon.Spend{Path: g.path("state", "spend.json")}
 	// Runs fetch from the daemon's clone, as main's stageWork has them, so
 	// the clone is synced from o first, as startup syncs it.
 	if err := g.d.Clone.Sync(context.Background(), ""); err != nil {
@@ -187,6 +188,7 @@ func newRig(t *testing.T, f *githubtest.Fake, o *origin, root string) *rig {
 // whole runs start with it, so they run the wiring main runs (#330).
 func (g *rig) wireAsMain(cfg *config.Config) {
 	d := daemon.New(g.d.Step.Applier, g.d.Clone, cfg, nil)
+	d.Spend = g.d.Spend
 	d.Work = g.r.Work
 	g.d, g.r.Daemon = d, d
 	g.r.Stages, g.r.Unlabeled = daemon.RegisterStages(d)
@@ -257,7 +259,7 @@ func (g *rig) leftovers() []string {
 		}
 	}
 	return slices.DeleteFunc(left, func(p string) bool {
-		return p == "ctx/.agent.gitconfig" || p == "state/lease.json" && g.lease().Failed
+		return p == "ctx/.agent.gitconfig" || p == "state/spend.json" || p == "state/lease.json" && g.lease().Failed
 	})
 }
 

@@ -44,6 +44,9 @@ type Daemon struct {
 	// new items (digest.go). Set or not, every digest is kept out of the
 	// pipeline.
 	Digest bool
+	// Spend is the month's spend record, which stage work adds each run's
+	// cost to and the digest shows; nil in tests that don't set it.
+	Spend *Spend
 	// Assign, if set, keeps each pipeline issue's assignees: the notify
 	// users while something on it waits on the owner, and nobody otherwise
 	// (assign.go). Set or not, what waits is listed for every issue.

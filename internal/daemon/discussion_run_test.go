@@ -75,6 +75,9 @@ func (l *discRunLoop) start() {
 		l.t.Fatal(err)
 	}
 	g.wireAsMain(g.d.Config)
+	// No spend record, so the digest's bodies here have no spend line
+	// (digest_spend_test.go's whole runs have one).
+	g.d.Spend = nil
 	// Only the interviewer, on purpose: this run's issues stop at
 	// planning, where the planner's own whole runs go on
 	// (planner_run_test.go), and nothing here needs triage. Its tasks wait

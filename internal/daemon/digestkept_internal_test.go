@@ -22,7 +22,7 @@ func TestDigestKeptParseRoundTrip(t *testing.T) {
 	items := digestRenderKinds(t)
 	items = append(items, waitItem{Issue: 9, Kind: waitDone, Key: "done-9", Title: digestRenderHostileLinks + " #", Priority: 3, Unblocks: 1,
 		Lines: []waitLine{{Text: "The story waits for story verification."}}, Link: "https://github.com/o/r/issues/9"})
-	body := digestRenderBody(digestRenderPinNote, items)
+	body := digestRenderBody(digestRenderPinNote, "", items)
 	kept := digestKeptParse(body)
 	var again []waitItem
 	for _, it := range items {
@@ -40,7 +40,7 @@ func TestDigestKeptParseRoundTrip(t *testing.T) {
 	if len(kept) != len(items) {
 		t.Errorf("read back items for %d issues; want %d", len(kept), len(items))
 	}
-	if got := digestRenderBody(digestRenderPinNote, again); got != body {
+	if got := digestRenderBody(digestRenderPinNote, "", again); got != body {
 		t.Errorf("rendered again:\n%s\nwant the body it was read from:\n%s", got, body)
 	}
 	if got := digestKeptParse(strings.ReplaceAll(body, "\n", "\r\n")); len(got) != len(items) {

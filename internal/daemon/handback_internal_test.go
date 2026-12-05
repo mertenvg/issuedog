@@ -262,7 +262,7 @@ func TestDigestRenderHandoffKind(t *testing.T) {
 	body := "**Goal:** Add the key.\n**Kind:** # @eve <b>x</b>\n**Done when:** The key is there.\n\n" +
 		"<!-- issuedog:transition from=in-progress to=needs-human run=run1 -->"
 	it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
-	got := digestRenderBody("", []waitItem{it})
+	got := digestRenderBody("", "", []waitItem{it})
 	digestRenderCheck(t, got)
 	want := "- A hand-off waits for you: the implementer needs an action only you can do.\n" +
 		"- Kind: # @\u200beve &lt;b>x&lt;/b>\n" +

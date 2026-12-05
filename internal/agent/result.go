@@ -22,6 +22,18 @@ type Result struct {
 	// ModelUsage is keyed by the full name of each model that ran, for
 	// example claude-haiku-5-5 for a --model haiku run.
 	ModelUsage map[string]json.RawMessage `json:"modelUsage"`
+	// TotalCostUSD is the run's reported cost in dollars.
+	TotalCostUSD float64 `json:"total_cost_usd"`
+}
+
+// CostUSD returns the total_cost_usd of a run's JSON result: 0 for a result
+// without it, or one that doesn't parse.
+func CostUSD(raw []byte) float64 {
+	var r Result
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return 0
+	}
+	return r.TotalCostUSD
 }
 
 // ModelsRan parses a run's JSON result and returns the names of the models

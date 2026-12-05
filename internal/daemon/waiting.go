@@ -50,7 +50,8 @@ import (
 // and a task stalled at verifying as a human task, and a task a revision
 // dropped while its PR is open as a discussion hold, as each is an issue
 // held for the owner: each is a kind of its own only for its key and its
-// name.
+// name. The spending ceiling's item (waitSpending, spendItem) ranks as a
+// state error, and the digest lists it first (Daemon.digestPass).
 type waitKind int
 
 const (
@@ -67,6 +68,10 @@ const (
 	waitPR
 	waitStalled
 	waitDropped
+	// waitSpending is the spending ceiling's item, on the digest's own
+	// issue (spendItem): waitFind never finds it, assignment never takes
+	// it, and it's never read back from the digest's body (digestkept.go).
+	waitSpending
 )
 
 // rank is k's place in SPEC §9.4's order of kinds, lowest first: a plan's
@@ -77,11 +82,14 @@ const (
 // owner action a task waits on, a flag's after that, and a finished
 // story's after every other kind's (#278), as story verification unblocks
 // no other issue. A task a revision dropped while its PR is open ranks as
-// a discussion hold. Any other kind ranks by its own value, so a kind
+// a discussion hold, and the spending ceiling's as a state error, as it
+// holds every new run. Any other kind ranks by its own value, so a kind
 // appended later, unless it's mapped here, ranks after finished stories:
-// each after waitDropped is above waitDone's rank.
+// each after waitSpending is above waitDone's rank.
 func (k waitKind) rank() int {
 	switch k {
+	case waitSpending:
+		return int(waitError)
 	case waitDropped:
 		return int(waitHold)
 	case waitPlanApproval, waitPR:
@@ -128,6 +136,8 @@ func (k waitKind) String() string {
 		return "stalled"
 	case waitDropped:
 		return "dropped"
+	case waitSpending:
+		return "spending"
 	}
 	return "kind" + strconv.Itoa(int(k))
 }
@@ -150,7 +160,8 @@ type waitItem struct {
 	// stalled-<n>-<run> for a task stalled at verifying, naming the run of
 	// the pass that moved it out once already, or dropped-<n> for a task a
 	// revision dropped while its PR is open, of which an issue has one at
-	// most. A hold is announced by other keys than this one
+	// most, or spend-<YYYY-MM> for the spending ceiling's, naming the UTC
+	// month (spendItem). A hold is announced by other keys than this one
 	// (waitItem.news).
 	Key string
 	// Title is the issue's title. It's raw: anyone may have written it, so
@@ -521,7 +532,25 @@ const waitReplyThumb = "Reply in plain words, or react 👍 to the round comment
 // waitKeyPrefix starts each kind's key.
 var waitKeyPrefix = map[waitKind]string{waitError: "err", waitHold: "hold", waitApproval: "rev", waitQuestion: "q", waitFlag: "flag",
 	waitPlanApproval: "plan", waitHuman: "human", waitDone: "done", waitHandoff: "handoff", waitFollowUp: "followup", waitPR: "pr",
-	waitStalled: "stalled", waitDropped: "dropped"}
+	waitStalled: "stalled", waitDropped: "dropped", waitSpending: "spend"}
+
+// spendItem is the spending ceiling's item (SPEC §9.4) on digest, the
+// digest's number, while month's spend, total, is at or above ceiling.
+// It's keyed spend-<month>, so it's announced once a month, and says
+// what's held and what goes on, that runs resume after resume, the next
+// month's start, and how to resume them sooner, at link, the config file
+// on main. Its lines are this file's own words, with only amounts and a
+// time in them.
+func spendItem(digest int, month string, total, ceiling float64, resume time.Time, link string) waitItem {
+	return waitItem{Issue: digest, Kind: waitSpending, Key: waitKeyPrefix[waitSpending] + "-" + month,
+		Title: "Monthly spending ceiling reached", Priority: 2, Link: link, Comment: state.BodyID,
+		Lines: []waitLine{
+			{Text: fmt.Sprintf("This UTC month's spend, $%.2f, has reached the spending ceiling of $%.2f.", total, ceiling)},
+			{Text: "No new stage run, tip check or story verification starts. Polling, commands, reactions and pull request reconciliation go on."},
+			{Text: fmt.Sprintf("Runs resume on the first pass after %s, when the next UTC month starts.", resume.UTC().Format(time.RFC3339))},
+			{Text: "Raise or remove `spending.monthly_ceiling_usd` in the config file on main, linked below, to resume them sooner."},
+		}}
+}
 
 // waitLink is the link to comment id on issue n, or to the issue itself
 // when id is state.BodyID: an error in the body (#155's verify).

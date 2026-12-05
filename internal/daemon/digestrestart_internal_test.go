@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mertenvg/issuedog/internal/config"
+	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/repo"
 )
@@ -50,7 +52,7 @@ func TestDigestRestartDropMarksNone(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
 	f.SetPermission("owner", "admin")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestBody("", nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestBody("", "", nil))
 	var tasks []int
 	for range 2 {
 		n := f.AddIssue("owner", "Mine", "")
@@ -104,7 +106,7 @@ func TestDigestRestartGoneForgotten(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
 	f.SetPermission("owner", "admin")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestBody("", nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestBody("", "", nil))
 	n := f.AddIssue("owner", "Mine", "")
 	f.AddLabel(n, "issuedog[bot]", "stage:ready")
 	f.AddComment(n, "issuedog[bot]", "<!-- issuedog:transition from=intake to=ready run=r1 -->")
@@ -121,5 +123,32 @@ func TestDigestRestartGoneForgotten(t *testing.T) {
 	}
 	if _, ok := d.digestCache[n]; ok || d.digestRestartUnknown[n] {
 		t.Errorf("cache %+v, unknown %v; want #%d in neither", d.digestCache, d.digestRestartUnknown, n)
+	}
+}
+
+// The spending ceiling's item in the digest's body isn't read back on a
+// start: it's on the digest's own number, which is never unknown, so it's
+// built again from the spend record, while an issue's item beside it is
+// read back.
+func TestDigestRestartSpendNotKept(t *testing.T) {
+	t.Parallel()
+	f := githubtest.New(t, "o/r", "issuedog")
+	f.SetPermission("owner", "admin")
+	link := "https://github.com/o/r/blob/main/.issuedog/config.yaml"
+	spend := spendItem(1, "2026-01", 60, 50, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), link)
+	task := waitItem{Issue: 2, Kind: waitError, Key: "err-2-labels-0", Title: "Mine", Priority: 2, Lines: []waitLine{{Text: "An error."}},
+		Link: "https://github.com/o/r/issues/2"}
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestBody("", digestRenderSpend(60, 50, true), []waitItem{spend, task}))
+	n := f.AddIssue("owner", "Mine", "")
+	f.AddLabel(n, "issuedog[bot]", "stage:ready")
+	f.AddComment(n, "issuedog[bot]", "<!-- issuedog:transition from=intake to=ready run=r1 -->")
+	st := &Step{Applier: &Applier{Client: f.Client(t), Owner: "o", Repo: "r", AppSlug: "issuedog"}, Trust: ownerOnly{}}
+	d := &Daemon{Step: st, Clone: repo.New(filepath.Join(t.TempDir(), "none"), filepath.Join(t.TempDir(), "r.git")), Config: config.Defaults(), Digest: true}
+	d.snaps, d.inputs, d.stale, d.missing = map[int]*github.Snapshot{}, map[int][]github.Comment{}, map[int]bool{}, map[int]bool{} // as Iterate makes them
+	if err := d.poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := d.digestKept[1]; ok || d.digestRestartUnknown[1] || len(d.digestKept[n]) != 1 || d.digestKept[n][0].Kind != waitError {
+		t.Errorf("kept %+v, unknown %v on the start; want #%d's state error alone, and nothing for the digest, #1", d.digestKept, d.digestRestartUnknown, n)
 	}
 }

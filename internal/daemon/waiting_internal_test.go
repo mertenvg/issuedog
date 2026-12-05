@@ -375,7 +375,7 @@ func TestWaitPlanRoundDigestGolden(t *testing.T) {
 	t.Parallel()
 	items := []waitItem{waitFindOne(t, waitIn(waitPlanRound(), Dirt{}))}
 	waitRank(items, map[int]*github.Snapshot{12: waitPlanRound()})
-	body := digestRenderBody("", items)
+	body := digestRenderBody("", "", items)
 	waitGolden(t, "plan-round", body)
 	digestRenderCheck(t, body)
 	// Beside an interviewer round of the same priority on an older issue,
@@ -618,7 +618,7 @@ func TestWaitLinkAndBody(t *testing.T) {
 	if got := waitBody(s, 5); got != "five" {
 		t.Errorf("waitBody(5) = %q, want five", got)
 	}
-	for k, want := range map[waitKind]string{waitError: "error", waitApproval: "approval", waitQuestion: "question", waitFlag: "flag", waitPlanApproval: "plan-approval", waitHuman: "human", waitFollowUp: "followup", waitPR: "pr", waitStalled: "stalled", waitDropped: "dropped", 13: "kind13"} {
+	for k, want := range map[waitKind]string{waitError: "error", waitApproval: "approval", waitQuestion: "question", waitFlag: "flag", waitPlanApproval: "plan-approval", waitHuman: "human", waitFollowUp: "followup", waitPR: "pr", waitStalled: "stalled", waitDropped: "dropped", waitSpending: "spending", 14: "kind14"} {
 		if k.String() != want {
 			t.Errorf("waitKind(%d) = %s, want %s", k, k, want)
 		}
@@ -1171,7 +1171,7 @@ func TestWaitPlanApprovalDigestGolden(t *testing.T) {
 	if want := []string{"rev-8-1", "plan-46-1", "plan-47-1"}; !slices.Equal(keys, want) {
 		t.Fatalf("ranked %q, want %q", keys, want)
 	}
-	body := digestRenderBody("", items)
+	body := digestRenderBody("", "", items)
 	digestRenderGolden(t, "plan-approval", body)
 	digestRenderCheck(t, body)
 	if n := strings.Count(body, "**Plan approval**, priority p"); n != 2 {
@@ -1180,5 +1180,25 @@ func TestWaitPlanApprovalDigestGolden(t *testing.T) {
 	// It gets no mention, so it alone posts no announcement.
 	if news, err := digestRenderNews(items[1:], []string{"owner"}); news != "" || err != nil {
 		t.Errorf("announcing the plan approvals gave %q, %v; want nothing to post", news, err)
+	}
+}
+
+// The spending ceiling's item ranks as a state error, before every other
+// kind, and its kind's name reads back from the digest's body.
+func TestWaitSpendingRank(t *testing.T) {
+	t.Parallel()
+	if waitSpending.rank() > waitError.rank() {
+		t.Errorf("spending ranks %d, a state error %d; want it first or equal", waitSpending.rank(), waitError.rank())
+	}
+	for k := waitHold; k < waitSpending; k++ {
+		if waitSpending.rank() >= k.rank() {
+			t.Errorf("spending ranks %d, %s %d; want spending first", waitSpending.rank(), k, k.rank())
+		}
+	}
+	if waitSpending.String() != "spending" || waitKeyPrefix[waitSpending] != "spend" {
+		t.Errorf("name %q, key prefix %q; want spending and spend", waitSpending, waitKeyPrefix[waitSpending])
+	}
+	if k, ok := digestKeptKind("Spending ceiling"); !ok || k != waitSpending {
+		t.Errorf("digestKeptKind(Spending ceiling) = %s, %t; want spending", k, ok)
 	}
 }
