@@ -1,15 +1,19 @@
 package daemon_test
 
 import (
+	"context"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mertenvg/logr/v2"
 
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/logtest"
+	"github.com/mertenvg/issuedog/internal/workspace"
 )
 
 // Main's tip gets its issuedog/tip check (SPEC §7.5, §8.1 step 4, §10.4),
@@ -227,4 +231,59 @@ func TestMainTipCheckLogged(t *testing.T) {
 			t.Errorf("the log lacks %q, in\n%s", want, logs)
 		}
 	}
+}
+
+// A tip of main whose commands fail to run, as when its checkout can't be
+// made, holds up no work: the pass returns the error after the rest of
+// step 4, which picks the ready task and starts its run all the same. It
+// backs the tip off, so the passes after don't try again, read nothing for
+// the tip and return no error, till 5 minutes have passed, by GitHub's
+// clock, and then the tip is tried again: once the fault clears, it's
+// judged as any tip is.
+func TestMainTipCheckBackoff(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	v := newMainTipRig(t, f)
+	next := fileAt(f, "ready", "The next task.", "priority:p1", "scope:booking", "type:task")
+	v.out(1, ivResult(t, implementerOutput(t, "question")))
+	commands := v.r.Commands
+	broken := *commands
+	broken.Workspace = &workspace.Workspace{Bare: v.r.Workspace.Bare, RunsDir: v.r.Workspace.RunsDir,
+		ContextDir: filepath.Join(t.TempDir(), "gone")}
+	v.r.Commands = &broken
+	tip := v.mainSHA()
+	failing := func(step string) {
+		t.Helper()
+		if err := v.d.Iterate(context.Background()); err == nil || !strings.Contains(err.Error(), "the checks on main's tip") {
+			t.Fatalf("%s: the pass whose commands failed to run gave %v; want main's tip's error", step, err)
+		}
+		if got := f.State().CheckRuns; len(got) != 0 || v.checksRan() != 0 {
+			t.Fatalf("%s: the check runs = %+v, the commands run %d times; want none, and none", step, got, v.checksRan())
+		}
+	}
+	backedOff := func(step string) {
+		t.Helper()
+		from := len(f.Requests())
+		v.pass()
+		if got := tipReads(f, from, tip); got != 0 || len(f.State().CheckRuns) != 0 {
+			t.Fatalf("%s: the pass read the tip's checks %d times and left the check runs %+v; want none, and none",
+				step, got, f.State().CheckRuns)
+		}
+	}
+
+	failing("the first pass")
+	if v.runs() != 1 || v.leaseOf("1").Issue != next {
+		t.Fatalf("after %d runs, the failing pass picked #%d; want the implementer's run on #%d", v.runs(), v.leaseOf("1").Issue, next)
+	}
+	backedOff("at once")
+	f.Advance(4 * time.Minute)
+	backedOff("4 minutes on")
+	f.Advance(2 * time.Minute)
+	failing("6 minutes on")
+	backedOff("6 minutes on, at once")
+
+	v.r.Commands = commands
+	f.Advance(6 * time.Minute)
+	v.mainTipJudged(tip, mainTipCheck(tip, "success"))
+	v.mainTipUnchanged("after the check")
 }

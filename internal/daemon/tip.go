@@ -155,13 +155,13 @@ func (r *Runs) tipCheck(ctx context.Context, ready []Ready, skip int) (bool, err
 	return false, nil
 }
 
-// tipBackoff is how long a story branch's tip whose checks failed to run
-// or post waits before step 4 checks it again (tipBackedOff), unless the
-// branch moves on to a new tip first.
+// tipBackoff is how long a story branch's tip, or main's, whose checks
+// failed to run or post waits before step 4 checks it again
+// (tipBackedOff), unless the branch moves on to a new tip first.
 const tipBackoff = 5 * time.Minute
 
-// tipFailure is the tip of a story branch whose checks failed to run or
-// post, and when, by GitHub's clock (Daemon.tipFailed).
+// tipFailure is the tip of a story branch, or of main, whose checks failed
+// to run or post, and when, by GitHub's clock (Daemon.tipFailed).
 type tipFailure struct {
 	Tip string
 	At  time.Time

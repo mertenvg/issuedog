@@ -246,10 +246,11 @@ type Daemon struct {
 	// names it till the next sync, which forgets it (reload,
 	// tipMergedOnto). A closed story's branch is pruned (Runs.pruneClosed).
 	tipsMerged map[string]string
-	// tipFailed is, by story branch, the tip whose checks last failed to
-	// run or post, and when, so step 4 backs it off for tipBackoff
+	// tipFailed is, by story branch, and for main by mainBranch
+	// (Runs.mainTipCheck), the tip whose checks last failed to run or
+	// post, and when, so step 4 backs it off for tipBackoff
 	// (tipBackedOff), in memory alone. A closed story's branch is pruned
-	// (Runs.pruneClosed).
+	// (Runs.pruneClosed); main's belongs to no issue, so it isn't.
 	tipFailed map[string]tipFailure
 	// storyWarned is the key of the last warning logged for each story, or
 	// task in one, or task with no parent waiting at verifying on main

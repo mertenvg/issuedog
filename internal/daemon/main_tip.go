@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/mertenvg/logr/v2"
 
@@ -54,11 +55,13 @@ func (d *Daemon) mainFails() bool {
 // (tipChecked), as after a restart, judges the tip, and nothing runs.
 // Otherwise verify.commands run on the tip in a fresh checkout, named by a
 // new ID, every one even after one fails, and the tip's check is posted
-// (mainPost): success when every command passes, and failure otherwise.
-// A failing tip files its failure first (mainFailure), so the check
-// stands as the record of the filing. A failure to read the bare repo, to
-// run the commands, or to file the failure, is an error, and posts
-// nothing, so the next pass checks the tip again.
+// (mainRun). A failure to read the bare repo or the tip's checks is an
+// error, and the next pass checks the tip again. A failure to run the
+// commands, or to file the failure or post the check, is an error too,
+// and posts nothing, and it backs the tip off (tipFail), as a story
+// branch's tip is: it isn't checked again till tipBackoff has passed, by
+// GitHub's clock, or main moves, so the commands don't run every pass,
+// and it isn't judged meanwhile, so nothing waits on it (mainFails).
 func (r *Runs) mainTipCheck(ctx context.Context) (bool, error) {
 	d := r.Daemon
 	if r.Commands == nil || r.mainTipOff || d.Config == nil || len(d.Config.Verify.Commands) == 0 {
@@ -73,42 +76,71 @@ func (r *Runs) mainTipCheck(ctx context.Context) (bool, error) {
 		logr.Debugf("%s/%s: main's tip %s is judged %s already, so it isn't checked again", a.Owner, a.Repo, tip, d.mainTip.Conclusion)
 		return false, nil
 	}
+	if at, ok := d.tipBackedOff(mainBranch, tip, a.Client.Now()); ok {
+		logr.Debugf("%s/%s: main's tip %s isn't checked again till %s, as its checks failed to run or post at %s",
+			a.Owner, a.Repo, tip, at.Add(tipBackoff).Format(time.RFC3339), at.Format(time.RFC3339))
+		return false, nil
+	}
 	d.mainTip = tipJudged{}
 	runs, err := a.Client.CheckRuns(ctx, a.Owner, a.Repo, tip, github.TipCheck)
 	if err != nil {
 		return false, fmt.Errorf("main's tip %s: read its checks: %w", tip, err)
 	}
 	if c, ok := tipChecked(runs, a.Client.AppID(), mainBranch); ok {
-		d.mainTip = tipJudged{Tip: tip, Conclusion: c.Conclusion}
+		d.mainJudge(tip, c.Conclusion)
 		logr.Debugf("%s/%s: main's tip %s has the App's %s naming it as %s already, so nothing runs",
 			a.Owner, a.Repo, tip, github.TipCheck, c.Conclusion)
 		return false, nil
 	}
+	if err := r.mainRun(ctx, tip); err != nil {
+		d.tipFail(mainBranch, tip, a.Client.Now())
+		return true, fmt.Errorf("main's tip %s: %w", tip, err)
+	}
+	return true, nil
+}
+
+// mainRun runs verify.commands on tip, main's tip, in a fresh checkout,
+// named by a new ID, every one even after one fails, and posts the tip's
+// check (mainPost): success when every command passes, and failure
+// otherwise. A failing tip files its failure first (mainFailure), so the
+// check stands as the record of the filing. A failure to run the
+// commands, or to file the failure, is an error, and posts nothing.
+func (r *Runs) mainRun(ctx context.Context, tip string) error {
+	d := r.Daemon
+	a := d.Step.Applier
 	results, err := r.Commands.Run(ctx, r.newID(), tip, d.Config.Verify.Commands)
 	if err != nil {
-		return true, fmt.Errorf("main's tip %s: rule 1: %w", tip, err)
+		return fmt.Errorf("rule 1: %w", err)
 	}
 	conclusion := checkSuccess
 	if failed := commandsFailed(results); failed > 0 {
 		conclusion = checkFailure
 		logr.Infof("%s/%s: main's tip %s fails its checks, in %d commands", a.Owner, a.Repo, tip, failed)
 		if err := d.mainFailure(ctx, tip, results); err != nil {
-			return true, fmt.Errorf("main's tip %s: %w", tip, err)
+			return err
 		}
 	} else {
 		logr.Infof("%s/%s: main's tip %s passes its checks", a.Owner, a.Repo, tip)
 	}
 	if err := d.mainPost(ctx, tip, conclusion, renderMainTipCheck(tip, results)); err != nil {
-		return true, fmt.Errorf("main's tip %s: post its check: %w", tip, err)
+		return fmt.Errorf("post its check: %w", err)
 	}
-	return true, nil
+	return nil
+}
+
+// mainJudge keeps tip as main's tip judged with conclusion
+// (Daemon.mainTip), and ends its back-off (tipBackedOff), as tipJudge does
+// a story branch's.
+func (d *Daemon) mainJudge(tip, conclusion string) {
+	d.mainTip = tipJudged{Tip: tip, Conclusion: conclusion}
+	delete(d.tipFailed, mainBranch)
 }
 
 // mainPost posts the issuedog/tip check run on tip, main's tip, with
 // conclusion and summary, naming main in its external_id, titled for
 // main's tip and its conclusion, with its details URL linking the commit,
 // as tipPost posts a story branch's (tipPostAs), and judges the tip
-// (Daemon.mainTip).
+// (mainJudge).
 func (d *Daemon) mainPost(ctx context.Context, tip, conclusion, summary string) error {
 	a := d.Step.Applier
 	title := mainPassTitle
@@ -120,7 +152,7 @@ func (d *Daemon) mainPost(ctx context.Context, tip, conclusion, summary string) 
 	if err := d.tipPostAs(ctx, who, mainBranch, tip, conclusion, title, summary, link); err != nil {
 		return err
 	}
-	d.mainTip = tipJudged{Tip: tip, Conclusion: conclusion}
+	d.mainJudge(tip, conclusion)
 	return nil
 }
 
