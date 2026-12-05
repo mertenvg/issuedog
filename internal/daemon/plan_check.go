@@ -46,6 +46,24 @@ type planFacts struct {
 	// Prior is the approved plan and its children, read, when the plan is
 	// a revision of an issue planned before, or nil for a first plan.
 	Prior *planPrior
+	// On a task re-planned at its attempt cap, what its body is rendered
+	// with (replanBody): the header's parent (taskParent), the attempts of
+	// the round its re-plan ended (replanAttempts), and the App's slug and
+	// the day, YYYY-MM-DD, for its Decisions line.
+	Parent   string
+	Attempts int
+	By, Date string
+}
+
+// replanBody is t, a re-planned task, as its issue body under f, without
+// its origin marker: renderTask's, with f's parent and priority, then a
+// Decisions heading holding one line, that the task was re-planned after
+// the round's f.Attempts failed attempts, t's reason, and who decided,
+// on which day (renderDecision), escaped.
+func (f planFacts) replanBody(t planReplanTask) string {
+	line := renderDecision(decision{By: f.By, Where: f.Date, Reason: t.Reason,
+		Choice: fmt.Sprintf("Re-planned after the round's %d failed attempts", f.Attempts)})
+	return renderTask(t.interviewTask, f.Parent, f.Priority) + "\n\n" + decisionsHeading + "\n\n- " + line
 }
 
 // view is the planView a plan is rendered with under f.
@@ -100,15 +118,22 @@ const planLengthRunID = "00000000"
 // Validation), and for a revision, the revised-plan rules (checkStatuses,
 // SPEC §11.3). Its error joins a *ruleError for every rule broken, each naming the
 // item and field, and any error checking a rule, which is no *ruleError
-// (#311). Nothing may be written from an output that fails.
+// (#311). Nothing may be written from an output that fails. A task, at
+// planning only once it's re-planned at its attempt cap (SPEC §8.3), gets
+// a task outcome alone (checkReplanTask), and an epic or a story never
+// does.
 func checkPlan(out planOutput, f planFacts) error {
 	var errs []error
 	fail := func(rule, format string, args ...any) {
 		errs = append(errs, &ruleError{Rule: rule, Detail: fmt.Sprintf(format, args...)})
 	}
-	switch out.Outcome {
-	case outcomePlan:
-		if out.Plan == nil || len(out.Questions) > 0 {
+	switch task := f.Class&state.AnyTask != 0; {
+	case task && out.Outcome != outcomeTask:
+		fail(ruleOutcome, "a task re-planned at its attempt cap gets a task, never %q", out.Outcome)
+	case out.Outcome == outcomeTask:
+		checkReplanTask(out, f, fail)
+	case out.Outcome == outcomePlan:
+		if out.Plan == nil || len(out.Questions) > 0 || out.Task != nil {
 			fail(ruleOutcome, "a plan has a plan, and no questions")
 		}
 		if out.Plan != nil {
@@ -116,8 +141,8 @@ func checkPlan(out planOutput, f planFacts) error {
 				errs = append(errs, err)
 			}
 		}
-	case outcomeQuestions:
-		if out.Plan != nil || len(out.Questions) == 0 {
+	case out.Outcome == outcomeQuestions:
+		if out.Plan != nil || len(out.Questions) == 0 || out.Task != nil {
 			fail(ruleOutcome, "a question round has questions, and no plan")
 		}
 		checkQuestions(out.Questions, interviewFacts{MaxQuestions: f.MaxQuestions, Class: f.Class}, fail)
@@ -132,6 +157,32 @@ func checkPlan(out planOutput, f planFacts) error {
 		return nil
 	}
 	return fmt.Errorf("check planner output: %w", errors.Join(errs...))
+}
+
+// checkReplanTask is checkPlan's rules for a task outcome: it has a task
+// and nothing else, and only a task re-planned at its attempt cap gets one
+// (rule outcome); its sections are held to the interviewer's task rules,
+// with the config's scopes (checkTask); its reason is one line; and its
+// body, as replanBody renders it, is within the length the interviewer's
+// task body is held to.
+func checkReplanTask(out planOutput, f planFacts, fail func(string, string, ...any)) {
+	if out.Task == nil || out.Plan != nil || len(out.Questions) > 0 {
+		fail(ruleOutcome, "task has a task and nothing else")
+	}
+	if f.Class&state.AnyTask == 0 {
+		fail(ruleOutcome, "task is only for a task re-planned at its attempt cap, never an epic or a story")
+		return
+	}
+	if out.Task == nil {
+		return
+	}
+	checkTask(out.Task.interviewTask, interviewFacts{Scopes: f.Scopes}, fail)
+	if !oneLine(out.Task.Reason) {
+		fail(ruleOneLine, "the reason: %q", out.Task.Reason)
+	}
+	if n := textLen(f.replanBody(*out.Task)); n > maxText-textRoom {
+		fail(ruleLength, "the body is %d characters, over %d", n, maxText-textRoom)
+	}
 }
 
 // checkPlanBody checks a plan's rules, calling fail for each one broken,

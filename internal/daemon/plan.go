@@ -45,11 +45,22 @@ func validHumanKind(kind string) bool { return slices.Contains(humanKinds, kind)
 
 // planOutput is the planner's structured output, as
 // internal/agent/schemas/planner.json gives it: a plan, or a question round
-// in the interviewer's question shape.
+// in the interviewer's question shape, or on a task re-planned at its
+// attempt cap (SPEC §8.3), the task, rewritten, with the interviewer's
+// outcome name, outcomeTask.
 type planOutput struct {
 	Outcome   string              `json:"outcome"`
 	Questions []interviewQuestion `json:"questions,omitempty"`
 	Plan      *planBody           `json:"plan,omitempty"`
+	Task      *planReplanTask     `json:"task,omitempty"`
+}
+
+// planReplanTask is a re-planned task: the interviewer's task fields, its
+// scope and its body's sections, and why it changed, in one line, which
+// the body's Decisions line gives (planFacts.replanBody).
+type planReplanTask struct {
+	interviewTask
+	Reason string `json:"reason"`
 }
 
 // planBody is a plan: what the plan comment renders (renderPlan), and the
