@@ -25,6 +25,7 @@ func New(a *Applier, clone *repo.Repo, cfg *config.Config, tr github.Trust) *Dae
 	a.StoryBranches = clone.Branches
 	d := &Daemon{Clone: clone, Config: cfg, Digest: true, Assign: true, StoryMain: true}
 	d.Step = NewStep(a, tr, d.CurrentModels)
+	d.logObsolete(cfg)
 	return d
 }
 

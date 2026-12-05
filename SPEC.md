@@ -1651,7 +1651,6 @@ scopes: [booking, payments, drivers, notifications, infra, tooling]
 notify: [mertenvg]
 plan:
   max_tasks: 10
-  review: true            # false: story task plans skip plan review; epic plans are always reviewed
 verify:
   commands:
     - go vet ./...
@@ -1709,6 +1708,10 @@ Model and effort keys:
 - Two entries whose suffixes match ignoring case, or a name that matches another entry's suffix ignoring case, are refused, so labels and `/model` are never ambiguous.
 - `stages.model` and `stages.fallback_model` must name full names on `models.allowed`, in exact case.
 - A file that breaks any of these rules is refused. At startup that stops the daemon (3.5); on a reload the last good config stays (8.1).
+
+Obsolete keys:
+
+- `plan.review` is obsolete: every plan goes straight to `planned` (7.2), and nothing reads it. A config that sets it, true or false, is still accepted, so an older config keeps loading, and the daemon logs one warning naming it per start, on the first load that sets it, not on later reloads. Any other unknown key is still refused.
 
 Changes to this file go through a human-authored PR (section 6.3).
 

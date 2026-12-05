@@ -37,7 +37,7 @@ func (g *rig) planner(review bool) {
 	g.d.Config.Types = "labels"
 	g.d.Config.Notify = []string{"owner"}
 	g.d.Config.Scopes = []string{"booking", "infra", "docs"}
-	g.d.Config.Plan.Review = review
+	g.d.Config.Plan.Review = new(review)
 	g.allow()
 	g.d.Config.Stages.Model.Planner = "opus"
 	g.d.Config.Stages.Effort.Planner = "high"

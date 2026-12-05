@@ -39,7 +39,7 @@ func TestPlannerApplyPostsCheckedBody(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg := config.Defaults()
-			cfg.Scopes, cfg.Notify, cfg.Plan.Review = []string{"booking", "infra"}, []string{"owner"}, tt.review
+			cfg.Scopes, cfg.Notify, cfg.Plan.Review = []string{"booking", "infra"}, []string{"owner"}, new(tt.review)
 			cfg.Models.Allowed = []config.Model{{Name: "opus"}, {Name: "sonnet"}}
 			a := &Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog"}
 			p := &Planner{Daemon: &Daemon{Config: cfg, Step: &Step{Applier: a}}}

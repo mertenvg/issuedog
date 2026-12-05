@@ -88,11 +88,12 @@ type Daemon struct {
 	// wrong. Step 1 may have left a command on one unhandled, such as a
 	// /hold whose first write failed, which would drop a saved result, so a
 	// saved result on one isn't applied this pass (Runs.resume, SPEC §8.2).
-	step1Gaps     map[int]step1Gap
-	issuesSince   time.Time
-	commentsSince time.Time
-	polled        time.Time // when the last poll began
-	relabel       bool      // a reload added models whose labels aren't created yet
+	step1Gaps      map[int]step1Gap
+	issuesSince    time.Time
+	commentsSince  time.Time
+	polled         time.Time       // when the last poll began
+	relabel        bool            // a reload added models whose labels aren't created yet
+	obsoleteLogged map[string]bool // obsolete config keys already logged (logObsolete)
 
 	// startPolled is set once the start's first poll has listed the
 	// issues. The poll after digestDrop lists every issue again too, but
@@ -743,6 +744,7 @@ func (d *Daemon) reload(ctx context.Context) {
 	if cfg, err := config.Load(ctx, d.Clone); err != nil {
 		logr.Errorf("loading the config of %s/%s from main failed, so the last good one stays: %v", a.Owner, a.Repo, err)
 	} else {
+		d.logObsolete(cfg)
 		d.relabel = d.relabel || newModels(d.Config, cfg)
 		d.Config = cfg
 	}
@@ -760,6 +762,24 @@ func (d *Daemon) reload(ctx context.Context) {
 		logr.Errorf("loading the trust of %s/%s from main failed, so the last good one stays: %v", a.Owner, a.Repo, err)
 	} else {
 		d.Step.Trust = tr
+	}
+}
+
+// logObsolete warns about each obsolete key cfg sets (config.Obsolete), once
+// a process: on the first good load that sets it, not on later reloads.
+func (d *Daemon) logObsolete(cfg *config.Config) {
+	if cfg == nil {
+		return
+	}
+	for _, key := range cfg.Obsolete() {
+		if d.obsoleteLogged[key] {
+			continue
+		}
+		if d.obsoleteLogged == nil {
+			d.obsoleteLogged = map[string]bool{}
+		}
+		d.obsoleteLogged[key] = true
+		logr.Warnf("the config sets %s, which is obsolete: every plan goes straight to planned, so remove it from %s", key, config.Path)
 	}
 }
 
