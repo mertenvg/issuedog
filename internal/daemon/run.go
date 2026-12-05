@@ -374,7 +374,10 @@ func (p checksPassed) holds(head, target string) bool {
 // restart or a failed apply (resume). Then, unless a usage limit closed
 // the gate, it checks main's tip, when the pass's sync brought a new one
 // (mainTipCheck): when that ran the commands, it does nothing else, as one
-// tip is a pass's. Otherwise it runs the first issue, by priority then
+// tip is a pass's, unless they failed to run, or the tip's failure to file
+// or its check to post, which backs the tip off, and like a failure to
+// read main or its checks, is returned after the rest, which runs all the
+// same. Otherwise it runs the first issue, by priority then
 // number, whose stage has a Stage with work pending, other than a
 // Committer. If none ran, it
 // runs Unlabeled, if set, on the newest issue, by number, with no stage
@@ -447,10 +450,12 @@ func (r *Runs) Work(ctx context.Context, ready []Ready) (err error) {
 	}
 	// No run is in progress here, and none starts until main's tip is
 	// checked, so its commands never overlap a claude run (mainTipCheck).
-	ran, err := r.mainTipCheck(ctx)
+	// A failure there, which backs the tip off when its commands ran, is
+	// returned once the rest of step 4 has run, so it holds up no work.
+	ran, mainErr := r.mainTipCheck(ctx)
 	switch {
-	case err != nil:
-		return fmt.Errorf("the checks on main's tip: %w", err)
+	case mainErr != nil:
+		defer func() { err = errors.Join(fmt.Errorf("the checks on main's tip: %w", mainErr), err) }()
 	case ran:
 		return nil
 	}
