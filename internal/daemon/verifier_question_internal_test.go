@@ -144,9 +144,9 @@ func TestImplementerAnswersVerifierRound(t *testing.T) {
 		{ID: 12, Author: app, Body: "Answered.\n\n<!-- issuedog:transition from=clarifying to=ready cmd=11 seen=11 -->"},
 		{ID: 13, Author: app, Body: "<!-- issuedog:transition from=ready to=in-progress event=pick -->"},
 	}
-	read := func(cs []github.Comment) []github.Comment {
+	read := func(cs []github.Comment) []taskAnswer {
 		s := &github.Snapshot{Number: 1, Comments: cs}
-		got, err := implementerAnswers(t.Context(), s, Dirt{}, contextTestTC(), state.Derive(s, "issuedog", Dirt{}.Has))
+		got, err := implementerAnswers(t.Context(), s, Dirt{}, contextTestTC(), state.Derive(s, "issuedog", Dirt{}.Has), nil, Dirt{}, "issuedog")
 		if err != nil {
 			t.Fatal(err)
 		}

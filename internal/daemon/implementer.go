@@ -75,7 +75,9 @@ func (*Implementer) Pending(in Input) bool {
 //   - conversation.md: the App's clean comments, the rounds labelled with
 //     their numbers and questions, and the trusted, clean comments, with
 //     author, ID and round, oldest first, as the planner's. The rounds are
-//     every stage's (allRounds).
+//     every stage's (allRounds). Then come the rounds asked for the task
+//     on its story (Daemon.taskStory), and their answers, each naming the
+//     story (storyRoundSections).
 //   - input.md: first, the round's latest findings from verify, the
 //     comment of the move back on them with its markers left out, under
 //     a heading naming their attempt, then, when a review's move started
@@ -84,7 +86,9 @@ func (*Implementer) Pending(in Input) bool {
 //     each labelled with
 //     its round, as ivInputs labels the interviewer's, when the move that
 //     sent it back to ready was an answer's and no implementer run has
-//     moved it since (implementerAnswers), then in.Inputs, or with
+//     moved it since (implementerAnswers), or for a round on its story,
+//     the story's answers, or its decision for a 👍, labelled with the round
+//     and the story, then in.Inputs, or with
 //     neither, "none: first run".
 //   - system.md: the preamble (implementerPreamble), naming the task's
 //     story, if any (Daemon.taskStory), with its rounds, in.Target, on
@@ -127,21 +131,31 @@ func (im *Implementer) Context(ctx context.Context, in Input) (map[string][]byte
 	if err := plannerTrustedTitleNote(ctx, a.AppSlug, tc, s, false, &text); err != nil {
 		return nil, wrap(err)
 	}
-	answers, err := implementerAnswers(ctx, s, in.Dirt, tc, in.Issue)
-	if err != nil {
-		return nil, wrap(err)
-	}
-	input := implementerFindings(s, in.Issue)
-	input = append(input, contextInputs(answers, func(c github.Comment) string {
-		return "an answer to round " + strconv.Itoa(ivRoundOf(all, c.ID))
-	})...)
-	input = append(input, contextInputs(in.Inputs, func(github.Comment) string {
-		return "new since the task came to in-progress"
-	})...)
 	story, storyDirt, err := d.taskStory(ctx, s)
 	if err != nil {
 		return nil, wrap(err)
 	}
+	storySections, err := storyRoundSections(ctx, story, s.Number, a.AppSlug, storyDirt, tc)
+	if err != nil {
+		return nil, wrap(err)
+	}
+	text.Conversation = append(text.Conversation, storySections...)
+	answers, err := implementerAnswers(ctx, s, in.Dirt, tc, in.Issue, story, storyDirt, a.AppSlug)
+	if err != nil {
+		return nil, wrap(err)
+	}
+	input := implementerFindings(s, in.Issue)
+	for _, c := range answers {
+		at, label := contextAt(c.Comment), "an answer to round "+strconv.Itoa(ivRoundOf(all, c.ID))
+		if c.Story != 0 {
+			at = storyCommentAt(c.Comment, c.Story, a.AppSlug)
+			label = fmt.Sprintf("an answer to round %d on story #%d", c.Round, c.Story)
+		}
+		input = append(input, ivSection(at+": "+label, c.Body))
+	}
+	input = append(input, contextInputs(in.Inputs, func(github.Comment) string {
+		return "new since the task came to in-progress"
+	})...)
 	var storyRounds []interviewerRound
 	storyNumber := 0
 	if story != nil {
@@ -286,6 +300,7 @@ const (
 	implementerConversationIntro = "issuedog's comments and comments by trusted people, oldest first, with issuedog's markers left out. " +
 		"Rounds are labelled with their numbers and questions. " +
 		"The round a comment is in is the latest round asked before it, so it answers that round's questions. " +
+		storyRoundsIntro + " " +
 		"This run's input is in input.md too."
 	implementerInputIntro = "What's new since the implementer last ran, or since the task came to in-progress. " +
 		"Verify's findings on the task's head, if any, come first: fix every one, unless they say there's nothing to fix."
