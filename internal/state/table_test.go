@@ -36,8 +36,6 @@ func TestLookupFindsEveryRow(t *testing.T) {
 		{Planning, Planned, ClassStory, TriggerPlanValid},
 		{PlanReview, Planned, ClassEpic, TriggerPlanReviewEnded},
 		{PlanReview, Planning, ClassOwnerStory, TriggerPlanReviewEnded},
-		{PlanReview, Planning, ClassEpic, TriggerPlanRevise},
-		{PlanReview, Planned, ClassOwnerStory, TriggerPlanApproved},
 		{InProgress, Ready, ClassTask, TriggerParentChangedTask},
 		{Held, NeedsHuman, ClassHumanTask, TriggerParentChangedHumanTask},
 		{Planned, Planning, ClassStory, TriggerParentChangedStory},
@@ -161,6 +159,8 @@ func TestLookupMissing(t *testing.T) {
 		{"placeholder as input", Held, PreviousAt, ClassTask, TriggerResume},
 		{"closed is not open", Closed, Held, ClassTask, TriggerHold},
 		{"nothing to merge hands off no more", Verifying, NeedsHuman, ClassTask, TriggerNothingToMerge},
+		{"plan sent back from plan-review", PlanReview, Planning, ClassEpic, TriggerPlanRevise},
+		{"plan approved at plan-review", PlanReview, Planned, ClassOwnerStory, TriggerPlanApproved},
 	} {
 		if _, err := Lookup(c.from, c.to, c.class, c.trigger); !errors.Is(err, ErrNoTransition) {
 			t.Errorf("%s: got %v, want ErrNoTransition", c.name, err)
@@ -581,6 +581,16 @@ func TestFitsUnchangedByCreatedRows(t *testing.T) {
 			if got, want := Fits(s, it), with[name+" at "+string(s)]; got != want {
 				t.Errorf("Fits(%s, %s) = %v without the created rows, %v with them", s, name, got, want)
 			}
+		}
+	}
+}
+
+// Plan review ended, so no row has the plan-revise or plan-approved
+// trigger: nothing sends a plan back or approves it.
+func TestNoPlanReviseOrApprovedRow(t *testing.T) {
+	for _, r := range table {
+		if r.trigger == TriggerPlanRevise || r.trigger == TriggerPlanApproved {
+			t.Errorf("row %+v has an obsolete plan review trigger", r)
 		}
 	}
 }

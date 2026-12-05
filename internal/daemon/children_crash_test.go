@@ -17,8 +17,8 @@ import (
 )
 
 // Rare crashes while creating a plan's children (#334, from #276's
-// verify): a child filed but not linked when the owner approves the plan
-// again, a child linked but not moved when a hold moves it, and a failure
+// verify): a child filed but not linked when the parent moves into planned
+// again with the same plan, a child linked but not moved when a hold moves it, and a failure
 // no later pass gets past, which is reported once on the parent.
 
 // childrenCrashStopped runs pass once on a fresh fake from setup, stopped
@@ -67,45 +67,47 @@ func childrenCrashPlanMoves(t *testing.T, f *githubtest.Fake) ([]int64, []time.T
 }
 
 // A child filed just before a crash, and never linked, is still found
-// when the owner sends the parent back to plan-review by hand and
-// approves the same plan revision again before the next pass. The new
-// approval is later than the child's last update, so the issues are listed
-// since the plan's first approval, not its latest (SPEC §5.2, "Finding
-// a child, without search"). The child is linked and moved, keyed by the latest
-// approval, with no second issue, and a crash at any write replays.
+// when the owner sends the parent back to plan-review by hand before the
+// next pass, which moves it on to planned again with the same clean plan
+// revision (PlanReviewEndedVisit, in endedPass). That move is later than
+// the child's last update, so the issues are listed since the plan's
+// first move into planned, the plan comment's, not its latest (SPEC §5.2,
+// "Finding a child, without search"). The child is linked and moved,
+// keyed by the latest move into planned, with no second issue, and a
+// crash at any write replays.
 func TestChildrenReapprovedUnlinked(t *testing.T) {
 	t.Parallel()
-	first := planAtReview(threeTasks, thumbsUp)
+	first := planAtReview(threeTasks, func(testing.TB, *githubtest.Fake) {})
 	pass := childrenPass(t, threeTasks)
 	link := writeAt(t, first, pass, 1, isLink)
 	setup := func(tb testing.TB) *githubtest.Fake {
 		f := childrenCrashStopped(tb, first, pass, link)
 		f.RemoveLabel(1, "owner", "stage:planned")
 		f.AddLabel(1, "owner", "stage:plan-review")
-		f.AddComment(1, "owner", "/approve")
 		f.ForgetWrites()
 		return f
 	}
-	githubtest.Replay(t, setup, pass)
+	ended := endedPass(t, threeTasks)
+	githubtest.Replay(t, setup, ended)
 
-	f := run(t, setup, pass)
+	f := run(t, setup, ended)
 	st := f.State()
 	if len(st.Issues) != 4 || !reflect.DeepEqual(st.Issues[0].SubIssues, []int{2, 3, 4}) {
 		t.Fatalf("%+v; want the parent and its three children, T1 the one filed before the crash, linked in plan order", st.Issues)
 	}
 	ids, at := childrenCrashPlanMoves(t, f)
-	if len(ids) != 2 {
-		t.Fatalf("issue 1 has %d moves into planned with plan revision 1, want the approval and the one after the owner sent it back", len(ids))
+	if len(ids) != 2 || ids[0] != 1002 {
+		t.Fatalf("issue 1's moves into planned with plan revision 1 are %v, want the plan comment's, 1002, and the one after the owner sent it back", ids)
 	}
 	since := "since=" + url.QueryEscape(at[0].UTC().Format(time.RFC3339))
 	if !slices.ContainsFunc(f.Requests(), func(r githubtest.Request) bool {
 		return r.Method == "GET" && r.Path == "/issues" && strings.Contains(r.Query, since)
 	}) {
-		t.Errorf("no issue list since the first approval, %s, in %+v", at[0], f.Requests())
+		t.Errorf("no issue list since the first move into planned, %s, in %+v", at[0], f.Requests())
 	}
 	for i, w := range wantChildren(threeTasks) {
 		if got, want := childrenCrashMoves(st.Issues[i+1]), []string{firstMove(w, ids[1])}; !reflect.DeepEqual(got, want) {
-			t.Errorf("%s's first moves are\n%q\nwant one, keyed by the latest approval\n%q", w.item, got, want)
+			t.Errorf("%s's first moves are\n%q\nwant one, keyed by the latest move into planned\n%q", w.item, got, want)
 		}
 	}
 	if got, want := records(st.Issues[0]), []string{wantRecord(threeTasks)}; !reflect.DeepEqual(got, want) {
@@ -227,7 +229,7 @@ func TestChildrenHeldChildFirstMove(t *testing.T) {
 	// the move.
 	want += "\n\n<!-- issuedog:transition from=held to=held at=ready origin=ready event=p" + strconv.FormatInt(p, 10) + " -->"
 	if moves[0] != want {
-		t.Errorf("T1's first move is\n%s\nwant a held → held move with no reason, at and origin ready, keyed by the approval\n%s", moves[0], want)
+		t.Errorf("T1's first move is\n%s\nwant a held → held move with no reason, at and origin ready, keyed by the plan comment\n%s", moves[0], want)
 	}
 	if !slices.Contains(t1.Labels, "stage:held") {
 		t.Errorf("T1 is labelled %v, want stage:held", t1.Labels)
@@ -252,8 +254,8 @@ func TestChildrenHeldChildFirstMove(t *testing.T) {
 	}
 }
 
-// childrenCrashError is the state error marker for an approved plan's
-// children on issue 1, keyed by comment p.
+// childrenCrashError is the state error marker for the children of issue
+// 1's plan, keyed by comment p, its move into planned.
 func childrenCrashError(p int64) string {
 	return "<!-- issuedog:error kind=children key=" + strconv.FormatInt(p, 10) + " -->"
 }
@@ -307,9 +309,8 @@ func TestChildrenStuckReported(t *testing.T) {
 	}
 	withData := func(data func(testing.TB) github.Marker) func(testing.TB) *githubtest.Fake {
 		return atPlanning(threeTasks, func(tb testing.TB, f *githubtest.Fake) {
-			moveOn(tb, f, 1, daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1,
+			moveOn(tb, f, 1, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1,
 				Text: planText(1, 1), Markers: []github.Marker{data(tb)}}, 1002)
-			thumbsUp(tb, f)
 		})
 	}
 	for _, tt := range []struct {

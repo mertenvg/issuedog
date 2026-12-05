@@ -57,8 +57,8 @@ const (
 	TriggerSpecApproved           Trigger = "spec-approved"
 	TriggerPlanQuestions          Trigger = "plan-questions"
 	TriggerPlanValid              Trigger = "plan-valid"
-	TriggerPlanRevise             Trigger = "plan-revise"
-	TriggerPlanApproved           Trigger = "plan-approved"
+	TriggerPlanRevise             Trigger = "plan-revise"   // obsolete: no row has it since plan review ended
+	TriggerPlanApproved           Trigger = "plan-approved" // obsolete: no row has it since plan review ended
 	TriggerPlanReviewEnded        Trigger = "plan-review-ended"
 	TriggerParentChangedTask      Trigger = "parent-changed-task"
 	TriggerParentChangedHumanTask Trigger = "parent-changed-human-task"
@@ -153,8 +153,6 @@ var table = []Row{
 	{Planning, Planned, ClassEpic | AnyStory, TriggerPlanValid},
 	{PlanReview, Planned, ClassEpic | AnyStory, TriggerPlanReviewEnded},
 	{PlanReview, Planning, ClassEpic | AnyStory, TriggerPlanReviewEnded},
-	{PlanReview, Planning, ClassEpic | AnyStory, TriggerPlanRevise},
-	{PlanReview, Planned, ClassEpic | AnyStory, TriggerPlanApproved},
 	{AnyOpen, Ready, AnyTask, TriggerParentChangedTask},
 	{AnyOpen, NeedsHuman, ClassHumanTask, TriggerParentChangedHumanTask},
 	{AnyOpen, Planning, ClassStory, TriggerParentChangedStory},

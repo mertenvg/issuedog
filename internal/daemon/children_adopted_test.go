@@ -107,9 +107,8 @@ func adoptedApproved(t testing.TB, f *githubtest.Fake, held bool, edit func(*git
 func adoptedApprovedWith(t testing.TB, f *githubtest.Fake, held bool, edit func(*githubtest.Fake, adoptedIDs), data github.Marker) adoptedIDs {
 	t.Helper()
 	r := adoptedStory(t, f, held, edit)
-	r.rev = revMove(t, f, r.n, daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
+	r.rev = revMove(t, f, r.n, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
 		PlanRev: 2, Text: planText(r.n, 2), Markers: []github.Marker{data}})
-	f.AddReaction(r.rev, "owner", "+1")
 	f.ForgetWrites()
 	return r
 }

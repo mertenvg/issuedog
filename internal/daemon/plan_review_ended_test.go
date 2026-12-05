@@ -17,6 +17,16 @@ import (
 // once by PlanReviewEndedVisit, to planned with its clean plan revision,
 // or else to planning for a new plan.
 
+// planLeftAtReview is issue 1 left at plan-review from before plan review
+// ended, with k's plan in comment 1002, posted with the planner's move to
+// plan-review as it was written then (legacyPlanMove), then more.
+func planLeftAtReview(k childPlan, more func(t testing.TB, f *githubtest.Fake)) func(testing.TB) *githubtest.Fake {
+	return atPlanning(k, func(t testing.TB, f *githubtest.Fake) {
+		planOfK(t, f, k, state.PlanReview)
+		more(t, f)
+	})
+}
+
 // endedPass reads issue 1 and runs step 1, then PlanReviewEndedVisit, then
 // ChildrenVisit, on it, as Iterate's visit does.
 func endedPass(t *testing.T, k childPlan) func(*githubtest.Fake) error {
@@ -71,7 +81,7 @@ func TestPlanReviewEndedClean(t *testing.T) {
 	for _, k := range []childPlan{twoStories, threeTasks} {
 		t.Run(k.golden, func(t *testing.T) {
 			t.Parallel()
-			setup := planAtReview(k, func(testing.TB, *githubtest.Fake) {})
+			setup := planLeftAtReview(k, func(testing.TB, *githubtest.Fake) {})
 			githubtest.Replay(t, setup, endedPass(t, k))
 			f := run(t, setup, endedPass(t, k))
 			checkChildren(t, f, k)
@@ -96,7 +106,7 @@ func TestPlanReviewEndedClean(t *testing.T) {
 // created. The move's comment says the planner writes a new plan.
 func TestPlanReviewEndedNoCleanPlan(t *testing.T) {
 	t.Parallel()
-	setup := planAtReview(twoStories, func(t testing.TB, f *githubtest.Fake) {
+	setup := planLeftAtReview(twoStories, func(t testing.TB, f *githubtest.Fake) {
 		f.EditComment(1002, "owner", "Edited.")
 		post(t, f, 1003, app, "Recorded again.\n\n<!-- issuedog:transition from=planning to=plan-review event=plan-dirty-1002 seen=1001 -->")
 	})

@@ -39,9 +39,8 @@ func orphanEpicSetup(t testing.TB) *githubtest.Fake {
 	f.AddComment(n, app, "Moved.\n\n<!-- issuedog:transition "+revByOwner+" -->")
 	f.RemoveLabel(n, app, "stage:plan-review")
 	f.AddLabel(n, app, "stage:planning")
-	c := revMove(t, f, n, daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
+	revMove(t, f, n, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
 		PlanRev: 2, Text: planText(n, 2), Markers: []github.Marker{changedPlanData(t, changedEpicRevision(t))}})
-	f.AddReaction(c, "owner", "+1")
 	f.ForgetWrites()
 	return f
 }
@@ -109,14 +108,13 @@ func TestChildrenChangedStoryOrphanHeld(t *testing.T) {
 
 // A plan comment that names no run is no failure for a plan with no
 // changed item, whose children no rewrite names a run for: here a first
-// plan's, whose move to plan-review is keyed by an event, gets its
+// plan's, whose move to planned is keyed by an event, gets its
 // children as any other does. A crash at any write replays.
 func TestChildrenNoRunUnchanged(t *testing.T) {
 	t.Parallel()
 	setup := atPlanning(threeTasks, func(t testing.TB, f *githubtest.Fake) {
-		moveOn(t, f, 1, daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "event", ID: "77"}, PlanRev: 1,
+		moveOn(t, f, 1, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "event", ID: "77"}, PlanRev: 1,
 			Text: planText(1, 1), Markers: []github.Marker{planData(t, threeTasks)}}, 1002)
-		thumbsUp(t, f)
 	})
 	pass := childrenPass(t, threeTasks)
 	githubtest.Replay(t, setup, pass)

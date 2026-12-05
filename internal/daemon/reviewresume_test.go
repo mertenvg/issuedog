@@ -188,43 +188,29 @@ func reviewResumeAnswered(_ testing.TB, f *githubtest.Fake) int64 {
 	return id
 }
 
-// reviewResumePlanReview is planReviewRun with reviewResumeAnswered during
-// the planner's run, so the comment is 1004, and the plan comment's move
-// having read up to it if read is set, else up to 1001.
-func reviewResumePlanReview(read bool) func(testing.TB) *githubtest.Fake {
-	return filed(nil, func(t testing.TB, f *githubtest.Fake) {
-		f.SetType(1, "Epic")
-		labelEvent(t, f.AddLabel(1, app, "stage:spec-review"), 9001)
-		post(t, f, 1001, app, revision(1, "body"))
-		if id := f.AddReaction(1001, "owner", "+1"); id != 1002 {
-			t.Fatalf("reaction ID = %d, want 1002", id)
-		}
-		post(t, f, 1003, app, approvedRev(1, "owner's 👍", "r1002", "1001"))
-		f.AddLabel(1, app, "stage:planning")
-		f.RemoveLabel(1, app, "stage:spec-review")
+// reviewResumePlanned is planRunTo planned with reviewResumeAnswered
+// during the planner's run, so the comment is 1004, and the plan comment's
+// move having read up to 1001.
+func reviewResumePlanned(t testing.TB) *githubtest.Fake {
+	return planRunTo(state.Planned, func(t testing.TB, f *githubtest.Fake) {
 		if id := reviewResumeAnswered(t, f); id != 1004 {
 			t.Fatalf("comment ID = %d, want 1004", id)
 		}
-		seen := "1001"
-		if read {
-			seen = "1004"
-		}
-		f.AddComment(1, app, revisePlanComment(1, seen))
-		f.AddLabel(1, app, "stage:plan-review")
-		f.RemoveLabel(1, app, "stage:planning")
-	})
+	}, func(testing.TB, *githubtest.Fake) {})(t)
 }
 
-// At a review stage, a comment the App 👍'd as an answer, posted after the
+// At spec-review, a comment the App 👍'd as an answer, posted after the
 // seen of the run's move there, which no marker names, is a revision
 // request: the 👍 acknowledged it, and no run read it (#318). The resumed
 // apply drops a result that would leave such a comment (TestReviewResumeLease),
 // but a read that lists the comment without the run's move, such as one
-// GitHub answers before the move shows, leaves it so. A comment the run read,
-// a request at a stage since moved on, and an answer at clarifying are
-// processed by their 👍: a pass writes nothing for them, but the override
-// it records for the stage set by hand. Each pass is under Replay, a second
-// pass writes nothing, and the Inputs are those after it.
+// GitHub answers before the move shows, leaves it so. At planned, where
+// the planner's move lands, no comment is a revision request, as nothing
+// sends a plan back. A comment the run read, a request at a stage since
+// moved on, an answer at clarifying and one at planned are processed by
+// their 👍: a pass writes nothing for them, but the override it records
+// for the stage set by hand. Each pass is under Replay, a second pass
+// writes nothing, and the Inputs are those after it.
 func TestReviewResumeAckedRequest(t *testing.T) {
 	t.Parallel()
 	none := func(testing.TB, *githubtest.Fake) int64 { return 0 }
@@ -240,16 +226,12 @@ func TestReviewResumeAckedRequest(t *testing.T) {
 			reviewResumeSpecReview(false, reviewResumeAnswered),
 			outcome{comments: []string{sentBack("1004")}, labels: clarifying, acks: []string{"1a", "also X"}},
 			[]string{"also X"}, false},
-		{"at plan-review, one 👍'd during the planner run sends the plan back, as the notes",
-			reviewResumePlanReview(false),
-			outcome{comments: []string{planSentBack("1004")}, labels: []string{"stage:planning"}, acks: []string{"also X"}},
-			[]string{"also X"}, false},
+		{"at planned, one 👍'd during the planner run sends nothing back",
+			reviewResumePlanned,
+			outcome{labels: []string{"stage:planned"}, acks: []string{"also X"}}, nil, true},
 		{"one the interviewer run read isn't a request",
 			reviewResumeSpecReview(true, reviewResumeAnswered),
 			outcome{labels: specReview, acks: []string{"1a", "also X"}}, nil, true},
-		{"one the planner run read isn't a request",
-			reviewResumePlanReview(true),
-			outcome{labels: []string{"stage:plan-review"}, acks: []string{"also X"}}, nil, true},
 		{"one edited after its 👍 gets one reply, as an applied command does",
 			reviewResumeSpecReview(false, func(t testing.TB, f *githubtest.Fake) int64 {
 				id := reviewResumeAnswered(t, f)
