@@ -640,13 +640,6 @@ func revisePlanCommentTo(to state.Stage, rev int, seen string) string {
 		"<!-- issuedog:transition from=planning to=%s rev=%d run=p%d seen=%s -->", rev, to, rev, rev, seen))
 }
 
-// planSentBack is the comment sending the plan back on comment id, by
-// owner, as the App wrote it at plan-review, before plan review ended.
-func planSentBack(id string) string {
-	return "The plan is sent back for revision, with owner's comment as the notes.\n\n" +
-		"<!-- issuedog:transition from=plan-review to=planning cmd=" + id + " seen=" + id + " -->"
-}
-
 // planRunTo files issue 1, an epic with body "body", at to, set by the App:
 // revision 1 of the spec (comment 1001), approved by the owner's 👍
 // (reaction 1002, marker 1003). Then during runs, as while the planner
@@ -670,18 +663,6 @@ func planRunTo(to state.Stage, during, more func(t testing.TB, f *githubtest.Fak
 		f.RemoveLabel(1, app, "stage:planning")
 		more(t, f)
 	})
-}
-
-// planReviewRun is planRunTo to plan-review, an issue left there from before
-// plan review ended.
-func planReviewRun(during, more func(t testing.TB, f *githubtest.Fake)) func(testing.TB) *githubtest.Fake {
-	return planRunTo(state.PlanReview, during, more)
-}
-
-// revisePlanReview is planReviewRun with nothing during the run, so the
-// plan comment is 1004.
-func revisePlanReview(more func(t testing.TB, f *githubtest.Fake)) func(testing.TB) *githubtest.Fake {
-	return planReviewRun(func(testing.TB, *githubtest.Fake) {}, more)
 }
 
 // revisePlanned is planRunTo to planned, where the planner's plan comment

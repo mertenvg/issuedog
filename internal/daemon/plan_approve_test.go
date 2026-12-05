@@ -147,10 +147,6 @@ func planApproved(rev int, by, key, seen string) string {
 		"<!-- issuedog:transition from=plan-review to=planned rev=%d body=%s cmd=%s seen=%s -->", rev, by, rev, planHash(1, rev), key, seen)
 }
 
-// replanHint is how a reply about a plan revision that couldn't be
-// approved said to get a new plan, before plan review ended.
-const replanHint = "To get a new plan, post `/revise`, or any other comment"
-
 // planWrongStage is /approve's reason at stage, where it doesn't apply: it
 // names spec-review only, as no plan is approved.
 func planWrongStage(stage state.Stage) string {
@@ -223,13 +219,6 @@ func TestApprovePlan(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) { check(t, tt.setup, approvePass(t), tt.want) })
 	}
 }
-
-// planDirtyEpic is the advice /approve's reply at plan-review gave, before
-// plan review ended, for a dirty body on an epic or a story with no
-// parent: a move to `stage:clarifying`, whose spec replaces the edit
-// (#331). No reply gives it now.
-const planDirtyEpic = "Nothing at `planning` or `plan-review` rewrites the description, so sending the plan back won't clear the edit. " +
-	"To clear it, move the issue to `stage:clarifying`: that gets a new spec from the interviewer, which replaces the edit, and then a new plan"
 
 // state.ApprovedPlan reads back the plan comment that the latest move into
 // planned names: the planner's plan comment, which is that move itself,
