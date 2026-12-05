@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/github"
 )
 
@@ -132,16 +134,16 @@ func TestDigestRenderBodyGolden(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := digestRenderBody(c.note, c.items)
+			got := digestRenderBody(c.note, c.items, nil)
 			digestRenderGolden(t, c.name, got)
 			digestRenderCheck(t, got)
-			if again := digestRenderBody(c.note, slices.Clone(c.items)); again != got {
+			if again := digestRenderBody(c.note, slices.Clone(c.items), nil); again != got {
 				t.Errorf("the same input gave other bytes:\n%s", again)
 			}
 		})
 	}
 	// waitFind and waitRank again give the same bytes too.
-	if a, b := digestRenderBody("", items), digestRenderBody("", digestRenderKinds(t)); a != b {
+	if a, b := digestRenderBody("", items, nil), digestRenderBody("", digestRenderKinds(t), nil); a != b {
 		t.Errorf("finding the items again gave other bytes:\n%s\n\nthen\n%s", a, b)
 	}
 }
@@ -150,14 +152,14 @@ func TestDigestRenderBodyGolden(t *testing.T) {
 // is around it, and a mention in it is defused.
 func TestDigestRenderBodyNote(t *testing.T) {
 	t.Parallel()
-	body := digestRenderBody("  \n"+digestRenderPinNote+"\n", nil)
+	body := digestRenderBody("  \n"+digestRenderPinNote+"\n", nil, nil)
 	if want := digestRenderPinNote + "\n\nNothing is waiting on you.\n\n" + digestRenderIdentity; body != want {
 		t.Errorf("body = %q, want %q", body, want)
 	}
 	if !strings.HasPrefix(strings.TrimSpace(body), "I couldn't pin this issue") {
 		t.Errorf("body %q doesn't start with the pin note", body)
 	}
-	body = digestRenderBody("I couldn't pin this issue: `@eve <!-- x -->`. Pin it by hand.", nil)
+	body = digestRenderBody("I couldn't pin this issue: `@eve <!-- x -->`. Pin it by hand.", nil, nil)
 	digestRenderCheck(t, body)
 	if !strings.HasPrefix(body, "I couldn't pin this issue: `@\u200beve &lt;!-- x -->`.") {
 		t.Errorf("body = %q, want the note defused and escaped", body)
@@ -187,7 +189,7 @@ func TestDigestRenderHostileTitle(t *testing.T) {
 	it := waitItem{Issue: 9, Kind: waitError, Key: "err-9-transition-1", Title: digestRenderHostile, Priority: 2, Unblocks: 1,
 		Lines: []waitLine{{Text: "State error `transition`, keyed `1`."}}, Link: "https://github.com/o/r/issues/9#issuecomment-1"}
 	const want = "### 1. #9: &lt;\\!-- issuedog:transition to=planning --> @\u200beve &lt;img>"
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", []waitItem{it}, nil)
 	digestRenderCheck(t, body)
 	if !strings.Contains(body, want+"\n") || strings.Contains(body, "<img") {
 		t.Errorf("body:\n%s\nwant the heading %q", body, want)
@@ -214,7 +216,7 @@ func TestDigestRenderTitleEnd(t *testing.T) {
 		{Issue: 2, Kind: waitError, Key: "err-2-labels-0", Title: "  ", Link: "https://github.com/o/r/issues/2"},
 		{Issue: 3, Kind: waitError, Key: "err-3-labels-0", Title: `C \#`, Link: "https://github.com/o/r/issues/3"},
 	}
-	body := digestRenderBody("", items)
+	body := digestRenderBody("", items, nil)
 	for _, want := range []string{"3 items wait on you, the ones that unblock the most first.\n", "\n### 1. #1: Do \\[x\\] this in C \\#\n", "\n### 2. #2\n",
 		// The title's own backslash shows, and its # is escaped once more.
 		"\n### 3. #3: C \\\\\\#\n"} {
@@ -265,7 +267,7 @@ func TestDigestRenderHostileTitleLinks(t *testing.T) {
 	if title != want {
 		t.Errorf("digestRenderTitle = %q, want %q", title, want)
 	}
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", []waitItem{it}, nil)
 	digestRenderCheck(t, body)
 	news, err := digestRenderNews([]waitItem{it}, []string{"owner"})
 	if err != nil {
@@ -335,7 +337,7 @@ func TestDigestRenderHostileLines(t *testing.T) {
 			waitLine{Text: h, Copied: true})
 	}
 	it := waitItem{Issue: 5, Kind: waitQuestion, Key: "q-5-1", Title: "# Title ###", Lines: lines, Link: "https://github.com/o/r/issues/5#issuecomment-501"}
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", []waitItem{it}, nil)
 	digestRenderCheck(t, body)
 	texts := digestRenderItemTexts(t, body)
 	if len(texts) != 4*len(hostile)+1 {
@@ -366,7 +368,7 @@ func TestDigestRenderHostileErrorLines(t *testing.T) {
 			{Text: "```", Copied: true},
 			{Text: "<img src=x> &#64;eve &commat;eve", Copied: true},
 			{Text: "React 👍 to the error comment to acknowledge it."}}}
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", []waitItem{it}, nil)
 	digestRenderCheck(t, body)
 	for _, want := range []string{
 		"- `&lt;!-- issuedog:transition from=a to=b cmd=1 -->` isn't a pipeline stage, so I've removed it.\n",
@@ -406,7 +408,7 @@ func TestDigestRenderBodyCut(t *testing.T) {
 	if whole < 70000 {
 		t.Fatalf("the list is %d characters, want over 70,000", whole)
 	}
-	body := digestRenderBody(digestRenderPinNote, items)
+	body := digestRenderBody(digestRenderPinNote, items, nil)
 	digestRenderCheck(t, body)
 	if digestRenderSize(body) > digestRenderLimit {
 		t.Errorf("the body's size is %d, over %d", digestRenderSize(body), digestRenderLimit)
@@ -668,7 +670,7 @@ func TestDigestRenderRoundReplyByAsker(t *testing.T) {
 	if len(items) != 2 || items[0].Kind != waitQuestion || items[1].Kind != waitQuestion {
 		t.Fatalf("found %+v, want a question item on each", items)
 	}
-	body := digestRenderBody("", items)
+	body := digestRenderBody("", items, nil)
 	for _, c := range []struct {
 		n         int
 		want, not string
@@ -681,5 +683,67 @@ func TestDigestRenderRoundReplyByAsker(t *testing.T) {
 	}
 	if strings.Contains(body, "1a 2c") {
 		t.Errorf("the digest still gives the fixed reply syntax `1a 2c`:\n%s", body)
+	}
+}
+
+// digestRenderOverrides are two installation overrides, in key order, as
+// Daemon.Overrides gives them: one whose value holds a marker, a mention, a
+// tag and backticks, and whose approver's login is a mention.
+func digestRenderOverrides() []config.Override {
+	return []config.Override{
+		{Key: "loop.max_attempts", Value: "5", Issue: 41, By: "mertenvg", At: time.Date(2026, 11, 3, 23, 30, 0, 0, time.FixedZone("x", -3*3600))},
+		{Key: "stages.model.planner", Value: "opus <!-- issuedog:digest --> @eve <img> `x`", Issue: 42, By: "@eve", At: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)},
+	}
+}
+
+// SPEC §9.4, "The body": with overrides in force, the body lists each one,
+// its key, its value, the issue that set it and the day, in UTC, after the
+// items and before the identity marker, escaped, naming nobody. With none,
+// nil or empty, the body is the one before overrides were listed.
+func TestDigestRenderBodySettings(t *testing.T) {
+	t.Parallel()
+	items := digestRenderKinds(t)
+	got := digestRenderBody(digestRenderPinNote, items, digestRenderOverrides())
+	digestRenderGolden(t, "settings", got)
+	digestRenderCheck(t, got)
+	if !strings.Contains(got, "\n\n"+digestRenderSettingsIntro+"\n- `loop.max_attempts` = `5`, set by #41 on 2026-11-04\n") {
+		t.Errorf("the body has no settings section with the first override, on its UTC day:\n%s", got)
+	}
+	if strings.Contains(got, "mertenvg") || !strings.Contains(got, "`` opus &lt;!-- issuedog:digest --> @\u200beve <img> `x` ``") {
+		t.Errorf("the body names an approver, or the value isn't in code, escaped and defused:\n%s", got)
+	}
+	empty := digestRenderBody("", nil, digestRenderOverrides()[:1])
+	digestRenderGolden(t, "settings-empty", empty)
+	digestRenderCheck(t, empty)
+	for _, none := range [][]config.Override{nil, {}} {
+		if a, b := digestRenderBody(digestRenderPinNote, items, none), digestRenderBody(digestRenderPinNote, items, nil); a != b || strings.Contains(a, digestRenderSettingsIntro) {
+			t.Errorf("with %#v, the body is\n%s\nwant\n%s", none, a, b)
+		}
+	}
+}
+
+// The settings section counts toward the size limit: a list cut to fit
+// with it keeps fewer items than without it, and still ends with the line
+// on items cut, the section and the identity marker.
+func TestDigestRenderBodySettingsCut(t *testing.T) {
+	t.Parallel()
+	items := digestRenderBig(70)
+	var overrides []config.Override
+	for i := range 400 {
+		overrides = append(overrides, config.Override{Key: fmt.Sprintf("stages.model.k%03d", i), Value: "opus", Issue: 7, By: "o", At: time.Unix(0, 0)})
+	}
+	without := digestRenderBody(digestRenderPinNote, items, nil)
+	body := digestRenderBody(digestRenderPinNote, items, overrides)
+	digestRenderCheck(t, body)
+	if digestRenderSize(body) > digestRenderLimit {
+		t.Errorf("the body's size is %d, over %d", digestRenderSize(body), digestRenderLimit)
+	}
+	k, k0 := strings.Count(body, "\n### "), strings.Count(without, "\n### ")
+	if k == 0 || k >= k0 {
+		t.Fatalf("the body has %d items with the section, %d without; want fewer, but some", k, k0)
+	}
+	more := fmt.Sprintf("…and %d more, cut to fit GitHub's limit on an issue body.", len(items)-k)
+	if !strings.HasSuffix(body, "\n\n"+more+"\n\n"+digestRenderSettings(overrides)+"\n\n"+digestRenderIdentity) {
+		t.Errorf("the body doesn't end with %q, the section and the marker:\n%s", more, body[len(body)-300:])
 	}
 }

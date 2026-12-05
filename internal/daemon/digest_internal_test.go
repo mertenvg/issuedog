@@ -312,7 +312,7 @@ func TestDigestEditNormalised(t *testing.T) {
 	if err := d.poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.digestEdit(context.Background(), 1, digestBody("", nil)); err != nil {
+	if err := d.digestEdit(context.Background(), 1, digestRenderBody("", nil, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if w := f.Writes(); len(w) != 0 {
@@ -339,8 +339,8 @@ func TestDigestRewriteNote(t *testing.T) {
 		pinned int
 		want   string
 	}{
-		{1, "Note.\n\n" + digestBody("", nil)},
-		{2, digestBody("", nil)},
+		{1, "Note.\n\n" + digestRenderBody("", nil, nil)},
+		{2, digestRenderBody("", nil, nil)},
 	} {
 		f := githubtest.New(t, "o/r", "issuedog")
 		f.AddIssue("issuedog[bot]", "issuedog digest", "gone")
@@ -376,7 +376,7 @@ func digestRewriteDaemon(t *testing.T, f *githubtest.Fake, notify ...string) *Da
 func TestDigestRewriteRecordsAtOnce(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestBody("", nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil))
 	d := digestRewriteDaemon(t, f, "owner")
 	items := []waitItem{{Issue: 2, Kind: waitError, Key: "err-2-labels-0", Title: "T", Link: "https://github.com/o/r/issues/2"}}
 	for range 2 {
@@ -397,13 +397,13 @@ func TestDigestRewriteRecordsAtOnce(t *testing.T) {
 func TestDigestRewriteNewsFails(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestBody("", nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil))
 	d := digestRewriteDaemon(t, f, "owner")
 	items := []waitItem{{Issue: 2, Kind: waitError, Key: "err-2-labels-0", Title: strings.Repeat("x", digestRenderLimit), Link: "https://github.com/o/r/issues/2"}}
 	if err := d.digestRewrite(context.Background(), 1, items); err != nil {
 		t.Fatalf("digestRewrite = %v; want no error", err)
 	}
-	if w := f.Writes(); len(w) != 1 || w[0].Method != http.MethodPatch || f.State().Issues[0].Body != digestBody("", items) {
+	if w := f.Writes(); len(w) != 1 || w[0].Method != http.MethodPatch || f.State().Issues[0].Body != digestRenderBody("", items, nil) {
 		t.Errorf("writes = %+v; want the body edit alone", w)
 	}
 }
@@ -414,7 +414,7 @@ func TestDigestCacheGone(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
 	f.SetPermission("owner", "admin")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestBody("", nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil))
 	n := f.AddIssue("owner", "Mine", "")
 	f.AddLabel(n, "issuedog[bot]", "stage:ready")
 	f.AddComment(n, "issuedog[bot]", "<!-- issuedog:transition from=intake to=ready run=r1 -->")
@@ -432,7 +432,7 @@ func TestDigestCacheGone(t *testing.T) {
 	if err := d.Iterate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := d.digestCache[n]; ok || f.State().Issues[0].Body != digestBody("", nil) {
+	if _, ok := d.digestCache[n]; ok || f.State().Issues[0].Body != digestRenderBody("", nil, nil) {
 		t.Errorf("cache %+v, body %q; want the item gone", d.digestCache, f.State().Issues[0].Body)
 	}
 }
@@ -532,7 +532,7 @@ func (digestTrust404) Trusted(context.Context, string) (bool, error) {
 func TestDigestTrust404NotGone(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestBody("", nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil))
 	f.CloseBy(1, "owner")
 	f.ReopenBy(1, "owner")
 	st := &Step{Applier: &Applier{Client: f.Client(t), Owner: "o", Repo: "r", AppSlug: "issuedog"}, Trust: digestTrust404{}}

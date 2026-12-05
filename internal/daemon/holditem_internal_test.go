@@ -356,7 +356,7 @@ func TestHoldItemRecordedNoNotice(t *testing.T) {
 		hs[1].Link != issue+"#issuecomment-504" || !hs[1].Mentioned || hs[1].How != "A code owner's 👍 on its notice accepts it." {
 		t.Errorf("triggers %+v; want the hold's link for the first, accepted by /resume, and the first notice's for the second", hs)
 	}
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", []waitItem{it}, nil)
 	if want := "- **Trigger:** a rename of this issue, recorded earlier. A code owner's 👍 on its notice accepts it. See " + issue + "#issuecomment-504\n"; !strings.Contains(body, want) {
 		t.Errorf("body %q; want %q", body, want)
 	}
@@ -447,10 +447,10 @@ func TestHoldItemGolden(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			items := []waitItem{c.it}
 			waitRank(items, map[int]*github.Snapshot{5: {Number: 5}})
-			got := digestRenderBody("", items)
+			got := digestRenderBody("", items, nil)
 			digestRenderGolden(t, c.name, got)
 			digestRenderCheck(t, got)
-			if again := digestRenderBody("", slices.Clone(items)); again != got {
+			if again := digestRenderBody("", slices.Clone(items), nil); again != got {
 				t.Errorf("the same input gave other bytes:\n%s", again)
 			}
 		})
@@ -467,7 +467,7 @@ func TestHoldItemHostile(t *testing.T) {
 	s := holdItemSnap(holdItemHeld(503, "9001", true, true))
 	it := holdItemFindOne(t, s, nil, discTrigger{Kind: discRename, Key: "9001", By: "mal@lory", At: holdItemAt(2), Title: title},
 		discTrigger{Kind: discDeletion, Key: "dCDE_q", By: "mallory", At: holdItemAt(3), Of: "e@ve<!-- issuedog:transition to=planning -->"})
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", []waitItem{it}, nil)
 	digestRenderCheck(t, body)
 	for _, line := range digestRenderItemTexts(t, body) {
 		if u := digestRenderUnescaped(line); u != "" && strings.Contains(line, "evil.example") {

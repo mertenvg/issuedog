@@ -375,7 +375,7 @@ func TestWaitPlanRoundDigestGolden(t *testing.T) {
 	t.Parallel()
 	items := []waitItem{waitFindOne(t, waitIn(waitPlanRound(), Dirt{}))}
 	waitRank(items, map[int]*github.Snapshot{12: waitPlanRound()})
-	body := digestRenderBody("", items)
+	body := digestRenderBody("", items, nil)
 	waitGolden(t, "plan-round", body)
 	digestRenderCheck(t, body)
 	// Beside an interviewer round of the same priority on an older issue,
@@ -1171,7 +1171,7 @@ func TestWaitPlanApprovalDigestGolden(t *testing.T) {
 	if want := []string{"rev-8-1", "plan-46-1", "plan-47-1"}; !slices.Equal(keys, want) {
 		t.Fatalf("ranked %q, want %q", keys, want)
 	}
-	body := digestRenderBody("", items)
+	body := digestRenderBody("", items, nil)
 	digestRenderGolden(t, "plan-approval", body)
 	digestRenderCheck(t, body)
 	if n := strings.Count(body, "**Plan approval**, priority p"); n != 2 {

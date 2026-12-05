@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ func TestDigestKeptParseRoundTrip(t *testing.T) {
 	items := digestRenderKinds(t)
 	items = append(items, waitItem{Issue: 9, Kind: waitDone, Key: "done-9", Title: digestRenderHostileLinks + " #", Priority: 3, Unblocks: 1,
 		Lines: []waitLine{{Text: "The story waits for story verification."}}, Link: "https://github.com/o/r/issues/9"})
-	body := digestRenderBody(digestRenderPinNote, items)
+	body := digestRenderBody(digestRenderPinNote, items, nil)
 	kept := digestKeptParse(body)
 	var again []waitItem
 	for _, it := range items {
@@ -40,7 +41,7 @@ func TestDigestKeptParseRoundTrip(t *testing.T) {
 	if len(kept) != len(items) {
 		t.Errorf("read back items for %d issues; want %d", len(kept), len(items))
 	}
-	if got := digestRenderBody(digestRenderPinNote, again); got != body {
+	if got := digestRenderBody(digestRenderPinNote, again, nil); got != body {
 		t.Errorf("rendered again:\n%s\nwant the body it was read from:\n%s", got, body)
 	}
 	if got := digestKeptParse(strings.ReplaceAll(body, "\n", "\r\n")); len(got) != len(items) {
@@ -123,5 +124,30 @@ func TestDigestKeptReadHeld(t *testing.T) {
 	d.digestKeptRead(2, item(1)+"\n\n"+item(3)+"\n\n"+digestRenderIdentity)
 	if _, ok := d.digestKept[1]; ok || len(d.digestKept[3]) != 1 {
 		t.Errorf("read back %+v; want #3's item alone, as #1 is held", d.digestKept)
+	}
+}
+
+// SPEC §9.4, "The body": the installation settings section is passed over
+// when the items are read back from the body, so a body with it, with
+// every kind of item or none, reads back the same items as one without
+// it, and renders again to the same bytes.
+func TestDigestKeptParseSettings(t *testing.T) {
+	t.Parallel()
+	for _, items := range [][]waitItem{digestRenderKinds(t), nil} {
+		with := digestRenderBody(digestRenderPinNote, items, digestRenderOverrides())
+		want := digestKeptParse(digestRenderBody(digestRenderPinNote, items, nil))
+		got := digestKeptParse(with)
+		if !reflect.DeepEqual(got, want) || len(got) != len(items) {
+			t.Errorf("read back %+v from the body with the section; want %+v", got, want)
+		}
+		var again []waitItem
+		for _, it := range items {
+			k := got[it.Issue][0]
+			k.Unblocks = it.Unblocks
+			again = append(again, k)
+		}
+		if b := digestRenderBody(digestRenderPinNote, again, digestRenderOverrides()); b != with {
+			t.Errorf("rendered again:\n%s\nwant\n%s", b, with)
+		}
 	}
 }

@@ -481,7 +481,7 @@ func (d *Daemon) digestPass(ctx context.Context) error {
 		return nil
 	}
 	if len(nums) == 0 {
-		body := digestBody(digestPinPending, items)
+		body := d.digestBody(digestPinPending, items)
 		n, err := a.Client.CreateIssue(ctx, a.Owner, a.Repo, digestTitle, body)
 		if err != nil {
 			return fmt.Errorf("create the digest: %w", err)
@@ -616,7 +616,7 @@ func (d *Daemon) digestRewrite(ctx context.Context, n int, items []waitItem) err
 			errs = append(errs, err)
 		}
 	}
-	if err := d.digestEdit(ctx, n, digestBody(g.noteOf(n), items)); err != nil {
+	if err := d.digestEdit(ctx, n, d.digestBody(g.noteOf(n), items)); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
@@ -860,7 +860,7 @@ func (d *Daemon) digestPin(ctx context.Context, n int, items []waitItem) error {
 	case g.pinFailed == n:
 		// The note is this start's own, so it's tried again on any pass
 		// that writes the body, even one that puts back a note edited out.
-		if digestSameBody(body, digestBody(g.note, items)) {
+		if digestSameBody(body, d.digestBody(g.note, items)) {
 			return nil
 		}
 	case !strings.HasPrefix(strings.TrimSpace(body), digestPinPrefix):
@@ -888,7 +888,7 @@ func (d *Daemon) digestPin(ctx context.Context, n int, items []waitItem) error {
 			return nil
 		}
 	}
-	if err := d.digestEdit(ctx, n, digestBody(note, items)); err != nil {
+	if err := d.digestEdit(ctx, n, d.digestBody(note, items)); err != nil {
 		return err
 	}
 	g.pinned, g.pinFailed, g.note = n, 0, note
@@ -984,9 +984,10 @@ func digestPinNote(err error) string {
 }
 
 // digestBody is the digest's body (digestRenderBody): note, the pin note,
-// at its top if it isn't "", then items, ranked, then the identity marker.
-func digestBody(note string, items []waitItem) string {
-	return digestRenderBody(note, items)
+// at its top if it isn't "", then items, ranked, then the installation
+// settings in force (Daemon.Overrides), if any, then the identity marker.
+func (d *Daemon) digestBody(note string, items []waitItem) string {
+	return digestRenderBody(note, items, d.Overrides())
 }
 
 // digestEdit writes body as the digest's, unless it is already, as last
