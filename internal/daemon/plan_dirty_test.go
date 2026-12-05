@@ -135,27 +135,6 @@ func TestPlanDirtyStaysAtPlanned(t *testing.T) {
 	}
 }
 
-// planResumeDirtyRecorded is the App's comment recording again the move
-// back to plan-review from held that dirty comment id, the one applying a
-// /resume or a later App comment, hid, with seen, the bound from before
-// the hold, and resolved, the Unix time the /resume was posted, or the
-// hold, if that's later or no /resume is found. Only an App from before
-// plan review ended wrote one: reviewDirtyRestore records no such move
-// now (TestPlanDirtyResume).
-func planResumeDirtyRecorded(id, seen, resolved int64) string {
-	return "A comment of mine was edited without approval, and it held this issue's move back to `plan-review` from `held`, so I've recorded the move again here. " +
-		"That comment may have hidden a newer plan revision, so I can't approve the plan. To get a new plan, post `/revise <notes>`, or any other comment.\n\n" +
-		fmt.Sprintf("<!-- issuedog:transition from=held to=plan-review event=plan-dirty-%d resolved=%d seen=%d -->", id, resolved, seen)
-}
-
-// planResumeDirtyOn is planResumeDirtyRecorded for dirty comment id on
-// issue 1 of f, resolved when comment at, the /resume or the hold, was
-// posted.
-func planResumeDirtyOn(t testing.TB, f *githubtest.Fake, id, at, seen int64) string {
-	t.Helper()
-	return planResumeDirtyRecorded(id, seen, resolveCommentAt(t, f, 1, at))
-}
-
 // planResumeDirty is planHeld by /hold, then the owner's /resume, comment
 // 1007, applied by a pass, in comment 1008, which the owner then edits, so
 // it's dirty, then more.
