@@ -85,7 +85,7 @@ func TestStoryVerifierGolden(t *testing.T) {
 		lacks []string
 	}{
 		"pass":     {has: "follow_ups", lacks: []string{"findings", "questions"}},
-		"findings": {has: "findings", lacks: []string{"follow_ups", "questions"}},
+		"findings": {has: "findings", lacks: []string{"follow_ups", "questions", "title_type"}},
 	} {
 		out := golden(t, "story-verifier", name)
 		if list, ok := out[want.has].([]any); !ok || len(list) != 2 {
@@ -96,6 +96,9 @@ func TestStoryVerifierGolden(t *testing.T) {
 				t.Errorf("%s has %s", name, k)
 			}
 		}
+	}
+	if typ, ok := golden(t, "story-verifier", "pass")["title_type"].(string); !ok || typ == "" {
+		t.Errorf("pass: title_type is %v, want the story PR title's type", typ)
 	}
 }
 
@@ -109,7 +112,7 @@ func TestStoryVerifierSchemaShape(t *testing.T) {
 }
 
 // The schema has what SPEC §12 says it holds: verdict and notes always, the
-// two verdicts, a finding's five fields and a candidate's five, each
+// two verdicts, a pass's title_type, a finding's five fields and a candidate's five, each
 // required, and nothing else at any of those levels.
 func TestStoryVerifierSchemaFields(t *testing.T) {
 	t.Parallel()
@@ -121,7 +124,7 @@ func TestStoryVerifierSchemaFields(t *testing.T) {
 		t.Errorf("verdict is one of %q, want %q", got, storyVerifierVerdicts)
 	}
 	props, ok := valueAt(t, doc, "properties").(map[string]any)
-	if want := []string{"verdict", "notes", "findings", "follow_ups"}; !ok || len(props) != len(want) {
+	if want := []string{"verdict", "notes", "title_type", "findings", "follow_ups"}; !ok || len(props) != len(want) {
 		t.Errorf("the top level has properties %v, want exactly %q", props, want)
 	}
 	for name, want := range map[string][]string{
@@ -143,7 +146,8 @@ func TestStoryVerifierSchemaFields(t *testing.T) {
 
 // The fields the two verifiers share are the task verifier's, so the daemon
 // checks them alike: notes, a finding's class, criterion and detail, and
-// every candidate field. A finding's scope is a candidate's.
+// every candidate field. A finding's scope is a candidate's. A pass's
+// title_type is the implementer's title type.
 func TestStoryVerifierSharesTheVerifiersFields(t *testing.T) {
 	t.Parallel()
 	story, task := storyVerifierSchemaDoc(t), verifierSchemaDoc(t)
@@ -163,19 +167,34 @@ func TestStoryVerifierSharesTheVerifiersFields(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("findings.scope is %v, want a candidate's %v", got, want)
 	}
+	implementer, err := StageSchema("implementer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(implementer, &doc); err != nil {
+		t.Fatal(err)
+	}
+	got, want = valueAt(t, story, "properties", "title_type", "pattern"), valueAt(t, doc, "properties", "title", "properties", "type", "pattern")
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("title_type's pattern is %v, want the implementer's title type's %v", got, want)
+	}
 }
 
 func TestStoryVerifierBadOutputs(t *testing.T) {
 	t.Parallel()
 	checkBad(t, "story-verifier", map[string]badOutput{
 		// The verdict, and its notes: never a question.
-		"question verdict":    {"pass", "question", []any{"verdict"}, "at '/verdict': value must be one of"},
-		"request_changes":     {"findings", "request_changes", []any{"verdict"}, "at '/verdict': value must be one of"},
-		"verdict with a case": {"pass", "Pass", []any{"verdict"}, "at '/verdict': value must be one of"},
-		"no verdict":          {"pass", remove, []any{"verdict"}, "missing property 'verdict'"},
-		"no notes":            {"pass", remove, []any{"notes"}, "missing property 'notes'"},
-		"blank notes":         {"pass", " \n ", []any{"notes"}, "at '/notes'"},
-		"extra field":         {"pass", "x", []any{"message"}, "additional properties 'message' not allowed"},
+		"question verdict":      {"pass", "question", []any{"verdict"}, "at '/verdict': value must be one of"},
+		"request_changes":       {"findings", "request_changes", []any{"verdict"}, "at '/verdict': value must be one of"},
+		"verdict with a case":   {"pass", "Pass", []any{"verdict"}, "at '/verdict': value must be one of"},
+		"no verdict":            {"pass", remove, []any{"verdict"}, "missing property 'verdict'"},
+		"no notes":              {"pass", remove, []any{"notes"}, "missing property 'notes'"},
+		"blank notes":           {"pass", " \n ", []any{"notes"}, "at '/notes'"},
+		"blank title type":      {"pass", " ", []any{"title_type"}, "at '/title_type'"},
+		"multi-line title type": {"pass", "feat\nfix", []any{"title_type"}, "at '/title_type'"},
+		"a number title type":   {"pass", 1, []any{"title_type"}, "at '/title_type'"},
+		"extra field":           {"pass", "x", []any{"message"}, "additional properties 'message' not allowed"},
 		"questions field": {"pass", []any{map[string]any{
 			"text": "Which?", "blocks": []any{12}, "recommended": map[string]any{"text": "A", "why": "B"}, "others": []any{"C"},
 		}}, []any{"questions"}, "additional properties 'questions' not allowed"},
@@ -250,8 +269,10 @@ func TestStoryVerifierPrompt(t *testing.T) {
 		"You never ask a question. A doubt, about a criterion or about whether something is a defect, is yours to settle by the bar",
 		// The output.
 		"Set `verdict` and `notes`, then only the fields that go with the verdict",
-		"- `pass`: no `findings`.",
-		"- `findings`: `findings`, at least one.",
+		"- `pass`: `title_type`, and no `findings`.",
+		"- `findings`: `findings`, at least one, and no `title_type`.",
+		// A pass names the story PR title's type (SPEC §11.5).
+		"A `pass` names the type of the title of the story's PR to `main` in `title_type`: one of the preamble's title types, exactly as written there",
 		"`follow_ups` goes with either verdict.",
 	} {
 		if !strings.Contains(p, want) {

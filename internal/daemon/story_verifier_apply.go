@@ -28,6 +28,7 @@ const (
 type storyVerifierOutput struct {
 	Verdict   string             `json:"verdict"`
 	Notes     string             `json:"notes"`
+	TitleType string             `json:"title_type"`
 	Findings  []storyFinding     `json:"findings"`
 	FollowUps []verifierFollowUp `json:"follow_ups"`
 }
@@ -74,24 +75,27 @@ func storyCommandFindings(results []verify.CommandResult) []storyFinding {
 }
 
 // storyVerdict is out as recorded on results: the command findings go
-// first, and make a pass findings, which keep no candidates.
+// first, and make a pass findings, which keep no candidates and no title
+// type.
 func storyVerdict(out storyVerifierOutput, results []verify.CommandResult) storyVerifierOutput {
 	if cmds := storyCommandFindings(results); len(cmds) > 0 {
 		out.Verdict, out.Findings = verdictFindings, append(cmds, out.Findings...)
 	}
 	if out.Verdict == verdictFindings {
-		out.FollowUps = nil
+		out.FollowUps, out.TitleType = nil, ""
 	}
 	return out
 }
 
 // checkStoryVerifier checks out, judged on p, past the schema, against
-// scopes, or "none" with none, joining a *ruleError for each rule broken:
-// pass has no findings and findings has some, each finding's title,
-// criterion and scope is on one line and its scope listed, as is each
-// candidate a pass keeps (checkFollowUps), and the comment, with the
-// longer ending and its markers, is within maxText less textRoom.
-func checkStoryVerifier(out storyVerifierOutput, p storyPass, scopes []string) error {
+// scopes, or "none" with none, and titleTypes, pr.title_types, joining a
+// *ruleError for each rule broken: pass has no findings and a title type
+// on titleTypes, exactly as written, findings has some and no title type,
+// each finding's title, criterion and scope is on one line and its scope
+// listed, as is each candidate a pass keeps (checkFollowUps), and the
+// comment, with the longer ending and its markers, is within maxText less
+// textRoom.
+func checkStoryVerifier(out storyVerifierOutput, p storyPass, scopes, titleTypes []string) error {
 	var errs []error
 	fail := func(rule, format string, args ...any) {
 		errs = append(errs, &ruleError{Rule: rule, Detail: fmt.Sprintf(format, args...)})
@@ -101,6 +105,12 @@ func checkStoryVerifier(out storyVerifierOutput, p storyPass, scopes []string) e
 	}
 	if (out.Verdict == verdictPass) != (len(out.Findings) == 0) || out.Verdict != verdictPass && out.Verdict != verdictFindings {
 		fail(ruleOutcome, "pass has no findings, and findings has some")
+	}
+	switch {
+	case out.Verdict == verdictPass && !slices.Contains(titleTypes, out.TitleType):
+		fail(ruleTitleType, "the story PR title's type %q isn't one of pr.title_types, %s", out.TitleType, strings.Join(titleTypes, ", "))
+	case out.Verdict == verdictFindings && out.TitleType != "":
+		fail(ruleOutcome, "findings has no title type")
 	}
 	for i, f := range out.Findings {
 		if !oneLine(f.Title) || !oneLine(f.Criterion) || !oneLine(f.Scope) {

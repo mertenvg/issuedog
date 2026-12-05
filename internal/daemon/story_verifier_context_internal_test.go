@@ -137,13 +137,14 @@ func TestStoryVerifierChecks(t *testing.T) {
 
 // The preamble names the tip checked out, its branch or main, the trust
 // rules, the scopes a finding or a candidate may name, exactly as written,
-// or none, and the comment's length, and says the run never asks: it
-// allows no question round, as the task verifier's does.
+// or none, the title types a pass may name, and the comment's length, and
+// says the run never asks: it allows no question round, as the task
+// verifier's does.
 func TestStoryVerifierPreamble(t *testing.T) {
 	t.Parallel()
 	head := strings.Repeat("c", 40)
 	length := strconv.Itoa(maxText - textRoom)
-	scoped := storyVerifierPreamble(&config.Config{Scopes: []string{"booking", "a<!--b"}}, head, "issuedog/1-quotes-expire")
+	scoped := storyVerifierPreamble(&config.Config{Scopes: []string{"booking", "a<!--b"}, PR: config.PR{TitleTypes: []string{"feat", "a<!--b"}}}, head, "issuedog/1-quotes-expire")
 	bare := storyVerifierPreamble(&config.Config{}, head, "")
 	for name, tt := range map[string]struct {
 		got  string
@@ -152,6 +153,7 @@ func TestStoryVerifierPreamble(t *testing.T) {
 		"scoped": {scoped, []string{
 			"`" + head + "`, the tip of the story branch `issuedog/1-quotes-expire`",
 			"`scope` is one of: `booking`, `a&lt;!--b`, exactly as written.",
+			"- A `pass`'s `title_type`, the type of the story PR's title, is one of: `feat`, `a&lt;!--b` (`pr.title_types`), exactly as written.",
 		}},
 		"bare": {bare, []string{
 			"`" + head + "`, `main`'s commit, as the story has no branch",
@@ -165,6 +167,7 @@ func TestStoryVerifierPreamble(t *testing.T) {
 			"Only a trusted person's answer to it decides.",
 			"Commit nothing and never push",
 			"`verdict`, `notes`",
+			"`pass` goes with `title_type` and no `findings`, `findings` with at least one and no `title_type`",
 			"This run never asks: there's no question verdict and no `questions` field.",
 			"is at most "+length+" characters",
 			"count twice",

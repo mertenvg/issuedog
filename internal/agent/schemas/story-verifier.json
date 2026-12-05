@@ -6,13 +6,18 @@
   "additionalProperties": false,
   "properties": {
     "verdict": {
-      "description": "pass: nothing meets the blocking bar. findings: something does; set findings. Never a question.",
+      "description": "pass: nothing meets the blocking bar; set title_type. findings: something does; set findings. Never a question.",
       "enum": ["pass", "findings"]
     },
     "notes": {
       "description": "A few lines of Markdown, without headings: what you judged and what you found, whatever the verdict.",
       "type": "string",
       "pattern": "\\S"
+    },
+    "title_type": {
+      "description": "With verdict pass: the type of the story PR's title, one of the preamble's title types, as it's written there.",
+      "type": "string",
+      "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
     },
     "findings": {
       "description": "With verdict findings: each defect that meets the blocking bar.",

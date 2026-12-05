@@ -1,6 +1,7 @@
 {
   "verdict": "pass",
   "notes": "Every criterion holds on the tip: a customer can book a quote, an expired quote is refused with the new-quote link, and the e2e booking suite passes. #41 closed as not planned, so the story doesn't count its refund flow, and no criterion needs it.",
+  "title_type": "feat",
   "follow_ups": [
     {
       "title": "A quote that expires between the check and the write is still booked",
