@@ -109,10 +109,9 @@ var reviewDirtyMoves = []reviewDirtyMove{
 // Derive reads the review stage from it in the same pass, and a replay
 // finds it and records nothing more. Should anyone edit it, it's dirty in
 // turn, and recorded again, by its own ID. No revision is in it: at
-// plan-review nothing is approvable until a new plan, as the digest item
-// (waitPlanApprovalLines) and /approve's reply (planRejection) say, since
-// the dirty comment is the plan comment or an App comment after the latest
-// plan revision, and at spec-review ReviewVisit posts the next spec
+// plan-review nothing is approved, as plan review ended and
+// PlanReviewEndedVisit moves the issue on, and at spec-review ReviewVisit
+// posts the next spec
 // revision.
 func (a *Applier) reviewDirtyRestore(ctx context.Context, s *github.Snapshot, trust github.Trust, d Dirt, events []github.LabelEvent) (bool, error) {
 	if !slices.ContainsFunc(events, func(ev github.LabelEvent) bool { return ev.Kind == github.LabelDisagreement }) ||

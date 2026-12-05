@@ -89,8 +89,8 @@ func TestWaitFindDone(t *testing.T) {
 		t.Errorf("got #%d %s %s %s comment %d p%d %q %v; want #30 done done-30, the issue's link, the body, p1, the raw title and %v",
 			got.Issue, got.Kind, got.Key, got.Link, got.Comment, got.Priority, got.Title, got.Created, s.CreatedAt)
 	}
-	if !slices.Equal(got.Children, []int{12, 13}) || got.Plan != 0 || got.Index != 0 {
-		t.Errorf("got children %v, plan %d, index %d; want [12 13], 0 and 0", got.Children, got.Plan, got.Index)
+	if !slices.Equal(got.Children, []int{12, 13}) {
+		t.Errorf("got children %v; want [12 13]", got.Children)
 	}
 	if !slices.Equal(waitTexts(got.Lines), doneLinesWant) || slices.ContainsFunc(got.Lines, func(l waitLine) bool { return l.Copied }) {
 		t.Errorf("lines = %+v, want %q, none copied", got.Lines, doneLinesWant)
@@ -355,7 +355,7 @@ func TestPollClosedListed(t *testing.T) {
 // it.
 func TestWaitDoneRank(t *testing.T) {
 	t.Parallel()
-	for _, k := range []waitKind{waitError, waitHold, waitApproval, waitPlanApproval, waitFollowUp, waitQuestion, waitHuman, waitHandoff, waitFlag, waitPR, waitStalled, waitDropped} {
+	for _, k := range []waitKind{waitError, waitHold, waitApproval, waitFollowUp, waitQuestion, waitHuman, waitHandoff, waitFlag, waitPR, waitStalled, waitDropped} {
 		if k.rank() >= waitDone.rank() {
 			t.Errorf("%s ranks %d, a finished story %d; want %s first", k, k.rank(), waitDone.rank(), k)
 		}
@@ -381,7 +381,7 @@ func doneRankItems() []waitItem {
 		{Issue: 63, Kind: waitHuman, Key: "human-63", Priority: 3, Created: waitT0},
 		{Issue: 64, Kind: waitDone, Key: "done-64", Priority: 1, Created: waitT0},
 		{Issue: 65, Kind: waitQuestion, Key: "q-65-1", Priority: 3, Created: waitT0, Comment: 1},
-		{Issue: 66, Kind: waitPlanApproval, Key: "plan-66-1", Priority: 3, Created: waitT0, Comment: 1},
+		{Issue: 66, Kind: waitPR, Key: "pr-66-1", Priority: 3, Created: waitT0, Comment: 1},
 		{Issue: 67, Kind: waitApproval, Key: "rev-67-1", Priority: 3, Created: waitT0, Comment: 1},
 		{Issue: 68, Kind: waitHold, Key: "hold-68-c1", Priority: 3, Created: waitT0},
 		{Issue: 69, Kind: waitError, Key: "err-69-labels-0", Priority: 3, Created: waitT0, Comment: 1},
