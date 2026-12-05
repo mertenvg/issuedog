@@ -11,7 +11,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 )
 
-// One rule takes the 👍 of a plan's approval (SPEC §7.4), a hand-off's end
+// One rule takes the 👍 of a spec's approval (SPEC §7.4), a hand-off's end
 // (SPEC §9.3), a follow-up's approval (SPEC §10.2), on the issue or on its
 // addendum on its story, a flag's answer (SPEC §6.2), and a round's answer
 // (SPEC §9.1): the earliest 👍
@@ -56,8 +56,8 @@ func ruleHeld(t testing.TB, f *githubtest.Fake) func(n int) *github.Snapshot {
 }
 
 var ruleTriggers = []ruleTrigger{
-	{"plan approval", planReview(func(testing.TB, *githubtest.Fake) {}),
-		func(f *githubtest.Fake, login, content string) int64 { return f.AddReaction(1003, login, content) }, ruleOn(daemon.ApproveByReaction)},
+	{"spec approval", review(func(testing.TB, *githubtest.Fake) {}),
+		func(f *githubtest.Fake, login, content string) int64 { return f.AddReaction(1001, login, content) }, ruleOn(daemon.ApproveByReaction)},
 	{"hand-off", handbackTask(func(testing.TB, *githubtest.Fake) {}),
 		func(f *githubtest.Fake, login, content string) int64 { return f.AddReaction(1002, login, content) }, ruleOn(daemon.HandoffByReaction)},
 	{"follow-up", approvalFiled(func(testing.TB, *githubtest.Fake) {}),
