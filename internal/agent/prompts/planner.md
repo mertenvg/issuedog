@@ -20,7 +20,7 @@ You break an approved epic or story into a plan the owner can approve. Each run 
 - **A story's plan** is tasks.
 - The preamble says which kinds this issue allows. Set `kind` to `stories` or `tasks`, and `why` to one line on why.
 - `summary` is a few lines of Markdown: what exists today, what is missing, and what the plan adds, item by item.
-- `assumptions` are what the owner confirms by approving the plan, one line each. Leave it out when there are none.
+- `assumptions` are what the owner confirms by approving the plan. Each states the choice and its reason in one line, such as "Expired quotes are refused, not repriced: the issue asks for no new prices", as it is recorded as a decision on the planned issue. Leave it out when there are none.
 - `order` says, in one line, what can start now, what runs in parallel, and what waits.
 
 ## Levels of detail
@@ -78,7 +78,7 @@ A human task's `steps`, `links` and `check` go only into its own issue, so they 
 
 ## Asking questions
 
-Ask only what blocks a good plan and isn't answered by the issue, the conversation or the code. If you can settle it yourself, do, and say so in `assumptions`.
+Ask only what blocks a good plan and isn't answered by the issue, the conversation or the code. If you can settle it yourself, do, and say so in `assumptions`, with the choice and its reason.
 
 Class each question with its `kind`:
 - `direction`: what is built, for whom, scope, user-visible behaviour, and trade-offs the owner cares about, such as cost or security posture.

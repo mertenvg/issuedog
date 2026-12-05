@@ -148,6 +148,7 @@ func personChecks(t *testing.T, f *githubtest.Fake, sha string) []personCheck {
 func personFailedBody(tip string) string {
 	return "Closes #1\n\n## What changed\n\n" +
 		"The implementer's summary isn't on #1: the task's move to `verifying` keeps no `pr-text` data, as a move made by hand doesn't.\n\n" +
+		prNoDecisions +
 		"## Results\n\n`" + tip + "`, a head the daemon didn't push, fails verify, so it isn't verified: its `issuedog/verify` check has the findings.\n\n" +
 		"## Verifier notes\n\nNone, as the head didn't pass."
 }
@@ -784,5 +785,26 @@ func TestPersonHeadVerifierReplay(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A person's head that fails verify gets a PR body listing the decisions
+// recorded on the task too, as the issue's Decisions section numbers
+// them: here one its body lists, and a trusted overrule of it posted while
+// the head is checked, which a pass reads before the head fails (SPEC
+// §11.5).
+func TestPersonHeadFailsWithDecisions(t *testing.T) {
+	t.Parallel()
+	f, v, head := personRig(t)
+	f.EditBody(1, app, "Booking an expired quote returns 410.\n\n## Decisions\n\n- D1. Keep the 410: the API's clients read it (owner, round 1)")
+	tip, _ := v.personPush(head, "broken.txt")
+	f.AddComment(1, wholeRunOwner, "Overrule D1: answer 409.")
+	v.passes(2)
+	personBack(t, f, tip)
+	decisions := "## Decisions\n\n- D1. Keep the 410: the API's clients read it (owner, round 1)\n" +
+		"- D2. Overruled D1 (" + wholeRunOwner + ", 2026-01-01): Overrule D1: answer 409.\n\n"
+	want := strings.Replace(personFailedBody(tip), prNoDecisions, decisions, 1)
+	if now := f.State().PRs[0]; now.Body != want {
+		t.Errorf("the PR's body =\n%s\nwant\n%s", now.Body, want)
 	}
 }

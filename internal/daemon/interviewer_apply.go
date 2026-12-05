@@ -494,7 +494,7 @@ func (iv *Interviewer) Apply(ctx context.Context, a *Applier, r Result) error {
 	// planner's rounds share the numbering (#253).
 	round := nextRound(allRounds(r.S, a.AppSlug, r.Dirt.Has))
 	if !moved {
-		if err := a.recordImplementation(ctx, r.S, out.Questions); err != nil {
+		if err := a.recordImplementation(ctx, r.S, out.Questions, interviewerAgent, round); err != nil {
 			return wrap(err)
 		}
 	}

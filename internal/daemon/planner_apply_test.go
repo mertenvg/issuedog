@@ -678,8 +678,8 @@ func TestPlannerRunSettings(t *testing.T) {
 // heading before its origin marker. No comment mentions it.
 func TestPlannerImplementationQuestions(t *testing.T) {
 	t.Parallel()
-	const decided = "- Decided, not asked: The MCP server's changes need a scope, and mcp isn't on the scopes list. Which scope should they use? " +
-		"→ booking, because the MCP server only calls the booking API, so its change is a test there (issuedog)"
+	const decided = "The MCP server's changes need a scope, and mcp isn't on the scopes list. Which scope should they use? " +
+		"→ booking: the MCP server only calls the booking API, so its change is a test there (issuedog, planner round 1, not asked)"
 	const origin = "<!-- issuedog:origin plan=#123 rev=1 item=S2 -->"
 	for _, tt := range []struct {
 		name, typ  string
@@ -688,10 +688,10 @@ func TestPlannerImplementationQuestions(t *testing.T) {
 	}{
 		{"an epic's spec", "epic", false,
 			"## Problem\n\nQuotes never expire.\n\n## Decisions\n\n- Q1.1 → a: yes (owner, round 1)",
-			"## Problem\n\nQuotes never expire.\n\n## Decisions\n\n- Q1.1 → a: yes (owner, round 1)\n" + decided},
+			"## Problem\n\nQuotes never expire.\n\n## Decisions\n\n- D1. Q1.1 → a: yes (owner, round 1)\n- D2. " + decided},
 		{"a story with a parent", "story", true,
 			"## Outcome\n\nQuotes expire.\n\n" + origin,
-			"## Outcome\n\nQuotes expire.\n\n## Decisions\n\n" + decided + "\n\n" + origin},
+			"## Outcome\n\nQuotes expire.\n\n## Decisions\n\n- D1. " + decided + "\n\n" + origin},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

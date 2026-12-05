@@ -631,7 +631,7 @@ func TestInterviewerImplementationQuestions(t *testing.T) {
 	if got := newestComment(f, n); got != want {
 		t.Errorf("the round =\n%s\nwant\n%s", got, want)
 	}
-	body := "the idea\n\n## Decisions\n\n- Decided, not asked: Which cache? → An LRU, because it bounds memory (issuedog)"
+	body := "the idea\n\n## Decisions\n\n- D1. Which cache? → An LRU: it bounds memory (issuedog, interviewer round 1, not asked)"
 	if got := f.State().Issues[n-1].Body; got != body {
 		t.Errorf("body = %q, want %q", got, body)
 	}

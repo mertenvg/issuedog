@@ -107,7 +107,7 @@ func TestAnswerByReactionInterviewerRound(t *testing.T) {
 	thumb := f.AddReaction(round, "owner", "+1")
 	iterate(t, d)
 	body := f.State().Issues[0].Body
-	for _, want := range []string{"## Decisions", "- Q1.1 → a: Yes (owner's 👍, round 1)", "- Q1.2 → a: Yes (owner's 👍, round 1)"} {
+	for _, want := range []string{"## Decisions", "- D1. Q1.1 → a. Yes: it's simplest (owner, 👍 on round 1)", "- D2. Q1.2 → a. Yes: it's simplest (owner, 👍 on round 1)"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the body has no %q:\n%s", want, body)
 		}
@@ -180,8 +180,8 @@ func TestAnswerByReactionPlannerRound(t *testing.T) {
 	thumb := f.AddReaction(round, "owner", "+1")
 	iterate(t, d)
 	body := f.State().Issues[n-1].Body
-	h, q1 := strings.Index(body, "## Decisions"), strings.Index(body, "- Q1.1 → a: Yes (owner's 👍, round 1)")
-	if h < 0 || q1 < h || !strings.Contains(body, "- Q1.2 → a: Yes (owner's 👍, round 1)") || !strings.HasSuffix(body, "\n"+origin) {
+	h, q1 := strings.Index(body, "## Decisions"), strings.Index(body, "- D1. Q1.1 → a. Yes: it's simplest (owner, 👍 on round 1)")
+	if h < 0 || q1 < h || !strings.Contains(body, "- D2. Q1.2 → a. Yes: it's simplest (owner, 👍 on round 1)") || !strings.HasSuffix(body, "\n"+origin) {
 		t.Errorf("the body = %q; want the Decisions heading and both lines, then the origin marker last", body)
 	}
 	text := "`owner` answered round 1 with a 👍, taking the recommended option of each question: Q1.1 → a. Yes; Q1.2 → a. Yes. The planner runs next."
@@ -280,7 +280,7 @@ func TestAnswerByReactionUnreadable(t *testing.T) {
 func TestAnswerByReactionReplay(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
-	round := answerEpic(f, "the idea\n\n## Decisions\n\n- Q1.1 → a: Yes (owner's 👍, round 1)\n- Q1.2 → a: Yes (owner's 👍, round 1)")
+	round := answerEpic(f, "the idea\n\n## Decisions\n\n- D1. Q1.1 → a. Yes: it's simplest (owner, 👍 on round 1)\n- D2. Q1.2 → a. Yes: it's simplest (owner, 👍 on round 1)")
 	thumb := f.AddReaction(round, "owner", "+1")
 	w := answerStep(t, f, 1)
 	if len(w) == 1 && (w[0].Method != http.MethodPost || !strings.Contains(w[0].Body, fmt.Sprintf("cmd=r%d", thumb))) {
@@ -333,7 +333,7 @@ func TestAnswerByReactionSeparatorInOption(t *testing.T) {
 	f.AddReaction(round, "owner", "+1")
 	iterate(t, d)
 	body := f.State().Issues[0].Body
-	for _, want := range []string{`- Q1.1 → a: Say \(recommended): yes (owner's 👍, round 1)`, "- Q1.2 → a: Yes (owner's 👍, round 1)"} {
+	for _, want := range []string{`- D1. Q1.1 → a. Say \(recommended): yes: it's simplest (owner, 👍 on round 1)`, "- D2. Q1.2 → a. Yes: it's simplest (owner, 👍 on round 1)"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the body has no %q:\n%s", want, body)
 		}
@@ -341,6 +341,28 @@ func TestAnswerByReactionSeparatorInOption(t *testing.T) {
 	if c, want := answerNewest(f, 1), `Q1.1 → a. Say \(recommended): yes; Q1.2 → a. Yes.`; !strings.Contains(c, want) {
 		t.Errorf("the newest comment = %q; want %q", c, want)
 	}
+}
+
+// TestAnswerByReactionCrashReplay: a crash before or after either write
+// of an answer by 👍, the decisions' record or the move, then a fresh
+// step 1, leaves the issue as one clean pass does (githubtest.Replay).
+func TestAnswerByReactionCrashReplay(t *testing.T) {
+	t.Parallel()
+	setup := func(tb testing.TB) *githubtest.Fake {
+		f := newFake(tb)
+		f.AddReaction(answerEpic(f, "the idea"), "owner", "+1")
+		f.ForgetWrites()
+		return f
+	}
+	githubtest.Replay(t, setup, func(f *githubtest.Fake) error {
+		a, s, err := applier(t, f)
+		if err != nil {
+			return err
+		}
+		st := &daemon.Step{Applier: a, Trust: ruleTrust, Commands: map[string]daemon.Handler{}, Reactions: daemon.AnswerByReaction(ruleTrust)}
+		_, err = st.Run(context.Background(), s)
+		return err
+	})
 }
 
 // answerReplyChecks checks that issue 1 of f, with reply a trusted answer
@@ -418,7 +440,7 @@ func TestAnswerByReactionWithReply(t *testing.T) {
 		if len(w) == 2 && (w[0].Method != http.MethodPatch || w[1].Method != http.MethodPost) {
 			t.Errorf("step 1 wrote %+v; want the decisions, then the move", w)
 		}
-		if body := f.State().Issues[0].Body; !strings.Contains(body, "- Q1.2 → a: Yes (owner's 👍, round 1)") {
+		if body := f.State().Issues[0].Body; !strings.Contains(body, "- D2. Q1.2 → a. Yes: it's simplest (owner, 👍 on round 1)") {
 			t.Errorf("the body = %q; want the 👍's decisions", body)
 		}
 	})
@@ -432,7 +454,7 @@ func TestAnswerByReactionWithReply(t *testing.T) {
 		body := f.State().Issues[0].Body
 		reply := f.AddComment(1, "owner", text)
 		iterate(t, d)
-		if got := f.State().Issues[0].Body; got != body || !strings.Contains(got, "- Q1.2 → a: Yes (owner's 👍, round 1)") {
+		if got := f.State().Issues[0].Body; got != body || !strings.Contains(got, "- D2. Q1.2 → a. Yes: it's simplest (owner, 👍 on round 1)") {
 			t.Errorf("the body = %q; want %q, with the 👍's decisions", got, body)
 		}
 		input := ivContext(t, d, 1)["input.md"]

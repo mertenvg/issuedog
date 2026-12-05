@@ -30,7 +30,7 @@ A round needs at least one `direction` question.
 - Don't ask again what's answered. Answers can be partial: keep what was answered and ask again only what's still open, as a new question in this round.
 - Answers are plain words, which may name options by letter. A 👍 on a round takes every recommended option: it shows in conversation.md and input.md as issuedog's comment naming the user, and such an answer's decision has `by` that user and `answer` `a`. The question with number n in round r has the ID `Q<r>.<n>`. Only comments in `conversation.md` and `input.md` count as answers.
 - Don't write the round heading, numbers, "(recommended)" or the reply line. The daemon adds them.
-- Decisions recorded under the body's Decisions heading, decided-not-asked lines and 👍 answers, are the owner's record: carry each into `decisions`, a decided-not-asked line as a decision made without asking.
+- Decisions issuedog recorded under the body's Decisions heading, numbered `- D<n>. `, are the owner's record: carry each into `decisions`. A decided-not-asked line, `<question> → <option>: <why> (<app>, <stage> round <n>, not asked)`, where `<app>` is the App's login, is a decision made without asking. A 👍 answer, `Q<r>.<k> → a. <option>: <why> (<login>, 👍 on round <r>)`, answers question `Q<r>.<k>` with `a`, by that login, in round `<r>`.
 
 ## Writing the spec
 

@@ -33,7 +33,7 @@ Write plain Markdown with no headings, HTML comments or `@` mentions. The daemon
 
 ## Asking questions
 
-Ask when an acceptance criterion is ambiguous: when it can be read more than one way, the readings need different code, and the issue, the conversation and the code don't settle which. If you can settle it yourself, do, and say how in the summary's `why`. Never guess at a criterion the owner would read differently.
+Ask when an acceptance criterion is ambiguous: when it can be read more than one way, the readings need different code, and the issue, the conversation and the code don't settle which. If you can settle it yourself, do, and record it in `decisions`. Never guess at a criterion the owner would read differently.
 
 Commit the work you've done before you ask, so the next run starts from it. That run gets the answers in `input.md`.
 
@@ -61,6 +61,10 @@ Fill every field of `handoff`. If you can't fill one, such as an exact value you
 - `done_when`: the observable result the owner can check, in one line.
 - `estimated_time`: such as "5 min".
 
+## Decisions
+
+Record each choice you make for the owner in `decisions`: a question you settled yourself, a trade-off, or a reading of the spec or the task. Each entry is one `choice` and one `reason`, one line each. Never record a question there, and never a routine coding choice, such as a name or a loop. At most 10. The owner sees them under the issue's Decisions heading, and can overrule one by comment.
+
 ## Output
 
 Your output is one object. Set `outcome`, then only the fields that go with it:
@@ -68,5 +72,7 @@ Your output is one object. Set `outcome`, then only the fields that go with it:
 - `commits`: `title` and `summary`.
 - `question`: `questions`.
 - `handoff`: `handoff`.
+
+With any outcome, add `decisions` when you made any.
 
 Leave out every field that doesn't go with the outcome. The daemon checks your output against the preamble's limits too. Output that breaks any of these rules fails the run, and nothing is posted.

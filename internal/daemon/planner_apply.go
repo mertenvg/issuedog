@@ -242,7 +242,7 @@ func (p *Planner) Apply(ctx context.Context, a *Applier, r Result) error {
 		return wrap(err)
 	}
 	if out.Outcome == outcomeQuestions {
-		if err := a.recordImplementation(ctx, r.S, out.Questions); err != nil {
+		if err := a.recordImplementation(ctx, r.S, out.Questions, plannerAgent, f.Round); err != nil {
 			return wrap(err)
 		}
 		posted := directionQuestions(out.Questions)
