@@ -33,9 +33,13 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["text", "blocks", "recommended", "others"],
+        "required": ["kind", "text", "blocks", "recommended", "others"],
         "additionalProperties": false,
         "properties": {
+          "kind": {
+            "description": "direction: what is built, for whom, scope, user-visible behaviour, and trade-offs the owner cares about, such as cost or security posture. implementation: everything else, decided by recommended, the simplest sound option, and never posted.",
+            "enum": ["direction", "implementation"]
+          },
           "text": {
             "description": "The question, in one line that stands alone.",
             "type": "string",

@@ -140,7 +140,7 @@ func TestRenderQuestionsSpecExample(t *testing.T) {
 		Recommended: interviewOption{Text: "Server-side on booking", Why: "one place, covers PWA and MCP"},
 		Others:      []string{"Client-side countdown only", "Both"},
 	}}}
-	got := renderQuestions(out, 123, 2, []string{"mertenvg"})
+	got := renderQuestions(out, 123, 2, roundReplyThumb, []string{"mertenvg"})
 	if !strings.Contains(example, "Server-side on booking (recommended)") || got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
@@ -151,7 +151,7 @@ func TestRenderQuestionsSpecExample(t *testing.T) {
 func TestRenderQuestionsTyped(t *testing.T) {
 	t.Parallel()
 	out := agentOutput(t, "questions")
-	got := renderQuestions(out, 123, 1, []string{"mertenvg", "merten_acme"})
+	got := renderQuestions(out, 123, 1, roundReplyThumb, []string{"mertenvg", "merten_acme"})
 	if !strings.HasPrefix(got, "Type: epic, because a large feature") {
 		t.Errorf("no type line first:\n%s", got)
 	}
@@ -159,7 +159,7 @@ func TestRenderQuestionsTyped(t *testing.T) {
 		t.Errorf("recommended option isn't first:\n%s", got)
 	}
 	golden(t, "questions-typed", got)
-	golden(t, "typed", renderQuestions(agentOutput(t, "typed"), 123, 1, []string{"mertenvg"}))
+	golden(t, "typed", renderQuestions(agentOutput(t, "typed"), 123, 1, roundReplyThumb, []string{"mertenvg"}))
 }
 
 // Agent text in a round can't post a marker or mention anyone.
@@ -172,7 +172,7 @@ func TestRenderQuestionsHostile(t *testing.T) {
 			Recommended: interviewOption{Text: "# Yes", Why: "@org/team agrees"},
 			Others:      []string{"[ ] No", "<!-- issuedog:revert key=1 -->", "@eve <b>bold</b>"},
 		}}}
-	got := renderQuestions(out, 7, 3, []string{"mertenvg"})
+	got := renderQuestions(out, 7, 3, roundReplyThumb, []string{"mertenvg"})
 	checkSafe(t, got)
 	golden(t, "questions-hostile", got)
 }
@@ -846,5 +846,131 @@ func TestCheckInterviewUnknownAnswerOnce(t *testing.T) {
 	out.Spec.Decisions[0].Answer = "e"
 	if got := rules(checkInterview(out, specFacts())); !slices.Equal(got, []string{ruleDecisionAnswer}) {
 		t.Errorf("rules %q, want decision-answer once", got)
+	}
+}
+
+// TestCheckQuestionKinds: each question's kind is direction or
+// implementation, a round has a direction question, and on a bug or a
+// task every question is direction (SPEC §9.1). The limit counts every
+// question, posted or not, and the implementer's and the verifier's
+// unclassed questions skip the kind rules.
+func TestCheckQuestionKinds(t *testing.T) {
+	t.Parallel()
+	q := func(kind string) interviewQuestion {
+		return interviewQuestion{Kind: kind, Text: "Which?", Blocks: []int{7}, Recommended: interviewOption{Text: "Yes", Why: "why"}, Others: []string{"No"}}
+	}
+	dir, impl := q(kindDirection), q(kindImplementation)
+	for _, c := range []struct {
+		name  string
+		qs    []interviewQuestion
+		class state.Class
+		max   int
+		want  []string
+	}{
+		{"a mixed round on an epic", []interviewQuestion{dir, impl, dir}, state.ClassEpic, 7, nil},
+		{"a mixed round on an untyped issue", []interviewQuestion{impl, dir}, state.ClassUntyped, 7, nil},
+		{"no kind", []interviewQuestion{dir, q("")}, state.ClassEpic, 7, []string{ruleKind}},
+		{"a bad kind", []interviewQuestion{q("choice")}, state.ClassEpic, 7, []string{ruleKind, ruleDirection}},
+		{"no direction question", []interviewQuestion{impl, impl}, state.ClassStory, 7, []string{ruleDirection}},
+		{"implementation on a bug", []interviewQuestion{dir, impl}, state.ClassNewBug, 7, []string{ruleDirection}},
+		{"implementation on a task", []interviewQuestion{dir, impl}, state.ClassOwnerTask, 7, []string{ruleDirection}},
+		{"direction on a bug", []interviewQuestion{dir, dir}, state.ClassNewBug, 7, nil},
+		{"over the limit, implementation included", []interviewQuestion{dir, impl, impl}, state.ClassEpic, 2, []string{ruleQuestionCount}},
+	} {
+		var got []string
+		checkQuestions(c.qs, interviewFacts{MaxQuestions: c.max, Class: c.class}, func(rule, _ string, _ ...any) { got = append(got, rule) })
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: rules %q, want %q", c.name, got, c.want)
+		}
+	}
+	var got []string
+	checkQuestions([]interviewQuestion{q("")}, interviewFacts{MaxQuestions: 7, Unclassed: true}, func(rule, _ string, _ ...any) { got = append(got, rule) })
+	if got != nil {
+		t.Errorf("unclassed: rules %q, want none", got)
+	}
+}
+
+// TestRenderedQuestionsDirection: the round checkInterview measures is the
+// one posted, its direction questions alone.
+func TestRenderedQuestionsDirection(t *testing.T) {
+	t.Parallel()
+	out := agentOutput(t, "questions")
+	out.Questions[0].Kind = kindImplementation
+	texts, err := renderedTexts(out, questionFacts())
+	if err != nil || len(texts) != 1 {
+		t.Fatalf("renderedTexts = %v, %v", texts, err)
+	}
+	if got := texts[0].text; strings.Contains(got, out.Questions[0].Text) || !strings.Contains(got, "**1. "+out.Questions[1].Text) {
+		t.Errorf("the round =\n%s\nwant question 2 alone, as question 1", got)
+	}
+}
+
+// A round ends with its asker's reply line: an interviewer's or a
+// planner's takes a 👍 too, an implementer's or a verifier's plain words
+// (SPEC §9.1). No rendered round, digest item or fixture gives the old
+// fixed reply syntax, `1a 2c`.
+func TestRoundReplyLines(t *testing.T) {
+	t.Parallel()
+	out := interviewOutput{Outcome: outcomeQuestions, Questions: []interviewQuestion{{
+		Text: "Where?", Blocks: []int{7}, Recommended: interviewOption{Text: "Server", Why: "one place"}, Others: []string{"Client"}}}}
+	for _, reply := range []string{roundReplyThumb, roundReplyPlain} {
+		got := renderQuestions(out, 7, 1, reply, []string{"owner"})
+		if !strings.HasSuffix(got, "\n\n"+reply+"\n\ncc @owner") || strings.Contains(got, "1a 2c") {
+			t.Errorf("the round =\n%s\nwant it to end %q, then the cc line, with no `1a 2c`", got, reply)
+		}
+	}
+	if !strings.Contains(roundReplyThumb, "plain words") || !strings.Contains(roundReplyThumb, "👍") ||
+		!strings.Contains(waitReplyThumb, "plain words") || !strings.Contains(waitReplyThumb, "👍") {
+		t.Errorf("the thumb lines %q and %q don't both name plain words and a 👍", roundReplyThumb, waitReplyThumb)
+	}
+	if strings.Contains(roundReplyPlain, "👍") {
+		t.Errorf("the plain line %q names a 👍", roundReplyPlain)
+	}
+	err := filepath.WalkDir("testdata", func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(data), "1a 2c") {
+			t.Errorf("%s still gives the fixed reply syntax `1a 2c`", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := os.ReadFile(filepath.Join("..", "..", "SPEC.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(spec), "1a 2c") {
+		t.Errorf("SPEC.md still gives the fixed reply syntax `1a 2c`")
+	}
+}
+
+// A recommended option whose text holds the separator before its why has
+// it escaped, so the line's first separator is the real one, and its text
+// reads back whole, reading as typed (#956). Its why, and another option,
+// keep theirs.
+func TestRenderQuestionsSeparatorInOption(t *testing.T) {
+	t.Parallel()
+	out := interviewOutput{Outcome: outcomeQuestions, Questions: []interviewQuestion{{
+		Text: "Which label?", Blocks: []int{7},
+		Recommended: interviewOption{Text: "Say (recommended): yes", Why: "it's (recommended): clear"},
+		Others:      []string{"Say (recommended): no"},
+	}}}
+	got := renderQuestions(out, 7, 1, roundReplyThumb, nil)
+	if want := "\n   a. Say \\(recommended): yes (recommended): it's (recommended): clear\n   b. Say (recommended): no\n"; !strings.Contains(got, want) {
+		t.Errorf("got\n%s\nwant it to hold %q", got, want)
+	}
+	lines := waitQuestions(got, "### Questions for #7 (round 1)", 1, "")
+	if len(lines) != 3 || !lines[1].Recommended {
+		t.Fatalf("the round reads back as %+v", lines)
+	}
+	if option, _, _ := strings.Cut(lines[1].Text, recommendedSep); option != `Say \(recommended): yes` {
+		t.Errorf("the recommended option reads back as %q", option)
 	}
 }

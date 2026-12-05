@@ -358,7 +358,10 @@ func (d *Daemon) Run(ctx context.Context) {
 // triggers (discHeldLabel), and on every issue at needs-human, for a human
 // task's blockers, whose close changes no updated_at of its own
 // (humanBlocked, #287), and for the 👍s on a human task itself, which
-// change none either (DoneByReaction, #286). Each visit ends with
+// change none either (DoneByReaction, #286), and on every issue at
+// clarifying or planning whose latest transition is an interviewer or
+// planner round (roundWaits), for the 👍s on it, which change none either
+// (AnswerByReaction). Each visit ends with
 // ChildrenVisit, which creates the children of a plan approved on the
 // issue (children.go); the children it writes to are touched. Then
 // FollowUpsVisit files the follow-ups of a task's passes
@@ -524,7 +527,8 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 		reread := touched[n] && d.digestRestartRead(ctx, n, &touches) // as on a restart's first pass
 		s := d.snaps[n]
 		if !reread && (touched[n] || (!read[n] && !slices.ContainsFunc(s.Labels, isReview) && !slices.ContainsFunc(s.Labels, flagAsked) &&
-			!slices.ContainsFunc(s.Labels, discHeldLabel) && !slices.ContainsFunc(s.Labels, isNeedsHuman) && !followUpWaits(s, d.Step.AppSlug) &&
+			!slices.ContainsFunc(s.Labels, discHeldLabel) && !slices.ContainsFunc(s.Labels, isNeedsHuman) &&
+			!roundWaits(s, d.Step.AppSlug) && !followUpWaits(s, d.Step.AppSlug) &&
 			!d.openErrs[n])) {
 			continue
 		}
@@ -997,6 +1001,14 @@ func (d *Daemon) humanBlocked(ctx context.Context, s *github.Snapshot, dirt Dirt
 func isNeedsHuman(label string) bool {
 	stage, ok := state.ParseLabel(label)
 	return ok && stage == state.NeedsHuman
+}
+
+// isRoundStage reports whether label is the stage label of clarifying or
+// planning, where a 👍 on the latest interviewer or planner round answers
+// it (AnswerByReaction, roundWaits).
+func isRoundStage(label string) bool {
+	stage, ok := state.ParseLabel(label)
+	return ok && (stage == state.Clarifying || stage == state.Planning)
 }
 
 // isReview reports whether label is the stage label of spec-review or

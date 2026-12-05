@@ -341,7 +341,9 @@ func ivRoundOf(rounds []interviewerRound, id int64) int {
 //   - input.md: in.Inputs, the answers or the revision notes, or "none:
 //     first run", and at the clarifying after a hold from spec-review or
 //     plan-review, the /revise that waited through it (ivHoldRevise), as
-//     revision notes (#294).
+//     revision notes (#294). When the latest move is a round's answer by
+//     👍, a section first says who answered which round, with the move's
+//     comment, which names each option taken (roundAnswerSection).
 //   - untrusted.md: only on an epic or a story (SPEC §6.2), and only when
 //     there's something in it: comments by untrusted users and other bots,
 //     dirty comments by anyone, a dirty body, a title or body changed
@@ -350,8 +352,10 @@ func ivRoundOf(rounds []interviewerRound, id int64) int {
 //     other issue that text is in no file. A
 //     comment the discussion's owner input approved isn't in it.
 //   - system.md: the preamble, with the outcomes the run may return
-//     (ivOutcomes), then .issuedog/prompts/interviewer.md from main or the
-//     shipped default (agent.Prompt). On a story with a parent (SPEC
+//     (ivOutcomes) and the logins a decision may name, among them each
+//     user whose 👍 answered a round (roundAnswerLogins), then
+//     .issuedog/prompts/interviewer.md from main or the shipped default
+//     (agent.Prompt). On a story with a parent (SPEC
 //     §9.1), its typing line says to leave the type out (ivParentTyping),
 //     and so does it on a bug or a task, a human task included
 //     (ivTaskTyping, SPEC §4), whoever typed it.
@@ -434,7 +438,9 @@ func (iv *Interviewer) Context(ctx context.Context, in Input) (map[string][]byte
 	if err := plannerTrustedTitleNote(ctx, a.AppSlug, tc, s, takesUntrusted, &text); err != nil {
 		return nil, wrap(err)
 	}
-	conversation, untrusted, logins := text.Conversation, text.Untrusted, text.Logins
+	conversation, untrusted := text.Conversation, text.Untrusted
+	// A 👍 that answered a round names its user, who may have no comment.
+	logins := withLogins(text.Logins, roundAnswerLogins(s, a.AppSlug, in.Dirt.Has))
 	issue := contextIssue(s, a.AppSlug, text.TitleNote, text.BodyNote)
 	if origin != "" {
 		issue += "\n" + ivHoldSection(s, origin, span, held)
@@ -447,7 +453,8 @@ func (iv *Interviewer) Context(ctx context.Context, in Input) (map[string][]byte
 		"prompt.md":       []byte(interviewerTask(s.Number, in.ContextDir, len(untrusted) > 0, ivWrites(allowed))),
 		"issue.md":        []byte(issue),
 		"conversation.md": []byte(ivFile("Conversation on #"+strconv.Itoa(s.Number), ivConversationIntro, conversation, "None yet.")),
-		"input.md":        []byte(ivFile("Input for this run", ivInputIntro, ivInputs(in, rounds, span, revise), "none: first run")),
+		"input.md": []byte(ivFile("Input for this run", ivInputIntro,
+			withRoundAnswer(s, in.Issue, ivInputs(in, rounds, span, revise)), "none: first run")),
 	}
 	if len(untrusted) > 0 {
 		files["untrusted.md"] = []byte(ivFile("Untrusted input on #"+strconv.Itoa(s.Number), ivUntrustedIntro, untrusted, ""))
@@ -650,6 +657,10 @@ func interviewerPreamble(maxQuestions int, rounds, planned []interviewerRound, l
 			"If the spec changes, write the spec; if you need answers first, ask a round. Never return `plan`: "+
 			"only an epic or a story back from a hold from `planning`, `plan-review` or `planned` may.", origin)
 	}
+	kindLine := questionKinds
+	if task || human {
+		kindLine = ivTaskKinds
+	}
 	outcomes := make([]string, len(o.outcomes))
 	for i, name := range o.outcomes {
 		outcomes[i] = "`" + name + "`"
@@ -693,6 +704,7 @@ func interviewerPreamble(maxQuestions int, rounds, planned []interviewerRound, l
 		"- issuedog also checks it against the limits below. Output that breaks one fails the run, and nothing is posted.",
 		"## Limits",
 		"- At most " + strconv.Itoa(maxQuestions) + " questions in a round, each with 2 to 4 options.",
+		"- " + kindLine,
 		"- " + asked,
 		"- " + by,
 		"- " + typing,
@@ -844,6 +856,8 @@ func ivRoundLabel(n int) string {
 // went back from to the stage it was at (#185's verify note):
 //   - as the revision notes when the latest move sent the spec back keyed
 //     by it (state.Issue.Notes);
+//   - else as posted after a 👍 answered a round, when the latest move is
+//     that answer (roundAnswerMove);
 //   - else as an answer to the round it's in, when the latest move is that
 //     round's (ivHoldLatest), even if it was posted while the issue was
 //     held, as a hold at clarifying keeps the round;
@@ -860,6 +874,8 @@ func ivInputs(in Input, rounds []interviewerRound, sp ivHoldSpan, revise *github
 		switch n := ivRoundOf(rounds, c.ID); {
 		case c.ID == notes:
 			return "the revision notes that sent the spec back"
+		case roundAnswerMove(last):
+			return roundAnswerLabel(last, during)
 		case ivRoundMove(last) && n > 0 && during:
 			return "an answer to round " + strconv.Itoa(n) + ", posted while the issue was on hold"
 		case ivRoundMove(last) && n > 0:

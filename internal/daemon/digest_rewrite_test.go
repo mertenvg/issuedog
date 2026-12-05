@@ -56,7 +56,7 @@ func digestRound(f *githubtest.Fake) int {
 	f.AddLabel(n, app, "stage:clarifying")
 	f.AddComment(n, app, "<!-- issuedog:transition from=intake to=clarifying run=rc -->")
 	f.AddComment(n, app, fmt.Sprintf("### Questions for #%d (round 1)\n\n**1. Where?** Blocks: #%d\n   a. Here (recommended): close\n   b. There\n\n"+
-		"Reply in one comment, e.g. `1a 2c 3: free text`.\n\ncc @owner\n\n"+
+		"Reply in plain words, in one comment, or react 👍 to this comment to take every recommended option.\n\ncc @owner\n\n"+
 		"<!-- issuedog:transition from=clarifying to=clarifying run=r1 round=1 questions=1 -->", n, n))
 	return n
 }

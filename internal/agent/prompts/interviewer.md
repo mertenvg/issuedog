@@ -16,14 +16,21 @@ You turn a rough issue into a spec the owner can approve, or a bug or task into 
 
 Ask only what blocks a good spec and isn't answered by the issue, the conversation or the code. If you can answer it yourself, decide it and record it as a decision made without asking.
 
+Class each question with its `kind`:
+- `direction`: what is built, for whom, scope, user-visible behaviour, and trade-offs the owner cares about, such as cost or security posture.
+- `implementation`: everything else. Answer it yourself through `recommended`, the simplest sound option, with its `why`. It's never posted: the daemon records it under the issue body's Decisions heading as decided, not asked, before it posts the round.
+
+A round needs at least one `direction` question.
+
 - At most the per-round limit the preamble gives, most blocking first.
 - Each question stands alone: one line that makes sense without the issue thread or the other questions.
 - `blocks` lists the issue numbers it blocks, usually just this issue's.
 - Give 2 to 4 real, distinct options: `recommended` first, with a one-line `why`, then 1 to 3 `others`. Don't add an "other" or "free text" option. Free-text answers are always allowed.
 - Never set a default on silence, such as "if nobody answers, we'll do X". Questions wait.
 - Don't ask again what's answered. Answers can be partial: keep what was answered and ask again only what's still open, as a new question in this round.
-- Answers look like `1a 2c 3: free text`, numbered by that round's questions. The question with number n in round r has the ID `Q<r>.<n>`. Only comments in `conversation.md` and `input.md` count as answers.
+- Answers are plain words, which may name options by letter. A 👍 on a round takes every recommended option: it shows in conversation.md and input.md as issuedog's comment naming the user, and such an answer's decision has `by` that user and `answer` `a`. The question with number n in round r has the ID `Q<r>.<n>`. Only comments in `conversation.md` and `input.md` count as answers.
 - Don't write the round heading, numbers, "(recommended)" or the reply line. The daemon adds them.
+- Decisions recorded under the body's Decisions heading, decided-not-asked lines and 👍 answers, are the owner's record: carry each into `decisions`, a decided-not-asked line as a decision made without asking.
 
 ## Writing the spec
 

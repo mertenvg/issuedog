@@ -669,3 +669,72 @@ func TestPlannerRunSettings(t *testing.T) {
 		t.Errorf("the run took %s, lease %+v; want it killed at the planner's timeout, a failed attempt", took, l)
 	}
 }
+
+// TestPlannerImplementationQuestions: a planner round's implementation
+// question is recorded under the body's Decisions heading before the
+// round is posted with the direction questions alone, and questions=
+// their count (SPEC §9.1): on an epic whose body is a spec, after its
+// Decisions section's bullets, and on a story with a parent, under a new
+// heading before its origin marker. No comment mentions it.
+func TestPlannerImplementationQuestions(t *testing.T) {
+	t.Parallel()
+	const decided = "- Decided, not asked: The MCP server's changes need a scope, and mcp isn't on the scopes list. Which scope should they use? " +
+		"→ booking, because the MCP server only calls the booking API, so its change is a test there (issuedog)"
+	const origin = "<!-- issuedog:origin plan=#123 rev=1 item=S2 -->"
+	for _, tt := range []struct {
+		name, typ  string
+		parent     bool
+		body, want string
+	}{
+		{"an epic's spec", "epic", false,
+			"## Problem\n\nQuotes never expire.\n\n## Decisions\n\n- Q1.1 → a: yes (owner, round 1)",
+			"## Problem\n\nQuotes never expire.\n\n## Decisions\n\n- Q1.1 → a: yes (owner, round 1)\n" + decided},
+		{"a story with a parent", "story", true,
+			"## Outcome\n\nQuotes expire.\n\n" + origin,
+			"## Outcome\n\nQuotes expire.\n\n## Decisions\n\n" + decided + "\n\n" + origin},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			n, entry := plFiled(f, tt.typ, tt.parent, plEntry)
+			f.EditBody(n, app, tt.body)
+			g := plRig(t, f, true)
+			out := plGolden(t, "questions")
+			plQuestion(t, out, 0)["kind"] = "implementation"
+			g.claude(ivResult(t, out), 0)
+			if err := g.work(n); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.State().Issues[n-1].Body; got != tt.want {
+				t.Errorf("body = %q, want %q", got, tt.want)
+			}
+			text, markers := plComment(t, f, n)
+			want := fmt.Sprintf("<!-- issuedog:transition from=planning to=planning round=1 run=run1 effort=high model=opus questions=1 seen=%d -->", entry)
+			if !slices.Equal(markers, []string{want}) {
+				t.Errorf("markers %q, want %s alone", markers, want)
+			}
+			if !strings.HasPrefix(text, fmt.Sprintf("### Questions for #%d (round 1)\n\n**1. Should the quote lifetime", n)) || strings.Contains(text, "**2. ") {
+				t.Errorf("the round =\n%s\nwant the direction question alone, as question 1", text)
+			}
+			for _, c := range f.State().Issues[n-1].Comments {
+				if strings.Contains(c.Body, "MCP") {
+					t.Errorf("a comment mentions the implementation question:\n%s", c.Body)
+				}
+			}
+		})
+	}
+}
+
+// plQuestion is question i of out's round.
+func plQuestion(t testing.TB, out map[string]any, i int) map[string]any {
+	t.Helper()
+	qs, ok := out["questions"].([]any)
+	if !ok || i >= len(qs) {
+		t.Fatalf("output %v has no question %d", out, i)
+	}
+	q, ok := qs[i].(map[string]any)
+	if !ok {
+		t.Fatalf("question %d is %v, not an object", i, qs[i])
+	}
+	return q
+}

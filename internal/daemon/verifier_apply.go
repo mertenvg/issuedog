@@ -149,7 +149,7 @@ func (f verifierFacts) atCap() bool { return f.Attempt >= f.Limit }
 // §9.1 format, then the cc line. Only the questions reach it, so a question's
 // notes aren't posted.
 func questionComment(out verifierOutput, f verifierFacts) string {
-	return renderQuestions(interviewOutput{Questions: out.Questions}, f.Issue, f.Round, f.Notify)
+	return renderQuestions(interviewOutput{Questions: out.Questions}, f.Issue, f.Round, roundReplyPlain, f.Notify)
 }
 
 // changesComment is the comment request_changes posts: the findings
@@ -268,7 +268,7 @@ func checkFollowUps(fs []verifierFollowUp, scopes []string, fail func(rule, form
 // decoder's words.
 func checkVerifierQuestions(qs []interviewQuestion, f verifierFacts) []error {
 	var errs []error
-	checkQuestions(qs, interviewFacts{MaxQuestions: f.MaxQuestions}, func(rule, format string, args ...any) {
+	checkQuestions(qs, interviewFacts{MaxQuestions: f.MaxQuestions, Unclassed: true}, func(rule, format string, args ...any) {
 		public := &ruleError{Rule: rule, Detail: "a question breaks the interviewer's question rules"}
 		errs = append(errs, fmt.Errorf("%w: %s", public, fmt.Sprintf(format, args...)))
 	})

@@ -32,7 +32,7 @@ func ivWordingDecision(answer string) map[string]any {
 // options after the recommended "Yes".
 func ivWordingDuplicated(others ...string) map[string]any {
 	return map[string]any{"outcome": "questions", "questions": []map[string]any{{"text": "Q1?", "blocks": []int{1},
-		"recommended": map[string]any{"text": "Yes", "why": "it's simplest"}, "others": others}}}
+		"kind": "direction", "recommended": map[string]any{"text": "Yes", "why": "it's simplest"}, "others": others}}}
 }
 
 // TestIvWordingCheck: a decision's letter must name one of its question's

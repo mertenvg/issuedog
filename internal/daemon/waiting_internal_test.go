@@ -105,13 +105,13 @@ func TestWaitFindKinds(t *testing.T) {
 				{Text: "Revision 1 of the spec, `" + state.BodyHash("The spec.") + "`, waits for approval."},
 				{Text: "React 👍 to the revision comment, or post `/approve`, to approve it."},
 				{Text: "Post `/revise <notes>`, or any other comment, to send it back."}}},
-		{"question", waitSnap(3, []string{"priority:p1"}, join(renderQuestions(round, 3, 1, []string{"owner"}), waitRoundMarker(1, 1))),
+		{"question", waitSnap(3, []string{"priority:p1"}, join(renderQuestions(round, 3, 1, roundReplyThumb, []string{"owner"}), waitRoundMarker(1, 1))),
 			waitQuestion, "q-3-1", "https://github.com/o/r/issues/3#issuecomment-301", 1, []waitLine{
 				{Text: "Round 1 asks 1 question, and waits for an answer."},
 				{Text: "Where?", Copied: true, Question: 1},
 				{Text: "Server (recommended): one place", Copied: true, Option: "a", Recommended: true},
 				{Text: "Client", Copied: true, Option: "b"},
-				{Text: "Reply in one comment, e.g. `1a 2c 3: free text`."}}},
+				{Text: "Reply in plain words, or react 👍 to the round comment to take every recommended option."}}},
 		{"flag", waitSnap(4, []string{"triage:ask"}, "Triage ran.", join(triageFlagText(flag, 4, []string{"owner"}), waitFlagMarker("handle"))),
 			waitFlag, "flag-4-402", "https://github.com/o/r/issues/4#issuecomment-402", 2, []waitLine{
 				{Text: "Triage flagged this issue: should issuedog handle it?"},
@@ -150,7 +150,7 @@ func TestWaitFindErrorsAndQuestion(t *testing.T) {
 		"Open.\n\n<!-- issuedog:error kind=labels key=0 -->",
 		"Acked.\n\n<!-- issuedog:error kind=disagreement key=8 -->",
 		"<!-- issuedog:error kind=disagreement key=8 ack=r1 -->",
-		join(renderQuestions(round, 5, 1, nil), waitRoundMarker(1, 1)))
+		join(renderQuestions(round, 5, 1, roundReplyThumb, nil), waitRoundMarker(1, 1)))
 	items, err := waitFind(waitIn(s, Dirt{}))
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +174,7 @@ func TestWaitFindNothing(t *testing.T) {
 	round := interviewOutput{Outcome: outcomeQuestions, Questions: []interviewQuestion{
 		{Text: "Q", Blocks: []int{6}, Recommended: interviewOption{Text: "A", Why: "w"}, Others: []string{"B"}},
 	}}
-	roundComment := join(renderQuestions(round, 6, 1, nil), waitRoundMarker(1, 1))
+	roundComment := join(renderQuestions(round, 6, 1, roundReplyThumb, nil), waitRoundMarker(1, 1))
 	answer := github.Comment{ID: 999, Author: waitOwner, Body: "1a"}
 	typed := waitSnap(6, nil, "Type: bug, because it is.\n\n<!-- issuedog:transition from=clarifying to=clarifying run=r1 -->")
 	typed.Type = "bug"
@@ -196,9 +196,9 @@ func TestWaitFindNothing(t *testing.T) {
 		{"typed bug", typed, Dirt{}, nil},
 		{"closed", closed, Dirt{}, nil},
 		{"closed at spec-review", closedReview, Dirt{}, nil},
-		{"round 0", waitSnap(6, nil, join(renderQuestions(round, 6, 0, nil), waitRoundMarker(0, 1))), Dirt{}, nil},
-		{"no questions", waitSnap(6, nil, join(renderQuestions(round, 6, 1, nil), waitRoundMarker(1, 0))), Dirt{}, nil},
-		{"not a round move", waitSnap(6, nil, join(renderQuestions(round, 6, 1, nil),
+		{"round 0", waitSnap(6, nil, join(renderQuestions(round, 6, 0, roundReplyThumb, nil), waitRoundMarker(0, 1))), Dirt{}, nil},
+		{"no questions", waitSnap(6, nil, join(renderQuestions(round, 6, 1, roundReplyThumb, nil), waitRoundMarker(1, 0))), Dirt{}, nil},
+		{"not a round move", waitSnap(6, nil, join(renderQuestions(round, 6, 1, roundReplyThumb, nil),
 			"<!-- issuedog:transition from=spec-review to=clarifying cmd=5 round=1 questions=1 -->")), Dirt{}, nil},
 		{"flag past intake", flagged, Dirt{}, nil},
 		{"flag left", waitSnap(6, nil, "<!-- issuedog:triage verdict=leave cmd=5 -->"), Dirt{}, nil},
@@ -231,7 +231,7 @@ func TestWaitFindRoundQuestions(t *testing.T) {
 	q2 := interviewQuestion{Text: "Second", Blocks: []int{7}, Recommended: interviewOption{Text: "One", Why: "why"}, Others: []string{"Two"}}
 	out := interviewOutput{Outcome: outcomeQuestions, Type: &interviewType{Value: "epic", Reason: "It is big"}, Questions: []interviewQuestion{q1, q2}}
 	s := waitSnap(7, nil, "<!-- issuedog:transition from=intake to=clarifying cmd=5 -->",
-		join(renderQuestions(out, 7, 2, []string{"owner"}), waitRoundMarker(2, 2)))
+		join(renderQuestions(out, 7, 2, roundReplyThumb, []string{"owner"}), waitRoundMarker(2, 2)))
 	got := waitFindOne(t, waitIn(s, Dirt{}))
 	want := []waitLine{
 		{Text: "Round 2 asks 2 questions, and waits for an answer."},
@@ -243,7 +243,7 @@ func TestWaitFindRoundQuestions(t *testing.T) {
 		{Text: "Second", Copied: true, Question: 2},
 		{Text: "One (recommended): why", Copied: true, Option: "a", Recommended: true},
 		{Text: "Two", Copied: true, Option: "b"},
-		{Text: "Reply in one comment, e.g. `1a 2c 3: free text`."},
+		{Text: "Reply in plain words, or react 👍 to the round comment to take every recommended option."},
 	}
 	if got.Key != "q-7-2" || got.Link != "https://github.com/o/r/issues/7#issuecomment-702" {
 		t.Errorf("got %s %s, want q-7-2 on comment 702", got.Key, got.Link)
@@ -279,7 +279,7 @@ func waitPlanRound() *github.Snapshot {
 	}}
 	return waitSnap(12, []string{"priority:p1"},
 		join("Round 1.", waitRoundMarker(1, 2)), join("Round 2.", waitRoundMarker(2, 1)), waitPlanApproved,
-		join(renderQuestions(round, 12, 3, []string{"owner"}), waitPlanRoundMarker(3, 2)))
+		join(renderQuestions(round, 12, 3, roundReplyThumb, []string{"owner"}), waitPlanRoundMarker(3, 2)))
 }
 
 // An unanswered planner round at planning is a question item, keyed by its
@@ -299,7 +299,7 @@ func TestWaitFindPlanRound(t *testing.T) {
 		{Text: "Split the story?", Copied: true, Question: 2},
 		{Text: "No (recommended): it fits", Copied: true, Option: "a", Recommended: true},
 		{Text: "Yes", Copied: true, Option: "b"},
-		{Text: "Reply in one comment, e.g. `1a 2c 3: free text`."},
+		{Text: "Reply in plain words, or react 👍 to the round comment to take every recommended option."},
 	}
 	if got.Kind != waitQuestion || got.Key != "q-12-3" || got.Link != "https://github.com/o/r/issues/12#issuecomment-1204" || got.Priority != 1 || got.Comment != 1204 {
 		t.Errorf("got %s %s %s p%d comment %d, want question q-12-3 on comment 1204 at p1", got.Kind, got.Key, got.Link, got.Priority, got.Comment)
@@ -413,8 +413,8 @@ func TestWaitFindUnreadable(t *testing.T) {
 	cases := []struct {
 		name, comment, want string
 	}{
-		{"count", join(renderQuestions(round, 9, 1, nil), waitRoundMarker(1, 2)), roundGone},
-		{"round number", join(renderQuestions(round, 9, 3, nil), waitRoundMarker(1, 1)), roundGone},
+		{"count", join(renderQuestions(round, 9, 1, roundReplyThumb, nil), waitRoundMarker(1, 2)), roundGone},
+		{"round number", join(renderQuestions(round, 9, 3, roundReplyThumb, nil), waitRoundMarker(1, 1)), roundGone},
 		{"flag", "Something else.\n\n" + waitFlagMarker("handle"), "I couldn't read the question back from the flag, so see it there."},
 	}
 	for _, c := range cases {
@@ -720,7 +720,7 @@ func TestWaitFindThenRank(t *testing.T) {
 	round := interviewOutput{Outcome: outcomeQuestions, Questions: []interviewQuestion{
 		{Text: "Q", Blocks: []int{70}, Recommended: interviewOption{Text: "A", Why: "w"}, Others: []string{"B"}},
 	}}
-	parent := waitSnap(70, nil, join(renderQuestions(round, 70, 1, nil), waitRoundMarker(1, 1)))
+	parent := waitSnap(70, nil, join(renderQuestions(round, 70, 1, roundReplyThumb, nil), waitRoundMarker(1, 1)))
 	child := waitSnap(71, []string{"priority:p0"}, "Err.\n\n<!-- issuedog:error kind=transition key=50 -->")
 	child.Parent = 70
 	var items []waitItem
