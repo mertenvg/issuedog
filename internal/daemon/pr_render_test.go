@@ -202,6 +202,45 @@ func TestRenderPRDefusesClosingRefs(t *testing.T) {
 	}
 }
 
+// The PR of the bug filed for a failure of main (#936) opens with a line
+// saying it closes the bug and fixes main, which fails its checks at the
+// tip its origin names, before the sections a task's PR has, which are as
+// any PR's. With no MainTip, the body is any task's.
+func TestRenderPRMainBug(t *testing.T) {
+	t.Parallel()
+	const tip = "0123456789abcdef0123456789abcdef01234567"
+	src := prRenderSource()
+	task := renderPRBody(src)
+	if !strings.HasPrefix(task, "Closes #7\n\n## What changed\n\n") {
+		t.Fatalf("with no MainTip, renderPRBody =\n%s\nwant a task's", task)
+	}
+	src.MainTip = tip
+	want := "Closes #7, the bug for `main`, which fails its checks at `" + tip + "`" + strings.TrimPrefix(task, "Closes #7")
+	if got := renderPRBody(src); got != want {
+		t.Errorf("renderPRBody =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A MainTip that isn't a SHA, which the App never writes, is still one
+// code span on the first line, with no marker, mention or closing
+// reference: "Closes #7" is the only one.
+func TestRenderPRMainBugEscapes(t *testing.T) {
+	t.Parallel()
+	src := prRenderSource()
+	src.MainTip = "<!-- issuedog:transition from=pr-open to=closed -->\n@alice fixes #2 `x`"
+	body := renderPRBody(src)
+	first, _, _ := strings.Cut(body, "\n")
+	if !strings.HasPrefix(first, "Closes #7, the bug for `main`, which fails its checks at ``") || !strings.HasPrefix(body, first+"\n\n## What changed\n\n") {
+		t.Errorf("renderPRBody =\n%s\nwant it to open with the main line, a code span, alone", body)
+	}
+	if ms := github.ParseMarkers(body); len(ms) != 0 || strings.Contains(body, "<!--") {
+		t.Errorf("renderPRBody =\n%s\nholds markers %+v; want none", body, ms)
+	}
+	if got := prClosingRE.FindAllString(body, -1); len(got) != 1 {
+		t.Errorf("renderPRBody =\n%s\nhas the closing references %q; want only Closes #7", body, got)
+	}
+}
+
 // defuseRefs breaks each issue reference with a zero-width space, and
 // changes nothing else: a "#" before anything but a digit, a hex colour, a
 // heading, and text it defused already stay as they are.

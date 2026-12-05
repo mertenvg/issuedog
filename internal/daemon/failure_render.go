@@ -12,7 +12,8 @@ import (
 // This file writes what filing a failure on a story branch posts (SPEC
 // §7.5, A failure on the story branch): the human task's and the bugs'
 // titles and bodies, without their origin markers (failureChild adds
-// them), and the comment on an open failure's bug. Each is escaped (SPEC
+// them), and the comment on an open failure's bug, and the same for a
+// failure of main (main_failure.go). Each is escaped (SPEC
 // §5.1), and each rule's detail and output, and each failed command's,
 // is fenced and cut to its last findingChars characters, as findingsText
 // cuts them.
@@ -179,4 +180,48 @@ func renderFailureComment(branch, tip, base string, fs []verify.Finding, cmds []
 	intro := fmt.Sprintf("The story branch %s moved to `%s`, which passes rule 2 but fails its checks against the story's baseline, `main` at `%s`. "+
 		"This bug is open, so it's this bug's to fix too, and no second bug is filed.", checkCode(branch), tip, base)
 	return github.Escape(strings.Join(append([]string{intro}, failureSections(fs, cmds)...), "\n\n"))
+}
+
+// mainBugTitle is the title of the bug filed for main's tip tip, which
+// fails its checks.
+func mainBugTitle(tip string) string {
+	return fmt.Sprintf("Fix main, which fails its checks at %s", failureShort(tip))
+}
+
+// renderMainBug is the body of the bug filed for main's tip tip, which
+// fails verify.commands, from cmds (SPEC §7.5), escaped: an SPEC §11.2
+// task, its header, with no parent and pri, such as "p0", then its Context
+// naming the tip and each failed command with its output, cut and fenced
+// (failureSections), then its Change, Acceptance criteria, one for each
+// failed command, Definition of done and Test plan, in the daemon's own
+// words.
+func renderMainBug(pri, tip string, cmds []verify.CommandResult) string {
+	facts := append([]string{fmt.Sprintf("`main` fails its checks at `%s`. "+
+		"Every story branch and task builds on it, so this bug is their fix.", tip)},
+		failureSections(nil, cmds)...)
+	var criteria []string
+	for _, c := range cmds {
+		if c.Failure() != "" {
+			criteria = append(criteria, fmt.Sprintf("%s passes on `main`.", checkCode(firstChars(c.Command, commandChars))))
+		}
+	}
+	return github.Escape(strings.Join([]string{
+		humanHeader("none", "", pri),
+		"## Context\n\n" + strings.Join(facts, "\n\n"),
+		"## Change\n\nFix what makes each command above fail, on a branch from `main`, and nothing else.",
+		"## Acceptance criteria\n\n" + bullets(criteria),
+		"## Definition of done\n\n" + bullets(failureDone),
+		"## Test plan\n\nRun `verify.commands` on the fixed branch, and check each failed command above passes.",
+	}, "\n\n"))
+}
+
+// renderMainComment is the comment on the open bug filed for a failure of
+// main, for main's later tip tip, which fails verify.commands, from cmds
+// (SPEC §7.5), escaped, without its marker (failureComment): it names the
+// tip, and gives each failed command, cut and fenced as the bug's own
+// (failureSections).
+func renderMainComment(tip string, cmds []verify.CommandResult) string {
+	intro := fmt.Sprintf("`main` moved to `%s`, which fails its checks too. "+
+		"This bug is open, so it's this bug's to fix too, and no second bug is filed.", tip)
+	return github.Escape(strings.Join(append([]string{intro}, failureSections(nil, cmds)...), "\n\n"))
 }

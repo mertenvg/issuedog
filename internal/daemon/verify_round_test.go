@@ -41,6 +41,7 @@ func roundRig(t *testing.T, f *githubtest.Fake, cfg string, outs ...string) *rig
 	o.commit(config.Path, cfg)
 	g := restartRig(t, f, o, t.TempDir(), nil, implementerOutput(t, "commits"))
 	g.r.Commands = &verify.Commands{Workspace: g.r.Workspace, Proxy: "http://127.0.0.1:3128", Timeout: func() time.Duration { return time.Minute }}
+	g.r.SetMainTip(false)
 	if err := os.WriteFile(g.path("claude", "claude"), []byte(implementerRunClaude), 0o755); err != nil {
 		t.Fatal(err)
 	}

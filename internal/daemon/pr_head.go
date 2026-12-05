@@ -212,15 +212,17 @@ func headMove(m github.Marker) bool {
 // in-progress or verifying, by its stage labels (pickHolds), which a move
 // written this pass updates in place, but one that steps aside for n, a
 // failure's bug of its story, as its own work waits on that failure
-// (failureAside); and no lease held the worker when Work last ended
-// (Daemon.workerLeased). It returns why not, for the log.
+// (failureAside), or while main's tip is judged failure, a bug filed for
+// main's failure, as its work builds on main (mainAside); and no lease
+// held the worker when Work last ended (Daemon.workerLeased). It returns
+// why not, for the log.
 func (d *Daemon) workerFree(n int) (bool, string) {
 	if len(d.step1Gaps) > 0 {
 		return false, "step 1 didn't finish on every issue this pass"
 	}
 	for _, m := range slices.Sorted(maps.Keys(d.snaps)) {
 		s := d.snaps[m]
-		if m == n || s == nil || s.Closed || d.failureAside(s, d.snaps[n]) {
+		if m == n || s == nil || s.Closed || d.failureAside(s, d.snaps[n]) || d.mainAside(s, d.snaps[n]) {
 			continue
 		}
 		if i := slices.IndexFunc(s.Labels, pickHolds); i >= 0 {

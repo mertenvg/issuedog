@@ -44,6 +44,7 @@ func TestVerifyWholeRun(t *testing.T) {
 	}
 	g.wireAsMain(cfg)
 	g.r.Commands = &verify.Commands{Workspace: g.r.Workspace, Proxy: "http://127.0.0.1:3128", Timeout: func() time.Duration { return time.Minute }}
+	g.r.SetMainTip(false)
 	for _, k := range []string{"1", "2"} {
 		if err := os.WriteFile(g.path("claude", "out."+k), []byte(ivResult(t, implementerOutput(t, "commits"))), 0o644); err != nil {
 			t.Fatal(err)

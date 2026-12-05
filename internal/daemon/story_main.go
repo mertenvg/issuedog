@@ -96,8 +96,11 @@ func (d *Daemon) storyMainPass(ctx context.Context) error {
 //     its filing is found and finished (storyMainUnmoved);
 //   - the tip lacks main's commit as the pass's sync left it, so a branch
 //     that has it gets no redundant merge commit;
-//   - and that pair isn't one whose conflict this daemon filed already
-//     (Daemon.storyMainFiled), as a conflict bug someone closed leaves it.
+//   - that pair isn't one whose conflict this daemon filed already
+//     (Daemon.storyMainFiled), as a conflict bug someone closed leaves it;
+//   - and main's tip isn't judged failure (storyMainHeld), as step 4 last
+//     judged it, so no branch gets a main that fails its checks, a
+//     conflict bug's filing to finish included, till a tip of main passes.
 //
 // It reads memory, the snapshots and the bare repo, so it costs no
 // request.
@@ -119,6 +122,9 @@ func (d *Daemon) storyMainWant(ctx context.Context, s *github.Snapshot) (branch,
 	}
 	if bug, open := d.storyFailure(s, branch, tip); open {
 		if main, ok := d.storyMainUnmoved(bug, n, tip); ok {
+			if d.storyMainHeld(n, branch) {
+				return "", "", "", false, nil
+			}
 			logr.Infof("%s/%s#%d: its conflict bug #%d for main's %s has no first move, so the merge is made again to finish its filing", a.Owner, a.Repo, n, bug, main)
 			return branch, tip, main, true, nil
 		}
@@ -138,6 +144,8 @@ func (d *Daemon) storyMainWant(ctx context.Context, s *github.Snapshot) (branch,
 		return "", "", "", false, nil
 	case d.storyMainFiled[n] == tip+"@"+main:
 		logr.Debugf("%s/%s#%d: main's %s isn't merged into its branch %s, as its conflict with the tip %s is filed already", a.Owner, a.Repo, n, main, branch, tip)
+		return "", "", "", false, nil
+	case d.storyMainHeld(n, branch):
 		return "", "", "", false, nil
 	}
 	return branch, tip, main, true, nil
@@ -254,4 +262,20 @@ func (d *Daemon) storyMainConflict(ctx context.Context, story *github.Snapshot, 
 // cause is logged again (logOnce, Daemon.storyMainLogged).
 func (d *Daemon) storyMainOnce(n int, key string, log func(string, ...any) string, format string, args ...any) {
 	logOnce(&d.storyMainLogged, n, key, log, format, args...)
+}
+
+// storyMainHeld reports whether main's tip is judged failure (mainFails),
+// so main isn't merged into story n's branch, branch, this pass, though it
+// would be, and logs that once a failing tip (storyMainOnce): a merge
+// would only bring main's failure into the branch. Once a pass judges a
+// tip of main success, the merge is made as before. It reads only memory,
+// at no request.
+func (d *Daemon) storyMainHeld(n int, branch string) bool {
+	if !d.mainFails() {
+		return false
+	}
+	a := d.Step.Applier
+	d.storyMainOnce(n, "main:"+d.mainTip.Tip, logr.Infof, "%s/%s#%d: main isn't merged into its branch %s, as main's tip %s fails its checks",
+		a.Owner, a.Repo, n, branch, d.mainTip.Tip)
+	return true
 }

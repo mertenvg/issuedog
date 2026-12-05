@@ -162,8 +162,9 @@ func personPROpen(is state.Issue) bool {
 // mergeTarget is what task s's PR's verified head is merged with when its
 // target moves, as the pass's sync left it, at no request, with why it
 // isn't judged now, or "" (SPEC §7.5, §10.4): for a task with no parent,
-// main's commit, as rule 2's baseline and rule 7's target (mainTarget).
-// For a task with a parent, its story branch's tip, as rule 7's target,
+// main's commit, as rule 2's baseline and rule 7's target (mainTarget),
+// but while main's tip is judged failure, which gives why, unless s is a
+// bug filed for that failure (mainWait). For a task with a parent, its story branch's tip, as rule 7's target,
 // with the story's baseline, the merge base of that tip and main, as rule
 // 2's, only while the tip has the App's issuedog/tip naming the branch as
 // success (prStoryTip): a parent that's no story s is in, two branches
@@ -183,6 +184,9 @@ func (d *Daemon) mergeTarget(ctx context.Context, s *github.Snapshot) (VerifyTar
 		return VerifyTarget{}, "", fmt.Errorf("read main: %w", err)
 	}
 	if s.Parent == 0 {
+		if why := d.mainWait(s); why != "" {
+			return VerifyTarget{}, why, nil
+		}
 		return mainTarget(main), "", nil
 	}
 	branch, tip, why, err := d.prStoryTip(ctx, s)
@@ -220,7 +224,10 @@ func (d *Daemon) mergeTarget(ctx context.Context, s *github.Snapshot) (VerifyTar
 // skipped when:
 //   - it has no target now, as for a task in a story while its story
 //     branch's tip has no success, as a new tip, after a sibling's merge,
-//     till step 4 checks it, uncounted, with no request;
+//     till step 4 checks it, uncounted, with no request, or for a task
+//     with no parent while main's tip is judged failure, but a bug filed
+//     for it (Daemon.mainWait), so it isn't sent back for main's failure,
+//     and is judged on the pass after main's tip is judged success;
 //   - for a task in a story, its story branch's tip is the tip= of its
 //     move into pr-open (prMoveTip), the tip the head was verified
 //     against, so it's step 2's to merge (prMerge);

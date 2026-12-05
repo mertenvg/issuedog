@@ -155,13 +155,13 @@ func (r *Runs) tipCheck(ctx context.Context, ready []Ready, skip int) (bool, err
 	return false, nil
 }
 
-// tipBackoff is how long a story branch's tip whose checks failed to run
-// or post waits before step 4 checks it again (tipBackedOff), unless the
-// branch moves on to a new tip first.
+// tipBackoff is how long a story branch's tip, or main's, whose checks
+// failed to run or post waits before step 4 checks it again
+// (tipBackedOff), unless the branch moves on to a new tip first.
 const tipBackoff = 5 * time.Minute
 
-// tipFailure is the tip of a story branch whose checks failed to run or
-// post, and when, by GitHub's clock (Daemon.tipFailed).
+// tipFailure is the tip of a story branch, or of main, whose checks failed
+// to run or post, and when, by GitHub's clock (Daemon.tipFailed).
 type tipFailure struct {
 	Tip string
 	At  time.Time
@@ -329,35 +329,48 @@ func tipMergeBasesDetail(main string, err error) string {
 // tipPost posts the issuedog/tip check run on tip, story n's branch's tip,
 // with conclusion and summary, an escaped text, naming branch in its
 // external_id (tipCheckID), titled for its conclusion, with its details
-// URL linking the story (SPEC §10.4). It never posts issuedog/verify. It's
-// checked first: it reads the App's issuedog/tip checks on tip, and posts
-// none when the newest naming branch has that conclusion already
-// (tipChecked), so a replay, or a restart after a crash, posts one. Either
-// way the tip is then judged with conclusion (Daemon.tips). Step 4's
-// checks post it (Runs.tipJudge), and so does step 2's carried check on
-// the App's merge (tipCarry).
+// URL linking the story (SPEC §10.4), as tipPostAs posts it. Either way
+// the tip is then judged with conclusion (Daemon.tips). Step 4's checks
+// post it (Runs.tipJudge), and so does step 2's carried check on the App's
+// merge (tipCarry).
 func (d *Daemon) tipPost(ctx context.Context, n int, branch, tip, conclusion, summary string) error {
+	a := d.Step.Applier
+	title := tipPassTitle
+	if conclusion != checkSuccess {
+		title = tipFailTitle
+	}
+	who := fmt.Sprintf("%s/%s#%d: its branch %s's tip %s", a.Owner, a.Repo, n, branch, tip)
+	if err := d.tipPostAs(ctx, who, branch, tip, conclusion, title, summary, waitLink(a.Owner, a.Repo, n, state.BodyID)); err != nil {
+		return err
+	}
+	d.tipJudge(branch, tip, conclusion)
+	return nil
+}
+
+// tipPostAs posts the issuedog/tip check run on tip, branch's tip, with
+// conclusion, title, summary, and link as its details URL, naming branch
+// in its external_id (tipCheckID), and logs it as who's. It never posts
+// issuedog/verify. It's checked first: it reads the App's issuedog/tip
+// checks on tip, and posts none when the newest naming branch has that
+// conclusion already (tipChecked), so a replay, or a restart after a
+// crash, posts one. A story branch's tip posts it (tipPost), and so does
+// main's (mainPost).
+func (d *Daemon) tipPostAs(ctx context.Context, who, branch, tip, conclusion, title, summary, link string) error {
 	a := d.Step.Applier
 	runs, err := a.Client.CheckRuns(ctx, a.Owner, a.Repo, tip, github.TipCheck)
 	if err != nil {
 		return fmt.Errorf("read the tip's checks: %w", err)
 	}
 	if c, ok := tipChecked(runs, a.Client.AppID(), branch); ok && c.Conclusion == conclusion {
-		logr.Debugf("%s/%s#%d: its branch %s's tip %s has the App's %s as %s already", a.Owner, a.Repo, n, branch, tip, github.TipCheck, conclusion)
-		d.tipJudge(branch, tip, conclusion)
+		logr.Debugf("%s has the App's %s as %s already", who, github.TipCheck, conclusion)
 		return nil
 	}
-	title := tipPassTitle
-	if conclusion != checkSuccess {
-		title = tipFailTitle
-	}
 	run, err := a.Client.PostCheck(ctx, a.Owner, a.Repo, github.TipCheck, github.NewCheckRun{HeadSHA: tip, Conclusion: conclusion,
-		Title: title, Summary: summary, DetailsURL: waitLink(a.Owner, a.Repo, n, state.BodyID), ExternalID: tipCheckID(branch)})
+		Title: title, Summary: summary, DetailsURL: link, ExternalID: tipCheckID(branch)})
 	if err != nil {
 		return fmt.Errorf("check the tip: %w", err)
 	}
-	d.tipJudge(branch, tip, conclusion)
-	logr.Infof("%s/%s#%d: its branch %s's tip %s has %s as %s, check run %d", a.Owner, a.Repo, n, branch, tip, github.TipCheck, conclusion, run.ID)
+	logr.Infof("%s has %s as %s, check run %d", who, github.TipCheck, conclusion, run.ID)
 	return nil
 }
 
@@ -397,15 +410,24 @@ func renderTipCheck(story int, branch, tip, base string, fs []verify.Finding, cm
 }
 
 // tipResults is a passing tip's results, as a table: each of
-// verify.commands, in a code span, with its result, as a PR's Results
-// gives them (prResults), then rules 2, 3 and 7, the only other rules a
-// tip gets.
+// verify.commands with its result (commandRows), then rules 2, 3 and 7,
+// the only other rules a tip gets.
 func tipResults(results []verify.CommandResult) string {
+	return strings.Join(append(commandRows(results), "| Rules 2, 3 and 7 | pass |"), "\n")
+}
+
+// commandRows is a table of results, as rows: its header, then each of
+// verify.commands, in a code span, with its result, pass or fail, as a
+// PR's Results gives them (prResults).
+func commandRows(results []verify.CommandResult) []string {
 	rows := []string{"| Check | Result |", "|---|---|"}
 	for _, r := range results {
 		cmd := strings.ReplaceAll(checkCode(defuseRefs(firstChars(r.Command, commandChars))), "|", `\|`)
-		rows = append(rows, "| "+cmd+" | pass |")
+		result := "pass"
+		if r.Failure() != "" {
+			result = "fail"
+		}
+		rows = append(rows, "| "+cmd+" | "+result+" |")
 	}
-	rows = append(rows, "| Rules 2, 3 and 7 | pass |")
-	return strings.Join(rows, "\n")
+	return rows
 }

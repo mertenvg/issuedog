@@ -78,8 +78,9 @@ type Issue struct {
 // follow-up, the verify that found it, as origin verify=#N run=ID
 // item=F<k> (SPEC §5, §10.2), or for a failure on a story branch, the
 // story and its failing tip, as origin story=#N tip=<SHA> (SPEC §5, Story
-// branch failures; §7.5). It's the one place the marker is read, and what
-// every later reader builds on (SPEC §5):
+// branch failures; §7.5), or for a failure of main, its failing tip, as
+// origin main=<SHA> alone (SPEC §7.5). It's the one place the marker is
+// read, and what every later reader builds on (SPEC §5):
 //   - the digest's plan order (SPEC §9.4), which lists the stories one plan
 //     filed together, in the plan's item order (waitRank);
 //   - matching created children to their plan items (SPEC §5.2), and
@@ -87,8 +88,9 @@ type Issue struct {
 //   - the class: Item.FromPlan is true exactly when it names a plan
 //     (#290), and Item.FollowUp exactly when it names a verify, which
 //     makes the issue a task the daemon filed, as a plan's is (SPEC §7.2),
-//     and Item.FromFailure exactly when it names a story and a tip, which
-//     makes it a bug or a human task the daemon filed (SPEC §7.2, §7.5).
+//     and Item.FromFailure exactly when it names a story and a tip, or
+//     main's failing tip, which makes it a bug or a human task the daemon
+//     filed (SPEC §7.2, §7.5).
 //
 // Derive reads it where SPEC §5 has it, "in the body … or reposted in a
 // comment once that body is dirty" (#290):
@@ -109,8 +111,9 @@ type Issue struct {
 // and the body's marker wins while it's read. Of several clean App
 // comments with a whole marker, the newest counts.
 //
-// Plan is above 0 for a plan's item, Verify for a follow-up, and Story for
-// a story branch's failure: the zero Origin is none, so callers check Any,
+// Plan is above 0 for a plan's item, Verify for a follow-up, Story for a
+// story branch's failure, and MainTip is set for main's failure: the zero
+// Origin is none, so callers check Any,
 // or Plan for a plan's item alone. A follow-up's Plan is 0, and so is a
 // failure's, so the plan order and the matching of a plan's children leave
 // them alone. Fields the marker has besides plan, rev, item, human and a
@@ -160,13 +163,18 @@ type Origin struct {
 	// main=, on a conflict bug (SPEC §7.5, A conflict). It's empty on any
 	// other failure's issue, and unless Story is above 0.
 	Main string
+	// MainTip is main's failing tip, a full SHA, from main= on an origin
+	// with no story= and no tip=, on the bug the App filed for a failure
+	// of main (MainFailureOf). It's empty on any other issue, and Story is
+	// then 0.
+	MainTip string
 }
 
 // originOf returns the Origin that marker m, read in comment id (or
 // BodyID), records, or false if it isn't a whole one: an origin marker
 // with plan=#N and rev=R, each above 0, and a non-empty item, or else a
 // follow-up's whole one (FollowUpOf), or else a story branch failure's
-// (FailureOf). A plan's human and check fields are read too, and its other
+// (FailureOf), or else main's failure's (MainFailureOf). A plan's human and check fields are read too, and its other
 // fields ignored. A follow-up is never a human task, so its human and
 // check fields are ignored, as are its others. A failure's human field is
 // read, and its check is the one checkOf gives a failure's: the tip check
@@ -185,6 +193,9 @@ func originOf(m github.Marker, id int64) (Origin, bool) {
 			o.Check = checkOf(o, m.Fields)
 			return o, true
 		}
+		if tip, ok := MainFailureOf(m); ok {
+			return Origin{MainTip: tip, Comment: id}, true
+		}
 		return Origin{}, false
 	}
 	o := Origin{Plan: plan, Rev: rev, Item: item, Comment: id, Human: m.Fields["human"] == "1"}
@@ -193,9 +204,9 @@ func originOf(m github.Marker, id int64) (Origin, bool) {
 }
 
 // Any reports whether o is an origin at all: a plan's item's, with Plan
-// above 0, a follow-up's, with Verify above 0, or a story branch
-// failure's, with Story above 0.
-func (o Origin) Any() bool { return o.Plan != 0 || o.Verify != 0 || o.Story != 0 }
+// above 0, a follow-up's, with Verify above 0, a story branch failure's,
+// with Story above 0, or main's failure's, with MainTip set.
+func (o Origin) Any() bool { return o.Plan != 0 || o.Verify != 0 || o.Story != 0 || o.MainTip != "" }
 
 // followUpItemRE is a follow-up candidate's place in its passing verdict.
 var followUpItemRE = regexp.MustCompile(`^F[1-9][0-9]*$`)
@@ -243,6 +254,27 @@ func FailureOf(m github.Marker) (story int, tip, main string, ok bool) {
 		return 0, "", "", false
 	}
 	return n, tip, main, true
+}
+
+// MainFailureOf returns main's failing tip that m, the origin marker of
+// the bug the App filed for a failure of main, names (SPEC §7.5): from
+// main=, a full SHA, on an origin with no story=, tip=, plan= or verify=.
+// It's false for anything else, a conflict bug's story= tip= main= among
+// them, and for a main= that isn't a full SHA, which the App never writes.
+// Like FailureOf, it doesn't check who wrote m. Derive reads it where it
+// reads a plan's (originOf), into Origin's MainTip, and the issue is then
+// a failure's (Item.FromFailure).
+func MainFailureOf(m github.Marker) (tip string, ok bool) {
+	tip = m.Fields["main"]
+	if m.Kind != "origin" || !fullSHARE.MatchString(tip) {
+		return "", false
+	}
+	for _, f := range []string{"story", "tip", "plan", "verify"} {
+		if _, has := m.Fields[f]; has {
+			return "", false
+		}
+	}
+	return tip, true
 }
 
 // OriginMarker returns the origin marker Derive would read from text as a
@@ -465,7 +497,7 @@ func Derive(s *github.Snapshot, appSlug string, dirty func(id int64) bool) Issue
 	// agree (#290): a marker that isn't a whole one gives none of them.
 	is.Item.FromPlan = is.Origin.Plan != 0
 	is.Item.FollowUp = is.Origin.Verify > 0
-	is.Item.FromFailure = is.Origin.Story > 0
+	is.Item.FromFailure = is.Origin.Story > 0 || is.Origin.MainTip != ""
 	// A human task is known by its origin marker alone, read wherever
 	// Origin is read (#275, #290).
 	is.Item.Human = is.Origin.Human

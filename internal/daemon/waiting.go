@@ -29,9 +29,10 @@ import (
 // Assignment (§9.6, #191) takes the same items, from the same cache, and
 // assigns for any kind (assign.go), a hold among them (#192), but a pull
 // request's, which assigns its PR (waitItem.AssignPR). A finished story's
-// item (#278) and a pull request's are the ones both keep only while they
-// stand, which they judge on each pass from what the poll listed
-// (Daemon.digestDoneStands, Daemon.prItemStands).
+// item (#278), a pull request's and a failing main's (#936) are the ones
+// both keep only while they stand, which they judge on each pass from
+// what the poll listed or main's tip as judged
+// (Daemon.digestDoneStands, Daemon.prItemStands, Daemon.mainItemStands).
 //
 // Which text is whose (SPEC §9.4): an item's Title is raw, and the
 // digest's renderer (digestRenderTitle) escapes it. No line's Text is raw
@@ -43,7 +44,7 @@ import (
 
 // waitKind is a kind of item. The order's tie-break after the unblock
 // count (SPEC §9.4, The order) goes by waitKind.rank: state errors, then
-// discussion holds (#192), then approvals, then follow-ups waiting for
+// a failing main (#936), then discussion holds (#192), then approvals, then follow-ups waiting for
 // their approval (SPEC §10.2), then questions, then human tasks (#287) and
 // hand-offs, then flags, then finished stories (#278). A plan's approval
 // (#270) and a pull request's review rank as an approval, a hand-off
@@ -67,9 +68,12 @@ const (
 	waitPR
 	waitStalled
 	waitDropped
+	waitMain
 )
 
-// rank is k's place in SPEC §9.4's order of kinds, lowest first: a plan's
+// rank is k's place in SPEC §9.4's order of kinds, lowest first: a state
+// error's, then a failing main's (#936), as its bug holds every task with
+// no parent, then the rest: a plan's
 // approval and a pull request's are an approval's, as a PR waits for the
 // owner's yes to finished work, a follow-up's comes after an approval's
 // and before a question's, a human task's, a hand-off's and a stalled
@@ -77,27 +81,32 @@ const (
 // owner action a task waits on, a flag's after that, and a finished
 // story's after every other kind's (#278), as story verification unblocks
 // no other issue. A task a revision dropped while its PR is open ranks as
-// a discussion hold. Any other kind ranks by its own value, so a kind
-// appended later, unless it's mapped here, ranks after finished stories:
-// each after waitDropped is above waitDone's rank.
+// a discussion hold. Any other kind ranks by its own value, one place
+// down for a failing main's, so a kind appended later, unless it's mapped
+// here, ranks after finished stories: each after waitMain is above
+// waitDone's rank.
 func (k waitKind) rank() int {
 	switch k {
+	case waitError:
+		return 0
+	case waitMain:
+		return 1
 	case waitDropped:
-		return int(waitHold)
+		return waitHold.rank()
 	case waitPlanApproval, waitPR:
-		return int(waitApproval)
+		return waitApproval.rank()
 	case waitFollowUp:
-		return int(waitApproval) + 1
+		return waitApproval.rank() + 1
 	case waitQuestion:
-		return int(waitApproval) + 2
+		return waitApproval.rank() + 2
 	case waitHuman, waitHandoff, waitStalled:
-		return int(waitApproval) + 3
+		return waitApproval.rank() + 3
 	case waitFlag:
-		return int(waitApproval) + 4
+		return waitApproval.rank() + 4
 	case waitDone:
-		return int(waitApproval) + 5
+		return waitApproval.rank() + 5
 	}
-	return int(k)
+	return int(k) + 1
 }
 
 func (k waitKind) String() string {
@@ -128,6 +137,8 @@ func (k waitKind) String() string {
 		return "stalled"
 	case waitDropped:
 		return "dropped"
+	case waitMain:
+		return "main"
 	}
 	return "kind" + strconv.Itoa(int(k))
 }
@@ -149,7 +160,8 @@ type waitItem struct {
 	// pr-<n>-<PR number> for a pull request's, naming the PR, or
 	// stalled-<n>-<run> for a task stalled at verifying, naming the run of
 	// the pass that moved it out once already, or dropped-<n> for a task a
-	// revision dropped while its PR is open, of which an issue has one at
+	// revision dropped while its PR is open, or main-<n> for the bug filed
+	// for a failing main (#936), of each of which an issue has one at
 	// most. A hold is announced by other keys than this one
 	// (waitItem.news).
 	Key string
@@ -296,6 +308,12 @@ type waitInput struct {
 // waitFind returns what on in.S waits on the owner (SPEC §9.4), in no
 // set order (waitRank orders them). A closed issue has nothing. Otherwise:
 //   - a state error for each open one (openErrors), linked to its comment;
+//   - a failing main (#936), on the bug the App filed for a failure of
+//     main, whose origin names main's failing tip (state.MainFailureOf),
+//     whatever other item it has. It names the tip, says the bug is main's
+//     fix and that other work with no parent waits for it, and links the
+//     issue (waitMainLines). The digest and assignment drop it once main's
+//     tip is judged, and not failure (Daemon.mainItemStands);
 //   - while held for a PR, as a revision dropped it (droppedHeld), a
 //     dropped task, when its PR, in.PR, is listed open (SPEC §9.4,
 //     §9.6), whatever other item it has. It copies what its hold's
@@ -389,6 +407,11 @@ func waitFind(in waitInput) ([]waitItem, error) {
 	for _, e := range open {
 		add(waitError, e.Kind+"-"+e.Key, e.Comment, waitErrorLines(s, e))
 		items[len(items)-1].Unassigned = closerErrPostedClosed(s, e)
+	}
+	if tip := is.Origin.MainTip; tip != "" {
+		// An issue is one main failure's bug at most: its key is main-<n>.
+		add(waitMain, "", state.BodyID, waitMainLines(tip))
+		items[len(items)-1].Key = fmt.Sprintf("%s-%d", waitKeyPrefix[waitMain], s.Number)
 	}
 	if _, held := droppedHeld(is); held && in.PR != nil && in.PR.Open {
 		// An issue has one such hold at most: its key is dropped-<n>.
@@ -521,7 +544,7 @@ const waitReplyThumb = "Reply in plain words, or react 👍 to the round comment
 // waitKeyPrefix starts each kind's key.
 var waitKeyPrefix = map[waitKind]string{waitError: "err", waitHold: "hold", waitApproval: "rev", waitQuestion: "q", waitFlag: "flag",
 	waitPlanApproval: "plan", waitHuman: "human", waitDone: "done", waitHandoff: "handoff", waitFollowUp: "followup", waitPR: "pr",
-	waitStalled: "stalled", waitDropped: "dropped"}
+	waitStalled: "stalled", waitDropped: "dropped", waitMain: "main"}
 
 // waitLink is the link to comment id on issue n, or to the issue itself
 // when id is state.BodyID: an error in the body (#155's verify).
@@ -1077,6 +1100,20 @@ func waitFollowUpLines(in waitInput, is state.Issue) []waitLine {
 		{Text: fmt.Sprintf("A follow-up the verifier found on #%d waits for your approval.", is.Origin.Verify)},
 		{Text: approve},
 		{Text: "Close the issue to drop it."},
+	}
+}
+
+// waitMainLines are the lines of the bug filed for a failure of main
+// (#936, SPEC §7.5), whose tip, a full SHA, git's, fails its checks: that
+// main fails at tip, that this bug is its fix, and that the other work
+// with no parent waits for it, as the pick, the runs and the checks hold
+// it (mainAside, mainWait). Every line is this file's own words, with only
+// a hash in them.
+func waitMainLines(tip string) []waitLine {
+	return []waitLine{
+		{Text: fmt.Sprintf("`main` fails its checks at `%s`, and this bug is its fix.", tip)},
+		{Text: "Every other task with no parent waits for it, with no run and no checks, and it's picked first."},
+		{Text: "Once a tip of `main` passes its checks, this item goes."},
 	}
 }
 

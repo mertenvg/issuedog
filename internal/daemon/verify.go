@@ -45,7 +45,11 @@ func verifyKey(c int64) state.Key {
 // conflict bug's baseline is the main commit it names instead, and its
 // rules 3 to 6 diff from its conflicted merge (storyTarget). Until
 // then it waits, uncounted, logged once. A task whose parent is no story,
-// as an epic planned into stories, gets neither, uncounted. A pass writes
+// as an epic planned into stories, gets neither, uncounted. While main's
+// tip is judged failure, a task with no parent, but a bug filed for that
+// failure, gets neither the checks nor the verifier's run, uncounted,
+// logged once a tip, from memory alone (Daemon.mainWait), till a pass
+// judges main's tip success. A pass writes
 // nothing, and returns: it's kept in passed, by head and its target's
 // commit, with what the commands gave, so the checks don't run again
 // until either changes, as when the story branch moves, or the daemon
@@ -102,6 +106,11 @@ func (r *Runs) verifyTask(ctx context.Context, ready []Ready, skip int) (bool, e
 			return false, fmt.Errorf("verify #%d: read main: %w", n, err)
 		}
 		t := mainTarget(main)
+		if why := r.Daemon.mainWait(s); why != "" {
+			logOnce(&r.Daemon.storyWarned, n, "main:"+r.Daemon.mainTip.Tip, logr.Infof, "%s/%s#%d waits at %s, as %s",
+				a.Owner, a.Repo, n, state.Verifying, why)
+			continue
+		}
 		if s.Parent != 0 {
 			st, ok, err := r.storyTarget(ctx, s, main)
 			if err != nil {
