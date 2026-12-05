@@ -309,9 +309,13 @@ func TestVerifierNoVerdictAtCap(t *testing.T) {
 			if got := pickStage(f, n); got != "stage:needs-human" {
 				t.Fatalf("the task is at %s, want needs-human", got)
 			}
-			verifierNoVerdictChecks(t, verifierNewest(f, n),
+			// The head, named in the findings after the accounts, is a hash
+			// that can hold a leak, such as 422, by chance, so the checks see
+			// it blanked.
+			body := verifierNewest(f, n)
+			verifierNoVerdictChecks(t, strings.ReplaceAll(body, head, "<head>"),
 				"This task's 1 attempts in this round failed, so I've stopped running the implementer here.\n\n"+replannedHistoryStart, tt.cause)
-			if body := verifierNewest(f, n); !strings.Contains(body, "\n\nThe verifier gave no verdict on attempt 1 of 1, at `"+head+"`.\n\n") {
+			if !strings.Contains(body, "\n\nThe verifier gave no verdict on attempt 1 of 1, at `"+head+"`.\n\n") {
 				t.Errorf("the comment =\n%s\nwant the findings after the accounts", body)
 			}
 		})
