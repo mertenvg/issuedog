@@ -21,7 +21,9 @@ import (
 // the implementer's or the verifier's: the loop calls it after FlagVisit.
 // The latest transition, looking through a hold the task went back from by
 // /resume (ivHoldLatest), as the digest's question item does, is that
-// question round (taskRoundMove). Then the task's answers are its trusted,
+// question round (taskRoundMove), and one asked on the task itself: a round
+// on its story, whose move names the story by story= (askOnStory), waits
+// for the story's answer, not the task's. Then the task's answers are its trusted,
 // clean comments above the round bound that aren't commands, as step 1
 // gives them (state.Issue.Inputs): no App comment, no other bot's and no
 // untrusted one counts. With any, it moves the task clarifying → ready on
@@ -46,7 +48,7 @@ func (st *Step) AnswerVisit(ctx context.Context, s *github.Snapshot) error {
 	}
 	is := state.Derive(s, st.AppSlug, d.Has)
 	round := ivHoldLatest(is, true)
-	if is.Stage != state.Clarifying || !taskRoundMove(round) {
+	if is.Stage != state.Clarifying || !taskRoundMove(round) || round.Fields[fieldStory] != "" {
 		return nil
 	}
 	counts, err := st.counted(ctx, s, d)

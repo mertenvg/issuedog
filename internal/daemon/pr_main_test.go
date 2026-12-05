@@ -446,12 +446,12 @@ func TestPRMainCrash(t *testing.T) {
 			}
 
 			v = v.restart()
-			v.out(1, ivResult(t, implementerOutput(t, "question")))
+			v.out(1, ivResult(t, implementerOutput(t, "handoff")))
 			v.passes(2)
 			if got := f.State().CheckRuns; !slices.Equal(got, want) {
 				t.Errorf("after the restart, the check runs = %+v; want %+v", got, want)
 			}
-			prMainMoved(t, f, "stage:clarifying", prMainConflictText(head, main), main, seen)
+			prMainMoved(t, f, "stage:needs-human", prMainConflictText(head, main), main, seen)
 			if v.runs() != 1 {
 				t.Fatalf("after the restart, claude ran %d times; want the implementer once", v.runs())
 			}
