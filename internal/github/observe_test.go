@@ -17,8 +17,8 @@ import (
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 )
 
-// observed is one report to an observeLog.
-type observed struct {
+// observeReport is one report to an observeLog.
+type observeReport struct {
 	Key       evidence.Key
 	Confirmed bool
 	Summary   string
@@ -27,20 +27,20 @@ type observed struct {
 // observeLog is an evidence.Observer that keeps every report, in order.
 type observeLog struct {
 	mu  sync.Mutex
-	all []observed
+	all []observeReport
 }
 
 func (o *observeLog) Observe(key evidence.Key, confirmed bool, summary string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.all = append(o.all, observed{key, confirmed, summary})
+	o.all = append(o.all, observeReport{key, confirmed, summary})
 }
 
 // of returns the reports on key.
-func (o *observeLog) of(key evidence.Key) []observed {
+func (o *observeLog) of(key evidence.Key) []observeReport {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	var got []observed
+	var got []observeReport
 	for _, r := range o.all {
 		if r.Key == key {
 			got = append(got, r)
