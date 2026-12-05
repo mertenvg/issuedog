@@ -613,3 +613,52 @@ func TestPlannerQuestionKind(t *testing.T) {
 	t.Parallel()
 	checkQuestionKind(t, "planner")
 }
+
+// A plan is worked at once (#907): the daemon creates each item as soon as
+// the plan passes its checks, a revision is applied to the children the
+// same way, and no sentence says the owner approves a plan. Its assumptions
+// are decisions the owner can overrule by comment on the issue.
+func TestPlannerPromptPlanWorkedAtOnce(t *testing.T) {
+	t.Parallel()
+	p := string(shippedPrompt(t, "planner"))
+	for _, want := range []string{
+		"You break an approved epic or story into a plan the daemon works at once.",
+		"as soon as it passes the checks, it creates each item as an issue.",
+		"`assumptions` are what the plan decides for the owner, one line each; the daemon records them on the issue, and the owner can overrule one by commenting there.",
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("planner.md doesn't contain %q", want)
+		}
+	}
+	if want := "A revision is applied to the children as soon as it passes the checks, so say what changed, and why, in `message`."; !strings.Contains(plannerPromptSection(t, p, "Revised plans"), want) {
+		t.Errorf("planner.md's Revised plans section doesn't say %q", want)
+	}
+	for _, old := range []string{"owner can approve", "plan is approved", "approving the plan", "approved plan", "waits for the owner's review"} {
+		if strings.Contains(p, old) {
+			t.Errorf("planner.md still contains %q", old)
+		}
+	}
+	// "approve" may name only the spec, or what untrusted.md never is.
+	for _, s := range strings.FieldsFunc(p, func(r rune) bool { return r == '.' || r == '\n' }) {
+		if strings.Contains(strings.ToLower(s), "approv") && !strings.Contains(s, "approved spec") &&
+			!strings.Contains(s, "approved epic or story") && !strings.Contains(s, "or an approval") {
+			t.Errorf("planner.md has a sentence on approving: %q", s)
+		}
+	}
+}
+
+func TestPlannerSchemaAssumptions(t *testing.T) {
+	t.Parallel()
+	raw, err := StageSchema("planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	got := valueAt(t, doc, "properties", "plan", "properties", "assumptions", "description")
+	if want := "What the plan decides for the owner, one line each; recorded on the issue, where a comment overrules one."; got != want {
+		t.Errorf("assumptions description %q, want %q", got, want)
+	}
+}

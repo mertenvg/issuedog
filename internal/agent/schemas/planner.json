@@ -91,7 +91,7 @@
           "pattern": "\\S"
         },
         "assumptions": {
-          "description": "What the plan assumes and the owner confirms by approving it: each the choice and its reason, in one line, as it is recorded as a decision on the planned issue.",
+          "description": "What the plan decides for the owner, one line each; recorded on the issue, where a comment overrules one.",
           "type": "array",
           "items": { "type": "string", "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$" }
         },
