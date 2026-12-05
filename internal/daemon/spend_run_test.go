@@ -260,3 +260,38 @@ func TestSpendCeilingKeepsSteps(t *testing.T) {
 
 // near reports whether a total of floats is b, give or take their rounding.
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+// A record that can't be read is warned of by the pass's ceiling check,
+// though no run starts whose cost would fail to add, once while it stays
+// so, and not once it's read.
+func TestSpendUnreadableWarnedByCeilingCheck(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output.
+	f := newFake(t)
+	g := newRig(t, f, newOrigin(t), t.TempDir())
+	g.ceiling(0.10)
+	corrupt := func() {
+		if err := os.WriteFile(g.path("state", "spend.json"), []byte("not json"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass := func() string {
+		t.Helper()
+		warns := logtest.Capture(t, logr.W)
+		if err := g.r.Work(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		return warns()
+	}
+	want := "the spending ceiling holds nothing, as the month's spend can't be read: read the spend record"
+	corrupt()
+	if got := pass(); strings.Count(got, want) != 1 || strings.Contains(got, "isn't added") {
+		t.Errorf("the first pass warned %q; want %q once, and no add's warning", got, want)
+	}
+	if got := pass(); strings.Contains(got, want) {
+		t.Errorf("a second pass warned %q; want no new warning", got)
+	}
+	g.spent("2026-01", 0.12, "earlier")
+	if got := pass(); strings.Contains(got, want) {
+		t.Errorf("the pass after the record was fixed warned %q; want no warning", got)
+	}
+}

@@ -353,6 +353,11 @@ type Runs struct {
 	// ceiling, its month and ceiling, so a wait that lasts is logged once
 	// a month (spendHeld).
 	spendLogged string
+
+	// spendUnread is the error of the last read of the spend record that
+	// failed, so a record that stays unreadable is warned of once per
+	// error, and at debug on the passes after (spendHeld).
+	spendUnread string
 }
 
 // checksPassed is a pass of SPEC §10.1's checks: the head, and the target
@@ -2292,14 +2297,28 @@ func (r *Runs) spendAdd(runID string, raw []byte) {
 // spendHeld reports whether the month's spend is at or above the spending
 // ceiling, so stage work waits for the next UTC month, or for a higher
 // ceiling or none (SPEC §3.3). The wait is logged once per month and
-// ceiling (spendLogged), and at debug on the passes after.
+// ceiling (spendLogged), and at debug on the passes after. A record that
+// can't be read holds nothing, and is warned of on the pass that finds it
+// so (spendUnread), not only once a run's cost can't be added.
 func (r *Runs) spendHeld(now time.Time) bool {
 	sp := r.Daemon.Spend
 	if sp == nil {
 		return false
 	}
 	ceiling, set := r.Daemon.Config.Spending.Ceiling()
-	if !set || !sp.Reached(now, ceiling) {
+	if !set {
+		return false
+	}
+	reached, err := sp.Reached(now, ceiling)
+	if err != nil {
+		logf := logr.Debugf
+		if r.spendUnread != err.Error() {
+			r.spendUnread, logf = err.Error(), logr.Warnf
+		}
+		logf("the spending ceiling holds nothing, as the month's spend can't be read: %v", err)
+		return false
+	}
+	if !reached {
 		return false
 	}
 	logf := logr.Debugf

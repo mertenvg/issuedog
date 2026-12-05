@@ -1027,7 +1027,12 @@ func (d *Daemon) spendItem(n int) (waitItem, bool) {
 	}
 	ceiling, set := d.Config.Spending.Ceiling()
 	now := d.Step.Client.Now()
-	if !set || !d.Spend.Reached(now, ceiling) {
+	if !set {
+		return waitItem{}, false
+	}
+	// A record that can't be read lists nothing: the pass's ceiling check
+	// logs why (Runs.spendHeld).
+	if reached, _ := d.Spend.Reached(now, ceiling); !reached {
 		return waitItem{}, false
 	}
 	a := d.Step.Applier
