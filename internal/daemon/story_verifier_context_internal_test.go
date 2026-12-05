@@ -198,3 +198,23 @@ func TestStoryVerifierTask(t *testing.T) {
 		t.Errorf("with no directory: %s", got)
 	}
 }
+
+// SPEC §12's general prompt.md bullet lists the story verifier among the
+// stages that name the context directory once, then each file, as
+// storyVerifierTask does (#1032).
+func TestStoryVerifierTaskSpecBullet(t *testing.T) {
+	t.Parallel()
+	spec, err := os.ReadFile(filepath.Join("..", "..", "SPEC.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, _ := strings.Cut(string(spec), "  - `prompt.md` is the daemon's short task text")
+	bullet, _, _ := strings.Cut(after, "\n")
+	want := "the verifier's and the story verifier's name the context directory once, then each file by name."
+	if !strings.Contains(bullet, want) {
+		t.Errorf("SPEC §12's prompt.md bullet lacks %q: %s", want, bullet)
+	}
+	if got := storyVerifierTask(8, "/run/issuedog/r1"); strings.Count(got, "/run/issuedog/r1") != 1 {
+		t.Errorf("prompt.md doesn't name the directory once: %s", got)
+	}
+}
