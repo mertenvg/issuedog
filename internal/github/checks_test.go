@@ -66,7 +66,7 @@ func TestOrgIssueTypes(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
 	ctx, c := context.Background(), f.Client(t)
-	types, isOrg, err := c.OrgIssueTypes(ctx, "o")
+	types, isOrg, err := c.OrgIssueTypes(ctx, "o", false)
 	if err != nil || !isOrg || len(types) != 0 {
 		t.Errorf("OrgIssueTypes of an org with none = %v, %t, %v; want none, an org", types, isOrg, err)
 	}
@@ -74,22 +74,22 @@ func TestOrgIssueTypes(t *testing.T) {
 		githubtest.OrgIssueType{Name: "Task"})
 	want := []github.IssueTypeInfo{{Name: "Bug", ID: f.IssueTypeID("Bug"), Enabled: true}, {Name: "Epic", ID: f.IssueTypeID("Epic")},
 		{Name: "Task", ID: f.IssueTypeID("Task"), Enabled: true}}
-	if types, isOrg, err := c.OrgIssueTypes(ctx, "o"); err != nil || !isOrg || !reflect.DeepEqual(types, want) {
+	if types, isOrg, err := c.OrgIssueTypes(ctx, "o", false); err != nil || !isOrg || !reflect.DeepEqual(types, want) {
 		t.Errorf("OrgIssueTypes = %+v, %t, %v; want %+v, an org", types, isOrg, err, want)
 	}
-	if types, isOrg, err := c.OrgIssueTypes(ctx, "elsewhere"); err != nil || isOrg || types != nil {
+	if types, isOrg, err := c.OrgIssueTypes(ctx, "elsewhere", false); err != nil || isOrg || types != nil {
 		t.Errorf("OrgIssueTypes of an account it can't see = %+v, %t, %v; want no org, no error", types, isOrg, err)
 	}
 	for _, status := range []int{http.StatusForbidden, http.StatusInternalServerError} {
 		checksAnswerOnce(f, "/orgs/o/issue-types", status)
-		types, isOrg, err := c.OrgIssueTypes(ctx, "o")
+		types, isOrg, err := c.OrgIssueTypes(ctx, "o", false)
 		checksWantStatus(t, fmt.Sprintf("OrgIssueTypes answered %d", status), err, status)
 		if isOrg || types != nil {
 			t.Errorf("OrgIssueTypes answered %d = %+v, %t; want nothing", status, types, isOrg)
 		}
 	}
 	f.SetPersonalAccount()
-	if types, isOrg, err := c.OrgIssueTypes(ctx, "o"); err != nil || isOrg || types != nil {
+	if types, isOrg, err := c.OrgIssueTypes(ctx, "o", false); err != nil || isOrg || types != nil {
 		t.Errorf("OrgIssueTypes of a personal account = %+v, %t, %v; want no org, no error", types, isOrg, err)
 	}
 }
@@ -200,17 +200,17 @@ func TestBranchRuleTypes(t *testing.T) {
 		"issuedog/7/x":           nil, // "*" matches no "/"
 		"nowhere":                nil,
 	} {
-		if got, err := c.BranchRuleTypes(ctx, "o", "r", branch); err != nil || !reflect.DeepEqual(got, want) {
+		if got, err := c.BranchRuleTypes(ctx, "o", "r", branch, nil); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("BranchRuleTypes(%s) = %q, %v; want %q", branch, got, err, want)
 		}
 	}
 	checksAnswerOnce(f, "/rules/branches/issuedog/ruleset-check", http.StatusNotFound)
-	if got, err := c.BranchRuleTypes(ctx, "o", "r", "issuedog/ruleset-check"); err != nil || got != nil {
+	if got, err := c.BranchRuleTypes(ctx, "o", "r", "issuedog/ruleset-check", nil); err != nil || got != nil {
 		t.Errorf("BranchRuleTypes answered 404 = %q, %v; want none, no error", got, err)
 	}
 	for _, status := range []int{http.StatusForbidden, http.StatusInternalServerError} {
 		checksAnswerOnce(f, "/rules/branches/issuedog/ruleset-check", status)
-		got, err := c.BranchRuleTypes(ctx, "o", "r", "issuedog/ruleset-check")
+		got, err := c.BranchRuleTypes(ctx, "o", "r", "issuedog/ruleset-check", nil)
 		checksWantStatus(t, fmt.Sprintf("BranchRuleTypes answered %d", status), err, status)
 		if got != nil {
 			t.Errorf("BranchRuleTypes answered %d = %q; want nothing", status, got)
@@ -221,7 +221,7 @@ func TestBranchRuleTypes(t *testing.T) {
 		return r.Path == "/rules/branches/big" && strings.Contains(r.Query, "page=2")
 	}
 	f.AnswerOnce(pageTwo, http.StatusInternalServerError)
-	got, err := c.BranchRuleTypes(ctx, "o", "r", "big")
+	got, err := c.BranchRuleTypes(ctx, "o", "r", "big", nil)
 	checksWantStatus(t, "BranchRuleTypes with page 2 answering 500", err, http.StatusInternalServerError)
 	if got != nil {
 		t.Errorf("BranchRuleTypes with page 2 answering 500 = %q; want nothing", got)

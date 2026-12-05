@@ -94,6 +94,9 @@ type digestState struct {
 	// edited or not, by ID, as the issue and key each is for
 	// (digestHistoryReport).
 	historyErrs map[int64]digestHistoryPosted
+	// evidence are the App's evidence comments, edited or not, by ID
+	// (evidence.go).
+	evidence map[int64]digestEvidence
 }
 
 // lateReopenSeen is a reopen of the digest being waited for (lateReopen):
@@ -227,15 +230,14 @@ func digestIdentity(m github.Marker) bool { return m.Kind == "digest" }
 func digestOrigin(m github.Marker) bool { return m.Kind == "origin" }
 
 // comment records a listed comment on issue n if it is an App comment with
-// a digest-new marker, and forgets it otherwise. The same goes for an App
-// comment with an origin marker, edited or not, for digestTake, and one
-// with a digesthistory state error (digestHistoryReport).
+// a digest-new or an evidence marker, and forgets it otherwise. The same
+// goes for an App comment with an origin marker, edited or not, for
+// digestTake, and one with a digesthistory state error
+// (digestHistoryReport).
 func (g *digestState) comment(slug string, n int, c *gogithub.IssueComment) {
 	author := github.Author{Login: c.GetUser().GetLogin(), Type: c.GetUser().GetType()}
 	markers := github.TrustedMarkers(author, c.GetBody(), slug)
-	if !g.record(c.GetID(), n, markers, c.GetUpdatedAt().After(c.GetCreatedAt().Time)) {
-		delete(g.news, c.GetID())
-	}
+	g.record(c.GetID(), n, markers, c.GetBody(), c.GetUpdatedAt().After(c.GetCreatedAt().Time), c.GetCreatedAt().Time)
 	g.historyComment(c.GetID(), n, markers)
 	if !slices.ContainsFunc(markers, digestOrigin) {
 		delete(g.origins, c.GetID())
@@ -247,20 +249,28 @@ func (g *digestState) comment(slug string, n int, c *gogithub.IssueComment) {
 	g.origins[c.GetID()] = n
 }
 
-// record records comment id on issue n as a digest-new comment, edited or
-// not, if markers, the App's in it, have a digest-new marker, and reports
-// whether they do.
-func (g *digestState) record(id int64, n int, markers []github.Marker, edited bool) bool {
+// record records comment id on issue n, created at, edited or not: as a
+// digest-new comment if markers, the App's in it, have a digest-new
+// marker, and as an evidence comment if they have an evidence marker
+// (evidenceRead), each from the first such marker. It forgets it as
+// either it has no marker for.
+func (g *digestState) record(id int64, n int, markers []github.Marker, body string, edited bool, at time.Time) {
+	delete(g.news, id)
+	delete(g.evidence, id)
 	for _, m := range markers {
-		if m.Kind == "digest-new" {
+		if _, seen := g.news[id]; m.Kind == "digest-new" && !seen {
 			if g.news == nil {
 				g.news = map[int64]digestNews{}
 			}
 			g.news[id] = digestNews{issue: n, items: strings.Split(m.Fields["items"], ","), edited: edited}
-			return true
+		}
+		if _, seen := g.evidence[id]; m.Kind == "evidence" && !seen {
+			if g.evidence == nil {
+				g.evidence = map[int64]digestEvidence{}
+			}
+			g.evidence[id] = evidenceRead(n, m, body, edited, at)
 		}
 	}
-	return false
 }
 
 // announced returns the item keys the App's digest-new comments on issue n
@@ -462,6 +472,8 @@ func (d *Daemon) digestTake(ctx context.Context) {
 //   - It handles the pin note (digestPin).
 //   - It announces new items, and writes the body if it changed
 //     (digestRewrite).
+//   - On a digest that is on and still there, it posts the evidence
+//     records still to write (evidencePost).
 //
 // A digest a request finds gone, deleted or transferred, is dropped
 // (digestDrop), so the next pass finds or creates one. Iterate takes the
@@ -501,25 +513,31 @@ func (d *Daemon) digestPass(ctx context.Context) error {
 				a.Owner, a.Repo, n, nums[1:])
 		}
 	}
-	err := d.digestKeep(ctx, n, items)
+	on, err := d.digestKeep(ctx, n, items)
 	if errors.Is(err, errDigestGone) {
 		d.digestDrop(n, err)
+		return err
+	}
+	if on {
+		d.evidencePost(ctx, n)     // the pass's new records (evidence.go)
+		d.evidenceSpecTask(ctx, n) // the spec task, if one is due
 	}
 	return err
 }
 
 // digestKeep keeps digest n, which lists items: it resolves a close or
 // reopen, and on a digest that is on, handles the pin note, then
-// announces new items and writes the body.
-func (d *Daemon) digestKeep(ctx context.Context, n int, items []waitItem) error {
+// announces new items and writes the body. It reports whether the digest
+// is on.
+func (d *Daemon) digestKeep(ctx context.Context, n int, items []waitItem) (bool, error) {
 	on, err := d.digestOpen(ctx, d.digest.issues[n])
 	if err != nil || !on {
-		return err
+		return on, err
 	}
 	if err := d.digestPin(ctx, n, items); err != nil {
-		return err
+		return true, err
 	}
-	return d.digestRewrite(ctx, n, items)
+	return true, d.digestRewrite(ctx, n, items)
 }
 
 // digestDrop forgets digest n, which err, a request's, found gone: deleted
@@ -633,7 +651,7 @@ func (d *Daemon) digestAnnounce(ctx context.Context, n int, text string) error {
 	if err != nil {
 		return digestGone(fmt.Errorf("announce new items on the digest, %s/%s#%d: %w", a.Owner, a.Repo, n, err))
 	}
-	g.record(c.GetID(), n, github.ParseMarkers(text), false)
+	g.record(c.GetID(), n, github.ParseMarkers(text), text, false, c.GetCreatedAt().Time)
 	g.wrote = latest(g.wrote, c.GetCreatedAt().Time)
 	logr.Infof("announced new items on %s/%s#%d, the digest, in comment %d", a.Owner, a.Repo, n, c.GetID())
 	return nil

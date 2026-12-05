@@ -12,6 +12,7 @@ import (
 
 	"github.com/bradleyfalzon/ghinstallation/v2"
 	gogithub "github.com/google/go-github/v92/github"
+	"github.com/mertenvg/issuedog/internal/evidence"
 	"github.com/mertenvg/logr/v2"
 )
 
@@ -37,11 +38,24 @@ type Client struct {
 	// daemon logs what it counted after each pass (SPEC §8.1, Polling
 	// cost). The App's own requests, such as GET /app, aren't counted,
 	// nor is the minting of a token.
-	Meter        *Meter
+	Meter *Meter
+	// Observer is told of what the client observes of GitHub's behaviour
+	// (SPEC §16, Self-evidence). New sets it to do nothing, and the daemon
+	// sets its recorder.
+	Observer evidence.Observer
+	// hits are the issues the last ReadyBlocked found, by "owner/repo" in
+	// lower case, for Blockers' observation of a hit's blockers.
+	hitsMu sync.Mutex
+	hits   map[string]map[int]bool
+	// owners are the owners' __typenames the comments query last answered,
+	// User or Organization, by login in lower case, for PersonalOwner.
+	ownersMu     sync.Mutex
+	owners       map[string]string
 	installation *ghinstallation.Transport
 	app          *gogithub.Client // as the App itself, for GET /app
 	clock        *githubClock
-	appID        int64 // Config.AppID, ISSUEDOG_APP_ID's (AppID)
+	appID        int64          // Config.AppID, ISSUEDOG_APP_ID's (AppID)
+	ev           clientEvidence // what Observe keeps (evidence.go)
 }
 
 // githubClock is a RoundTripper that keeps GitHub's clock: the Date of the
@@ -100,7 +114,8 @@ func New(cfg Config) (*Client, error) {
 	// mint, made below it, isn't counted as one of the installation's
 	// requests.
 	meter := &Meter{}
-	clock := &githubClock{next: newETagCache(meterTransport{next: closeMintErrors{itr}, m: meter})}
+	cache := newETagCache(meterTransport{next: closeMintErrors{itr}, m: meter})
+	clock := &githubClock{next: cache}
 	opts := []gogithub.ClientOptionsFunc{gogithub.WithHTTPClient(guarded), gogithub.WithTransport(clock)}
 	appOpts := []gogithub.ClientOptionsFunc{gogithub.WithHTTPClient(guarded), gogithub.WithTransport(atr)}
 	if cfg.BaseURL != "" {
@@ -118,7 +133,42 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("github app client: %w", err)
 	}
-	return &Client{Client: client, Meter: meter, installation: itr, app: app, clock: clock, appID: cfg.AppID}, nil
+	c := &Client{Client: client, Meter: meter, Observer: evidence.Nop{}, installation: itr, app: app, clock: clock, appID: cfg.AppID}
+	// The meter and the cache tell the client's Observer as it is when they
+	// observe, as the daemon sets its recorder after New.
+	meter.observe, cache.observe = c.observe, c.observe
+	return c, nil
+}
+
+// observe tells c's Observer of an observation, if c has one (SPEC §16).
+// It makes no request.
+func (c *Client) observe(key evidence.Key, confirmed bool, summary string) {
+	if c.Observer != nil {
+		c.Observer.Observe(key, confirmed, summary)
+	}
+}
+
+// PersonalOwner reports whether owner is a personal account, as the
+// comments query last answered for one of its repos: false until an issue
+// there is read, so it makes no request of its own (SPEC §16).
+func (c *Client) PersonalOwner(owner string) bool {
+	c.ownersMu.Lock()
+	defer c.ownersMu.Unlock()
+	return c.owners[strings.ToLower(owner)] == "User"
+}
+
+// setOwnerType keeps owner's __typename as the comments query answered it,
+// for PersonalOwner. An empty one is no answer, and is ignored.
+func (c *Client) setOwnerType(owner, typename string) {
+	if typename == "" {
+		return
+	}
+	c.ownersMu.Lock()
+	defer c.ownersMu.Unlock()
+	if c.owners == nil {
+		c.owners = map[string]string{}
+	}
+	c.owners[strings.ToLower(owner)] = typename
 }
 
 // ErrCrossHostRedirect is wrapped by the error for a redirect to another

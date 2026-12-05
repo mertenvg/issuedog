@@ -84,6 +84,20 @@ func (g *Gate) Open(now time.Time) bool {
 	return !now.Before(g.openAt)
 }
 
+// Matched returns the line of text that holds usage_limit.pattern's first
+// match, trimmed, or "" when the pattern doesn't match text.
+func (g *Gate) Matched(text string) string {
+	loc := g.pattern.FindStringIndex(text)
+	if loc == nil {
+		return ""
+	}
+	start, end := strings.LastIndexByte(text[:loc[0]], '\n')+1, len(text)
+	if i := strings.IndexByte(text[loc[1]:], '\n'); i >= 0 {
+		end = loc[1] + i
+	}
+	return strings.TrimSpace(text[start:end])
+}
+
 // OpenAt is when stage work may run next.
 func (g *Gate) OpenAt() time.Time {
 	return g.openAt

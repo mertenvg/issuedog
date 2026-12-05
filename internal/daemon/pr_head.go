@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/mertenvg/logr/v2"
 
@@ -86,6 +87,7 @@ func (d *Daemon) prNewHead(ctx context.Context, s *github.Snapshot, is state.Iss
 		return nil, nil
 	}
 	logr.Infof("%s/%s#%d: its branch %s is at %s, not at %s, its PR's verified head, so it's a new head the daemon didn't push", a.Owner, a.Repo, n, branch, tip, old)
+	d.prFound(d.prs[taskPR(is)], "push-moves-pr-updated", tip, time.Time{})
 	return &Move{To: state.Verifying, Trigger: state.TriggerNewHead, Key: key,
 		Fields: state.HeldStackFields(map[string]string{"head": tip}, is.Round), Text: renderNewHead(old, tip)}, nil
 }

@@ -199,7 +199,7 @@ func TestRefsDeleteClosesReplay(t *testing.T) {
 		return f
 	}
 	pass := func(f *Fake) error {
-		if err := f.Client(t).DeleteBranch(context.Background(), "o", "r", "issuedog/5-story"); err != nil {
+		if _, err := f.Client(t).DeleteBranch(context.Background(), "o", "r", "issuedog/5-story"); err != nil {
 			return fmt.Errorf("delete: %w", err)
 		}
 		return nil

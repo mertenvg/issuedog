@@ -357,10 +357,11 @@ func TestDroppedPREnd(t *testing.T) {
 // as any dropped child. One while it's listed merged into main with no
 // "Closes" line, as a task in a story's PR an admin retargeted there,
 // holds it for its PR, as an open PR does, not closing it as not planned,
-// and the next pass closes it as completed, for the owner's merge.
+// and the next pass closes it as completed, for the owner's merge. Each
+// case has its own origin: that close deletes T2's branch, which the
+// other case opens its PR from, as the two run in parallel.
 func TestDroppedPRNotOpen(t *testing.T) {
 	t.Parallel()
-	o := droppedPROrigin(t)
 	for name, end := range map[string]func(f *githubtest.Fake){
 		"closed": func(f *githubtest.Fake) { f.ClosePR(6, "owner") },
 		"merged": func(f *githubtest.Fake) {
@@ -370,6 +371,7 @@ func TestDroppedPRNotOpen(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			o := droppedPROrigin(t)
 			f, r := droppedPRFake(t, o, "pr-open")
 			end(f)
 			f.ForgetWrites()

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	gogithub "github.com/google/go-github/v92/github"
@@ -61,9 +63,15 @@ func (c *Client) LabelExists(ctx context.Context, owner, repo, name string) (boo
 // reports whether org is an org. It reads GET /orgs/{org}/issue-types,
 // which needs the organization permission Issue Types read. A 404 gives
 // isOrg false, with no error: a personal account, which has no issue
-// types, or an org the App can't see.
-func (c *Client) OrgIssueTypes(ctx context.Context, org string) (types []IssueTypeInfo, isOrg bool, err error) {
+// types, or an org the App can't see. user says org is a personal
+// account, as PersonalOwner tells, and then it observes whether the read
+// answers 404 (SPEC §16).
+func (c *Client) OrgIssueTypes(ctx context.Context, org string, user bool) (types []IssueTypeInfo, isOrg bool, err error) {
 	list, resp, err := c.Organizations.ListIssueTypes(ctx, org)
+	if user && resp != nil {
+		c.observe("issue-types-personal-404", resp.StatusCode == http.StatusNotFound,
+			fmt.Sprintf("the org issue-types read for a personal account answered %d", resp.StatusCode))
+	}
 	switch {
 	case resp != nil && resp.StatusCode == http.StatusNotFound:
 		return nil, false, nil
@@ -115,23 +123,48 @@ func (c *Client) RequiredChecks(ctx context.Context, owner, repo, branch string)
 // the rules into a field per type, and drops a type it doesn't know, so
 // the types are listed by field (branchRuleTypes), not in GitHub's order,
 // and an unknown one isn't listed. A 404 is an empty list, with no error.
-func (c *Client) BranchRuleTypes(ctx context.Context, owner, repo, branch string) ([]string, error) {
+// need, if not nil, says branch is the startup check's, a name that
+// doesn't exist, and the rule types it needs, and then it observes whether
+// the read answers 200 listing each of them (SPEC §16).
+func (c *Client) BranchRuleTypes(ctx context.Context, owner, repo, branch string, need []string) ([]string, error) {
 	var types []string
 	opts := &gogithub.ListOptions{PerPage: 100}
 	for {
 		rules, resp, err := c.Repositories.ListRulesForBranch(ctx, owner, repo, branch, opts)
 		switch {
 		case resp != nil && resp.StatusCode == http.StatusNotFound:
+			if need != nil {
+				c.observe("rules-branches-answers", false, "the branch-rules read for a branch name that doesn't exist answered 404")
+			}
 			return nil, nil
 		case err != nil:
 			return nil, fmt.Errorf("rule types on %s in %s/%s: %w", branch, owner, repo, err)
 		}
 		types = append(types, branchRuleTypes(rules)...)
 		if resp.NextPage == 0 {
+			if need != nil {
+				c.observeRuleTypes(types, need)
+			}
 			return types, nil
 		}
 		opts.Page = resp.NextPage
 	}
+}
+
+// observeRuleTypes observes whether the branch-rules read of the startup
+// check's branch, which answered 200, listed each type in need (SPEC §16).
+func (c *Client) observeRuleTypes(types, need []string) {
+	var missing []string
+	for _, t := range need {
+		if !slices.Contains(types, t) {
+			missing = append(missing, t)
+		}
+	}
+	if len(missing) > 0 {
+		c.observe("rules-branches-answers", false, "the branch-rules read for a branch name that doesn't exist answered 200 without "+strings.Join(missing, ", "))
+		return
+	}
+	c.observe("rules-branches-answers", true, "the branch-rules read for a branch name that doesn't exist answered 200 with "+strings.Join(need, ", "))
 }
 
 // branchRuleTypes is the type of each rule in rules, one entry a rule, by

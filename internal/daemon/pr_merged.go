@@ -100,6 +100,7 @@ func (d *Daemon) prMerged(ctx context.Context, s *github.Snapshot, is state.Issu
 	if !ok {
 		return nil, nil
 	}
+	d.prMergedEvidence(ctx, mg)
 	if !mg.App && !mg.Trusted {
 		logr.Infof("%s/%s#%d: its PR #%d was merged into %s by %q, who isn't trusted, so it closes nothing, and the task is handed off",
 			a.Owner, a.Repo, n, p.Number, mg.PR.Base, mg.PR.MergedBy)
@@ -222,7 +223,7 @@ func (d *Daemon) prMergedWrites(ctx context.Context, s *github.Snapshot, is stat
 			return fmt.Errorf("carry the tip's check over: %w", err)
 		}
 	}
-	if err := d.prBranchDelete(ctx, s, mg.PR.HeadSHA); err != nil {
+	if err := d.prBranchDelete(ctx, s, mg.PR.HeadSHA, !mg.App); err != nil {
 		return fmt.Errorf("delete its branch: %w", err)
 	}
 	return nil
@@ -323,7 +324,10 @@ func renderTipCarry(story, n, pr int, branch, commit, tip, head, link string) st
 // it, is fine, and so is a delete GitHub answers for one gone since. A
 // branch whose tip isn't head, as one pushed to since the merge, is kept,
 // and so are two with its prefix, each warned of once (storyWarnOnce).
-func (d *Daemon) prBranchDelete(ctx context.Context, s *github.Snapshot, head string) error {
+// After a trusted user's merge, trusted, a branch gone, at the sync or to
+// the delete, confirms auto-delete-head-branch, and one the delete
+// removes refutes it (SPEC §16).
+func (d *Daemon) prBranchDelete(ctx context.Context, s *github.Snapshot, head string, trusted bool) error {
 	a, n := d.Step.Applier, s.Number
 	branches, err := d.Clone.Branches(ctx, taskBranchPrefix(n))
 	if err != nil {
@@ -339,15 +343,18 @@ func (d *Daemon) prBranchDelete(ctx context.Context, s *github.Snapshot, head st
 		return fmt.Errorf("name the task's branch: %w", err)
 	case tip == "":
 		logr.Debugf("%s/%s#%d: its branch is gone already", a.Owner, a.Repo, n)
+		d.prAutoDeleted(n, trusted, true)
 		return nil
 	case tip != head:
 		d.storyWarnOnce(n, "merged-branch:"+name+"@"+tip, "%s/%s#%d: its branch %s is at %s, not its PR's merged head %s, so it's kept",
 			a.Owner, a.Repo, n, name, tip, head)
 		return nil
 	}
-	if err := a.Client.DeleteBranch(ctx, a.Owner, a.Repo, name); err != nil {
+	gone, err := a.Client.DeleteBranch(ctx, a.Owner, a.Repo, name)
+	if err != nil {
 		return fmt.Errorf("delete %s: %w", name, err)
 	}
+	d.prAutoDeleted(n, trusted, gone)
 	logr.Infof("%s/%s#%d: its PR merged, so its branch %s is deleted", a.Owner, a.Repo, n, name)
 	return nil
 }

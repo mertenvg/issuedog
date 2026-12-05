@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	gogithub "github.com/google/go-github/v92/github"
 )
@@ -35,6 +36,7 @@ func (c *Client) CreateChild(ctx context.Context, owner, repo string, child NewC
 	if is.GetNumber() == 0 {
 		return nil, fmt.Errorf("create issue %q in %s/%s: %w", child.Title, owner, repo, errNoNumber)
 	}
+	c.evidenceCreated(owner, repo, is, child)
 	return is, nil
 }
 
@@ -53,6 +55,7 @@ func (c *Client) SubIssues(ctx context.Context, owner, repo string, parent int) 
 	for _, s := range subs {
 		issues = append(issues, (*gogithub.Issue)(s))
 	}
+	c.evidenceSubIssues(issues)
 	return issues, nil
 }
 
@@ -113,8 +116,14 @@ func (c *Client) Blocking(ctx context.Context, owner, repo string, number int) (
 // listings. It isn't idempotent: GitHub refuses a link that's gone, with a
 // 404 in the fake, which the error wraps as a *gogithub.ErrorResponse, so a
 // caller that may replay reads BlockedBy, or the blocker's Blocking, first.
+// It observes whether the removal succeeds, as 204, or the 200 the fake
+// and GitHub's docs give, or answers 404 (SPEC §16).
 func (c *Client) RemoveBlockedBy(ctx context.Context, owner, repo string, number int, blockerID int64) error {
-	if _, _, err := c.Issues.RemoveBlockedBy(ctx, owner, repo, int64(number), blockerID); err != nil {
+	_, resp, err := c.Issues.RemoveBlockedBy(ctx, owner, repo, int64(number), blockerID)
+	if resp != nil && (resp.StatusCode < 300 || resp.StatusCode == http.StatusNotFound) {
+		c.observe("blocked-by-delete", resp.StatusCode < 300, fmt.Sprintf("removing a blocked_by link answered %d", resp.StatusCode))
+	}
+	if err != nil {
 		return fmt.Errorf("remove issue ID %d as blocking %s/%s#%d: %w", blockerID, owner, repo, number, err)
 	}
 	return nil

@@ -511,7 +511,7 @@ func (r *Runs) prPush(ctx context.Context, n int, head string, want prWant) erro
 	if err != nil {
 		return fmt.Errorf("push #%d's head: %w", n, err)
 	}
-	if err := r.Daemon.Clone.Push(ctx, token, head, want.Branch, want.Tip); err != nil {
+	if err := r.Daemon.push(ctx, token, head, want.Branch, want.Tip, false); err != nil {
 		return fmt.Errorf("push #%d's head: %w", n, err)
 	}
 	return nil
@@ -665,6 +665,9 @@ func (r *Runs) prWrite(ctx context.Context, n int, want prWant, pr *github.PullR
 	if pr.State != "open" {
 		open := "open"
 		p, err := a.Client.UpdatePullRequest(ctx, a.Owner, a.Repo, pr.Number, nil, nil, &open)
+		if tip, terr := r.Daemon.Clone.Resolve(ctx, "refs/heads/"+want.Branch); terr == nil {
+			r.Daemon.prReopened(ctx, pr.Number, pr.HeadSHA, tip, err)
+		}
 		switch {
 		case errors.Is(err, github.ErrReopenRefused):
 			logr.Infof("%s/%s#%d: GitHub won't reopen its PR #%d, so a new one is opened: %v", a.Owner, a.Repo, n, pr.Number, err)
