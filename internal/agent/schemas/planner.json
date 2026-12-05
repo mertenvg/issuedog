@@ -101,7 +101,7 @@
           "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
         },
         "items": {
-          "description": "The stories or tasks, in plan order. In a revision, every child of the approved plan too, each once.",
+          "description": "The stories or tasks, in plan order. In a revision, every child of the current plan too, each once.",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -120,7 +120,7 @@
                 "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
               },
               "status": {
-                "description": "Only in a revision, of an issue planned before, and there on every item: kept, changed or dropped for a child of the approved plan, new for any other item. A kept or dropped item has id, title and status only.",
+                "description": "Only in a revision, of an issue planned before, and there on every item: kept, changed or dropped for a child of the current plan, new for any other item. A kept or dropped item has id, title and status only.",
                 "enum": ["kept", "changed", "new", "dropped"]
               },
               "outcome": {

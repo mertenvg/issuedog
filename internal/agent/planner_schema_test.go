@@ -662,3 +662,46 @@ func TestPlannerSchemaAssumptions(t *testing.T) {
 		t.Errorf("assumptions description %q, want %q", got, want)
 	}
 }
+
+// A revision's items and statuses name the children of the current plan, and
+// no description in the schema says a plan is approved (#907).
+func TestPlannerSchemaNoApprovedPlan(t *testing.T) {
+	t.Parallel()
+	raw, err := StageSchema("planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		path []any
+		want string
+	}{
+		{"items", []any{"properties", "plan", "properties", "items", "description"}, "In a revision, every child of the current plan too, each once."},
+		{"status", []any{"properties", "plan", "properties", "items", "items", "properties", "status", "description"}, "kept, changed or dropped for a child of the current plan, new for any other item."},
+	} {
+		if got, _ := valueAt(t, doc, c.path...).(string); !strings.Contains(got, c.want) {
+			t.Errorf("%s description %q doesn't say %q", c.name, got, c.want)
+		}
+	}
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			if d, ok := v["description"].(string); ok && strings.Contains(strings.ToLower(d), "approv") {
+				t.Errorf("planner.json has a description on approving: %q", d)
+			}
+			for _, c := range v {
+				walk(c)
+			}
+		case []any:
+			for _, c := range v {
+				walk(c)
+			}
+		}
+	}
+	walk(doc)
+}
