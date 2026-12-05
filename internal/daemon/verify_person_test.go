@@ -780,8 +780,9 @@ func TestPersonHeadVerifierReplay(t *testing.T) {
 				if _, ok := fields["attempt"]; ok || fields["run"] != "saved" || fields["head"] != tip {
 					t.Errorf("after the replay, the move's marker has %v; want run=saved, head=%s, and no attempt", fields, tip)
 				}
-				if got := f.State().PRs[0].Body; got != personFailedBody(tip) {
-					t.Errorf("after the replay, the PR's body =\n%s\nwant\n%s", got, personFailedBody(tip))
+				// It waits on the owner at pr-open, so it ends in the cc line.
+				if want := personFailedBody(tip) + "\n\ncc @" + digestRunOwner; f.State().PRs[0].Body != want {
+					t.Errorf("after the replay, the PR's body =\n%s\nwant\n%s", f.State().PRs[0].Body, want)
 				}
 			}
 		})

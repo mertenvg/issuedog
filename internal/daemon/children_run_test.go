@@ -473,11 +473,12 @@ func TestChildrenRun(t *testing.T) {
 	// record names has closed, lists S1 as a finished story, keyed done-3,
 	// ranked after every other kind of item of the same score, but first
 	// here, as it blocks S2, announces it once and assigns mertenvg on it
-	// (#278).
+	// (#278). S1 says so itself too, in a comment that ends in the cc
+	// line (#1103).
 	f.CloseBy(5, childrenRunOwner)
 	f.CloseBy(6, childrenRunOwner)
 	l.step("the tasks closed", 3, "POST /issues/6/labels", "DELETE /issues/6/labels/stage:needs-human",
-		"POST /issues/5/labels", "DELETE /issues/5/labels/stage:ready", "POST /issues/2/comments", "PATCH /issues/2", "POST /issues/3/assignees")
+		"POST /issues/5/labels", "DELETE /issues/5/labels/stage:ready", "POST /issues/3/comments", "POST /issues/2/comments", "PATCH /issues/2", "POST /issues/3/assignees")
 	l.labels("the tasks closed", 5, true, "effort:medium", "model:sonnet", "priority:p1", "scope:booking", "stage:completed", "type:task")
 	l.labels("the tasks closed", 6, true, "priority:p1", "scope:infra", "stage:completed", "type:task")
 	news := "New on the digest, waiting on you:\n\n" +

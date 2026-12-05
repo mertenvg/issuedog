@@ -352,10 +352,11 @@ func TestFollowUpsNothingToFile(t *testing.T) {
 }
 
 // filingErr is the followups state error on task #1 for the pass in
-// comment pass, while its latest move is in comment move, saying why.
+// comment pass, while its latest move is in comment move, saying why and
+// ending in the cc line of the filing daemon's notify, owner.
 func filingErr(pass, move int64, why string) string {
 	return "I can't file the follow-ups of [this pass](" + filingLink(pass) + "), as " + why + ", so I've stopped filing them. " +
-		"I won't try again until this issue moves, as by `/hold` and `/resume`. The daemon's log has the error.\n\n" +
+		"I won't try again until this issue moves, as by `/hold` and `/resume`. The daemon's log has the error.\n\ncc @owner\n\n" +
 		"<!-- issuedog:error kind=followups key=" + strconv.FormatInt(pass, 10) + "-" + strconv.FormatInt(move, 10) + " -->"
 }
 

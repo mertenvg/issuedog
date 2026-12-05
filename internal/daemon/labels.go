@@ -372,7 +372,7 @@ func (a *Applier) disagreement(ctx context.Context, s *github.Snapshot, dirty fu
 			return fmt.Errorf("report disagreement: %w", err)
 		}
 		// The labels are someone else's text, so a marker in them is escaped.
-		if err := a.comment(ctx, s, join(github.Escape(text), marker)); err != nil {
+		if err := a.comment(ctx, s, join(github.Escape(discCC(text, a.Notify)), marker)); err != nil {
 			return fmt.Errorf("report disagreement: %w", err)
 		}
 		logr.Errorf("state error: %s", desc)

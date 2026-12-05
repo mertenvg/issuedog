@@ -78,9 +78,9 @@ func TestChildrenKeptGone(t *testing.T) {
 
 			f := run(t, tt.setup, pass)
 			st := f.State()
-			want := "I can't create the children of plan rev 2, as " + tt.why +
-				". I won't try again until this issue moves, as by `/hold` and `/resume`. The daemon's log has the error.\n\n" +
-				childrenCrashError(goneMoveID(t, f))
+			want := errCC("I can't create the children of plan rev 2, as "+tt.why+
+				". I won't try again until this issue moves, as by `/hold` and `/resume`. The daemon's log has the error.\n\n"+
+				childrenCrashError(goneMoveID(t, f)), "owner")
 			if got := childrenCrashErrors(st.Issues[0]); !reflect.DeepEqual(got, []string{want}) {
 				t.Errorf("issue 1's state errors are\n%q\nwant one\n%q", got, want)
 			}
@@ -121,9 +121,9 @@ func TestChildrenKeptGoneBlockedByChangedHuman(t *testing.T) {
 
 	f := run(t, setup, pass)
 	st := f.State()
-	want := "I can't create the children of plan rev 2, as no child of T2 is found, though the revision keeps or changes it, " +
-		"as when it was deleted, moved to another repo or unlinked from this issue. I won't try again until this issue moves, as by `/hold` and `/resume`. " +
-		"The daemon's log has the error.\n\n" + childrenCrashError(goneMoveID(t, f))
+	want := errCC("I can't create the children of plan rev 2, as no child of T2 is found, though the revision keeps or changes it, "+
+		"as when it was deleted, moved to another repo or unlinked from this issue. I won't try again until this issue moves, as by `/hold` and `/resume`. "+
+		"The daemon's log has the error.\n\n"+childrenCrashError(goneMoveID(t, f)), "owner")
 	if got := childrenCrashErrors(st.Issues[0]); !reflect.DeepEqual(got, []string{want}) {
 		t.Errorf("issue 1's state errors are\n%q\nwant one\n%q", got, want)
 	}
@@ -165,9 +165,9 @@ func TestChildrenKeptUnlinkedAdopted(t *testing.T) {
 
 	f := run(t, setup, pass)
 	st := f.State()
-	want := "I can't create the children of plan rev 2, as no child of T3 is found, though the revision keeps or changes it, " +
-		"as when it was deleted, moved to another repo or unlinked from this issue. I won't try again until this issue moves, " +
-		"as by `/hold` and `/resume`. The daemon's log has the error.\n\n" + childrenCrashError(goneMoveID(t, f))
+	want := errCC("I can't create the children of plan rev 2, as no child of T3 is found, though the revision keeps or changes it, "+
+		"as when it was deleted, moved to another repo or unlinked from this issue. I won't try again until this issue moves, "+
+		"as by `/hold` and `/resume`. The daemon's log has the error.\n\n"+childrenCrashError(goneMoveID(t, f)), "owner")
 	if got := childrenCrashErrors(st.Issues[0]); !reflect.DeepEqual(got, []string{want}) {
 		t.Errorf("issue 1's state errors are\n%q\nwant one\n%q", got, want)
 	}

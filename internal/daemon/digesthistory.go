@@ -245,7 +245,7 @@ func (d *Daemon) digestHistoryReport(ctx context.Context, is *gogithub.Issue) {
 		logr.Errorf("report %s/%s#%d's edit history that failed to read: %v", a.Owner, a.Repo, n, err)
 		return
 	}
-	c, resp, err := a.Client.Issues.CreateComment(ctx, a.Owner, a.Repo, n, gogithub.IssueCommentRequest{Body: join(digestHistoryText(h, digestMarkedBody(is)), marker)})
+	c, resp, err := a.Client.Issues.CreateComment(ctx, a.Owner, a.Repo, n, gogithub.IssueCommentRequest{Body: join(discCC(digestHistoryText(h, digestMarkedBody(is)), a.Notify), marker)})
 	if moved := digestMoved(a, resp, nil); moved != nil {
 		err = moved // a redirected POST, a GET of the comments, posted nothing, whether that decoded or not
 	}
