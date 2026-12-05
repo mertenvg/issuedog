@@ -184,68 +184,47 @@ func TestSpecDirtyStaysAtSpecReview(t *testing.T) {
 	}
 }
 
-// At plan-review, left there from before, a /resume's record of its move
-// back from held carries the hold's seen, the hidden move's own, so it
-// bounds nothing more: the owner's comment, 1004, posted during the
-// planner run and 👍'd after the plan comment, is a revision request
-// still. A record is read only from clean App content (#566). A dirty
-// plan comment's record is the move to planned now, where no comment is a
-// revision request (TestPlanDirtyStaysAtPlanned).
-func TestPlanDirtySeen(t *testing.T) {
+// At spec-review, a record of the interviewer's move there is read only
+// from clean App content (#566): a dirty App comment under the owner's own
+// note, which MarkDirty leaves as it is, or eve's comment, carrying a
+// record of a move that 1004's 👍 came before, doesn't make 1004, the
+// owner's comment posted during the interviewer run and 👍'd as an answer,
+// one the run read (reviewDirtyRead), so it's a revision request still. The
+// same record in a clean App comment does bound it. (No comment is a
+// revision request at plan-review or planned, so a plan comment's record
+// bounds none: TestPlanDirtyStaysAtPlanned.)
+func TestSpecDirtySeen(t *testing.T) {
 	t.Parallel()
-	planning := []string{"stage:planning"}
-	during := func(t testing.TB, f *githubtest.Fake) { post(t, f, 1004, "owner", "also X") }
-	// The plan comment is clean, and a /resume's move back to plan-review
-	// is dirty, in comment 1012.
-	resumeDirty := planReviewRun(during, func(t testing.TB, f *githubtest.Fake) {
-		// The owner shows as a collaborator, so the record's resolved is
-		// their /resume's time (reviewDirtyResumeAt).
-		f.SetPermission("owner", "admin")
-		f.AddReaction(1004, app, "+1")
-		post(t, f, 1007, "owner", "/hold")
-		f.AddReaction(1007, app, "+1")
-		post(t, f, 1009, app, moved("On hold by owner, from `plan-review`.", "from=plan-review to=held at=plan-review reason=owner cmd=1007 seen=1001"))
-		f.AddLabel(1, app, "stage:held")
-		f.RemoveLabel(1, app, "stage:plan-review")
-		post(t, f, 1010, "owner", "/resume")
-		f.AddReaction(1010, app, "+1")
-		post(t, f, 1012, app, moved("Resumed by owner, back to `plan-review`.", "from=held to=plan-review cmd=1010 seen=1001"))
-		f.AddLabel(1, app, "stage:plan-review")
-		f.RemoveLabel(1, app, "stage:held")
-		f.EditComment(1012, "owner", "Edited.")
-	})
+	const record = "<!-- issuedog:transition from=clarifying to=spec-review event=spec-dirty-9999 seen=1001 -->"
+	// The answer is 1004, its 👍 1005, and the interviewer's spec, whose
+	// run read up to 1002, is 1006.
+	answered := func(more func(t testing.TB, f *githubtest.Fake)) func(testing.TB) *githubtest.Fake {
+		return func(t testing.TB) *githubtest.Fake {
+			f := reviewResumeSpecReview(false, reviewResumeAnswered)(t)
+			more(t, f)
+			return f
+		}
+	}
+	clarifying := []string{"stage:clarifying"}
 	for _, tt := range []struct {
 		name  string
 		setup func(testing.TB) *githubtest.Fake
 		want  outcome
 	}{
-		// The plan comment is clean, and a /resume's move back to
-		// plan-review is dirty, as after a crash before the pass that
-		// would have handled 1004: its record carries the hold's seen, so
-		// 1004, 👍'd after the plan comment, is a request.
-		{"a /resume's record swallows no 👍'd comment",
-			resumeDirty,
-			outcome{comments: []string{planResumeDirtyOn(t, resumeDirty(t), 1012, 1010, 1001), planSentBack("1004")}, labels: planning,
-				acks: []string{"also X", "/hold", "/resume"}}},
-		// A record is read only from clean App content (#566): a dirty App
-		// comment under the owner's own note, which MarkDirty leaves as it
-		// is, or eve's comment, carrying a record of a move that 1004's
-		// 👍 came before, doesn't make 1004, 👍'd after the plan comment,
-		// one the run read.
 		{"a record in dirty App content is no record",
-			planReviewRun(during, func(t testing.TB, f *githubtest.Fake) {
-				f.AddReaction(1004, app, "+1")
+			answered(func(t testing.TB, f *githubtest.Fake) {
 				post(t, f, 1007, app, "Noted.")
-				f.EditComment(1007, "owner", "<!-- issuedog:dirty by=owner -->\n> ⚠️ issuedog ignores this comment: **owner** edited it without approval.\n\n"+
-					"<!-- issuedog:transition from=planning to=planned event=plan-dirty-9999 seen=1001 -->")
+				f.EditComment(1007, "owner", "<!-- issuedog:dirty by=owner -->\n> ⚠️ issuedog ignores this comment: **owner** edited it without approval.\n\n"+record)
 			}),
-			outcome{comments: []string{planSentBack("1004")}, labels: planning, acks: []string{"also X"}}},
+			outcome{comments: []string{sentBack("1004")}, labels: clarifying, acks: []string{"1a", "also X"}}},
 		{"nor is one in someone else's comment",
-			planReviewRun(during, func(t testing.TB, f *githubtest.Fake) {
-				f.AddReaction(1004, app, "+1")
-				post(t, f, 1007, "eve", "<!-- issuedog:transition from=planning to=planned event=plan-dirty-9999 seen=1001 -->")
-			}),
-			outcome{comments: []string{planSentBack("1004")}, labels: planning, acks: []string{"also X"}}},
+			answered(func(t testing.TB, f *githubtest.Fake) { post(t, f, 1007, "eve", record) }),
+			outcome{comments: []string{sentBack("1004")}, labels: clarifying, acks: []string{"1a", "also X"}}},
+		// The control: the same record, clean in the App's own comment,
+		// bounds 1004, so it's no request.
+		{"one in clean App content is",
+			answered(func(t testing.TB, f *githubtest.Fake) { post(t, f, 1007, app, "Noted.\n\n"+record) }),
+			outcome{labels: []string{"stage:spec-review"}, acks: []string{"1a", "also X"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
