@@ -560,9 +560,10 @@ func (r *Runs) prMainCheck(ctx context.Context, n int, head string, t VerifyTarg
 // it waits, kept in memory (Daemon.prWaiting), with no write, and step 2
 // makes it on the first pass the worker is free, while the target is still
 // at t (prWaitingMain). A task in a story's move waits the same way while
-// a failure on its story branch is open and the task isn't its bug
-// (prReviewTipWait), so step 2 makes it once the failure closes (SPEC
-// §3.4's A story's waits). Otherwise, before the move, it reads the issue
+// a failure on its story branch is open and the task isn't its bug, or
+// its story's direction round is open (prReviewTipWait), so step 2 makes
+// it once the failure closes and the round is answered (SPEC §3.4's A
+// story's waits). Otherwise, before the move, it reads the issue
 // again, and runs CheckLabels and the look for discussion triggers on it,
 // as verifyFindings does (SPEC §8.2): a task closed, gone, held, or moved
 // since the checks started gets no move.

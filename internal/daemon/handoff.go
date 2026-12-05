@@ -273,6 +273,9 @@ func branchMergeBasesDetail(branch, target string, err error) string {
 // or that step 2 merged a task's PR onto, which isn't the tip any more
 // (tipMergedOnto), or a failure open on the branch, for any task but its
 // bug.
+// Before its branch, an open direction round on its story (roundWait)
+// starts no run either, for any task in the story, its failure's bug
+// included, keyed by the round, so it's logged once a round.
 // It reads only the snapshots step 1 left, the bare repo and what step 4
 // judged, so it costs no request: the parent's dirty content is kept from
 // step 1 (Applier.Dirty).
@@ -296,6 +299,13 @@ func (r *Runs) storyStart(ctx context.Context, st Stage, s *github.Snapshot) (ru
 	case !ok:
 		r.startWaitOnce(n, "parent:"+strconv.Itoa(s.Parent), "#%d: no %s run: its parent, #%d, is no open story or epic planned into tasks in this repo, so it has no story branch to start from",
 			n, st.Agent(), s.Parent)
+		return runStart{}, false, nil
+	}
+	switch round, why, err := d.roundWait(ctx, story); {
+	case err != nil:
+		return runStart{}, false, fmt.Errorf("#%d: %w", n, err)
+	case why != "":
+		r.startWaitOnce(n, roundKey(story.Number, round), "#%d: no %s run: %s", n, st.Agent(), why)
 		return runStart{}, false, nil
 	}
 	branch, tip, err := d.storyBranch(ctx, story)

@@ -247,11 +247,12 @@ func (d *Daemon) prReviewMove(ctx context.Context, s *github.Snapshot, is state.
 // memory with no write (prWaitOn), because s is in a story whose story
 // branch's tip has no App issuedog/tip naming the branch as success, or
 // has no such tip to name (prStoryTip), or has a failure open on it that
-// s isn't the bug of (failureWait): its run couldn't start from there
+// s isn't the bug of (failureWait), or whose direction round is open
+// (roundWait): its run couldn't start from there
 // (storyStart, SPEC §3.4), so the task would hold the worker at
 // in-progress for nothing. It waits as a move does for the worker
-// (prWait): step 2 makes it on the first pass the tip has its success, and
-// the failure is closed (prWaitingTip), unless the task or its PR changed
+// (prWait): step 2 makes it on the first pass the tip has its success,
+// the failure is closed and the round answered (prWaitingTip), unless the task or its PR changed
 // since (prWaitingFor). Any other move, and one of a task with no parent,
 // never waits here. It costs no request.
 func (d *Daemon) prReviewTipWait(ctx context.Context, s *github.Snapshot, m Move) (bool, error) {
@@ -263,9 +264,15 @@ func (d *Daemon) prReviewTipWait(ctx context.Context, s *github.Snapshot, m Move
 	case err != nil:
 		return false, fmt.Errorf("read its story branch's tip: %w", err)
 	case why == "":
-		if why = d.failureWait(s, branch, tip); why == "" {
-			return false, nil
+		why = d.failureWait(s, branch, tip)
+	}
+	if story := d.snaps[s.Parent]; why == "" && story != nil {
+		if _, why, err = d.roundWait(ctx, story); err != nil {
+			return false, err
 		}
+	}
+	if why == "" {
+		return false, nil
 	}
 	d.prWaitOn(s.Number, m, "at "+string(state.PROpen)+", as "+why+", so its run couldn't start")
 	return true, nil

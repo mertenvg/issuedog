@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/mertenvg/logr/v2"
@@ -353,4 +354,30 @@ const failureTipWhy = "isn't one step 4 judged that passes rule 2, which a failu
 // target for that.
 func failureMovedPast(is state.Issue, tip string) bool {
 	return tip != "" && failureBugOf(is, is.Origin.Story) && is.Origin.Tip != tip
+}
+
+// roundWait is why a task in story waits on the story's direction round,
+// or "" when none is open, with the round's number, "" too with none
+// (SPEC §3.4's A story's waits, §9.1): while a round a task in it asked on
+// the story is open (storyRoundOpen), judged on story with its dirty
+// content (Applier.Dirty, kept from step 1), no task in it is picked,
+// starts an implementer run or moves into in-progress at pr-open, a
+// failure's bug included, uncounted, until a later move answers it.
+func (d *Daemon) roundWait(ctx context.Context, story *github.Snapshot) (round, why string, err error) {
+	a := d.Step.Applier
+	dirt, err := a.Dirty(ctx, story, d.Step.Trust)
+	if err != nil {
+		return "", "", fmt.Errorf("read story #%d's round: %w", story.Number, err)
+	}
+	m, open := storyRoundOpen(state.Derive(story, a.AppSlug, dirt.Has))
+	if !open {
+		return "", "", nil
+	}
+	round = m.Fields["round"]
+	return round, fmt.Sprintf("its story #%d's round %s, asked for #%s, waits for an answer", story.Number, round, m.Fields[fieldTask]), nil
+}
+
+// roundKey is the key a wait on story's round round is logged once by.
+func roundKey(story int, round string) string {
+	return "round:" + strconv.Itoa(story) + ":" + round
 }
