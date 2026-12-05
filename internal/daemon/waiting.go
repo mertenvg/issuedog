@@ -482,7 +482,7 @@ func waitFind(in waitInput) ([]waitItem, error) {
 			break
 		}
 		// An issue is one story at most: its key is done-<n>.
-		add(waitDone, "", state.BodyID, waitDoneLines(children))
+		add(waitDone, "", state.BodyID, waitDoneLines(children, is))
 		items[len(items)-1].Key = fmt.Sprintf("%s-%d", waitKeyPrefix[waitDone], s.Number)
 		items[len(items)-1].Children = children
 	case followUpApprovable(s, is):
@@ -1127,10 +1127,17 @@ func waitDoneChildren(in waitInput, is state.Issue) ([]int, error) {
 	return children, nil
 }
 
-// waitDoneLines are a finished story's lines (#278): that it waits for
-// story verification, then the children its record names, or that its
-// record names none, as after a revision that drops every child.
-func waitDoneLines(children []int) []waitLine {
+// waitDoneLines are a finished story's lines (#278), is being its state:
+// that it waits for story verification, which the daemon runs, or, when
+// its latest clean story-verify marker is a pass (storyVerdictLatest),
+// that verification passed on that marker's tip and the story waits for
+// its PR to main, which the owner opens by hand for now; then the children
+// its record names, or that its record names none, as after a revision
+// that drops every child. A pass that leaves nothing to merge closes the
+// story, and a findings verdict files tasks below it, which keep the item
+// out while they're open (digestDoneStands): once they close, it waits
+// for verification again, on its new sub-issue list.
+func waitDoneLines(children []int, is state.Issue) []waitLine {
 	refs := make([]string, len(children))
 	for i, c := range children {
 		refs[i] = "#" + strconv.Itoa(c)
@@ -1139,10 +1146,12 @@ func waitDoneLines(children []int) []waitLine {
 	if len(children) == 0 { // a revision left none (state.CreatedNone, #297)
 		those = "Its plan's latest revision left it no children."
 	}
-	return []waitLine{
-		{Text: "Every child of this story is closed, so it waits for story verification, which runs by hand for now. Close it once that passes."},
-		{Text: those},
+	first := "Every child of this story is closed, so it waits for story verification, which issuedog runs on its story branch's tip, or on `main` with no branch."
+	if verdict, tip := storyVerdictLatest(is); verdict == verdictPass && tip != "" {
+		first = fmt.Sprintf("Every child of this story is closed, and story verification passed on `%s`, the tip of its story branch, so it waits for its PR to `main`. "+
+			"issuedog doesn't open that PR yet: open it by hand, and close this story once it merges.", tip)
 	}
+	return []waitLine{{Text: first}, {Text: those}}
 }
 
 // waitPlanItemRE is a plan item's ID, as the planner's schema has it: S
