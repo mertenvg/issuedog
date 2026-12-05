@@ -3,11 +3,9 @@
 package config
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -297,26 +295,27 @@ func Load(ctx context.Context, r Reader) (*Config, error) {
 	return c, nil
 }
 
+// LoadWith reads Path from main once and parses it with the overrides, as
+// ParseWith does. It returns the file's bytes whenever it read them, even
+// when parsing fails, so the caller can parse them again, with other
+// overrides, without reading main again.
+func LoadWith(ctx context.Context, r Reader, overrides []Override) ([]byte, *Config, error) {
+	data, err := r.ReadFile(ctx, Path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load config: %w", err)
+	}
+	c, err := ParseWith(data, overrides)
+	if err != nil {
+		return data, nil, fmt.Errorf("load config: %w", err)
+	}
+	return data, c, nil
+}
+
 // Parse decodes data over the defaults and validates the result. An unknown
 // key or a value of the wrong type is an error naming it. A key that is set
 // replaces its default; a list is replaced, not appended to.
 func Parse(data []byte) (*Config, error) {
-	c := Defaults()
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(c); err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("parse %s: %w", Path, err)
-	}
-	switch err := dec.Decode(&yaml.Node{}); {
-	case err == nil:
-		return nil, fmt.Errorf("parse %s: more than one YAML document", Path)
-	case !errors.Is(err, io.EOF):
-		return nil, fmt.Errorf("parse %s: %w", Path, err)
-	}
-	if err := c.validate(); err != nil {
-		return nil, fmt.Errorf("validate %s: %w", Path, err)
-	}
-	return c, nil
+	return ParseWith(data, nil)
 }
 
 func (c *Config) validate() error {

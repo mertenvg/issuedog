@@ -1721,6 +1721,8 @@ Model and effort keys:
 
 Changes to this file go through a human-authored PR (section 6.3).
 
+Installation overrides change one installation's config without a PR. A settings issue (section 9) sets them, and each is a dotted key, such as `stages.model.planner` or `verify.command_timeout`, with its value as one line of YAML: `opus`, `30m`, or a list as a flow sequence, `["t.Skip(", "@skip"]`. The daemon applies them over `main`'s file, in key order, by the file's own rules: an unknown key or a value of the wrong type is refused, a list replaces the list whole as a set key in the file does, and the result must pass every rule above. A refusal names the override's key. Keys that decide what runs, who is told and what is trusted are protected, and no override may set them, any key under them, or a key that holds one, such as `verify`: `types`, `notify`, `verify.commands`, `verify.story_commands`, `verify.config_paths`, `verify.binary_allow`, `verify.protected_paths`, `escalate`, `network`, `usage_limit` and `cross_repo`. Only `main`'s file sets those.
+
 ## 14. Cross-repo work
 
 - **Proposing.** A planner may propose an issue in another repo listed in `cross_repo.allowed`.
