@@ -288,7 +288,7 @@ func TestPlannerParent(t *testing.T) {
 		{Number: 8, Title: "A sibling\nsplit", State: "closed", Type: "story", Stage: state.Planned},
 		{Number: 3, Repo: "o/other", Title: "Elsewhere <!-- y -->", State: "open"},
 	}
-	got, untrusted := plannerParent(parent(), "issuedog", Dirt{}, plannerTrustedParent{}, subs, 7)
+	got, untrusted := plannerParent(parent(), "issuedog", Dirt{}, plannerTrustedParent{}, subs, 7, "story")
 	want := "# Parent #1\n\nThis story's parent, which its plan belongs to.\n\n- Title: The epic &lt;!-- x -->\n- Type: epic\n\n" +
 		"## Body\n\n```text\nThe spec.\n```\n\n" +
 		"## Latest plan\n\nRevision 2 of the parent's plan, in comment 10 by issuedog:\n\n```text\n### Plan for #1 (rev 2)\n\nS1. Build it.\n```\n\n" +
@@ -302,7 +302,7 @@ func TestPlannerParent(t *testing.T) {
 	// A title and body its untrusted author changed after admission are
 	// notes in parent.md, and in untrusted.md's sections instead. A dirty
 	// body is left out, whoever edited it after admission.
-	got, untrusted = plannerParent(parent(), "issuedog", Dirt{}, plannerTrustedParent{TitleBy: "eve", BodyBy: "eve"}, subs, 7)
+	got, untrusted = plannerParent(parent(), "issuedog", Dirt{}, plannerTrustedParent{TitleBy: "eve", BodyBy: "eve"}, subs, 7, "story")
 	for _, w := range []string{
 		"- Title: eve changed the parent's title after it was admitted, so it's in untrusted.md, as untrusted data.\n",
 		"## Body\n\neve edited the parent's body after it was admitted, so it's in untrusted.md, as untrusted data.\n\n",
@@ -322,7 +322,7 @@ func TestPlannerParent(t *testing.T) {
 	if strings.Join(untrusted, "\n") != strings.Join(wantUntrusted, "\n") {
 		t.Errorf("untrusted =\n%s\nwant\n%s", strings.Join(untrusted, "\n"), strings.Join(wantUntrusted, "\n"))
 	}
-	got, untrusted = plannerParent(parent(), "issuedog", Dirt{state.BodyID: "mallory"}, plannerTrustedParent{BodyBy: "eve"}, subs, 7)
+	got, untrusted = plannerParent(parent(), "issuedog", Dirt{state.BodyID: "mallory"}, plannerTrustedParent{BodyBy: "eve"}, subs, 7, "story")
 	if !strings.Contains(got, "## Body\n\nSomeone edited the parent's body without approval, so it's left out.") || len(untrusted) != 0 {
 		t.Errorf("with a dirty body, parent.md =\n%s\nand untrusted %q; want the body left out, and in no file", got, untrusted)
 	}
@@ -351,7 +351,7 @@ func TestPlannerParent(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, _ := plannerParent(tt.s, "issuedog", tt.d, plannerTrustedParent{}, subs[:1], 7)
+			got, _ := plannerParent(tt.s, "issuedog", tt.d, plannerTrustedParent{}, subs[:1], 7, "story")
 			for _, want := range append(tt.want, "## Other sub-issues\n\nNone.\n") {
 				if !strings.Contains(got, want) {
 					t.Errorf("parent.md lacks %q:\n%s", want, got)
@@ -361,5 +361,39 @@ func TestPlannerParent(t *testing.T) {
 				t.Errorf("parent.md shows the plan's text: %v, want %v:\n%s", shown, tt.plan, got)
 			}
 		})
+	}
+}
+
+// TestPlannerReplanPreamble: on a task, plannerPreamble is the re-plan's,
+// whatever the sub-issues, the prior plan and the rounds, and with no
+// scopes it says to keep the task's own, as a question is invalid there.
+func TestPlannerReplanPreamble(t *testing.T) {
+	t.Parallel()
+	c := config.Defaults()
+	rounds := []interviewerRound{{Number: 1, Questions: 2}}
+	for _, typ := range []string{"task", "bug"} {
+		got := plannerPreamble(c, &github.Snapshot{Number: 9, Type: typ, Parent: 1}, 3, nil, rounds, rounds)
+		if want := plannerReplanPreamble(c); got != want {
+			t.Errorf("a %s's preamble =\n%s\nwant the re-plan's\n%s", typ, got, want)
+		}
+	}
+	got := plannerReplanPreamble(c)
+	if want := "- This repo lists no scopes, so keep the task's scope as issue.md gives it."; !strings.Contains(got, want) {
+		t.Errorf("the preamble lacks\n%s\nin\n%s", want, got)
+	}
+	if strings.Contains(got, "as a question") {
+		t.Errorf("the re-plan's preamble offers a question:\n%s", got)
+	}
+}
+
+// TestPlannerAttemptsNoNotice: a task at planning with no re-plan move,
+// such as one the interviewer's plan move, with replan=1 from clarifying,
+// put there, gets an attempts.md that says so, and no comment's text.
+func TestPlannerAttemptsNoNotice(t *testing.T) {
+	t.Parallel()
+	s := planTestIssue(9, "task", false, "app: from=clarifying to=planning run=iv1 replan=1", "owner: SECRET-ISH")
+	got := plannerAttempts(s, planTestInput(s).Issue)
+	if !strings.HasSuffix(got, "\n\nNone: issuedog finds no re-plan notice on this task.\n") || strings.Contains(got, "Moved.") {
+		t.Errorf("attempts.md =\n%s\nwant none", got)
 	}
 }
