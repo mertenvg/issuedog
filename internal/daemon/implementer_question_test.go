@@ -78,7 +78,9 @@ func storyQuestionRig(t *testing.T, out map[string]any) (*githubtest.Fake, *verd
 // and asker=, its comment the round, the line naming the task, then the cc
 // line. Then the task moves in-progress → clarifying, keyed by the same
 // run, with story= and round=, and no questions=, its comment linking the
-// round, with no cc line. Nothing runs at clarifying, and the pass after
+// round, with no cc line. Nothing runs at clarifying, the pass after
+// writes only the digest, listing the story's round, which names the task,
+// and the story's assignees (SPEC §9.4, §9.6), and the pass after that
 // writes nothing.
 func TestImplementerQuestionRound(t *testing.T) {
 	t.Parallel()
@@ -111,8 +113,16 @@ func TestImplementerQuestionRound(t *testing.T) {
 
 	writes := len(f.Writes())
 	v.pass()
+	if w := f.Writes()[writes:]; len(w) != 2 || w[0].Method != "PATCH" || w[0].Path != "/issues/3" || v.runs() != 1 ||
+		!strings.Contains(w[0].Body, `### 1. #1: Quote expiry\n\n**Question round**`) ||
+		!strings.Contains(w[0].Body, `- Round 3, asked by the implementer working on #2: Refuse an expired quote, waits for an answer.\n`) ||
+		w[1].Method != "POST" || w[1].Path != "/issues/1/assignees" {
+		t.Errorf("the pass after wrote %+v, with %d runs in all; want the digest listing the story's round, naming #2, then the story's assignees, and 1", w, v.runs())
+	}
+	writes = len(f.Writes())
+	v.pass()
 	if w := f.Writes(); len(w) != writes || v.runs() != 1 {
-		t.Errorf("the pass after wrote %+v, with %d runs in all; want nothing, and 1", w[writes:], v.runs())
+		t.Errorf("the next pass wrote %+v, with %d runs in all; want nothing, and 1", w[writes:], v.runs())
 	}
 }
 

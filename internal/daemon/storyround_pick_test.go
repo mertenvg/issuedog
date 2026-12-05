@@ -173,9 +173,11 @@ func TestStoryRoundRunWaits(t *testing.T) {
 }
 
 // A review's move of a task in a story at pr-open into in-progress waits
-// while its story's round is open: it's kept, with no write, and the
-// passes that wait make no request but 304s. Once a move answers the
-// round, the next pass makes the move. The rig picks nothing (pickOff).
+// while its story's round is open: it's kept, with no write to the task,
+// as the pass writes only the digest, listing the story's round, and the
+// story's assignees (SPEC §9.4, §9.6), and the passes that wait make no
+// request but 304s. Once a move answers the round, the next pass makes the
+// move. The rig picks nothing (pickOff).
 func TestStoryRoundReviewWaits(t *testing.T) {
 	t.Parallel()
 	f, v, _, _, pr := storyMergeReady(t)
@@ -184,8 +186,17 @@ func TestStoryRoundReviewWaits(t *testing.T) {
 	f.ReviewPR(pr, wholeRunOwner, github.ReviewChangesRequested, "Rename it.", nil)
 	writes := len(f.Writes())
 	v.pass()
+	if w := f.Writes()[writes:]; pickStage(f, 1) != "stage:pr-open" || len(w) != 2 || w[0].Path != "/issues/3" ||
+		!strings.Contains(w[0].Body, `- Round 1, asked by the implementer working on #5: Show when a quote expires, waits for an answer.`) ||
+		w[1].Method != "POST" || w[1].Path != "/issues/2/assignees" {
+		t.Fatalf("the review's pass left the task at %s, and wrote %+v; want pr-open, and the digest listing the story's round, then the story's assignees", pickStage(f, 1), w)
+	}
+	// The assignee write moved the story's updated_at, so the next pass reads
+	// it again, and writes nothing.
+	writes = len(f.Writes())
+	v.pass()
 	if pickStage(f, 1) != "stage:pr-open" || len(f.Writes()) != writes {
-		t.Fatalf("the review's pass left the task at %s, and wrote %+v; want pr-open, and nothing", pickStage(f, 1), f.Writes()[writes:])
+		t.Fatalf("the pass after left the task at %s, and wrote %+v; want pr-open, and nothing", pickStage(f, 1), f.Writes()[writes:])
 	}
 	v.quietPass("a review waiting on the round")
 	v.quietPass("again")
