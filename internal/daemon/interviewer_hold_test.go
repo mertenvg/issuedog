@@ -888,9 +888,12 @@ func ivPlanHeldPlanned(t testing.TB, f *githubtest.Fake) {
 // clarifying → planning, with origin and no revision, and its comment says
 // the plan changes, with the message, its mention defused, that the
 // planner posts a new plan, and the cc line. After a hold from plan-review,
-// it names the /revise that waited through the hold, and 👍s it in the
-// same pass. The pass after writes nothing and runs nothing, and the plan
-// pass is safe to replay.
+// it names no /revise that waited through the hold, and gives it no
+// reaction: only a hold from spec-review hands the interviewer one
+// (ivHoldRevises). The /revise waits for planning, where the next pass
+// rejects it, as a /revise applies only at spec-review. Then a pass writes
+// nothing and runs nothing, and the plan pass, with the one that rejects a
+// /revise, is safe to replay.
 func TestIvHoldPlan(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -914,27 +917,31 @@ func TestIvHoldPlan(t *testing.T) {
 			if !strings.HasPrefix(body, ivPlanText) {
 				t.Errorf("the plan move =\n%s\nwant it to start\n%s", body, ivPlanText)
 			}
-			want := map[string]string{"from": "clarifying", "to": "planning", "run": "run1", "origin": tt.origin, "rev": "", "body": "", "cmd": "",
-				"replan": "1"}
-			if tt.revise {
-				want["cmd"] = strconv.FormatInt(ivHoldFind(t, f, planHoldRevise), 10)
-				planHoldAcked(t, f)
-			}
-			ivHoldFields(t, ivHoldMove(t, body), want)
+			ivHoldFields(t, ivHoldMove(t, body), map[string]string{"from": "clarifying", "to": "planning", "run": "run1", "origin": tt.origin,
+				"rev": "", "body": "", "cmd": "", "replan": "1"})
 			if l := ivLabels(f, 1); !slices.Equal(l, []string{"stage:planning", "type:epic"}) || g.runs() != 1 {
 				t.Errorf("labels %q after %d runs; want planning after one", l, g.runs())
+			}
+			passes := 1
+			if tt.revise {
+				passes = 2
+				planHoldReviseReactions(t, f)
+				if err := g.work(1); err != nil {
+					t.Fatal(err)
+				}
+				if c, w := newestComment(f, 1), planHoldWrongStage(planHoldRevise, ivHoldFind(t, f, planHoldRevise), "planning"); c != w {
+					t.Errorf("newest comment %q; want the /revise rejected at planning, %q", c, w)
+				}
+				planHoldReviseReactions(t, f, app+" -1")
 			}
 			writes := len(f.Writes())
 			if err := g.work(1); err != nil {
 				t.Fatal(err)
 			}
 			if w := f.Writes(); len(w) != writes || g.runs() != 1 {
-				t.Errorf("a second pass wrote %+v with %d runs; want nothing, after one run", w[writes:], g.runs())
+				t.Errorf("a pass at planning wrote %+v with %d runs; want nothing, after one run", w[writes:], g.runs())
 			}
-			replayRuns(t, func(tb testing.TB, f *githubtest.Fake, _ string) { tt.setup(tb, f) }, func(g *rig) {
-				ivHoldRig(g)
-				g.claude(ivResult(t, ivPlanOut), 0)
-			})
+			planHoldReplay(t, tt.setup, ivPlanOut, passes)
 		})
 	}
 }
@@ -1027,10 +1034,13 @@ func ivPlanStory(t testing.TB, f *githubtest.Fake, review bool) {
 // the discussion ends, where the interviewer runs on it (SPEC §9.1). Its
 // plan outcome moves it to planning with origin, so the planner's run that
 // follows has the interviewer's message, the discussion's owner input, the
-// owner's 👍'd comment by mallory and the owner's counter comment, and the
-// /revise as its notes, and its plan moves the story straight to planned,
-// as every valid plan does after a discussion hold too. The /revise is named by the interviewer's move and 👍'd, so it
-// isn't applied again.
+// owner's 👍'd comment by mallory and the owner's counter comment, and its
+// plan moves the story straight to planned, as every valid plan does after
+// a discussion hold too. A /revise that waited through a hold from
+// plan-review isn't the interviewer's (ivHoldRevises): its move names none,
+// and the planner gets no revision notes. The /revise waits for planning,
+// where step 1 rejects it, as a /revise applies only at spec-review, so it
+// sends nothing back.
 func TestIvHoldPlanPlanner(t *testing.T) {
 	t.Parallel()
 	for _, review := range []bool{false, true} {
@@ -1062,8 +1072,8 @@ func TestIvHoldPlanPlanner(t *testing.T) {
 			m, counter := ivHoldFind(t, f, planHoldMallory), ivHoldFind(t, f, ivPlanCounter)
 			want := map[string]string{"run": "run1", "origin": origin, "cmd": "", "replan": "1"}
 			if review {
-				want["cmd"] = strconv.FormatInt(ivHoldFind(t, f, planHoldRevise), 10)
-				planHoldAcked(t, f)
+				ivHoldFind(t, f, planHoldWrongStage(planHoldRevise, ivHoldFind(t, f, planHoldRevise), "planning"))
+				planHoldReviseReactions(t, f, app+" -1")
 			}
 			var moveBody string
 			for _, c := range ivHoldComments(t, f) {
@@ -1080,14 +1090,13 @@ func TestIvHoldPlanPlanner(t *testing.T) {
 				fmt.Sprintf("## Comment %d by owner, during the discussion hold, a trusted comment that counters the untrusted comments before it, "+
 					"so it's owner input\n\n```text\n%s\n```", counter, ivPlanCounter),
 			}
-			if review {
-				notes = append(notes, fmt.Sprintf("## Comment %s by owner: a `/revise` that waited through the hold, whose text is revision notes for the plan"+
-					"\n\n```text\n%s\n```", want["cmd"], planHoldRevise))
-			}
 			for _, w := range notes {
 				if !strings.Contains(in, w) {
 					t.Errorf("the planner's input.md lacks\n%s\nin\n%s", w, in)
 				}
+			}
+			if w := "a `/revise` that waited through the hold"; strings.Contains(in, w) {
+				t.Errorf("the planner's input.md has %q:\n%s", w, in)
 			}
 			if text, markers := plComment(t, f, 1); len(markers) != 3 || !strings.Contains(markers[0], "from=planning to=planned") ||
 				strings.Contains(text, "To approve this plan") || !strings.Contains(text, "This plan is being worked") {
