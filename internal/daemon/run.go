@@ -242,6 +242,11 @@ type Lease struct {
 	// lease from before, whose last_failure may hold a host path or
 	// GitHub's text, is read with none.
 	PublicFailure string `json:"public_failure,omitempty"`
+	// Failures are why each failed run of the round failed, by its attempt
+	// number, kept as PublicFailure, the last's, is: end writes them with
+	// the count, so a restart keeps them (endedLease), for the round's
+	// account (roundAccount).
+	Failures map[int]string `json:"failures,omitempty"`
 	// Failed marks a run that has ended, failed or not counted (end):
 	// Attempt is then the count of failed attempts in a row it leaves, which
 	// may be 0, so a restart doesn't reset the count. It's written before
@@ -312,9 +317,11 @@ type Runs struct {
 	ended      string          // the ended run (a Failed lease) whose files are removed
 	badSchemas map[string]bool // the agents whose Stage's schema doesn't compile, reported
 
-	// failures holds why the last of the failed runs failed
-	// (Lease.PublicFailure), by countKey, for the attempt cap's error.
-	failures map[string]string
+	// failures holds why each of the failed runs failed
+	// (Lease.PublicFailure), by countKey, then by attempt number, for the
+	// attempt cap's error, which quotes the last (latestFailure), and the
+	// round's account (roundFailures).
+	failures map[string]map[int]string
 
 	// pickBlocked are the ready tasks the pick passes over as blocked: the
 	// issue search's last answer, as of pickSearched, by GitHub's clock,
@@ -663,7 +670,7 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 		// the verifier's failed runs are counted here, and verifyTask gets
 		// this far only with a pass of the checks kept, so a restart runs
 		// them again before this hand-off.
-		last := Lease{Issue: n, Stage: is.Stage, AttemptKey: errKey, Attempt: used, PublicFailure: r.failures[countKey(n, errKey)]}
+		last := Lease{Issue: n, Stage: is.Stage, AttemptKey: errKey, Attempt: used, PublicFailure: latestFailure(r.failures[countKey(n, errKey)])}
 		for _, c := range rd.S.Comments {
 			last.Seen = max(last.Seen, c.ID)
 		}
@@ -779,6 +786,7 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 	l := Lease{Issue: n, Stage: is.Stage, RunID: in.RunID, Clone: r.Workspace.Dir(in.RunID),
 		Started: r.now(), Polled: r.Daemon.polled, Edits: map[int64]time.Time{}, BodyEdit: rd.S.BodyEdit.At, AttemptKey: errKey, Attempt: in.Attempt,
 		Model: set.Model, Effort: set.Effort, FallbackModels: set.FallbackModels, Start: commits.Start, Target: commits.Target, StoryTip: commits.StoryTip}
+	l.Failures = roundFailures(l, r.failures) // so a restart after a crash keeps them
 	for _, c := range rd.S.Comments {
 		l.Seen = max(l.Seen, c.ID)
 	}
@@ -1638,17 +1646,52 @@ func (r *Runs) capHandoff(ctx context.Context, st Stage, l Lease) error {
 }
 
 // count adds l's attempt to the count of its attempts, which it returns,
-// and keeps its PublicFailure, if it has one, as the last of their failures.
+// and keeps l's failures: an ended lease's (Lease.Failures), and its
+// PublicFailure, if it has one, at its attempt (roundFailures).
 func (r *Runs) count(l Lease) int {
 	if r.attempts == nil {
-		r.attempts, r.failures = map[string]int{}, map[string]string{}
+		r.attempts, r.failures = map[string]int{}, map[string]map[int]string{}
 	}
 	key := countKey(l.Issue, l.AttemptKey)
-	if l.PublicFailure != "" && l.Attempt >= r.attempts[key] {
-		r.failures[key] = l.PublicFailure
+	if fs := roundFailures(l, r.failures); len(fs) > 0 {
+		r.failures[key] = fs
 	}
 	r.attempts[key] = max(r.attempts[key], l.Attempt)
 	return r.attempts[key]
+}
+
+// roundFailures is why each failed run of l's round failed, by attempt
+// number: those mem, Runs.failures, holds for it, then those l holds, its
+// Failures and its PublicFailure at its Attempt, or nil for none. It's a
+// copy, for capHandoff and the verify paths to pass to roundAccount.
+func roundFailures(l Lease, mem map[string]map[int]string) map[int]string {
+	var fs map[int]string
+	add := func(k int, f string) {
+		if k < 1 || f == "" {
+			return
+		}
+		if fs == nil {
+			fs = map[int]string{}
+		}
+		fs[k] = f
+	}
+	for k, f := range mem[countKey(l.Issue, l.AttemptKey)] {
+		add(k, f)
+	}
+	for k, f := range l.Failures {
+		add(k, f)
+	}
+	add(l.Attempt, l.PublicFailure)
+	return fs
+}
+
+// latestFailure is the failure of the latest attempt in fs, or "" for
+// none: the last failure, as Lease.PublicFailure holds it.
+func latestFailure(fs map[int]string) string {
+	if len(fs) == 0 {
+		return ""
+	}
+	return fs[slices.Max(slices.Collect(maps.Keys(fs)))]
 }
 
 // reportCap posts the state error for l's stage failing loop.max_attempts
@@ -1853,7 +1896,8 @@ func (r *Runs) uncounted(ctx context.Context, l Lease) error {
 }
 
 // end ends l's run, leaving count failed attempts in a row. It writes the
-// lease as Failed, holding count, before it removes anything, so a crash
+// lease as Failed, holding count and the round's failures (roundFailures),
+// before it removes anything, so a crash
 // or a failed removal after that leaves a lease that resume only takes the
 // count from (endedLease), never one it counts as another failed attempt.
 // Then it removes the run's files (cleanup), and the lease if count is 0.
@@ -1870,6 +1914,7 @@ func (r *Runs) uncounted(ctx context.Context, l Lease) error {
 // result, so it's counted as a failed attempt, as are a setup failure and
 // a shutdown, which leave none either.
 func (r *Runs) end(ctx context.Context, l Lease, count int) error {
+	l.Failures = roundFailures(l, r.failures)
 	l.Attempt, l.Failed, l.ApplyFailures = count, true, 0
 	err := r.writeLease(l)
 	if err == nil {
