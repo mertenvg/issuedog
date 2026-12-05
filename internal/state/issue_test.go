@@ -704,6 +704,13 @@ func TestFollowUpOf(t *testing.T) {
 	if is := Derive(s, slug, clean); is.Origin != want || is.Item.FromPlan || !is.Item.FollowUp {
 		t.Errorf("Derive gave Origin %+v, FromPlan %t, FollowUp %t; want %+v, a follow-up's alone", is.Origin, is.Item.FromPlan, is.Item.FollowUp, want)
 	}
+	// A story verification's finding's task has tip= too (SPEC §10.3): it's
+	// read the same, a task the daemon filed, but as a finding's.
+	s.Body = "A finding.\n\n<!-- issuedog:origin verify=#620 run=r item=F1 tip=" + strings.Repeat("a", 40) + " -->"
+	want.Finding = true
+	if is := Derive(s, slug, clean); is.Origin != want || is.Item.FromPlan || !is.Item.FollowUp {
+		t.Errorf("Derive gave a finding's task Origin %+v, FromPlan %t, FollowUp %t; want %+v", is.Origin, is.Item.FromPlan, is.Item.FollowUp, want)
+	}
 }
 
 // Derive reads a follow-up's origin, verify=#N run=ID item=F<k>, where it

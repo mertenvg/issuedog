@@ -68,7 +68,8 @@ func TestWaitFindFollowUp(t *testing.T) {
 
 // Only a follow-up a 👍 would approve is an item (followUpApprovable): not
 // one approved, at ready, one retyped as a bug, which the type check
-// reports, a closed one, or a plan's task at intake, before its first move.
+// reports, a closed one, or a plan's task or a story verification's
+// finding's task at intake, before its first move.
 func TestWaitFindFollowUpNone(t *testing.T) {
 	t.Parallel()
 	closed := followUpDigestSnap("task", followUpDigestOrigin, 0, "stage:intake")
@@ -80,6 +81,8 @@ func TestWaitFindFollowUpNone(t *testing.T) {
 		"retyped":   followUpDigestSnap("bug", followUpDigestOrigin, 0, "stage:intake"),
 		"closed":    closed,
 		"plan task": followUpDigestSnap("task", "<!-- issuedog:origin plan=#9 rev=1 item=T1 -->", 0, "stage:intake"),
+		"finding task": followUpDigestSnap("task", "<!-- issuedog:origin verify=#7 run=run3 item=F1 tip="+strings.Repeat("a", 40)+" -->",
+			7, "stage:intake"),
 	} {
 		items, err := waitFind(waitIn(s, Dirt{}))
 		if err != nil {

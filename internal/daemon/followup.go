@@ -34,11 +34,15 @@ func followUpWaits(s *github.Snapshot, appSlug string) bool {
 // followUpApprovable reports whether s, whose state is is, is a follow-up
 // waiting at intake that a 👍 would approve (SPEC §10.2): open, at intake,
 // with a follow-up's origin marker (state.Item.FollowUp), and still a task.
-// One retyped is left to the type check (SPEC §5.3), which reports it.
+// One retyped is left to the type check (SPEC §5.3), which reports it. A
+// story verification's finding's task (state.Origin.Finding) has the same
+// marker, with tip=, but isn't one: at intake, as after a crash between
+// its filing and its first move, it waits for that move, keyed by its
+// run, which the story's next visit writes (SPEC §10.3).
 // FollowUpByReaction acts only on such an issue, and the digest lists it
 // as a follow-up (waitFind), so the two agree.
 func followUpApprovable(s *github.Snapshot, is state.Issue) bool {
-	if s.Closed || is.Stage != state.Intake || !is.Item.FollowUp {
+	if s.Closed || is.Stage != state.Intake || !is.Item.FollowUp || is.Origin.Finding {
 		return false
 	}
 	class, err := state.ClassOf(is.Item)
