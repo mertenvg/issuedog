@@ -341,12 +341,13 @@ func noSearch(t *testing.T, f *githubtest.Fake) {
 	}
 }
 
-// An approval by 👍 or /approve, or a planner's move that skips review,
-// creates every item's child in the same pass: with its title, body,
-// labels and type, linked under the parent in plan order, and with one
-// first move to its first stage. A pass that crashes before or after any
-// write, on either kind of repo, leaves the same children when run again,
-// and no request goes to the search API.
+// A plan comment that moves the issue to planned, an epic's or a story's,
+// or a legacy approval by 👍 or /approve, creates every item's child in
+// the pass that reads it, keyed by the comment that holds the move: with
+// its title, body, labels and type, linked under the parent in plan order,
+// and with one first move to its first stage. A pass that crashes before
+// or after any write, on either kind of repo, leaves the same children
+// when run again, and no request goes to the search API.
 func TestChildrenCreated(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -359,8 +360,11 @@ func TestChildrenCreated(t *testing.T) {
 			post(t, f, 1003, "owner", "/approve")
 		})},
 		{"a 👍 on a story's plan with a human task, on an issue-types repo", threeTasks, planAtReview(threeTasks, thumbsUp)},
-		{"a story's plan that skips review, on an issue-types repo", threeTasks, atPlanning(threeTasks, func(t testing.TB, f *githubtest.Fake) {
+		{"a story's plan, moved to planned in its plan comment, on an issue-types repo", threeTasks, atPlanning(threeTasks, func(t testing.TB, f *githubtest.Fake) {
 			planOfK(t, f, threeTasks, state.Planned)
+		})},
+		{"an epic's plan, moved to planned in its plan comment, on a labels repo", twoStories, atPlanning(twoStories, func(t testing.TB, f *githubtest.Fake) {
+			planOfK(t, f, twoStories, state.Planned)
 		})},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
