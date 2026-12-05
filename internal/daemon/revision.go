@@ -97,7 +97,10 @@ func (a *Applier) PostRevision(ctx context.Context, s *github.Snapshot, dirty fu
 // what the owner can do (ivWordingStale, #229), so none of them asks for a
 // new comment. One posted before the latest revision is Dated, as a new
 // /approve could apply, but only where the table has the move: else it
-// gets the table's reason, which a new one would get too.
+// gets the table's reason, which a new one would get too. A settings
+// request's draft is checked against its move, to closed on
+// settings-applied (SPEC §7.4), and then rejected, as applying it isn't
+// built yet (settingsNotApplied).
 func ApproveCommand() Handler {
 	return Handler{
 		Check: func(ctx context.Context, a *Applier, c Cmd) error {
@@ -133,17 +136,26 @@ func ApproveCommand() Handler {
 				}
 				return ivWordingStale(latest, ok, by, follows)
 			}
+			// A settings request's draft is approved into a close, where
+			// its settings are applied (SPEC §7.4).
+			to, trigger := state.Planning, state.TriggerSpecApproved
+			if is.Item.Settings {
+				to, trigger = state.Closed, state.TriggerSettingsApplied
+			}
 			// A stale revision can't be approved, so the reply says so
 			// before it would say to approve that revision (#399).
 			switch {
 			case !ok, latest.Hidden, state.BodyHash(c.S.Body) != latest.Hash:
 				return stale()
-			case c.Comment.ID < latest.Comment && inTable(is, state.Planning, state.TriggerSpecApproved, "on approval") == nil:
+			case c.Comment.ID < latest.Comment && inTable(is, to, trigger, "on approval") == nil:
 				// Dated only while a new /approve, or a 👍, could apply,
 				// as at plan-review.
 				return Rejection{Reason: fmt.Sprintf("it was posted before revision %d, the latest. To approve that, react 👍 to it, or post `/approve` again", latest.Rev), Final: true, Dated: true}
 			}
-			return inTable(is, state.Planning, state.TriggerSpecApproved, "on approval")
+			if err := inTable(is, to, trigger, "on approval"); err != nil || !is.Item.Settings {
+				return err
+			}
+			return Rejection{Reason: settingsNotApplied, Final: true}
 		},
 		Apply: func(ctx context.Context, a *Applier, c Cmd) error {
 			stage := state.Derive(c.S, a.AppSlug, c.Dirt.Has).Stage
@@ -151,6 +163,12 @@ func ApproveCommand() Handler {
 		},
 	}
 }
+
+// settingsNotApplied is why a settings draft that could be approved
+// isn't: the daemon doesn't apply a settings request's draft yet, so
+// approving it would close the request with nothing applied.
+const settingsNotApplied = "applying a settings draft isn't built yet, so I can't approve it. " +
+	"It stays at `spec-review` until it is"
 
 // ivWordingRespec is how to get a spec that replaces an edit no revision
 // follows (#229): a revision request sends the spec back (SPEC §7.4), and
@@ -372,7 +390,8 @@ func ApproveByReaction(trust github.Trust) func(ctx context.Context, a *Applier,
 // approve moves s on key from stage, spec-review or plan-review, approving
 // the latest revision of the stage's kind. by says whose approval it is.
 //   - From spec-review, to planning, if the body isn't dirty and still has
-//     the revision's hash, and the revision isn't Hidden.
+//     the revision's hash, and the revision isn't Hidden. A settings
+//     request's draft moves nowhere yet (settingsNotApplied).
 //   - From plan-review, to planned, if state.PlanApproval gives no reason
 //     it can't be.
 //
@@ -407,6 +426,10 @@ func (a *Applier) approve(ctx context.Context, s *github.Snapshot, d Dirt, stage
 		}
 		if hash := state.BodyHash(s.Body); hash != latest.Hash {
 			logr.Debugf("%s/%s#%d: not approving revision %d by %s: the body's hash is %s, not %s", a.Owner, a.Repo, s.Number, latest.Rev, by, hash, latest.Hash)
+			return nil
+		}
+		if state.Derive(s, a.AppSlug, d.Has).Item.Settings {
+			logr.Debugf("%s/%s#%d: not approving settings draft revision %d by %s: %s", a.Owner, a.Repo, s.Number, latest.Rev, by, settingsNotApplied)
 			return nil
 		}
 		m = Move{To: state.Planning, Trigger: state.TriggerSpecApproved, Key: key,

@@ -133,7 +133,7 @@ func TestEnsureLabelsSPECNames(t *testing.T) {
 		"stage:plan-review", "stage:planned", "stage:ready", "stage:in-progress",
 		"stage:verifying", "stage:pr-open", "stage:needs-human", "stage:held", "stage:completed", "stage:discarded",
 		"priority:p0", "priority:p1", "priority:p2", "priority:p3",
-		"approved", "review:high-risk", "scope:infra",
+		"approved", "review:high-risk", "settings", "scope:infra",
 		"type:epic", "type:story", "type:task", "type:bug",
 	}
 	got := ensure(t, newFakeLabels(100), LabelOptions{Scopes: []string{"infra"}, TypeLabels: true})

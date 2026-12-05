@@ -297,7 +297,8 @@ func ivHoldRevise(ctx context.Context, a *Applier, tc trustCache, s *github.Snap
 // needs-human, on human-task-rewritten; unchanged to origin, on
 // discussion-no-change, but a task held at in-progress, whose run the hold
 // dropped, to ready, as /resume sends it (resumeTo, SPEC §6.4); plan to
-// planning, on plan-changed (#294); anything else stays at clarifying, on
+// planning, on plan-changed (#294); a settings draft to spec-review, on
+// settings-drafted, at any origin; anything else stays at clarifying, on
 // more-questions.
 func ivHoldMove(outcome string, origin state.Stage) (state.Stage, state.Trigger) {
 	switch {
@@ -313,6 +314,8 @@ func ivHoldMove(outcome string, origin state.Stage) (state.Stage, state.Trigger)
 		return state.NeedsHuman, state.TriggerHumanTaskRewritten
 	case outcome == outcomeUnchanged:
 		return resumeTo(origin), state.TriggerDiscussionNoChange
+	case outcome == outcomeSettings:
+		return state.SpecReview, state.TriggerSettingsDrafted
 	case outcome == outcomePlan:
 		return state.Planning, state.TriggerPlanChanged
 	}
