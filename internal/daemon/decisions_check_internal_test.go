@@ -187,5 +187,5 @@ func decisionsChanges(detail string, ds []decisionItem) verifierOutput {
 
 // decisionsVerifierFacts are a verifier's facts below its cap.
 func decisionsVerifierFacts() verifierFacts {
-	return verifierFacts{Head: "abc", Attempt: 1, Limit: 3, Issue: 1, MaxQuestions: 2, Round: 1}
+	return verifierFacts{Head: "abc", Attempt: 1, Limit: 3, Issue: 1, MaxQuestions: 2}
 }

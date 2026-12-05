@@ -89,9 +89,9 @@ func TestCheckVerifierFollowUps(t *testing.T) {
 // Only a pass's candidates are checked, as any other verdict drops them.
 func TestCheckVerifierOtherVerdictsDropCandidates(t *testing.T) {
 	t.Parallel()
-	f := verifierFacts{Head: "abc", Attempt: 1, Limit: 3, Issue: 7, MaxQuestions: 2, Round: 1}
+	f := verifierFacts{Head: "abc", Attempt: 1, Limit: 3, Issue: 7, MaxQuestions: 2, Story: &github.Snapshot{Number: 5}}
 	broken := []verifierFollowUp{{Title: "two\nlines"}}
-	question := interviewQuestion{Text: "q", Blocks: []int{7}, Recommended: interviewOption{Text: "a", Why: "w"}, Others: []string{"b"}}
+	question := interviewQuestion{Kind: kindDirection, Text: "q", Blocks: []int{7}, Recommended: interviewOption{Text: "a", Why: "w"}, Others: []string{"b"}}
 	for _, out := range []verifierOutput{
 		{Verdict: verdictRequestChanges, FollowUps: broken, Findings: []verifierFinding{{Criterion: "c", Class: "criterion", Detail: "d"}}},
 		{Verdict: verdictQuestion, FollowUps: broken, Questions: []interviewQuestion{question}},

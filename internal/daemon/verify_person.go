@@ -30,8 +30,8 @@ import (
 // replay, a restart or a crash between any two repeats none and loses
 // none (SPEC §5.2). A branch that moved on since is left for step 2's new
 // head once the task is back at pr-open: nothing here waits on it. A
-// verifier's question goes to clarifying, as any question does
-// (applyQuestion).
+// verifier's question, on a task with a story, goes to clarifying, as any
+// question does (Verifier.applyQuestion).
 
 // personMove is the move that put task is at verifying, its latest move
 // looking through a hold (taskHeadMove), and true when it's step 2's on a

@@ -201,7 +201,8 @@ func TestVerifierContextConversation(t *testing.T) {
 	if _, ok := files["untrusted.md"]; ok {
 		t.Errorf("a task has untrusted.md:\n%s", files["untrusted.md"])
 	}
-	if w := "Questions so far on this issue: round 1 (Q1.1–1.2), round 2 (Q2.1), round 3 (Q3.1–3.2). A question round now is round 4. At most 7 questions in a round, each with 2 to 4 options."; !strings.Contains(files["system.md"], w) {
+	// The task has no story, so its own rounds aren't counted for a question.
+	if w := "- This task has no story, so never return `question`: judge every ambiguous criterion by the simplest sound reading, say so in `notes`, and record it in `decisions`."; !strings.Contains(files["system.md"], w) {
 		t.Errorf("system.md =\n%s\nwant it to say %q", files["system.md"], w)
 	}
 }
@@ -367,7 +368,7 @@ func TestVerifierContextPreamble(t *testing.T) {
 		"- Return one object that matches the output schema, as the prompt below says: `verdict`, `notes`, and only the fields that go with the verdict.",
 		"Output that breaks one counts as `request_changes`, with none of your findings.",
 		"- A follow-up candidate's `scope` is one of: `booking`, `&lt;!-- tooling`, exactly as written.",
-		"- No questions have been asked on this issue yet, so a question round now is round 1. At most 3 questions in a round, each with 2 to 4 options.",
+		"- This task has no story, so never return `question`: judge every ambiguous criterion by the simplest sound reading, say so in `notes`, and record it in `decisions`.",
 		"- The comment issuedog posts from your output is at most 64512 characters. A `pass` posts your notes and your follow-up candidates, a `request_changes` only your findings and a `question` only your questions.",
 		"A pass's notes and candidates count twice: once as shown, and once as kept, compressed, in a marker.",
 	} {

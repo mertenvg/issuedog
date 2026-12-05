@@ -150,10 +150,15 @@ func verifierFindings(t testing.TB) []any {
 	return findings
 }
 
+// verifierNoStory is the rule a question breaks on verifierTask's task,
+// which has no story (SPEC §9.1).
+const verifierNoStory = "rule question-story: the task has no story, so the verifier asks no question"
+
 // verifierUnreadables are the results a run can finish with that give no
 // readable verdict: output that isn't a result or has none, output off the
 // schema, the subtype that says claude gave up, and verdicts that fail the
-// daemon's check. Each has text of the run's in it, which no comment quotes.
+// daemon's check, among them any question, as the task has no story. Each
+// has text of the run's in it, which no comment quotes.
 func verifierUnreadables() []verifierUnreadable {
 	const fixed = "its output can't be read"
 	literal := func(s string) func(testing.TB) string { return func(testing.TB) string { return s } }
@@ -195,22 +200,30 @@ func verifierUnreadables() []verifierUnreadable {
 		{"request_changes with questions", verdict(func(t testing.TB) map[string]any {
 			return map[string]any{"verdict": "request_changes", "findings": verifierFindings(t), "questions": verifierOutput(t, "question")["questions"]}
 		}), "rule outcome: request_changes has no questions"},
-		{"a question with none", verdict(func(testing.TB) map[string]any { return map[string]any{"verdict": "question"} }), "rule outcome: question has questions"},
+		{"a question on a task with no story", verdict(func(t testing.TB) map[string]any {
+			return map[string]any{"verdict": "question", "questions": verifierOutput(t, "question")["questions"]}
+		}), verifierNoStory},
+		{"an implementation question", verdict(func(t testing.TB) map[string]any {
+			q := maps.Clone(verifierOutput(t, "question")["questions"].([]any)[0].(map[string]any))
+			q["kind"] = "implementation"
+			return map[string]any{"verdict": "question", "questions": []any{q}}
+		}), verifierNoStory + "; rule question-class: question 1 isn't marked direction"},
+		{"a question with none", verdict(func(testing.TB) map[string]any { return map[string]any{"verdict": "question"} }), "rule outcome: question has questions; " + verifierNoStory},
 		{"a question with findings", verdict(func(t testing.TB) map[string]any {
 			return map[string]any{"verdict": "question", "questions": verifierOutput(t, "question")["questions"], "findings": verifierFindings(t)}
-		}), "rule outcome: question has no findings"},
+		}), "rule outcome: question has no findings; " + verifierNoStory},
 		{"a round with a repeated option", verdict(func(testing.TB) map[string]any {
 			return map[string]any{"verdict": "question", "questions": []any{map[string]any{"kind": "direction", "text": "Which?", "blocks": []any{1},
 				"recommended": map[string]any{"text": verifierHostile, "why": "w"}, "others": []any{verifierHostile}}}}
-		}), "rule options: a question breaks the interviewer's question rules"},
+		}), verifierNoStory + "; rule options: a question breaks the interviewer's question rules"},
 		{"a round over the question limit", verdict(func(t testing.TB) map[string]any {
 			one := verifierOutput(t, "question")["questions"].([]any)[0]
 			return map[string]any{"verdict": "question", "questions": slices.Repeat([]any{one}, 8)}
-		}), "rule question-count: a question breaks the interviewer's question rules"},
+		}), verifierNoStory + "; rule question-count: a question breaks the interviewer's question rules"},
 		{"a round over the length", verdict(func(testing.TB) map[string]any {
 			return map[string]any{"verdict": "question", "questions": []any{map[string]any{"kind": "direction", "text": strings.Repeat("Which? ", 10000), "blocks": []any{1},
 				"recommended": map[string]any{"text": "a", "why": "w"}, "others": []any{"b"}}}}
-		}), "rule length: the comment is "},
+		}), verifierNoStory + "; rule length: the comment is "},
 		{"two rules broken", verdict(func(t testing.TB) map[string]any {
 			return map[string]any{"verdict": "pass", "questions": verifierOutput(t, "question")["questions"], "findings": verifierFindings(t)}
 		}), "rule outcome: pass has no findings; rule outcome: pass has no questions"},
@@ -708,7 +721,7 @@ func TestVerifierApplyUndecodable(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := json.RawMessage(`{"verdict":"pass","notes":"n","` + verifierHostile + `":1}`)
-	if err := (&daemon.Verifier{Daemon: &daemon.Daemon{Config: cfg}}).Apply(ctx, a, daemon.Result{RunID: "applied", S: s, Dirt: d, Output: out, Start: head}); err != nil {
+	if err := (&daemon.Verifier{Daemon: &daemon.Daemon{Config: cfg, Step: &daemon.Step{Applier: a}}}).Apply(ctx, a, daemon.Result{RunID: "applied", S: s, Dirt: d, Output: out, Start: head}); err != nil {
 		t.Fatal(err)
 	}
 	verifierNoVerdictChecks(t, verifierNewest(f, 1), "The verifier gave no verdict on attempt 1 of 3, at `"+head+"`.\n\n", "the verifier's output doesn't decode")
@@ -742,7 +755,7 @@ func TestVerifierMoveWrittenOnlyFinishes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (&daemon.Verifier{Daemon: &daemon.Daemon{Config: cfg}}).Apply(ctx, a, daemon.Result{RunID: "applied", S: s, Dirt: d, Output: out, Start: head}); err != nil {
+	if err := (&daemon.Verifier{Daemon: &daemon.Daemon{Config: cfg, Step: &daemon.Step{Applier: a}}}).Apply(ctx, a, daemon.Result{RunID: "applied", S: s, Dirt: d, Output: out, Start: head}); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(f.State().Issues[0].Comments); got != comments || pickStage(f, 1) != "stage:in-progress" {
