@@ -267,7 +267,7 @@ func storyRoundSections(ctx context.Context, story *github.Snapshot, task int, a
 				sections = append(sections, ivSection(storyCommentAt(c, story.Number, appSlug)+", the answer to round "+round+" by a 👍", ivStripMarkers(c.Body)))
 				continue
 			}
-			answers, err := storyWordAnswers(ctx, story, m, dirty, tc)
+			answers, err := storyWordAnswers(ctx, story, appSlug, m, dirty, tc)
 			if err != nil {
 				return nil, err
 			}
@@ -283,13 +283,34 @@ func storyRoundSections(ctx context.Context, story *github.Snapshot, task int, a
 // answers a task's round (storyAnsweredMove), keyed by a comment, read:
 // story's comments from that key to its seen, or the key alone with no
 // seen, that are clean, trusted and not commands, as StoryAnswerVisit
-// counted them. Trust is tc's. A move keyed by a 👍 reads none.
-func storyWordAnswers(ctx context.Context, story *github.Snapshot, m github.Marker, dirty Dirt, tc trustCache) ([]github.Comment, error) {
+// counted them. They stop before the next round a task asked after the
+// key (storyRoundAfter), as answers under an older round keep the bound
+// above them as their seen (storyAnswers). Trust is tc's. A move keyed by
+// a 👍 reads none.
+func storyWordAnswers(ctx context.Context, story *github.Snapshot, appSlug string, m github.Marker, dirty Dirt, tc trustCache) ([]github.Comment, error) {
 	first, ok := state.Key{Field: "cmd", ID: m.Fields["cmd"]}.Comment()
 	if !ok {
 		return nil, nil
 	}
-	return trustedBetween(ctx, story, first, m.Fields[state.FieldSeen], dirty, tc)
+	seen := m.Fields[state.FieldSeen]
+	if next := storyRoundAfter(state.Derive(story, appSlug, dirty.Has), first); next > 0 {
+		if n, err := strconv.ParseInt(seen, 10, 64); err == nil && n >= next {
+			seen = strconv.FormatInt(next-1, 10)
+		}
+	}
+	return trustedBetween(ctx, story, first, seen, dirty, tc)
+}
+
+// storyRoundAfter returns the comment holding the first round a task asked
+// on the story in state is (storyRoundMove) after comment id, or 0 with
+// none, so a reply between the two is under the round before id.
+func storyRoundAfter(is state.Issue, id int64) int64 {
+	for i, m := range is.Markers {
+		if c, ok := is.MarkerComment(i); ok && c > id && storyRoundMove(m) {
+			return c
+		}
+	}
+	return 0
 }
 
 // storyCommentAt names comment c on story in a heading, as contextAt names

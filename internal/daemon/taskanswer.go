@@ -222,7 +222,7 @@ func storyTaskAnswers(ctx context.Context, task int, answered github.Marker, sto
 		}
 		var comments []github.Comment
 		if _, words := (state.Key{Field: "cmd", ID: m.Fields["cmd"]}).Comment(); words {
-			if comments, err = storyWordAnswers(ctx, story, m, storyDirt, tc); err != nil {
+			if comments, err = storyWordAnswers(ctx, story, appSlug, m, storyDirt, tc); err != nil {
 				return nil, err
 			}
 		} else {

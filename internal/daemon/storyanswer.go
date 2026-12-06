@@ -20,23 +20,27 @@ import (
 
 // StoryAnswerVisit ends a visit to an open story at planned whose round a
 // task asked is open (storyRoundOpen): the loop calls it after
-// AnswerVisit. The answer is the story's trusted, clean comments above
-// its latest bound that aren't commands (storyAnswers), which answer the
-// newest open round, or with none, the earliest trusted 👍 on an open
-// round's clean comment, not a bot's, the newest round's first, as a 👍
-// answers an interviewer's or a planner's round (roundThumb), taking each
-// question's recommended option (thumbTaken). With neither, it writes
-// nothing. With two rounds open (storyRoundsOpen), a reply in words
-// answers the newer, and the next reply, after that answer's seen, the
-// older.
+// AnswerVisit. The answer is the story's trusted, clean comments that
+// aren't commands (storyAnswers): those under an open round, after it and
+// before the next round a task asked, the newest round's first, or above
+// the latest bound, which answer the newest open round; or with none, the
+// earliest trusted 👍 on an open round's clean comment, not a bot's, the
+// newest round's first, as a 👍 answers an interviewer's or a planner's
+// round (roundThumb), taking each question's recommended option
+// (thumbTaken). With neither, it writes nothing. With two rounds open
+// (storyRoundsOpen), a reply in words answers the newer, and the next
+// reply, after that answer's seen, the older, while a reply posted under
+// the older before the newer was asked answers the older (#1238).
 //
 // It records the decision under the story's Decisions heading
 // (RecordDecisions): a line for each answer in words (answerLine), or for
 // each question the 👍 answered (thumbLine). Then it moves the story
 // planned → planned on task-answered, keyed cmd=<the first answer's ID>,
 // or cmd=r<reaction id> for a 👍, with task=, round= and seen=, the newest
-// answer, or for a 👍 the newest comment read, so the round is no longer
-// open. Then the asking task moves clarifying → ready (storyTaskReady).
+// answer, or the latest bound when that's higher, as for answers under an
+// older round, or for a 👍 the newest comment read, so the round is no
+// longer open. Then the asking task moves clarifying → ready
+// (storyTaskReady).
 // Each write is checked first, so a replay after a crash writes none of
 // them twice, and one whose story's move is written finishes the task's.
 func (st *Step) StoryAnswerVisit(ctx context.Context, s *github.Snapshot) error {
@@ -75,19 +79,15 @@ func (st *Step) StoryAnswerVisit(ctx context.Context, s *github.Snapshot) error 
 	var lines, by []string
 	var how string
 	var seen int64
-	if answers := storyAnswers(s, is, counts); len(answers) > 0 {
-		var comment int64
-		round, _, task, comment = storyRoundRead(s, st.AppSlug, d.Has, open[len(open)-1])
-		if comment == 0 {
-			return nil
-		}
+	if m, answers := storyAnswers(s, st.AppSlug, d.Has, is, open, counts); len(answers) > 0 {
+		round, _, task, _ = storyRoundRead(s, st.AppSlug, d.Has, m)
 		var ids []string
 		for _, c := range answers {
 			lines = append(lines, answerLine(round, task, c))
 			by = withLogins(by, []string{c.Author.Login})
 			ids = append(ids, strconv.FormatInt(c.ID, 10))
 		}
-		key, seen = state.CmdKey(answers[0].ID), answers[len(answers)-1].ID
+		key, seen = state.CmdKey(answers[0].ID), max(answers[len(answers)-1].ID, is.Round)
 		how = "in words, in comment " + strings.Join(ids, ", ")
 	} else {
 		// A 👍 answers the round it's on, so each open round's is read,
@@ -142,19 +142,45 @@ func (st *Step) StoryAnswerVisit(ctx context.Context, s *github.Snapshot) error 
 	return wrap(st.storyTaskReady(ctx, s.Number, latest))
 }
 
-// storyAnswers are the answers in words to the newest round open on
-// story s (storyRoundOpen): its comments above is's latest bound that
-// counts accepts as trusted input, clean and by no bot (Step.counted),
-// that aren't commands, and that no cmd or reply marker names, oldest
-// first, as state.Issue.Inputs reads a round's answers at clarifying.
-func storyAnswers(s *github.Snapshot, is state.Issue, counts map[int64]bool) []github.Comment {
-	var in []github.Comment
-	for _, c := range s.Comments {
-		if _, cmd := state.ParseCommand(c.Body); counts[c.ID] && c.ID > is.Round && !cmd && !is.Keys[state.CmdKey(c.ID)] {
-			in = append(in, c)
+// storyAnswers returns the answers in words on story s, whose dirty
+// content dirty reports, and the round of open (storyRoundsOpen) they
+// answer: story s's comments that counts accepts as trusted input, clean
+// and by no bot (Step.counted), that aren't commands, and that no cmd or
+// reply marker names, oldest first, as state.Issue.Inputs reads a round's
+// answers at clarifying. They're those of the first open round, the
+// newest first, with a clean comment that has any under it: after its
+// comment and before the next round a task asked (storyRoundAfter), as
+// a reply posted before a newer round answers the round it's under
+// (#1238); or for the newest, with none under it, those above is's latest
+// bound, as a reply after a newer round's answer answers it. Answers
+// under an older round are below the latest bound, so their move keeps
+// that bound as its seen, and the bound never goes back.
+func storyAnswers(s *github.Snapshot, appSlug string, dirty func(int64) bool, is state.Issue, open []github.Marker, counts map[int64]bool) (github.Marker, []github.Comment) {
+	answers := func(in func(id int64) bool) []github.Comment {
+		var out []github.Comment
+		for _, c := range s.Comments {
+			if _, cmd := state.ParseCommand(c.Body); counts[c.ID] && in(c.ID) && !cmd && !is.Keys[state.CmdKey(c.ID)] {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	for i, m := range slices.Backward(open) {
+		_, _, _, comment := storyRoundRead(s, appSlug, dirty, m)
+		if comment == 0 {
+			continue
+		}
+		next := storyRoundAfter(is, comment)
+		if in := answers(func(id int64) bool { return id > comment && (next == 0 || id < next) }); len(in) > 0 {
+			return m, in
+		}
+		if i == len(open)-1 {
+			if in := answers(func(id int64) bool { return id > max(comment, is.Round) }); len(in) > 0 {
+				return m, in
+			}
 		}
 	}
-	return in
+	return github.Marker{}, nil
 }
 
 // answerLine is the decision answer c, in words, makes on round, asked for
