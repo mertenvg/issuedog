@@ -137,6 +137,48 @@ func TestPRMergedEvidenceInternal(t *testing.T) {
 	}
 }
 
+// A squash merge read merged before the bare clone has its commit observes
+// merge-result-shape and squash-tree only after a sync brings the commit,
+// once. One no sync brings is dropped after maxUnsyncedSyncs, observing
+// nothing.
+func TestPRMergedEvidenceUnsynced(t *testing.T) {
+	t.Parallel()
+	r := newEvRemote(t)
+	ctx := context.Background()
+	s4 := r.git(r.work, "commit-tree", r.B+"^{tree}", "-p", r.A, "-m", "S4")
+	s5 := r.git(r.work, "commit-tree", r.C+"^{tree}", "-p", r.A, "-m", "S5")
+	d, rec := evDaemon(t, r)
+	keep(&d.prEv.squashed, 5, prSquash{1, r.B, r.A, "issuedog/2-story", s4})
+	keep(&d.prEv.squashed, 6, prSquash{2, r.C, r.A, "issuedog/2-story", s5})
+	for pr, commit := range map[int]string{5: s4, 6: s5} {
+		d.prMergedEvidence(ctx, prMerge{PR: github.PullRequest{Number: pr, Base: "issuedog/2-story", HeadSHA: map[int]string{5: r.B, 6: r.C}[pr],
+			Merged: true, MergedBy: "issuedog[bot]", MergeCommitSHA: commit}, App: true})
+	}
+	d.prUnsyncedEvidence(ctx)
+	if got, want := evRecorded(rec), map[string]string{"story-merge-no-close": "confirmed"}; !maps.Equal(got, want) {
+		t.Fatalf("before the sync brings the commit, recorded %v; want %v", got, want)
+	}
+	r.git(r.work, "push", "--quiet", r.url, s4+":refs/heads/s4")
+	r.sync()
+	d.prUnsyncedEvidence(ctx)
+	if got, want := evRecorded(rec), map[string]string{"story-merge-no-close": "confirmed", "merge-result-shape": "confirmed", "squash-tree": "confirmed"}; !maps.Equal(got, want) {
+		t.Errorf("after the sync brings the commit, recorded %v; want %v", got, want)
+	}
+	if _, ok := d.prEv.unsynced[5]; ok {
+		t.Error("a squash merge observed after the sync is still kept")
+	}
+	for i := 3; i < maxUnsyncedSyncs; i++ {
+		d.prUnsyncedEvidence(ctx)
+	}
+	if _, ok := d.prEv.unsynced[6]; !ok {
+		t.Fatalf("a squash merge no sync brought is dropped before %d syncs", maxUnsyncedSyncs)
+	}
+	d.prUnsyncedEvidence(ctx)
+	if len(d.prEv.unsynced) != 0 {
+		t.Errorf("after %d syncs, kept %v; want none", maxUnsyncedSyncs, d.prEv.unsynced)
+	}
+}
+
 // A squash merge whose task the next poll lists closed refutes
 // story-merge-no-close, and a conflict bug's PR listed open after its
 // fast-forward, or read merged by someone else, refutes

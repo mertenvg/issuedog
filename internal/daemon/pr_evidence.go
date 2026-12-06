@@ -21,11 +21,12 @@ import (
 // later (SPEC §16): each from a read, a write or the bare clone it makes
 // anyway, never a request of its own, through the client's Observe.
 type prEvidence struct {
-	listed   map[int]time.Time // each PR this pass's poll listed changed, to its updated_at before
-	found    map[int][]prFind  // finds kept for the next poll, by PR (prFound)
-	squashed map[int]prSquash  // the App's squash merges, by PR, till it's read merged
-	refused  map[int]prRefused // the merges GitHub refused, by PR, till its next listing
-	ff       map[int]bool      // conflict bugs' PRs fast-forwarded, till their next listing or read
+	listed   map[int]time.Time  // each PR this pass's poll listed changed, to its updated_at before
+	found    map[int][]prFind   // finds kept for the next poll, by PR (prFound)
+	squashed map[int]prSquash   // the App's squash merges, by PR, till it's read merged
+	unsynced map[int]prUnsynced // those read merged before the bare clone had their commit, by PR
+	refused  map[int]prRefused  // the merges GitHub refused, by PR, till its next listing
+	ff       map[int]bool       // conflict bugs' PRs fast-forwarded, till their next listing or read
 }
 
 // prFind is a review or a new head found on a PR: its key and subject.
@@ -37,6 +38,22 @@ type prSquash struct {
 	Task                      int
 	Head, Tip, Branch, Commit string
 }
+
+// prUnsynced is the App's squash merge of a PR read merged, with Named,
+// the read's merge_commit_sha, and App, whether the App merged it, while
+// the bare clone lacked the squash commit, and Syncs, how many syncs since
+// still lacked it (prUnsyncedEvidence).
+type prUnsynced struct {
+	prSquash
+	Named string
+	App   bool
+	Syncs int
+}
+
+// maxUnsyncedSyncs is how many syncs a squash commit the bare clone lacked
+// at its PR's merged read is waited for: a story branch deleted, or moved
+// past it by force, may never bring it.
+const maxUnsyncedSyncs = 16
 
 // prRefused is GitHub's refusal of a PR's merge: its status, and when.
 type prRefused struct {
@@ -130,7 +147,9 @@ func (d *Daemon) prMergeRefusal(pr int, err error) {
 // bug's fast-forward, and for a squash, story-merge-no-close,
 // merge-sha-409, refuted by a merge at a head it had moved past, and from
 // the bare clone, merge-result-shape and, for a head based on the tip,
-// squash-tree. A failed read of the bare clone observes nothing.
+// squash-tree (prSquashEvidence). A squash commit the bare clone lacks, as
+// when the sync didn't bring it, waits for the syncs after
+// (prUnsyncedEvidence). A failed read of the bare clone observes nothing.
 func (d *Daemon) prMergedEvidence(ctx context.Context, mg prMerge) {
 	c, pr, subject := d.Step.Client, mg.PR, strconv.Itoa(mg.PR.Number)
 	if d.prEv.ff[pr.Number] {
@@ -148,14 +167,46 @@ func (d *Daemon) prMergedEvidence(ctx context.Context, mg prMerge) {
 	if pr.HeadSHA != sq.Head {
 		c.Observe("merge-sha-409", subject, false, "the App's merge at a head the PR moved past merged it")
 	}
-	parent, err := d.Clone.Resolve(ctx, sq.Commit+"^")
-	if _, second := d.Clone.Resolve(ctx, sq.Commit+"^2"); err == nil {
-		only, named := parent == sq.Tip && second != nil, pr.MergeCommitSHA == sq.Commit
-		c.Observe("merge-result-shape", subject, only && named && mg.App, fmt.Sprintf("the App's squash merge answered a commit whose only parent is the story branch's tip %t, "+
-			"which the PR read again names as merge_commit_sha %t, merged by the App %t", only, named, mg.App))
+	u := prUnsynced{prSquash: sq, Named: pr.MergeCommitSHA, App: mg.App}
+	if has, err := d.Clone.HasCommit(ctx, sq.Commit); err == nil && !has {
+		keep(&d.prEv.unsynced, pr.Number, u)
+		return
 	}
-	changes, err := d.Clone.Changes(ctx, sq.Head, sq.Commit, false)
-	if based, aerr := d.Clone.IsAncestor(ctx, sq.Tip, sq.Head); err == nil && aerr == nil && based {
+	d.prSquashEvidence(ctx, pr.Number, u)
+}
+
+// prUnsyncedEvidence observes, after a sync, each squash merge read
+// merged before the bare clone had its commit (prMergedEvidence) that it
+// has now (prSquashEvidence). One it still lacks waits for the next sync,
+// and is dropped, observing nothing, after maxUnsyncedSyncs of them.
+func (d *Daemon) prUnsyncedEvidence(ctx context.Context) {
+	for pr, u := range d.prEv.unsynced {
+		has, err := d.Clone.HasCommit(ctx, u.Commit)
+		switch u.Syncs++; {
+		case err == nil && has:
+			d.prSquashEvidence(ctx, pr, u)
+		case u.Syncs < maxUnsyncedSyncs:
+			d.prEv.unsynced[pr] = u
+			continue
+		}
+		delete(d.prEv.unsynced, pr)
+	}
+}
+
+// prSquashEvidence observes, of u, the App's squash merge of PR pr, read
+// merged, what the bare clone shows: merge-result-shape and, for a head
+// based on the tip, squash-tree. A failed read of the bare clone observes
+// nothing.
+func (d *Daemon) prSquashEvidence(ctx context.Context, pr int, u prUnsynced) {
+	c, subject := d.Step.Client, strconv.Itoa(pr)
+	parent, err := d.Clone.Resolve(ctx, u.Commit+"^")
+	if _, second := d.Clone.Resolve(ctx, u.Commit+"^2"); err == nil {
+		only, named := parent == u.Tip && second != nil, u.Named == u.Commit
+		c.Observe("merge-result-shape", subject, only && named && u.App, fmt.Sprintf("the App's squash merge answered a commit whose only parent is the story branch's tip %t, "+
+			"which the PR read again names as merge_commit_sha %t, merged by the App %t", only, named, u.App))
+	}
+	changes, err := d.Clone.Changes(ctx, u.Head, u.Commit, false)
+	if based, aerr := d.Clone.IsAncestor(ctx, u.Tip, u.Head); err == nil && aerr == nil && based {
 		c.Observe("squash-tree", subject, len(changes) == 0, fmt.Sprintf("the squash commit of a head based on the tip differs from the head's tree in %d files", len(changes)))
 	}
 }

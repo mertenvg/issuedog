@@ -771,6 +771,8 @@ func (d *Daemon) reload(ctx context.Context) {
 	// it, so no tip the App merged onto is held back any more
 	// (tipMergedOnto).
 	d.tipsMerged = nil
+	// It may bring a squash commit a PR's merged read didn't find.
+	d.prUnsyncedEvidence(ctx)
 	d.evidenceSpecRead(ctx)
 	if cfg, err := config.Load(ctx, d.Clone); err != nil {
 		logr.Errorf("loading the config of %s/%s from main failed, so the last good one stays: %v", a.Owner, a.Repo, err)
