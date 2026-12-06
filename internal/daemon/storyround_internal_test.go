@@ -292,7 +292,7 @@ func TestStoryRoundStoryGone(t *testing.T) {
 			writes := len(f.Writes())
 			err = (&Implementer{Daemon: d}).Apply(context.Background(), d.Step.Applier, Result{RunID: "run1", S: d.snaps[2], Output: out})
 			var check *checkError
-			if applyWaits(err) || !errors.As(err, &check) || !strings.Contains(err.Error(), "rule question-story: the task's story #1 is closed or dropped, so the task asks no question") {
+			if applyWaits(err) || !errors.As(err, &check) || !strings.Contains(err.Error(), "rule question-story: the task's story #1 is closed or dropped, so the task asks no question: decide by the simplest sound option, and record it in decisions") {
 				t.Errorf("Apply = %v; want a failed attempt on rule question-story, not a wait", err)
 			}
 			if w := f.Writes()[writes:]; len(w) != 0 {

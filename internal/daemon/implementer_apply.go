@@ -365,7 +365,8 @@ func runMoved(is state.Issue, r Result, triggers map[state.Stage]state.Trigger) 
 //     not at planned, with no round of the run's on it, makes the apply
 //     wait for a later pass (errApplyWaits), the task still at
 //     in-progress; one that has left planned for good, closed or
-//     dropped, fails rule question-story, a failed attempt (questionStory).
+//     dropped, fails rule question-story, a failed attempt (questionStory),
+//     its detail telling the retry to decide, as for a task with no story.
 //   - handoff: in-progress → needs-human on implementer-blocked, and its
 //     comment the hand-off (renderHandoff), ending in the cc line.
 //
@@ -405,6 +406,7 @@ func (im *Implementer) Apply(ctx context.Context, a *Applier, r Result) error {
 		story, dirt, err := questionStory(ctx, a, im.Daemon.Step.Trust, f.Story.Number, r)
 		var rule *ruleError
 		if errors.As(err, &rule) {
+			rule.Detail += ": decide by the simplest sound option, and record it in decisions"
 			return wrap(&checkError{fmt.Errorf("its result failed the %s stage's check: %w", implementerAgent, err)})
 		}
 		if err != nil {

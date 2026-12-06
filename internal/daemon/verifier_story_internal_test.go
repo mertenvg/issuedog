@@ -230,7 +230,7 @@ func TestVerifierStoryRoundStoryGone(t *testing.T) {
 			}
 			got := storyRoundLast(f, 2)
 			if !strings.Contains(got, "rule question-story: the task's story #1 is closed or dropped, so the task asks no question") ||
-				!strings.Contains(got, "from=verifying to=in-progress") || strings.Contains(got, "### Questions") {
+				!strings.Contains(got, "from=verifying to=in-progress") || strings.Contains(got, "### Questions") || strings.Contains(got, "simplest sound option") {
 				t.Errorf("the task's newest comment =\n%s\nwant the move back to in-progress naming rule question-story, and no round", got)
 			}
 			if n := len(f.State().Issues[0].Comments); n != stories {
