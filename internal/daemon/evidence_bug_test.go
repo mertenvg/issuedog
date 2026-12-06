@@ -147,3 +147,44 @@ func TestEvidenceBugCreateFails(t *testing.T) {
 		})
 	}
 }
+
+// /track on an issue self-evidence filed, a refuted observation's bug or
+// the spec task, left at intake by a crash before its first move, is
+// rejected, with the App's 👎 and one reply saying why, not that it has no
+// move to clarifying, and it stays at intake (#1065).
+func TestEvidenceTrack(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, body, typ string
+		labels          []string
+	}{
+		{"bug", "Refuted.\n\n<!-- issuedog:origin evidence=squash-tree -->", "bug", []string{"priority:p1", "stage:intake"}},
+		{"spec", "Write them in.\n\n<!-- issuedog:origin evidence=spec keys=squash-tree -->", "task", []string{"priority:p2", "scope:docs", "stage:intake"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			o := newOrigin(t)
+			setup := func(t testing.TB) *githubtest.Fake {
+				f := newFake(t)
+				f.AddIssue(app, "Self-evidence's issue", tt.body)
+				f.SetType(1, tt.typ)
+				for _, l := range tt.labels {
+					f.AddLabel(1, app, l)
+				}
+				if id := f.AddComment(1, "owner", "/track"); id != 1001 {
+					t.Fatalf("/track's comment ID = %d, want 1001", id)
+				}
+				return f
+			}
+			githubtest.Replay(t, setup, approvalPass(t, o))
+
+			f := run(t, setup, approvalPass(t, o))
+			approvalState(t, f, tt.labels, []string{"/track",
+				"> /track\n\nI didn't apply this command: this issue was filed by self-evidence, which `/track` doesn't admit: " +
+					"its own first move, written when self-evidence comes to file it again, puts it in the pipeline.\n\n<!-- issuedog:reply reason=rejected cmd=1001 -->"})
+			if r := f.State().Issues[0].Comments[0].Reactions; !slices.Equal(r, []string{app + " -1"}) {
+				t.Errorf("/track's reactions = %q, want the App's 👎", r)
+			}
+		})
+	}
+}
