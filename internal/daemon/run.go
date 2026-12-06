@@ -22,6 +22,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/agent"
 	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/dirsync"
+	"github.com/mertenvg/issuedog/internal/evidence"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/repo"
 	"github.com/mertenvg/issuedog/internal/state"
@@ -876,8 +877,9 @@ const longRunTurns = 50
 // an API error naming the schema or answering 400, json-schema-long-run
 // for valid output after longRunTurns or more, and
 // structured-output-retries for a run that gave up on its output. It observes a run once, as resume reads
-// a waiting run's result again each pass; a restart may observe it again,
-// which the recorder only logs.
+// a waiting run's result again each pass, and tells the recorder nothing of a
+// key with a record, as every planner run, or long run, after the first
+// would only log a warning.
 func (r *Runs) runEvidence(st Stage, l Lease, raw []byte, schema *agent.Schema, runErr error) {
 	rec := r.Daemon.Step.Evidence
 	if rec == nil || r.evidenced == l.RunID {
@@ -893,23 +895,32 @@ func (r *Runs) runEvidence(st Stage, l Lease, raw []byte, schema *agent.Schema, 
 	if st.Agent() == plannerAgent {
 		switch {
 		case valid:
-			rec.Observe("planner-schema-unions", true, fmt.Sprintf("a planner run with subtype %q returned structured output valid against its schema", res.Subtype))
+			observeOnce(rec, "planner-schema-unions", true, fmt.Sprintf("a planner run with subtype %q returned structured output valid against its schema", res.Subtype))
 		case failed && schemaRefusalRE.MatchString(res.Result):
-			rec.Observe("planner-schema-unions", false, fmt.Sprintf("a planner run failed with subtype %q and an API error naming the schema or answering 400", res.Subtype))
+			observeOnce(rec, "planner-schema-unions", false, fmt.Sprintf("a planner run failed with subtype %q and an API error naming the schema or answering 400", res.Subtype))
 		}
 	}
 	if valid && turns >= longRunTurns {
-		rec.Observe("json-schema-long-run", true, fmt.Sprintf("a %s run of %d turns with the schema and skipped permissions returned valid structured output", l.Stage, turns))
+		observeOnce(rec, "json-schema-long-run", true, fmt.Sprintf("a %s run of %d turns with the schema and skipped permissions returned valid structured output", l.Stage, turns))
 	}
 	if res.Subtype == agent.OutputRetriesSubtype {
-		rec.Observe("structured-output-retries", true, fmt.Sprintf("a %s run ended with the subtype %s after %d turns", l.Stage, res.Subtype, turns))
+		observeOnce(rec, "structured-output-retries", true, fmt.Sprintf("a %s run ended with the subtype %s after %d turns", l.Stage, res.Subtype, turns))
 	}
 }
 
 // limitEvidence observes usage-limit-text, of a failed run whose text the
 // gate matched, with the line usage_limit.pattern matched (SPEC §16).
 func (r *Runs) limitEvidence(text string) {
-	r.Daemon.Step.Evidence.Observe("usage-limit-text", true, "a failed run's text matched usage_limit.pattern: "+r.Gate.Matched(text))
+	observeOnce(r.Daemon.Step.Evidence, "usage-limit-text", true, "a failed run's text matched usage_limit.pattern: "+r.Gate.Matched(text))
+}
+
+// observeOnce tells rec of an observation of key while it has no record of
+// key (SPEC §16): runs end several times a day, and a key's record is made
+// once, so telling it again would only log a warning.
+func observeOnce(rec *evidence.Recorder, key evidence.Key, confirmed bool, summary string) {
+	if !rec.Recorded(key) {
+		rec.Observe(key, confirmed, summary)
+	}
 }
 
 // stderrTail is how much of claude's stderr a failed run logs: the end.
