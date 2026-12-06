@@ -190,3 +190,26 @@ func TestPRCCLineAfterPoll(t *testing.T) {
 		t.Errorf("the PR's body =\n%s\nwant\n%s", got, edited)
 	}
 }
+
+// A PR body edited after the poll listed it to end inside a fence gets
+// that fence closed before the cc line, as the read just before the write
+// answers it, not the polled body (#1176, #1177).
+func TestPRCCOpenFenceAfterPoll(t *testing.T) {
+	t.Parallel()
+	o := prItemOrigin(t)
+	f := prItemFake(t, o)
+	edited := "Closes #1\n\n```text\ncode"
+	f.BeforeRequest(func(r githubtest.Request) bool {
+		return r.Path == "/issues/2" && (r.Method == http.MethodGet || r.Method == http.MethodPatch)
+	}, func() {
+		if _, err := f.Client(t).UpdatePullRequest(context.Background(), "o", "r", 2, nil, &edited, nil); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := prCCPass(t, o)(f); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.State().PRs[0].Body, edited+"\n```\n\ncc @"+digestRunOwner; got != want {
+		t.Errorf("the PR's body =\n%s\nwant\n%s", got, want)
+	}
+}
