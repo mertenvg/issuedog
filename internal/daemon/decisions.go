@@ -650,8 +650,8 @@ func decisionCount(s *github.Snapshot, is state.Issue, appSlug string, dirty fun
 // overrulesFor are the lines of the Overruled decisions section of issue
 // s, at is, with dirty content d (contextOverrules, SPEC §12): the
 // overrules on s, then those on its parent, when it has one in this repo
-// that isn't the digest (SPEC §5.1, #527), each newer than is.Round, the
-// latest move's bound, marked new. The parent is the snapshot the daemon
+// that isn't the digest or an evidence issue (SPEC §5.1, #527, #1183),
+// each newer than is.Round, the latest move's bound, marked new. The parent is the snapshot the daemon
 // holds of it, which this pass's poll read again if anything on it
 // changed, or else one read now, with its edits read as Dirty does, which
 // costs no request when nothing on it was edited, or none for a parent
@@ -664,7 +664,7 @@ func overrulesFor(ctx context.Context, dm *Daemon, s *github.Snapshot, is state.
 	a := dm.Step.Applier
 	trusted := func(login string) (bool, error) { return tc.trusted(ctx, github.Author{Login: login}) }
 	lines, err := overruleLines(a, s, is, d.Has, trusted, is.Round)
-	if err != nil || s.Parent == 0 || s.ParentRepo != "" || dm.digest.has(s.Parent) {
+	if err != nil || s.Parent == 0 || s.ParentRepo != "" || dm.digest.kept(s.Parent) {
 		return lines, err
 	}
 	ps, pd := read, readDirt

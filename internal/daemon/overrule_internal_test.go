@@ -91,3 +91,48 @@ func TestOverrulesForHeldParent(t *testing.T) {
 		}
 	}
 }
+
+// A child's run reads no overrules from a parent that's the digest or an
+// evidence issue, which someone made its parent, and makes no request for
+// it, as neither is in the pipeline (SPEC §9.4, #527, #1183).
+func TestOverrulesForKeptParent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		keep func(g *digestState, n int)
+	}{
+		{"the digest", func(g *digestState, n int) { g.issues = map[int]digestSeen{n: {}} }},
+		{"the evidence issue", func(g *digestState, n int) { g.evIssues = map[int]bool{n: false} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := githubtest.New(t, "o/r", "issuedog")
+			p := f.AddIssue("issuedog[bot]", "issuedog evidence", "## Decisions\n\n- D1. Use X")
+			f.AddComment(p, "owner", "Overrule D1: use Y.")
+			n := f.AddIssue("owner", "Task", "Do it.")
+			f.SetParent(n, p)
+			f.AddComment(n, "issuedog[bot]", "<!-- issuedog:transition from=ready to=in-progress run=p1 -->")
+			c := f.Client(t)
+			ctx := context.Background()
+			s, err := c.Snapshot(ctx, "o", "r", n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := &Step{Applier: &Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog"}, Trust: contextTestTrust{"owner": true}}
+			d := &Daemon{Step: st, snaps: map[int]*github.Snapshot{}, stale: map[int]bool{}}
+			tc.keep(&d.digest, p)
+			is := state.Derive(s, "issuedog", func(int64) bool { return false })
+			from := len(f.Requests())
+			lines, err := overrulesFor(ctx, d, s, is, Dirt{}, trustCache{st: st, verdicts: map[string]bool{}}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(lines) != 0 {
+				t.Errorf("lines %q, want none", lines)
+			}
+			if rs := f.Requests()[from:]; len(rs) != 0 {
+				t.Errorf("requests %+v, want none", rs)
+			}
+		})
+	}
+}
