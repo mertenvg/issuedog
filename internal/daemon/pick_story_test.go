@@ -173,22 +173,22 @@ func TestPickStoryFirstTask(t *testing.T) {
 }
 
 // The cut ends the pick for its pass (SPEC §8.1): with the story's task
-// first in the pick's order, and a task with no parent after it, the pass
-// that cuts the branch picks neither, the next checks the tip, and the one
-// after picks the story's task, and the other waits for the worker.
+// first in the pick's order, and another story's first task after it, the
+// pass that cuts the branch picks neither and cuts no second branch, the
+// next checks the tip, and the one after picks the story's task, and the
+// other waits for the worker.
 func TestPickStoryCutEndsPick(t *testing.T) {
 	t.Parallel()
 	f, v := newPickStoryRig(t)
-	alone := pickReady(f, "p2")
-	f.AddLabel(alone, "owner", "scope:booking")
+	other := pickOrderTask(f, "Refund an expired quote", tipStoryAt(f, "Quote refunds", "planned", "type:story"))
 	tip := v.pickStoryCut(tipBranch, 2)
-	if got := pickStage(f, alone); got != "stage:ready" {
-		t.Fatalf("after the cut's pass, the task with no parent is at %s; want ready, as the cut ends the pick", got)
+	if got := pickStage(f, other); got != "stage:ready" {
+		t.Fatalf("after the cut's pass, the other story's task is at %s; want ready, as the cut ends the pick", got)
 	}
 	v.pickStoryChecked(tipBranch, tip, "success", 2)
 	v.pickStoryPicked(2, tip, "1")
-	if got := pickStage(f, alone); got != "stage:ready" {
-		t.Errorf("after the pick, the task with no parent is at %s; want ready", got)
+	if got := pickStage(f, other); got != "stage:ready" {
+		t.Errorf("after the pick, the other story's task is at %s; want ready", got)
 	}
 }
 

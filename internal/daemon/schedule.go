@@ -32,14 +32,17 @@ const pickSearchEvery = 10 * time.Minute
 // no Stage at in-progress, but for a failure's bug that each task holding
 // it steps aside for, as their own work waits on that failure (pickAside).
 // The candidates are the open ready issues with a stage:ready label and no
-// parent, or in a story (pickCandidate), in pickLess's order. A task with
-// any other parent isn't one, uncounted. Only once there is a candidate
-// does the pick ask the issue search for the blocked ready tasks
-// (pickSearch), and each candidate it finds blocked is passed over with no
-// request. The first of the others that pickOne picks is the one: a
-// candidate pickOne passes over leaves the next its turn. A candidate whose
-// story's branch pickOne cuts ends the pick too, with nothing picked that
-// pass (pickStory).
+// parent, or in a story (pickCandidate), in the order of their keys, each
+// found once (pickRank, pickKeyLess). A task with any other parent isn't
+// one, uncounted. Only once there is a candidate does the pick ask the
+// issue search for the blocked ready tasks (pickSearch), and each
+// candidate it finds blocked is passed over with no request. The first of
+// the others that pickOne picks is the one: a candidate pickOne passes
+// over leaves the next its turn. A candidate whose story's branch pickOne
+// cuts ends the pick too, with nothing picked that pass (pickStory). Once
+// a started story's task is picked, each other story with a candidate
+// after it, and each candidate after it with no story, is logged as passed
+// over for it (pickPassed).
 //
 // Nor is anything picked on a pass whose step 1 didn't finish on every
 // issue (pickGaps): an issue whose read failed or found it gone is out of
@@ -68,28 +71,36 @@ func (r *Runs) pickTask(ctx context.Context, ready []Ready) (bool, error) {
 		if err != nil {
 			return false, fmt.Errorf("a candidate's story: %w", err)
 		}
-		if ok {
-			candidates = append(candidates, pickCand{Ready: rd, story: story})
+		if !ok {
+			continue
 		}
+		c := pickCand{Ready: rd, story: story}
+		if c.key, err = r.pickRank(ctx, c); err != nil {
+			return false, fmt.Errorf("a candidate's rank: %w", err)
+		}
+		candidates = append(candidates, c)
 	}
 	if len(candidates) == 0 {
 		return false, nil
 	}
-	less := pickLess(r.Daemon.snaps)
-	slices.SortStableFunc(candidates, func(a, b pickCand) int { return less(a.S, b.S) })
+	slices.SortStableFunc(candidates, func(a, b pickCand) int { return pickKeyLess(a.key, b.key) })
 	blocked, err := r.pickSearch(ctx)
 	if err != nil {
 		return false, fmt.Errorf("the search: %w", err)
 	}
-	for _, c := range candidates {
+	for i, c := range candidates {
 		if blocked[c.S.Number] {
 			logr.Debugf("%s/%s#%d isn't picked: the issue search finds it blocked", r.Daemon.Step.Owner, r.Daemon.Step.Repo, c.S.Number)
 			continue
 		}
-		switch picked, err := r.pickOne(ctx, c.Ready, st, c.story); {
+		picked, cut, err := r.pickOne(ctx, c.Ready, st, c.story)
+		if picked && c.key.Side == pickStarted {
+			r.pickPassed(c, candidates[i+1:])
+		}
+		switch {
 		case err != nil:
-			return picked, fmt.Errorf("a candidate: %w", err)
-		case picked:
+			return picked || cut, fmt.Errorf("a candidate: %w", err)
+		case picked || cut:
 			return true, nil
 		}
 	}
@@ -98,10 +109,91 @@ func (r *Runs) pickTask(ctx context.Context, ready []Ready) (bool, error) {
 
 // pickCand is a candidate of the pick: a ready task, and its story, or nil
 // for a task with no parent, or for any task when the Stage at in-progress
-// isn't a Committer (pickCandidate).
+// isn't a Committer (pickCandidate), with its key in the pick's order
+// (pickRank).
 type pickCand struct {
 	Ready
 	story *github.Snapshot
+	key   pickKey
+}
+
+// The sides of the pick's order (pickKey.Side): a task in a started story
+// comes first, then a task with no story, then a task in a story not
+// started, so a new story starts only when no started story's task is
+// picked (SPEC §8.1).
+const (
+	pickStarted = iota
+	pickNoStory
+	pickNotStarted
+)
+
+// pickKey is a candidate's place in the pick's order (SPEC §7.5, §8.1),
+// which pickKeyLess compares: its side (pickStarted, pickNoStory or
+// pickNotStarted), its priority, its parent's priority, the open stories
+// its story blocks, and its number.
+type pickKey struct {
+	Side, Priority, Parent, Blocks, Number int
+}
+
+// pickKeyLess orders the pick's keys (SPEC §8.1): by side, then priority,
+// then the parent's priority, then the open stories the story blocks, most
+// first, then number.
+func pickKeyLess(a, b pickKey) int {
+	return cmp.Or(cmp.Compare(a.Side, b.Side), cmp.Compare(a.Priority, b.Priority), cmp.Compare(a.Parent, b.Parent),
+		cmp.Compare(b.Blocks, a.Blocks), cmp.Compare(a.Number, b.Number))
+}
+
+// pickRank returns c's key in the pick's order (SPEC §7.5, §8.1), the
+// order the digest reads too: its side, pickStarted when its story has
+// started (Daemon.storyStarted), pickNoStory with no story, and
+// pickNotStarted otherwise; its priority; its parent's priority, from its
+// snapshot, or its own when it has no parent or none is held; the open
+// stories its story blocks (Daemon.storyBlocks), or 0 with no story; and
+// its number. It reads the bare clone, the snapshots the daemon holds and
+// the dirty content kept from step 1, so it costs no request.
+func (r *Runs) pickRank(ctx context.Context, c pickCand) (pickKey, error) {
+	d, s := r.Daemon, c.S
+	k := pickKey{Side: pickNoStory, Priority: priority(s), Parent: priority(s), Number: s.Number}
+	if p := d.snaps[s.Parent]; s.Parent != 0 && p != nil {
+		k.Parent = priority(p)
+	}
+	if c.story == nil {
+		return k, nil
+	}
+	started, err := d.storyStarted(ctx, c.story)
+	if err != nil {
+		return pickKey{}, fmt.Errorf("#%d's story #%d: %w", s.Number, c.story.Number, err)
+	}
+	k.Side = pickNotStarted
+	if started {
+		k.Side = pickStarted
+	}
+	if k.Blocks, err = d.storyBlocks(ctx, c.story); err != nil {
+		return pickKey{}, fmt.Errorf("#%d's story #%d's blocks: %w", s.Number, c.story.Number, err)
+	}
+	return k, nil
+}
+
+// pickPassed logs, at info, that each of later, the candidates after
+// picked, a started story's task the pick took, isn't picked as picked
+// is: once for each story, by its number, or for a candidate with no
+// story, by its own, while the same story's task keeps being picked, and
+// again once another story's is (pickStoryOnce). A candidate in picked's
+// story isn't logged.
+func (r *Runs) pickPassed(picked pickCand, later []pickCand) {
+	a := r.Daemon.Step.Applier
+	sn := picked.story.Number
+	key := "passed:#" + strconv.Itoa(sn)
+	for _, c := range later {
+		switch {
+		case c.story == nil:
+			r.pickStoryOnce(c.S.Number, key, logr.Infof, "%s/%s#%d isn't picked, as started story #%d's task #%d is",
+				a.Owner, a.Repo, c.S.Number, sn, picked.S.Number)
+		case c.story.Number != sn:
+			r.pickStoryOnce(c.story.Number, key, logr.Infof, "%s/%s#%d: its task #%d isn't picked, as started story #%d's task #%d is",
+				a.Owner, a.Repo, c.story.Number, c.S.Number, sn, picked.S.Number)
+		}
+	}
 }
 
 // pickCandidate reports whether the ready task s is a candidate of the
@@ -237,21 +329,6 @@ func pickHolds(label string) bool {
 	return ok && (st == state.InProgress || st == state.Verifying)
 }
 
-// pickLess orders the pick's candidates (SPEC §8.1): by priority, then the
-// parent's priority, from its snapshot in snaps, or the task's own when it
-// has no parent or none is held, then by number.
-func pickLess(snaps map[int]*github.Snapshot) func(a, b *github.Snapshot) int {
-	parent := func(s *github.Snapshot) int {
-		if p := snaps[s.Parent]; s.Parent != 0 && p != nil {
-			return priority(p)
-		}
-		return priority(s)
-	}
-	return func(a, b *github.Snapshot) int {
-		return cmp.Or(cmp.Compare(priority(a), priority(b)), cmp.Compare(parent(a), parent(b)), cmp.Compare(a.Number, b.Number))
-	}
-}
-
 // pickSearch returns the open ready tasks the issue search finds blocked
 // (github.Client.ReadyBlocked): its last answer, asked again only when a
 // poll listed a change since (Daemon.pickStale), as a start's first poll
@@ -276,15 +353,16 @@ func (r *Runs) pickSearch(ctx context.Context) (map[int]bool, error) {
 const pickText = "I've picked this task, so the implementer starts on it now."
 
 // pickOne picks the ready task rd, unless it's passed over, and reports
-// whether the pick ends this pass: it picked rd, or cut the branch of
-// story, rd's story, or nil for none (pickCandidate). It's passed over,
-// with nothing written, when its latest marker doesn't put it at ready,
-// or it's no task that gets a PR (state.AnyTask), or it has an open
-// blocker. Labels that give its run no settings (state.ErrLabels) pass it
-// over too, with their state error, as a run would get (reportLabels),
-// once for each change to them that stands (labelsKey). A task in a story
-// is passed over, too, while its story waits, and with no branch for its
-// story, it gets the branch's cut instead of the pick (pickStory).
+// whether it picked rd, then whether it cut the branch of story, rd's
+// story, or nil for none (pickCandidate): either ends the pick for the
+// pass. It's passed over, with nothing written, when its latest marker
+// doesn't put it at ready, or it's no task that gets a PR
+// (state.AnyTask), or it has an open blocker. Labels that give its run no
+// settings (state.ErrLabels) pass it over too, with their state error, as
+// a run would get (reportLabels), once for each change to them that
+// stands (labelsKey). A task in a story is passed over, too, while its
+// story waits, and with no branch for its story, it gets the branch's cut
+// instead of the pick (pickStory).
 //
 // Its blockers are read through blocked_by (pickOwnBlocked), with a
 // conditional request, as the search may lag behind a link: one with an
@@ -295,56 +373,56 @@ const pickText = "I've picked this task, so the implementer starts on it now."
 // run's seen is the move's comment, and the move doesn't drop its result
 // (SPEC §8.2). A task in a story starts from its story branch's tip, which
 // pickStory saw checked (storyStart).
-func (r *Runs) pickOne(ctx context.Context, rd Ready, st Stage, story *github.Snapshot) (bool, error) {
+func (r *Runs) pickOne(ctx context.Context, rd Ready, st Stage, story *github.Snapshot) (bool, bool, error) {
 	a, n := r.Daemon.Step.Applier, rd.S.Number
 	wrap := func(err error) error { return fmt.Errorf("%s/%s#%d: %w", a.Owner, a.Repo, n, err) }
 	dirt, err := a.Dirty(ctx, rd.S, r.Daemon.Step.Trust)
 	if err != nil {
-		return false, wrap(err)
+		return false, false, wrap(err)
 	}
 	is := state.Derive(rd.S, a.AppSlug, dirt.Has)
 	if class, err := state.ClassOf(is.Item); is.Stage != state.Ready || err != nil || class&state.AnyTask == 0 {
 		logr.Debugf("%s/%s#%d isn't picked: it's no task at ready, by its markers", a.Owner, a.Repo, n)
-		return false, nil
+		return false, false, nil
 	}
 	_, badLabels := state.RunSettings(state.Agent(st.Agent()), rd.S.Labels, r.Daemon.Config, 1)
 	switch {
 	case errors.Is(badLabels, state.ErrLabels) && is.Reported(kindLabels, labelsKey(rd.S)):
 		logr.Debugf("%s/%s#%d isn't picked: its model and effort labels give no settings, as reported: %v", a.Owner, a.Repo, n, badLabels)
-		return false, nil
+		return false, false, nil
 	case errors.Is(badLabels, state.ErrLabels):
 		// Step 1 checked the labels as rd.S has them this pass, or the poll
 		// found them unchanged since, so rd.S is the issue as read again.
 		r.Daemon.reread(n, false)
 		if err := r.reportLabels(ctx, rd.S, rd.S, state.Ready, st, badLabels); err != nil {
-			return false, wrap(err)
+			return false, false, wrap(err)
 		}
-		return false, nil
+		return false, false, nil
 	case badLabels != nil:
-		return false, wrap(badLabels)
+		return false, false, wrap(badLabels)
 	}
 	if e := r.Daemon.branchErrs[n]; e.Key != "" {
 		// Its runs wait while the error stands (branchesWait), so a pick
 		// would only take the worker.
 		logr.Debugf("%s/%s#%d isn't picked: its %s state error stands, keyed %s", a.Owner, a.Repo, n, branchesErrKind, e.Key)
-		return false, nil
+		return false, false, nil
 	}
 	if story != nil {
 		cut, wait, err := r.pickStory(ctx, rd, story)
 		switch {
 		case err != nil:
-			return false, wrap(err)
+			return false, false, wrap(err)
 		case cut:
-			return true, nil
+			return false, true, nil
 		case wait:
-			return false, nil
+			return false, false, nil
 		}
 	} else {
 		switch blocked, err := r.pickOwnBlocked(ctx, n); {
 		case err != nil:
-			return false, wrap(err)
+			return false, false, wrap(err)
 		case blocked:
-			return false, nil
+			return false, false, nil
 		}
 	}
 	var seen int64
@@ -358,13 +436,13 @@ func (r *Runs) pickOne(ctx context.Context, rd Ready, st Stage, story *github.Sn
 	}
 	defer r.Daemon.reread(n, false)
 	if err := a.Transition(ctx, rd.S, dirt.Has, m); err != nil {
-		return false, wrap(err)
+		return false, false, wrap(err)
 	}
 	logr.Infof("%s/%s#%d: picked, at priority p%d, and moved to %s", a.Owner, a.Repo, n, priority(rd.S), state.InProgress)
 	if _, err := r.RunStage(ctx, Ready{S: rd.S}, st); err != nil {
-		return true, wrap(err)
+		return true, false, wrap(err)
 	}
-	return true, nil
+	return true, false, nil
 }
 
 // pickOwnBlocked reports whether ready task n has an open blocker, read
