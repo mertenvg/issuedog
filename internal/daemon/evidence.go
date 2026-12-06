@@ -434,9 +434,9 @@ func (d *Daemon) evidenceFind(origin string) (*github.Snapshot, bool) {
 	return nil, false
 }
 
-// evidenceFile files f, with no parent, unless found, as evidenceFind
-// found it, then writes its first move to ready keyed by key, as
-// failureFile does (firstMove), and returns its number.
+// evidenceFile files f, with no parent (NewChild.NoParent), unless found,
+// as evidenceFind found it, then writes its first move to ready keyed by
+// key, as failureFile does (firstMove), and returns its number.
 func (d *Daemon) evidenceFile(ctx context.Context, f daemonIssue, found *github.Snapshot, key state.Key, what string) (int, error) {
 	a := d.Step.Applier
 	var child *github.Snapshot // the issue filed in this pass, as the create answered
@@ -448,6 +448,7 @@ func (d *Daemon) evidenceFile(ctx context.Context, f daemonIssue, found *github.
 		if err != nil {
 			return 0, fmt.Errorf("file %s: %w", what, err)
 		}
+		c.NoParent = true
 		is, err := a.Client.CreateChild(ctx, a.Owner, a.Repo, c)
 		if err != nil {
 			return 0, fmt.Errorf("file %s: %w", what, err)

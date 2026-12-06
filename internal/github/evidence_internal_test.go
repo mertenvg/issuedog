@@ -162,3 +162,76 @@ func TestEvidenceNoChild(t *testing.T) {
 		t.Errorf("observed %q; want nothing", o.got)
 	}
 }
+
+// listedServer answers a created child, #7, a listing of issues that lists
+// it, a timeline with the App's labeled event for its label a, and a
+// sub-issue list of #1 that shows it.
+func listedServer(t *testing.T) *Client {
+	t.Helper()
+	return newClientWith(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var out any
+		switch path := strings.TrimPrefix(r.URL.Path, "/repos/o/r"); {
+		case r.Method == http.MethodPost && path == "/issues":
+			w.WriteHeader(http.StatusCreated)
+			out = map[string]any{"id": 70, "number": 7, "created_at": "2026-12-01T10:00:00Z"}
+		case path == "/issues":
+			out = []any{map[string]any{"id": 70, "number": 7, "updated_at": "2026-12-01T10:00:00Z"}}
+		case path == "/issues/7/timeline":
+			app := map[string]any{"login": "issuedog[bot]", "type": "Bot"}
+			out = []any{map[string]any{"id": 1, "event": "labeled", "actor": app, "label": map[string]any{"name": "a"}, "created_at": "2026-12-01T10:00:00Z"}}
+		case path == "/issues/1/sub_issues":
+			out = []any{map[string]any{"id": 70, "number": 7, "state": "open", "repository_url": "https://api.github.com/repos/o/r"}}
+		default:
+			_, _ = io.ReadAll(r.Body)
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+}
+
+// A child the App files under no parent is forgotten once a poll covering
+// its creation lists it and its label events are read, with no
+// new-issue-listed confirmed, as no sub-issue list shows it; a child with a
+// parent is kept until its parent's sub-issue list shows it too, which
+// confirms new-issue-listed.
+func TestEvidenceChildForgotten(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		noParent bool
+		kept     []int // children kept after the poll and the label read
+		want     []string
+	}{
+		{true, nil, []string{"create-writes-label-events confirmed"}},
+		{false, []int{7}, []string{"create-writes-label-events confirmed", "new-issue-listed confirmed"}},
+	} {
+		c, o := listedServer(t), &observations{}
+		c.Observer = o
+		ctx := context.Background()
+		if _, err := c.CreateChild(ctx, "o", "r", NewChild{Title: "T", Labels: []string{"a"}, NoParent: tc.noParent}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.IssuesSince(ctx, "o", "r", time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.CheckLabels(ctx, "o", "r", 7, []string{"a"}, "issuedog", nil, func(int64) bool { return false }, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		var kept []int
+		for _, ch := range c.ev.children {
+			kept = append(kept, ch.number)
+		}
+		if !reflect.DeepEqual(kept, tc.kept) {
+			t.Errorf("with no parent %t, the children kept after a poll and a label read are %v; want %v", tc.noParent, kept, tc.kept)
+		}
+		if _, err := c.SubIssues(ctx, "o", "r", 1); err != nil {
+			t.Fatal(err)
+		}
+		if len(c.ev.children) != 0 {
+			t.Errorf("with no parent %t, %d children are kept after the parent's sub-issue list; want none", tc.noParent, len(c.ev.children))
+		}
+		if !reflect.DeepEqual(o.got, tc.want) {
+			t.Errorf("with no parent %t, observed\n%q; want\n%q", tc.noParent, o.got, tc.want)
+		}
+	}
+}
