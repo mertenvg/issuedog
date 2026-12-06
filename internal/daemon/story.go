@@ -91,6 +91,29 @@ func (d *Daemon) storyBranch(ctx context.Context, story *github.Snapshot) (name,
 	return name, tip, nil
 }
 
+// storyStarted is the pick's judgment of whether story has started (SPEC
+// §8.1), at no request: it has when the bare clone, as the last sync left
+// it, has its branch (storyBranch), or two with its prefix, or else when
+// the poll last listed one of its children closed (Daemon.closedParent).
+// Any other error reading its branch is returned.
+func (d *Daemon) storyStarted(ctx context.Context, story *github.Snapshot) (bool, error) {
+	_, tip, err := d.storyBranch(ctx, story)
+	switch {
+	case errors.Is(err, errTwoBranches):
+		return true, nil
+	case err != nil:
+		return false, err
+	case tip != "":
+		return true, nil
+	}
+	for _, p := range d.closedParent {
+		if p == story.Number {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // tipJudged is a story branch's tip as the daemon last judged it: the tip,
 // and the conclusion of the App's issuedog/tip on it that names the branch,
 // "success" or "failure" (SPEC §7.5, §10.4).
