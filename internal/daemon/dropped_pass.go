@@ -63,14 +63,14 @@ func (d *Daemon) droppedSet(s *github.Snapshot, dirt Dirt) {
 }
 
 // droppedPROpen is Step.PROpenOf: the PR of task is (taskPR), and whether
-// the poll lists it open or merged, as one the App opened (Daemon.prs). A
-// PR merged since the last pass, as by the App's merge on it, holds the
+// the poll lists it open, or merged, as one the App opened (Daemon.prs).
+// A PR merged since the last pass, as by the App's merge on it, holds the
 // task as an open one does, so droppedPass closes it for its merge, not as
 // not planned.
-func (d *Daemon) droppedPROpen(is state.Issue) (int, bool) {
+func (d *Daemon) droppedPROpen(is state.Issue) (int, bool, bool) {
 	pr := taskPR(is)
 	p, ok := d.prs[pr]
-	return pr, ok && (p.Open || p.Merged)
+	return pr, ok && p.Open, ok && p.Merged
 }
 
 // droppedPass closes each issue held for a PR (droppedSet) whose hold has

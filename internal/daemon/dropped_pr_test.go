@@ -139,6 +139,15 @@ func droppedPRHoldText(plan int64) string {
 		"or once it's closed without merging. Or close it yourself. `/resume` doesn't end this hold.\n\n", plan)
 }
 
+// droppedPRMergedHoldText starts the comment of T2's hold for PR #6, which
+// the poll lists merged, as by the App's merge on the pass before, and
+// which links plan, revision 2's plan comment.
+func droppedPRMergedHoldText(plan int64) string {
+	return fmt.Sprintf("On hold, not closed, since #1's plan, rev 2, drops T2, but its PR #6 merged first ([the plan](https://github.com/o/r/issues/1#issuecomment-%d)).\n\n"+
+		"I close this issue for that merge: as completed for the App's or a trusted user's merge, and as not planned for anyone else's. "+
+		"Or close it yourself. `/resume` doesn't end this hold.\n\n", plan)
+}
+
 // droppedPRItem is the digest's lines of T2's item, which link plan.
 func droppedPRItem(plan int64) string {
 	return fmt.Sprintf("- On hold, not closed, since #1's plan, rev 2, drops T2, while its PR #6 is open ([the plan](https://github.com/o/r/issues/1#issuecomment-%d)).\n"+
@@ -378,6 +387,10 @@ func TestDroppedPRNotOpen(t *testing.T) {
 			if name == "merged" {
 				if t2 := f.State().Issues[r.t2-1]; t2.Closed || pickStage(f, r.t2) != "stage:held" {
 					t.Fatalf("T2's child is closed %t, at %s; want it held for its merged PR", t2.Closed, pickStage(f, r.t2))
+				}
+				_, plan := changedApproval(t, f)
+				if got := droppedPRNewest(f, r.t2); !strings.HasPrefix(got, droppedPRMergedHoldText(plan)) {
+					t.Errorf("T2's child's hold comment is\n%s\nwant it to start\n%s", got, droppedPRMergedHoldText(plan))
 				}
 				iterate(t, d)
 				if t2 := f.State().Issues[r.t2-1]; !t2.Closed || droppedReason(t, f, r.t2) != "completed" ||
