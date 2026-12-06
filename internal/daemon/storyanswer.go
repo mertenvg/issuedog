@@ -187,6 +187,10 @@ func (st *Step) storyTaskReady(ctx context.Context, story int, m github.Marker) 
 	case StateError(err):
 		return nil // reported once by Transition
 	case err != nil:
+		// The move may be half written, and the task's held snapshot
+		// lacks it, so its own visit this pass, which finds the story's
+		// answer too (storyAnsweredReady), would write it again.
+		st.touch(n)
 		return err
 	}
 	logr.Infof("%s/%s#%d: round %s on story #%d is answered, so the task goes back to %s", st.Owner, st.Repo, n, m.Fields["round"], story, state.Ready)
