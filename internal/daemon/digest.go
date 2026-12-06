@@ -1002,7 +1002,8 @@ func digestBody(note, spend string, items []waitItem) string {
 
 // spendLine is the digest's spend line (digestRenderSpend), on the pass's
 // clock: this UTC month's spend and the ceiling, or "" with no spend
-// record (Daemon.Spend).
+// record (Daemon.Spend). A record that can't be read gives no figure, as
+// its total isn't known (digestRenderSpendUnread).
 func (d *Daemon) spendLine() string {
 	if d.Spend == nil {
 		return ""
@@ -1011,6 +1012,9 @@ func (d *Daemon) spendLine() string {
 	var set bool
 	if d.Config != nil {
 		ceiling, set = d.Config.Spending.Ceiling()
+	}
+	if err := d.Spend.load(); err != nil {
+		return digestRenderSpendUnread(ceiling, set)
 	}
 	return digestRenderSpend(d.Spend.Total(d.Step.Client.Now()), ceiling, set)
 }

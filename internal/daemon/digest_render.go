@@ -116,6 +116,17 @@ func digestRenderSpend(total float64, ceiling float64, set bool) string {
 	return fmt.Sprintf("Spend this month, UTC: $%.2f of the $%.2f ceiling.", total, ceiling)
 }
 
+// digestRenderSpendUnread is the body's spend line (SPEC §9.4, "The body")
+// while the spend record can't be read: that the month's spend isn't known,
+// and the ceiling, if set, or that none is.
+func digestRenderSpendUnread(ceiling float64, set bool) string {
+	const unread = "Spend this month, UTC: unknown, as the spend record can't be read"
+	if !set {
+		return unread + "; no ceiling is set."
+	}
+	return fmt.Sprintf("%s; the ceiling is $%.2f.", unread, ceiling)
+}
+
 // digestRenderFit returns n if render(n) fits digestRenderLimit, and
 // otherwise the largest k below n for which render(k) fits, or 0 if none
 // does. render(k) is a text with the first k of n items, and, for k below
