@@ -933,3 +933,28 @@ func TestDeriveFailureOrigin(t *testing.T) {
 		t.Errorf("Any of %+v = false, want true", failure)
 	}
 }
+
+// FiledRecordMarker gives the index of the record FiledRecord reads: the
+// latest clean one of the run that reads back, past an earlier record of
+// the same run, and not a later one of another run or one that doesn't
+// read back.
+func TestFiledRecordMarker(t *testing.T) {
+	t.Parallel()
+	const (
+		first  = "<!-- issuedog:filed run=r1 children=12,13 -->"
+		second = "<!-- issuedog:filed run=r1 children=12,14 -->"
+		other  = "<!-- issuedog:filed run=r2 children=15 -->"
+		bad    = "<!-- issuedog:filed run=r1 children=x -->"
+	)
+	app := []github.Author{appBot, appBot, appBot, appBot}
+	is := Derive(snap("", app, first, second, other, bad), slug, clean)
+	if i, ok := FiledRecordMarker(is, "r1"); !ok || is.Markers[i].Fields["children"] != "12,14" {
+		t.Errorf("FiledRecordMarker(r1) = %d, %v; want the second record's", i, ok)
+	}
+	if i, ok := FiledRecordMarker(is, "r2"); !ok || is.Markers[i].Fields["children"] != "15" {
+		t.Errorf("FiledRecordMarker(r2) = %d, %v; want r2's record", i, ok)
+	}
+	if i, ok := FiledRecordMarker(is, "r3"); ok {
+		t.Errorf("FiledRecordMarker(r3) = %d, %v; want none", i, ok)
+	}
+}
