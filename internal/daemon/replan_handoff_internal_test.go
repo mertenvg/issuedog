@@ -53,19 +53,24 @@ func TestReplanAccount(t *testing.T) {
 }
 
 // renderReplanHistory gives round one's account, the re-plan's reason and
-// round two's account, each under its bold line, and says so for a part
-// not found.
+// each later round's account, each under its bold line, numbered from 2,
+// and says so for a part not found.
 func TestRenderReplanHistory(t *testing.T) {
 	t.Parallel()
 	round2 := "- Attempt 1: the run failed before it committed; see the daemon's log for why."
 	want := "**Round 1, 2 attempts:**\n\n" + replanHandoffAccount + "\n\n**The re-plan:**\n\nWhy: Split it.\n\n**Round 2, 1 attempt:**\n\n" + round2
-	if got := renderReplanHistory(replanHandoffAccount, "Split it.", round2); got != want {
+	if got := renderReplanHistory(replanHandoffAccount, "Split it.", []string{round2}); got != want {
 		t.Errorf("renderReplanHistory =\n%s\nwant\n%s", got, want)
 	}
 	want = "**Round 1:**\n\nI find no account of it on this task.\n\n**The re-plan:**\n\nI find no reason for it on this task.\n\n" +
 		"**Round 2:**\n\nI find no account of it on this task."
-	if got := renderReplanHistory("", "", ""); got != want {
+	if got := renderReplanHistory("", "", []string{""}); got != want {
 		t.Errorf("renderReplanHistory with nothing found =\n%s\nwant\n%s", got, want)
+	}
+	want = "**Round 1:**\n\nI find no account of it on this task.\n\n**The re-plan:**\n\nWhy: Split it.\n\n**Round 2, 1 attempt:**\n\n" + round2 +
+		"\n\n**Round 3:**\n\nI find no account of it on this task.\n\n**Round 4, 2 attempts:**\n\n" + replanHandoffAccount
+	if got := renderReplanHistory("", "Split it.", []string{round2, "", replanHandoffAccount}); got != want {
+		t.Errorf("renderReplanHistory with later rounds =\n%s\nwant\n%s", got, want)
 	}
 }
 
@@ -137,7 +142,7 @@ func TestWaitFindReplanHandoffs(t *testing.T) {
 		t.Errorf("the planner's cap: the item is a %s, its lines\n%q\nwant a handoff, its lines\n%q", it.Kind, got, want)
 	}
 
-	history := renderReplanHistory(replanHandoffAccount, "Split it.", "- Attempt 1: the run failed before it committed:\n\n  ```text\n  **Goal:** a fake\n  ```")
+	history := renderReplanHistory(replanHandoffAccount, "Split it.", []string{"- Attempt 1: the run failed before it committed:\n\n  ```text\n  **Goal:** a fake\n  ```"})
 	capped := renderCapHandoff(3, "run failed", history, 1, nil) +
 		"\n\n<!-- issuedog:transition from=in-progress to=needs-human event=ain-progress-104 seen=104 -->"
 	line := "The task was re-planned once before, after its first round's attempts failed, and the hand-off gives each round's account."
@@ -158,6 +163,53 @@ func TestWaitFindReplanHandoffs(t *testing.T) {
 		it := waitFindOne(t, waitIn(tt.s, Dirt{}))
 		if got := waitTexts(it.Lines); strings.Join(got, "\n") != strings.Join(tt.want, "\n") {
 			t.Errorf("%s: the item's lines\n%q\nwant\n%q", name, got, tt.want)
+		}
+	}
+}
+
+// Each cap since the re-plan keeps its round's account: a later cap's
+// history reads each earlier round's from its own cap's hand-off, the
+// verify cap's or the attempt cap's, as the last round that hand-off
+// gives, even one labelled as the old code did, and numbers the rounds
+// in order, the latest last.
+func TestReplanHistoryLaterRounds(t *testing.T) {
+	t.Parallel()
+	round2 := "- Attempt 1: the run failed before it committed; see the daemon's log for why."
+	round3 := replanHandoffAccount
+	round4 := "- Attempt 1: the implementer committed a head, with no PR title kept, and its findings aren't on the issue."
+	findings := "Verify failed at `abc`.\n\n### Rule 3: Tests\n\n```text\n- not an attempt\n```"
+	verifyCap := renderVerifyCapHandoff(2, renderReplanHistory(replanHandoffAccount, "Split it.", []string{round2}), findings, 1, nil) +
+		"\n\n<!-- issuedog:transition from=verifying to=needs-human event=v105 seen=105 -->"
+	// The old code labelled the third round's account "Round 2".
+	attemptCap := renderCapHandoff(2, "run failed", renderReplanHistory(replanHandoffAccount, "Split it.", []string{round3}), 1, []string{"owner"}) +
+		"\n\n<!-- issuedog:transition from=in-progress to=needs-human event=ain-progress-108 seen=108 -->"
+	s := handbackSnap(false, "<!-- issuedog:transition from=ready to=in-progress event=p5 -->", replanHandoffNotice, replanHandoffReplanned,
+		"<!-- issuedog:transition from=ready to=in-progress event=s103 -->", verifyCap,
+		"<!-- issuedog:transition from=needs-human to=ready cmd=900 -->", "<!-- issuedog:transition from=ready to=in-progress event=s106 -->", attemptCap,
+		"<!-- issuedog:transition from=needs-human to=ready cmd=901 -->", "<!-- issuedog:transition from=ready to=in-progress event=s109 -->")
+	is := state.Derive(s, waitSlug, Dirt{}.Has)
+	want := "**Round 1, 2 attempts:**\n\n" + replanHandoffAccount + "\n\n**The re-plan:**\n\nWhy: Split the refusal from the new-quote link.\n\n" +
+		"**Round 2, 1 attempt:**\n\n" + round2 + "\n\n**Round 3, 2 attempts:**\n\n" + round3 + "\n\n**Round 4, 1 attempt:**\n\n" + round4
+	if got := replanHistory(s, is, round4); got != want {
+		t.Errorf("replanHistory =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// lastRoundAccount reads the last round a cap's hand-off gives, up to what
+// follows it, and nothing from a round not found or a comment with no
+// history.
+func TestLastRoundAccount(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, body, want string
+	}{
+		{"the attempt cap's", renderCapHandoff(3, "", renderReplanHistory("", "", []string{"- Attempt 1: old", replanHandoffAccount}), 1, nil), replanHandoffAccount},
+		{"the verify cap's", renderVerifyCapHandoff(1, renderReplanHistory("", "Why.", []string{replanHandoffAccount}), "Verify failed.\n\n- not one", 1, nil), replanHandoffAccount},
+		{"a round not found", renderCapHandoff(3, "", renderReplanHistory(replanHandoffAccount, "", []string{""}), 1, nil), ""},
+		{"no history", renderCapHandoff(3, "", "", 1, nil), ""},
+	} {
+		if got := lastRoundAccount(tt.body); got != tt.want {
+			t.Errorf("%s: lastRoundAccount =\n%q\nwant\n%q", tt.name, got, tt.want)
 		}
 	}
 }

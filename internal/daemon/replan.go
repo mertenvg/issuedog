@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -226,31 +227,112 @@ func replanAccount(s *github.Snapshot, is state.Issue) (round1, reason string) {
 	return round1, reason
 }
 
+// The bold line over the re-plan's reason in a re-planned task's cap
+// hand-off, and what it says for a part it doesn't find
+// (renderReplanHistory).
+const (
+	replanHeading = "**The re-plan:**"
+	noAccount     = "I find no account of it on this task."
+	noReason      = "I find no reason for it on this task."
+)
+
+// roundHeadingRE is the bold line over a round's account in a re-planned
+// task's cap hand-off (renderReplanHistory): renderRoundAccount's, or the
+// one for a round not found.
+var roundHeadingRE = regexp.MustCompile(`^\*\*Round \d+(?:, \d+ attempts?)?:\*\*$`)
+
 // renderReplanHistory is the account of a task re-planned on its attempt
-// cap that its second cap's hand-off gives after its opening (SPEC §8.3):
+// cap that each later cap's hand-off gives after its opening (SPEC §8.3):
 // round1, round one's account (replanAccount), under a bold line naming
 // the round and its attempts (renderRoundAccount), then reason, why the
-// planner re-planned it, under a bold line for the re-plan, then round2,
-// round two's account (roundAccount), under its own. A part not found
-// says so. Each is the App's own text or escaped already, and the
+// planner re-planned it, under a bold line for the re-plan, then rounds,
+// the accounts of the rounds since, round two's first and the latest
+// last (replanHistory), each under its own, numbered from 2. A part not
+// found says so. Each is the App's own text or escaped already, and the
 // hand-off escapes it again (renderHandoff).
-func renderReplanHistory(round1, reason, round2 string) string {
+func renderReplanHistory(round1, reason string, rounds []string) string {
 	round := func(k int, account string) string {
 		if account == "" {
-			return fmt.Sprintf("**Round %d:**\n\nI find no account of it on this task.", k)
+			return fmt.Sprintf("**Round %d:**\n\n%s", k, noAccount)
 		}
 		return renderRoundAccount(k, account)
 	}
-	why := "I find no reason for it on this task."
+	why := noReason
 	if reason != "" {
 		why = "Why: " + reason
 	}
-	return strings.Join([]string{round(1, round1), "**The re-plan:**\n\n" + why, round(2, round2)}, "\n\n")
+	parts := []string{round(1, round1), replanHeading + "\n\n" + why}
+	for i, account := range rounds {
+		parts = append(parts, round(i+2, account))
+	}
+	return strings.Join(parts, "\n\n")
 }
 
-// replanHistory is renderReplanHistory for task is, from s, with round
-// two's account, round2.
-func replanHistory(s *github.Snapshot, is state.Issue, round2 string) string {
+// replanHistory is renderReplanHistory for task is, from s, with the
+// accounts of the rounds since its re-plan that reached their cap before
+// (cappedRounds), then latest, the latest round's account.
+func replanHistory(s *github.Snapshot, is state.Issue, latest string) string {
 	round1, reason := replanAccount(s, is)
-	return renderReplanHistory(round1, reason, round2)
+	return renderReplanHistory(round1, reason, append(cappedRounds(s, is), latest))
+}
+
+// cappedRounds are the accounts of task is's rounds since its latest
+// re-plan move (replanMove) that reached their cap, oldest first, from s:
+// each read from its cap's hand-off, the attempt cap's (capHandoffMove)
+// or the verify cap's (verifyCapMove), as the last round the history it
+// gives (lastRoundAccount), or "" when its comment holds none. So a round
+// whose cap's hand-off /done or a 👍 ended keeps its number and its
+// account in each later cap's hand-off. It reads only s and is, so it
+// costs no request.
+func cappedRounds(s *github.Snapshot, is state.Issue) []string {
+	var caps []int64
+	for i, m := range is.Markers {
+		id, ok := is.MarkerComment(i)
+		switch {
+		case ok && replanMove(m):
+			caps = nil
+		case ok && (capHandoffMove(m) || verifyCapMove(m)) && !slices.Contains(caps, id):
+			caps = append(caps, id)
+		}
+	}
+	bodies := map[int64]string{}
+	for _, c := range s.Comments {
+		bodies[c.ID] = c.Body
+	}
+	rounds := make([]string, len(caps))
+	for i, id := range caps {
+		rounds[i] = lastRoundAccount(ivStripMarkers(bodies[id]))
+	}
+	return rounds
+}
+
+// lastRoundAccount is the account of the last round that the history in
+// body gives, body a re-planned task's cap hand-off with its markers left
+// out (renderReplanHistory): the lines under the last bold round line
+// after the re-plan's, its bullets, their indented lines and the blank
+// lines between, up to the first other line. It's "" when body has no
+// such history, or its last round says none was found.
+func lastRoundAccount(body string) string {
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	i := slices.Index(lines, replanHeading)
+	if i < 0 {
+		return ""
+	}
+	var account []string
+	for _, line := range lines[i+1:] {
+		switch {
+		case roundHeadingRE.MatchString(line):
+			account = []string{}
+		case account == nil && (line == "" || line == noReason || strings.HasPrefix(line, "Why: ")):
+			// The re-plan's reason, before the first round.
+		case account == nil:
+			return ""
+		case line == noAccount:
+		case line == "" || strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "  "):
+			account = append(account, line)
+		default:
+			return strings.TrimSpace(strings.Join(account, "\n"))
+		}
+	}
+	return strings.TrimSpace(strings.Join(account, "\n"))
 }
