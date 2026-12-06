@@ -61,8 +61,10 @@ type runStart struct {
 // When the task's latest move names a head its head follows, as a
 // review's with the branch's tip does, the task's head moves there first,
 // if it's behind (taskHeadFollow). An AfterChecks Stage's run starts from
-// the head the checks judge (startAfterChecks). Any other Stage's run
-// starts from main's commit. Only a Committer's run may name a target, or
+// the head the checks judge (startAfterChecks). The planner's run on a
+// task in a story, re-planned at its attempt cap, starts from
+// story.StoryTip (storyReplan), and any other Stage's run from main's
+// commit. Only a Committer's run may name a target, or
 // have its head dropped.
 func (r *Runs) start(ctx context.Context, st Stage, is state.Issue, n int, story runStart) (runStart, error) {
 	if _, ok := st.(AfterChecks); ok {
@@ -262,7 +264,10 @@ func branchMergeBasesDetail(branch, target string, err error) string {
 // whatever else fails there (storyStartTip). For a conflict bug of the
 // story, Conflict is the main commit it names (conflictMain), which start
 // starts its first attempt from, with the tip as its target (SPEC §7.5, A
-// conflict).
+// conflict). The planner's run on a task re-planned at its attempt cap
+// (storyReplan) names its story branch's tip the same way, and waits the
+// same way, but it names no Conflict, and a task whose parent is no such
+// story gets none, and may start, from main, as before its re-plan.
 //
 // Otherwise the run isn't ready: no run starts, uncounted, and the log
 // says why once a cause, keyed by the tip (startWaitOnce). That's a parent
@@ -277,7 +282,9 @@ func branchMergeBasesDetail(branch, target string, err error) string {
 // judged, so it costs no request: the parent's dirty content is kept from
 // step 1 (Applier.Dirty).
 func (r *Runs) storyStart(ctx context.Context, st Stage, s *github.Snapshot) (runStart, bool, error) {
-	if _, ok := st.(Committer); !ok || s.Parent == 0 {
+	_, commits := st.(Committer)
+	replan := !commits && storyReplan(st, s)
+	if !commits && !replan || s.Parent == 0 {
 		return runStart{}, true, nil
 	}
 	a, d, n := r.Daemon.Step.Applier, r.Daemon, s.Number
@@ -293,6 +300,8 @@ func (r *Runs) storyStart(ctx context.Context, st Stage, s *github.Snapshot) (ru
 	case err != nil:
 		r.startWaitOnce(n, "plan:"+err.Error(), "#%d: no %s run: it can't tell whether its parent, #%d, is a story: %v", n, st.Agent(), s.Parent, err)
 		return runStart{}, false, nil
+	case !ok && replan:
+		return runStart{}, true, nil
 	case !ok:
 		r.startWaitOnce(n, "parent:"+strconv.Itoa(s.Parent), "#%d: no %s run: its parent, #%d, is no open story or epic planned into tasks in this repo, so it has no story branch to start from",
 			n, st.Agent(), s.Parent)
@@ -316,7 +325,19 @@ func (r *Runs) storyStart(ctx context.Context, st Stage, s *github.Snapshot) (ru
 		r.startWaitOnce(n, "tip:"+branch+"@"+tip+":"+why, "#%d: no %s run: its story branch %s's tip %s %s", n, st.Agent(), branch, tip, why)
 		return runStart{}, false, nil
 	}
+	if replan {
+		return runStart{StoryTip: tip, Branch: branch}, true, nil
+	}
 	return runStart{StoryTip: tip, Branch: branch, Conflict: d.conflictMain(s)}, true, nil
+}
+
+// storyReplan reports whether st's run on s is the planner's on a task,
+// which it runs on only once the task is re-planned at its attempt cap
+// (SPEC §8.3, replanTask). The rewrite reads the code as the task's story
+// branch holds it, with the work of the siblings merged into it, so the
+// run starts from the branch's tip, as an implementer run's does.
+func storyReplan(st Stage, s *github.Snapshot) bool {
+	return st.Agent() == plannerAgent && !plannerClass(state.Item{Type: s.Type, HasParent: s.Parent != 0})
 }
 
 // storyStartTip is why task s, in story, whose branch is branch at tip,

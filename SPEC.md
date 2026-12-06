@@ -114,7 +114,7 @@ The daemon reads these from `main` in its bare clone, never from a task branch o
 - `.issuedog/prompts/*.md`; a missing file falls back to the default that ships with issuedog
 - JSON schemas, which ship with issuedog and are not overridable
 
-The triage agent, interviewer and planner run in a clone of a named `main` commit (3.2): `main`'s SHA in the bare clone, as the pass's sync left it, resolved when the run starts and recorded in its lease (8.2).
+The triage agent, interviewer and planner run in a clone of a named `main` commit (3.2): `main`'s SHA in the bare clone, as the pass's sync left it, resolved when the run starts and recorded in its lease (8.2). The planner's run on a task in a story, re-planned at its attempt cap (8.3), runs in a clone of its story branch's tip instead, as the rewrite reads the code with the work its siblings merged there: the tip is named, recorded as `story_tip`, and waited for as an implementer run's is (below), and the preamble names the story branch as the checkout (12). A task whose parent is no open story, or an epic planned into tasks, has no story branch, so its re-plan runs on `main`'s SHA.
 
 The task verifier runs in a fresh checkout of the head SHA, but only after rule 2 of section 10.1 has passed. Every agent-config path (section 6.3) in that checkout therefore matches its version on `main` at the run's baseline, a `main` commit that rule 2 takes from git (10.1). For a task in a story, that's the story's baseline, the merge base of `main` and the story branch's tip the task is named against, not anything in the task's own history (10.1, 7.5). The story verifier runs in a fresh checkout of its story branch's tip (10.3), only once that tip's checks pass, rule 2 included (7.5), so the same holds for it.
 
