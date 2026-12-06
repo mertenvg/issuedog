@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/mertenvg/logr/v2"
 
@@ -21,7 +24,9 @@ import (
 //   - a task with no story's PR that merges into main closes it by its
 //     "Closes #N", which the close judge accepts (closingAccepted), held
 //     or not, and so does a trusted user's close, the owner's included:
-//     neither is this file's;
+//     neither is this file's; one whose body doesn't close it, as after
+//     someone edited that line out, closes nothing on GitHub, so it closes
+//     the task here, as not planned, as the drop of a task with no PR does;
 //   - a task in a story's PR that merges into its story branch, or into
 //     main once retargeted there, as the poll lists it (Daemon.prs),
 //     closes nothing on GitHub, as it has no "Closes #N", so it's read
@@ -77,8 +82,8 @@ func (d *Daemon) droppedPROpen(is state.Issue) (int, bool, bool) {
 //     merged into the task's story branch, or into main once retargeted
 //     there, as one read of it says (droppedMerge), or it names none the
 //     App opened, as an issue above a task has none. A PR listed open
-//     leaves it held, and so does the merged PR of a task with no story,
-//     whose "Closes #N" closes the task; and
+//     leaves it held, and so does the merged PR of a task with no story
+//     whose body closes the task, as by its "Closes #N"; and
 //   - no open issue is below it, as the snapshots held show (droppedBelow).
 //
 // Its close removes every dependency link to and from it first
@@ -146,20 +151,54 @@ func (d *Daemon) droppedPass(ctx context.Context) (map[int]bool, error) {
 // lists merged, and returns it with its merger judged, and true, once it
 // merged into s's story branch, or into main once retargeted there
 // (prMergeRead), which ends the hold. A task with no story, whose PR's
-// "Closes #N" closes it, leaves it held, false. The read is one
-// conditional request, made only while the task is held for the PR, as
-// the close ends that.
+// body, as the poll lists it, closes it (prCloses), as by its "Closes #N",
+// leaves it held, false, as GitHub closes it. One whose body doesn't, as
+// after someone edited that line out, is read once more, and returned
+// Unclosed, and true, once it reads as merged into main, as nothing on
+// GitHub closes it then, so the hold ends. Each read is one conditional
+// request, made only while the task is held for the PR, as the close ends
+// that.
 func (d *Daemon) droppedMerge(ctx context.Context, s *github.Snapshot, p listedPR) (*prMerge, bool, error) {
 	a, n := d.Step.Applier, s.Number
 	mg, ok, err := d.prMergeRead(ctx, s, p)
 	if err != nil {
 		return nil, false, fmt.Errorf("its PR's merge: %w", err)
 	}
-	if !ok {
+	if ok {
+		return &mg, true, nil
+	}
+	if prCloses(p.Body, a.Owner, a.Repo, n) {
 		logr.Debugf("%s/%s#%d: held for a PR whose merge isn't judged here, so it stays held for its \"Closes #%d\"", a.Owner, a.Repo, n, n)
 		return nil, false, nil
 	}
-	return &mg, true, nil
+	pr, err := a.Client.PullRequest(ctx, a.Owner, a.Repo, p.Number)
+	if err != nil {
+		return nil, false, fmt.Errorf("read the merged PR #%d: %w", p.Number, err)
+	}
+	if !pr.Merged || pr.Base != prBase {
+		logr.Debugf("%s/%s#%d: held for PR #%d, which reads as merged %t into %q, so it stays held", a.Owner, a.Repo, n, p.Number, pr.Merged, pr.Base)
+		return nil, false, nil
+	}
+	logr.Infof("%s/%s#%d: its PR #%d merged into %s with no line closing it, so nothing on GitHub closes it", a.Owner, a.Repo, n, p.Number, prBase)
+	return &prMerge{PR: pr, Main: true, Unclosed: true}, true, nil
+}
+
+// closingRefRE matches a closing keyword GitHub acts on when a PR merges
+// into the default branch, and the issue it names: #N, owner/repo#N, or
+// the issue's URL, its repo in the first or second group, its number in
+// the third.
+var closingRefRE = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:([\w.-]+/[\w.-]+)?#|https?://github\.com/([\w.-]+/[\w.-]+)/issues/)([0-9]+)\b`)
+
+// prCloses reports whether body, a PR's, closes issue n of owner/repo on
+// its merge into the default branch, as "Closes #N" does (closingRefRE).
+func prCloses(body, owner, repo string, n int) bool {
+	for _, m := range closingRefRE.FindAllStringSubmatch(body, -1) {
+		ref := m[1] + m[2]
+		if k, err := strconv.Atoi(m[3]); err == nil && k == n && (ref == "" || strings.EqualFold(ref, owner+"/"+repo)) {
+			return true
+		}
+	}
+	return false
 }
 
 // droppedEnd closes s, held for a PR by hold with dirt, whose state is is,
@@ -173,8 +212,10 @@ func (d *Daemon) droppedMerge(ctx context.Context, s *github.Snapshot, p listedP
 // branch deleted first (prMergedWrites), and its links kept, as a close
 // that completes the task leaves its dependents' links, which it no longer
 // blocks. Anyone else's merge closes it as not planned, as its plan
-// dropped it. Each comment names the retarget, for a merge into main. A
-// state error is logged, and left as Transition reported it.
+// dropped it, and so does a merge into main that didn't close the task,
+// Unclosed, as its PR's body has no "Closes #N". Each comment names the
+// retarget, for a merge into main in a story. A state error is logged,
+// and left as Transition reported it.
 func (d *Daemon) droppedEnd(ctx context.Context, s *github.Snapshot, dirt Dirt, is state.Issue, hold github.Marker, pr int, merge *prMerge) error {
 	a, n := d.Step.Applier, s.Number
 	key, ok := droppedHoldKey(hold)
@@ -186,6 +227,8 @@ func (d *Daemon) droppedEnd(ctx context.Context, s *github.Snapshot, dirt Dirt, 
 		text = fmt.Sprintf("Closed as not planned: its PR #%d was closed without merging, and a plan's revision dropped it.", pr)
 	}
 	switch {
+	case merge != nil && merge.Unclosed:
+		text = fmt.Sprintf("Closed as not planned: its PR #%d merged into `%s` with no `Closes #%d`, so the merge didn't close it, and a plan's revision dropped it.", pr, prBase, n)
 	case merge != nil && (merge.App || merge.Trusted):
 		if err := d.prMergedWrites(ctx, s, is, *merge); err != nil {
 			return fmt.Errorf("its PR's merge: %w", err)
