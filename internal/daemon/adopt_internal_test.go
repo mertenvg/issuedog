@@ -71,7 +71,7 @@ func adoptChildrenFound(t *testing.T, author string, adopt bool) map[int]map[str
 		if err != nil {
 			t.Fatal(err)
 		}
-		if found[n], err = st.childrenFind(ctx, s, time.Time{}); err != nil {
+		if found[n], _, err = st.childrenFind(ctx, s, time.Time{}, childRule{}); err != nil {
 			t.Fatalf("childrenFind on #%d: %v", n, err)
 		}
 		for item, c := range found[n] {

@@ -370,6 +370,32 @@ func TestCreatedRecord(t *testing.T) {
 	}
 }
 
+// RecordedChildren names every child of each revision's clean record,
+// but none of a dirty record's, someone else's, or one that doesn't read
+// back (#1212).
+func TestRecordedChildren(t *testing.T) {
+	t.Parallel()
+	two := []github.Author{appBot, appBot}
+	for _, tt := range []struct {
+		name  string
+		s     *github.Snapshot
+		dirty func(int64) bool
+		want  map[int]bool
+	}{
+		{"two revisions", snap("", two, "<!-- issuedog:created rev=1 children=12,13 -->", "<!-- issuedog:created rev=2 children=13,20 -->"), clean,
+			map[int]bool{12: true, 13: true, 20: true}},
+		{"a dirty one", snap("", two, "<!-- issuedog:created rev=1 children=12 -->", "<!-- issuedog:created rev=2 children=20 -->"), dirtyIDs(2),
+			map[int]bool{12: true}},
+		{"someone else's", snap("", []github.Author{mallory}, "<!-- issuedog:created rev=1 children=12 -->"), clean, map[int]bool{}},
+		{"one that doesn't read back", snap("", []github.Author{appBot}, "<!-- issuedog:created rev=1 children=12,x -->"), clean, map[int]bool{}},
+		{"children=none", snap("", []github.Author{appBot}, "<!-- issuedog:created rev=1 children=none -->"), clean, map[int]bool{}},
+	} {
+		if got := RecordedChildren(Derive(tt.s, slug, tt.dirty)); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: RecordedChildren = %v; want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
 // FiledRecord reads the latest clean filed record of a run's pass, as
 // CreatedRecord reads a plan's: not a dirty one, nor another run's, nor
 // one whose follow-ups don't all read back as numbers above 0, nor one of

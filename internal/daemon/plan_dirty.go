@@ -123,6 +123,8 @@ var reviewDirtyMoves = []reviewDirtyMove{
 // children (#1111). It records instead the move back to planning,
 // planning → planning on TriggerPlanDirty, keyed and with seen as above,
 // and the planner writes a new plan, as after a deleted plan comment.
+// A child a pass cut short filed from the hidden plan is closed once the
+// new plan's children are created (staleClose, #1212).
 //
 // Should anyone edit the record, it's dirty in turn, and recorded again,
 // by its own ID. No revision is in it: at
