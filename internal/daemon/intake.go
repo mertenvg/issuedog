@@ -31,8 +31,8 @@ const approvedLabel = "approved"
 //
 // Otherwise the issue stays: an untrusted author's issue waits for approved,
 // and one with no stage label and no approved is left to triage. So does a
-// follow-up, whatever its labels: only a trusted 👍 on it, its approval
-// (FollowUpByReaction), or an override moves it on (SPEC §6.2). So does an
+// follow-up, whatever its labels: only its first move (FollowUpStart,
+// followUpsFile) or an override moves it on (SPEC §6.2). So does an
 // issue the App filed for a failure on a story branch, left at intake by a
 // crash between its filing and its first move: only that first move,
 // which the filing writes when step 4 checks the failing tip again

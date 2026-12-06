@@ -21,12 +21,14 @@ import (
 // This file is #318: an owner's comment posted while an interviewer or
 // planner run is in progress, when the run is left as a lease to resume.
 // Step 1 👍s the comment as an answer before Work resumes the lease, so the
-// comment must reach a run as input, or be a revision request at the review
-// stage the run's move lands at: never neither, and never both.
+// comment must reach a run as input, or be a revision request at the stage
+// the run's move lands at, spec-review or planned: never neither, and
+// never both.
 
 // reviewResumeStage is a fakeStage whose Apply posts what the stage's agent
-// posts on its move to review: at clarifying, a spec, with the next spec
-// revision (PostRevision), and at planning, plan revision 1 (planText). Its
+// posts on its move on: at clarifying, a spec, with the next spec revision
+// (PostRevision), and at planning, plan revision 1 (planText), moving to
+// planned. Its
 // Context gives the inputs' bodies as the prompt.
 type reviewResumeStage struct {
 	*fakeStage
@@ -35,7 +37,7 @@ type reviewResumeStage struct {
 
 func (rs reviewResumeStage) Apply(ctx context.Context, a *daemon.Applier, r daemon.Result) error {
 	if rs.at == state.Planning {
-		m := r.Move(state.PlanReview, state.TriggerPlanValid)
+		m := r.Move(state.Planned, state.TriggerPlanValid)
 		m.PlanRev, m.Text = 1, planText(r.S.Number, 1)
 		return a.Transition(ctx, r.S, r.Dirt.Has, m)
 	}
@@ -80,12 +82,12 @@ func reviewResumePlanning(f *githubtest.Fake) int64 {
 }
 
 // The issue's case, through the loop with step 1 wired as daemon.NewStep
-// wires it, for each review stage: the owner's comment posted during the
+// wires it, for each stage run: the owner's comment posted during the
 // run is 👍'd as an answer by the first pass after a restart, which drops
 // the resumed result rather than lose it (SPEC §8.2). The next pass's run
-// has it as input, and its move's seen covers it, so at the review stage
-// it's no revision request. Two more passes write nothing and start no run,
-// and the second, unchanged, asks only conditional GETs answered 304.
+// has it as input, and its move's seen covers it, so at the stage it moves
+// to it's no revision request. Two more passes write nothing and start no
+// run, and the second, unchanged, asks only conditional GETs answered 304.
 func TestReviewResumeLease(t *testing.T) {
 	t.Parallel()
 	for _, stage := range []state.Stage{state.Clarifying, state.Planning} {
@@ -94,7 +96,7 @@ func TestReviewResumeLease(t *testing.T) {
 			f := newFake(t)
 			review, seen := state.SpecReview, int64(0)
 			if stage == state.Planning {
-				review, seen = state.PlanReview, reviewResumePlanning(f)
+				review, seen = state.Planned, reviewResumePlanning(f)
 			} else {
 				seen = interview(f)
 			}
@@ -186,43 +188,29 @@ func reviewResumeAnswered(_ testing.TB, f *githubtest.Fake) int64 {
 	return id
 }
 
-// reviewResumePlanReview is planReviewRun with reviewResumeAnswered during
-// the planner's run, so the comment is 1004, and the plan comment's move
-// having read up to it if read is set, else up to 1001.
-func reviewResumePlanReview(read bool) func(testing.TB) *githubtest.Fake {
-	return filed(nil, func(t testing.TB, f *githubtest.Fake) {
-		f.SetType(1, "Epic")
-		labelEvent(t, f.AddLabel(1, app, "stage:spec-review"), 9001)
-		post(t, f, 1001, app, revision(1, "body"))
-		if id := f.AddReaction(1001, "owner", "+1"); id != 1002 {
-			t.Fatalf("reaction ID = %d, want 1002", id)
-		}
-		post(t, f, 1003, app, approvedRev(1, "owner's 👍", "r1002", "1001"))
-		f.AddLabel(1, app, "stage:planning")
-		f.RemoveLabel(1, app, "stage:spec-review")
+// reviewResumePlanned is planRunTo planned with reviewResumeAnswered
+// during the planner's run, so the comment is 1004, and the plan comment's
+// move having read up to 1001.
+func reviewResumePlanned(t testing.TB) *githubtest.Fake {
+	return planRunTo(state.Planned, func(t testing.TB, f *githubtest.Fake) {
 		if id := reviewResumeAnswered(t, f); id != 1004 {
 			t.Fatalf("comment ID = %d, want 1004", id)
 		}
-		seen := "1001"
-		if read {
-			seen = "1004"
-		}
-		f.AddComment(1, app, revisePlanComment(1, seen))
-		f.AddLabel(1, app, "stage:plan-review")
-		f.RemoveLabel(1, app, "stage:planning")
-	})
+	}, func(testing.TB, *githubtest.Fake) {})(t)
 }
 
-// At a review stage, a comment the App 👍'd as an answer, posted after the
+// At spec-review, a comment the App 👍'd as an answer, posted after the
 // seen of the run's move there, which no marker names, is a revision
 // request: the 👍 acknowledged it, and no run read it (#318). The resumed
 // apply drops a result that would leave such a comment (TestReviewResumeLease),
 // but a read that lists the comment without the run's move, such as one
-// GitHub answers before the move shows, leaves it so. A comment the run read,
-// a request at a stage since moved on, and an answer at clarifying are
-// processed by their 👍: a pass writes nothing for them, but the override
-// it records for the stage set by hand. Each pass is under Replay, a second
-// pass writes nothing, and the Inputs are those after it.
+// GitHub answers before the move shows, leaves it so. At planned, where
+// the planner's move lands, no comment is a revision request, as nothing
+// sends a plan back. A comment the run read, a request at a stage since
+// moved on, an answer at clarifying and one at planned are processed by
+// their 👍: a pass writes nothing for them, but the override it records
+// for the stage set by hand. Each pass is under Replay, a second pass
+// writes nothing, and the Inputs are those after it.
 func TestReviewResumeAckedRequest(t *testing.T) {
 	t.Parallel()
 	none := func(testing.TB, *githubtest.Fake) int64 { return 0 }
@@ -238,16 +226,12 @@ func TestReviewResumeAckedRequest(t *testing.T) {
 			reviewResumeSpecReview(false, reviewResumeAnswered),
 			outcome{comments: []string{sentBack("1004")}, labels: clarifying, acks: []string{"1a", "also X"}},
 			[]string{"also X"}, false},
-		{"at plan-review, one 👍'd during the planner run sends the plan back, as the notes",
-			reviewResumePlanReview(false),
-			outcome{comments: []string{planSentBack("1004")}, labels: []string{"stage:planning"}, acks: []string{"also X"}},
-			[]string{"also X"}, false},
+		{"at planned, one 👍'd during the planner run sends nothing back",
+			reviewResumePlanned,
+			outcome{labels: []string{"stage:planned"}, acks: []string{"also X"}}, nil, true},
 		{"one the interviewer run read isn't a request",
 			reviewResumeSpecReview(true, reviewResumeAnswered),
 			outcome{labels: specReview, acks: []string{"1a", "also X"}}, nil, true},
-		{"one the planner run read isn't a request",
-			reviewResumePlanReview(true),
-			outcome{labels: []string{"stage:plan-review"}, acks: []string{"also X"}}, nil, true},
 		{"one edited after its 👍 gets one reply, as an applied command does",
 			reviewResumeSpecReview(false, func(t testing.TB, f *githubtest.Fake) int64 {
 				id := reviewResumeAnswered(t, f)

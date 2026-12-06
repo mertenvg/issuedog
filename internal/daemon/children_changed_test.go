@@ -97,8 +97,8 @@ type changedIDs struct {
 // it, and T3's, the human task, at needs-human, with human=1, linked now.
 // If held, owner's /hold holds T2's child from in-progress, and T3's from
 // needs-human; r.hold is the latter /hold. Then edit, if set, changes the
-// children, and changedStoryRevision is posted as plan revision 2 at
-// plan-review, with the owner's 👍 on it, and the writes forgotten.
+// children, and changedStoryRevision is posted as plan revision 2, with
+// the planner's move to planned, and the writes forgotten.
 func changedStory(t testing.TB, f *githubtest.Fake, held bool, edit func(*githubtest.Fake, changedIDs)) changedIDs {
 	t.Helper()
 	return changedStoryWith(t, f, held, edit, changedPlanData(t, changedStoryRevision(t)))
@@ -137,9 +137,8 @@ func changedStoryWith(t testing.TB, f *githubtest.Fake, held bool, edit func(*gi
 	if edit != nil {
 		edit(f, r)
 	}
-	r.plan = revMove(t, f, r.n, daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
+	r.plan = revMove(t, f, r.n, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
 		PlanRev: 2, Text: planText(r.n, 2), Markers: []github.Marker{data}})
-	f.AddReaction(r.plan, "owner", "+1")
 	f.ForgetWrites()
 	return r
 }
@@ -153,28 +152,10 @@ func changedSetup(held bool, edit func(*githubtest.Fake, changedIDs)) func(testi
 	}
 }
 
-// changedApproval returns, of issue 1's comments, the move into planned
-// that approved plan revision 2, which keys the changed children's moves,
-// and that revision's plan comment, which their comments link.
+// changedApproval is adoptedApprovalOf for plan revision 2.
 func changedApproval(t *testing.T, f *githubtest.Fake) (approve, plan int64) {
 	t.Helper()
-	s, err := f.Client(t).Snapshot(context.Background(), "o", "r", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range s.Comments {
-		switch {
-		case c.Author.Login != app:
-		case strings.Contains(c.Body, "from=plan-review to=planned rev=2 "):
-			approve = c.ID
-		case strings.Contains(c.Body, "<!-- issuedog:revision kind=plan rev=2 "):
-			plan = c.ID
-		}
-	}
-	if approve == 0 || plan == 0 {
-		t.Fatalf("issue 1's approval of plan revision 2 is comment %d, and its plan comment %d; want both", approve, plan)
-	}
-	return approve, plan
+	return adoptedApprovalOf(t, f, 2)
 }
 
 // changedLastMarker is the transition marker in issue n's newest comment.
@@ -534,9 +515,8 @@ func changedEpic(t testing.TB, f *githubtest.Fake) {
 	f.AddComment(n, app, "Moved.\n\n<!-- issuedog:transition "+revByOwner+" -->")
 	f.RemoveLabel(n, app, "stage:plan-review")
 	f.AddLabel(n, app, "stage:planning")
-	c := revMove(t, f, n, daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
+	revMove(t, f, n, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
 		PlanRev: 2, Text: planText(n, 2), Markers: []github.Marker{changedPlanData(t, changedEpicRevision(t))}})
-	f.AddReaction(c, "owner", "+1")
 	f.ForgetWrites()
 }
 

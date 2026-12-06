@@ -244,11 +244,11 @@ func (l *humanRunLoop) digest(step string, items []string, assigned ...int) {
 // TestHumanTaskRun is the whole run (#288's acceptance criteria). The fake
 // holds mertenvg's story, 1, at planning, its spec approved. The first
 // pass creates the digest, 2, and the planner posts the story's plan
-// (humanRunPlan), which mertenvg's 👍 approves. That files T4 at ready and
-// the three human tasks at needs-human, #3 to #6, each with the body
-// humanBody writes and its check on its origin marker. The same pass links
-// T3, #6, as blocked by T4, #3, as its plan says, and records the children
-// on the story (#277). Then:
+// (humanRunPlan), which moves it straight to planned. The pass after files
+// T4 at ready and the three human tasks at needs-human, #3 to #6, each
+// with the body humanBody writes and its check on its origin marker. It
+// links T3, #6, as blocked by T4, #3, as its plan says, and records the
+// children on the story (#277). Then:
 //   - T1's check fails on mertenvg's /done, with one reply; the file lands
 //     on main, and his 👍 on the issue closes it as completed;
 //   - T2's check passes on his first /done;
@@ -275,51 +275,44 @@ func TestHumanTaskRun(t *testing.T) {
 	l := newHumanRunLoop(t, f)
 
 	// 1. The first pass creates the digest, and the planner posts the
-	// story's plan, revision 1, at plan-review, which the pass after lists
-	// and assigns.
+	// story's plan, revision 1, which moves it straight to planned, so
+	// nothing waits on mertenvg: there's no item, and no one is assigned.
 	l.step("the first pass", 1, "POST /issues", "POST /graphql", "PATCH /issues/2",
 		"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning")
 	plan := l.newest(story)
-	l.state("the plan", story, false, "stage:plan-review", "type:story")
-	l.step("the plan listed", 1, "PATCH /issues/2", "POST /issues/1/assignees")
-	l.digest("the plan listed", []string{"#1 Plan approval p2 1"}, story)
-	l.quiet("the plan")
+	if !strings.Contains(plan.Body, "\n\n<!-- issuedog:transition from=planning to=planned rev=1 run=") {
+		t.Errorf("the plan: #1's newest comment =\n%s\nwant the plan revision 1, moving it to planned", plan.Body)
+	}
+	l.state("the plan", story, false, "stage:planned", "type:story")
+	l.digest("the plan", nil)
 
-	// 2. mertenvg's 👍 on the plan approves it, and the same pass files
-	// its children, T4 first, then the human tasks, each linked under the
-	// story and given its first move, keyed by the approval. Then it links
-	// T3 as blocked by T4, as T3's depends_on says, the plan's one
-	// dependency, and records the children on the story, by item (#277).
-	// Then the story's item and its assignment end.
-	up := f.AddReaction(plan.ID, humanRunOwner, "+1")
-	l.step("the approval", 1, slices.Concat(
-		[]string{"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review"},
-		humanRunChildWrites(3, 4, 5, 6),
-		[]string{"POST /issues/6/dependencies/blocked_by", "POST /issues/1/comments", "PATCH /issues/2", "DELETE /issues/1/assignees"})...)
-	approval := fmt.Sprintf("Revision 1 of the plan is approved, by %s's 👍.\n\n"+
-		"<!-- issuedog:transition from=plan-review to=planned rev=1 body=%s cmd=r%d seen=%d -->",
-		humanRunOwner, state.BodyHash(plan.Body[:strings.LastIndex(plan.Body, "\n")]), up, plan.ID)
+	// 2. The pass after files its children, T4 first, then the human
+	// tasks, each linked under the story and given its first move, keyed
+	// by the plan comment itself. Then it links T3 as blocked by T4, as
+	// T3's depends_on says, the plan's one dependency, and records the
+	// children on the story, by item (#277).
+	l.step("the children", 1, slices.Concat(humanRunChildWrites(3, 4, 5, 6),
+		[]string{"POST /issues/6/dependencies/blocked_by", "POST /issues/1/comments"})...)
 	record := "I've created the children of plan rev 1:\n" +
 		"- T1 #4: Set the quote lifetime in production\n" +
 		"- T2 #5: Add the label for expired quotes\n" +
 		"- T3 #6: Explain quote expiry in the FAQ\n" +
 		"- T4 #3: Refuse an expired quote at booking\n\n" +
 		"<!-- issuedog:created rev=1 children=4,5,6,3 -->"
-	if added := l.added(story); !slices.Equal(added, []string{approval, record}) {
-		t.Errorf("the approval: added %q; want the approval\n%s\nthen the record\n%s", added, approval, record)
+	if added := l.added(story); !slices.Equal(added, []string{record}) {
+		t.Errorf("the children: added %q; want the record\n%s", added, record)
 	}
-	l.state("the approval", story, false, "stage:planned", "type:story")
-	cs := l.comments(story)
-	l.children("the approval", cs[len(cs)-2].ID)
+	l.state("the children", story, false, "stage:planned", "type:story")
+	l.children("the children", plan.ID)
 	if got := f.State().Issues[5].BlockedBy; !slices.Equal(got, []int{3}) {
-		t.Errorf("the approval: T3, #6, is blocked by %v; want T4, #3", got)
+		t.Errorf("the children: T3, #6, is blocked by %v; want T4, #3", got)
 	}
 	for _, n := range []int{3, 4, 5} {
 		if got := f.State().Issues[n-1].BlockedBy; len(got) != 0 {
-			t.Errorf("the approval: #%d is blocked by %v; want nothing", n, got)
+			t.Errorf("the children: #%d is blocked by %v; want nothing", n, got)
 		}
 	}
-	l.digest("the approval", nil)
+	l.digest("the children", nil)
 
 	// 3. The pass after lists T1 and T2, which nothing blocks, and assigns
 	// mertenvg on each. T3 waits for T4.
@@ -490,7 +483,7 @@ func TestHumanTaskRun(t *testing.T) {
 }
 
 // humanRunChildWrites are the writes that file the children of the
-// story's approved plan, issues ns, in the order they're filed: for each,
+// story's plan, issues ns, in the order they're filed: for each,
 // its create, its link under the story and its first move.
 func humanRunChildWrites(ns ...int) []string {
 	var w []string
@@ -561,8 +554,8 @@ func humanRunTask(scope, goal, why string, steps []string, link, done, estimate,
 // for a check.
 const humanRunTail = " I check this when you reply `/done` or react 👍 to this issue."
 
-// children checks the story's children, #3 to #6, as the approval in
-// comment p filed them (#328): T4, then the human tasks in plan order,
+// children checks the story's children, #3 to #6, as the plan comment p,
+// the move to planned, filed them (#328): T4, then the human tasks in plan order,
 // each the App's, with its title, labels and body, linked under the story
 // in that order, and with its one comment, its first move, keyed by p. A
 // human task's body is the §9.3 template humanBody writes (#284): "Why it

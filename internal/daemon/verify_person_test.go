@@ -150,7 +150,7 @@ func personFailedBody(tip string) string {
 		"The implementer's summary isn't on #1: the task's move to `verifying` keeps no `pr-text` data, as a move made by hand doesn't.\n\n" +
 		prNoDecisions +
 		"## Results\n\n`" + tip + "`, a head the daemon didn't push, fails verify, so it isn't verified: its `issuedog/verify` check has the findings.\n\n" +
-		"## Verifier notes\n\nNone, as the head didn't pass."
+		"## Verifier notes\n\nNone, as the head didn't pass.\n\n" + prNoFollowUps
 }
 
 // personFailedIntro opens the comment of a move back to pr-open when the
@@ -808,4 +808,43 @@ func TestPersonHeadFailsWithDecisions(t *testing.T) {
 	if now := f.State().PRs[0]; now.Body != want {
 		t.Errorf("the PR's body =\n%s\nwant\n%s", now.Body, want)
 	}
+}
+
+// A person's head gets a PR body listing the follow-ups the task's filed
+// records name, whether it passes or fails verify: here one an earlier
+// pass filed, its title escaped and its reference defused, and the
+// follow-up's own number a link (SPEC §11.5).
+func TestPersonHeadListsFollowUps(t *testing.T) {
+	t.Parallel()
+	const record = "I've filed the follow-ups of [this pass](https://github.com/o/r/issues/1#issuecomment-1), each filed at `ready`:\n" +
+		"- F1 #9: A refund after expiry, as #3 &lt;b> asks\n\n<!-- issuedog:filed run=rx children=9 -->"
+	const listed = "## Follow-ups\n\n- #9: A refund after expiry, as #\u200b3 &lt;b> asks"
+	t.Run("a head that passes", func(t *testing.T) {
+		t.Parallel()
+		f, v, head := personRig(t)
+		f.AddComment(1, app, record)
+		tip, _ := v.personPush(head, "person.txt")
+		v.pass()
+		v.out(1, verifierPass(t, "Fine."))
+		v.passes(2)
+		personBack(t, f, tip)
+		pass := personComments(t, f, "<!-- issuedog:verify verdict=pass ")[1]
+		want := strings.Replace(v.personPassedBody(tip, v.mainSHA(), pass.ID), prNoFollowUps, listed, 1)
+		if now := f.State().PRs[0]; now.Body != want {
+			t.Errorf("the PR's body =\n%s\nwant\n%s", now.Body, want)
+		}
+	})
+	t.Run("a head that fails", func(t *testing.T) {
+		t.Parallel()
+		f, v, head := personRig(t)
+		f.AddComment(1, app, record)
+		tip, _ := v.personPush(head, "broken.txt")
+		v.passes(2)
+		personBack(t, f, tip)
+		// It waits on the owner at pr-open, so it ends in the cc line.
+		want := strings.Replace(personFailedBody(tip), prNoFollowUps, listed, 1) + "\n\ncc @" + wholeRunOwner
+		if now := f.State().PRs[0]; now.Body != want {
+			t.Errorf("the PR's body =\n%s\nwant\n%s", now.Body, want)
+		}
+	})
 }

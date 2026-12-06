@@ -80,8 +80,6 @@ type Issue struct {
 // story and its failing tip, as origin story=#N tip=<SHA> (SPEC §5, Story
 // branch failures; §7.5). It's the one place the marker is read, and what
 // every later reader builds on (SPEC §5):
-//   - the digest's plan order (SPEC §9.4), which lists the stories one plan
-//     filed together, in the plan's item order (waitRank);
 //   - matching created children to their plan items (SPEC §5.2), and
 //     Item.Human, from a human task's human=1 (SPEC §9.3, Human);
 //   - the class: Item.FromPlan is true exactly when it names a plan
@@ -112,7 +110,7 @@ type Issue struct {
 // Plan is above 0 for a plan's item, Verify for a follow-up, and Story for
 // a story branch's failure: the zero Origin is none, so callers check Any,
 // or Plan for a plan's item alone. A follow-up's Plan is 0, and so is a
-// failure's, so the plan order and the matching of a plan's children leave
+// failure's, so the matching of a plan's children leaves
 // them alone. Fields the marker has besides plan, rev, item, human and a
 // human task's check fields, a follow-up's verify, run and item, or a
 // failure's story, tip, main and human, aren't kept here, and don't stop
@@ -369,6 +367,25 @@ func CreatedRecord(is Issue, rev int) ([]int, bool) {
 	return found, found != nil
 }
 
+// RecordedChildren returns every child that a record of any of the plan's
+// revisions names, among is's markers that count, by number: the children
+// each revision's creation wrote. A child filed from a plan whose comment
+// was made dirty before its record, then written again, is in none (SPEC
+// §5.2).
+func RecordedChildren(is Issue) map[int]bool {
+	recorded := map[int]bool{}
+	for _, m := range is.Markers {
+		if m.Kind != "created" {
+			continue
+		}
+		children, _ := createdChildren(m.Fields["children"])
+		for _, n := range children {
+			recorded[n] = true
+		}
+	}
+	return recorded
+}
+
 // FiledRecord returns the follow-ups that the filed record of verifier
 // run run's pass names (SPEC §5, §10.2), by number in the pass's order,
 // and true, or false if there's none: the latest filed marker among is's
@@ -379,16 +396,29 @@ func CreatedRecord(is Issue, rev int) ([]int, bool) {
 // count, since Derive skips it, nor does one of another run, or one whose
 // follow-ups don't all read back.
 func FiledRecord(is Issue, run string) ([]int, bool) {
-	var found []int
-	for _, m := range is.Markers {
+	i, ok := FiledRecordMarker(is, run)
+	if !ok {
+		return nil, false
+	}
+	children, _ := createdChildren(is.Markers[i].Fields["children"])
+	return children, true
+}
+
+// FiledRecordMarker returns the index among is's markers of the filed
+// record that FiledRecord reads for run, and true, or false if there's
+// none, so a reader of the record's comment reads the record whose
+// numbers FiledRecord gives, not an earlier one of the same run.
+func FiledRecordMarker(is Issue, run string) (int, bool) {
+	found := -1
+	for i, m := range is.Markers {
 		if m.Kind != "filed" || run == "" || m.Fields["run"] != run || m.Fields["children"] == CreatedNone {
 			continue
 		}
-		if children, ok := createdChildren(m.Fields["children"]); ok {
-			found = children
+		if _, ok := createdChildren(m.Fields["children"]); ok {
+			found = i
 		}
 	}
-	return found, found != nil
+	return found, found >= 0
 }
 
 // CreatedNone is a created marker's children= when its revision leaves

@@ -819,7 +819,7 @@ func renderSpecNote(out interviewOutput) string {
 // task held at in-progress, whose run the hold dropped, to ready
 // (resumeTo, SPEC §6.4), then standing, the App's line on a revision that
 // still stands, if any, then out's message, then the cc line for notify
-// when the issue waits on the owner there, at a review stage or at
+// when the issue waits on the owner there, at spec-review or at
 // needs-human.
 func renderUnchanged(out interviewOutput, origin state.Stage, standing string, notify []string) string {
 	parts := []string{fmt.Sprintf("Nothing in the discussion during the hold changes this issue, so it goes back to `%s`.", origin)}
@@ -833,7 +833,7 @@ func renderUnchanged(out interviewOutput, origin state.Stage, standing string, n
 	if strings.TrimSpace(out.Message) != "" {
 		parts = append(parts, block(out.Message))
 	}
-	if origin == state.SpecReview || origin == state.PlanReview || origin == state.NeedsHuman {
+	if origin == state.SpecReview || origin == state.NeedsHuman {
 		parts = append(parts, ccLines(notify)...)
 	}
 	return github.Escape(strings.Join(parts, "\n\n"))
@@ -841,13 +841,13 @@ func renderUnchanged(out interviewOutput, origin state.Stage, standing string, n
 
 // renderPlanChange renders a plan outcome's comment (#294): that the
 // discussion changes the plan, so the issue goes to planning, then out's
-// message, then that the planner posts a new plan for the owner's 👍,
-// then the cc line for notify.
+// message, then that the planner posts a new plan, which goes straight
+// to planned with no approval (SPEC §7.2), then the cc line for notify.
 func renderPlanChange(out interviewOutput, notify []string) string {
 	parts := []string{
 		"The discussion during the hold changes this issue's plan, but not its spec, so it goes to `planning`.",
 		block(out.Message),
-		"The planner reads these notes and the discussion, and posts a new plan for your 👍.",
+		"The planner reads these notes and the discussion, and posts a new plan, which goes straight to `planned`: nothing waits on your approval.",
 	}
 	return github.Escape(strings.Join(append(parts, ccLines(notify)...), "\n\n"))
 }

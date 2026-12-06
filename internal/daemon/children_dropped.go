@@ -134,14 +134,52 @@ func (st *Step) droppedClose(ctx context.Context, parent *github.Snapshot, rev i
 	return nil
 }
 
+// staleClose closes each of stale, the issues a first plan's earlier
+// version filed before its comment was made dirty, and the planner wrote
+// the plan again as revision rev of parent's (childRule.Before), with
+// every open issue below it, as droppedClose closes a dropped item's
+// child, keyed and linking plan as it does. So the parent holds no item
+// twice, beside the new plan's children (SPEC §5.2, #1212).
+func (st *Step) staleClose(ctx context.Context, parent *github.Snapshot, rev int, plan github.Comment, key state.Key, stale []childStale) error {
+	for _, c := range stale {
+		d := droppedItem{parent: parent.Number, rev: rev, item: c.Item, root: c.Number, key: key,
+			plan: waitLink(st.Owner, st.Repo, parent.Number, plan.ID), stale: true}
+		seen := map[int]bool{parent.Number: true, c.Number: true}
+		if _, err := st.droppedWalk(ctx, d, c.Number, c.ID, seen); err != nil {
+			return fmt.Errorf("stale #%d: %w", c.Number, err)
+		}
+	}
+	return nil
+}
+
 // droppedItem is a dropped item whose subtree droppedWalk closes: item
 // of plan revision rev of issue parent, whose child is issue root, and
 // key, the parent's move into planned, which keys each close. plan links
-// the revision's plan comment.
+// the revision's plan comment. A stale one's root was filed for item by
+// the plan rev was written in place of (staleClose).
 type droppedItem struct {
 	parent, rev, root int
 	item, plan        string
 	key               state.Key
+	stale             bool
+}
+
+// why says why issue n in d's subtree is closed, or held for a PR: the
+// revision drops d's item, or for a stale one, it's from the plan the
+// revision was written in place of.
+func (d droppedItem) why(n int) string {
+	if d.stale {
+		what := "this issue was filed for item " + d.item
+		if n != d.root {
+			what = fmt.Sprintf("this issue is below #%d, filed for item %s", d.root, d.item)
+		}
+		return fmt.Sprintf("#%d's plan was written again, as rev %d, before all of its items were created, and %s of the plan before it", d.parent, d.rev, what)
+	}
+	text := fmt.Sprintf("#%d's plan, rev %d, drops %s", d.parent, d.rev, d.item)
+	if n != d.root {
+		text += fmt.Sprintf(", #%d, which this issue is below", d.root)
+	}
+	return text
 }
 
 // droppedWalk closes issue n, whose ID is id, in d's subtree, and every
@@ -337,10 +375,7 @@ func droppedHold(m github.Marker) bool {
 // (dropped_pass.go). A merged PR's hold says it merged, as droppedPass
 // closes the task for that merge, on the next pass.
 func droppedHoldText(d droppedItem, n, pr int, merged bool) string {
-	text := fmt.Sprintf("On hold, not closed, since #%d's plan, rev %d, drops %s", d.parent, d.rev, d.item)
-	if n != d.root {
-		text += fmt.Sprintf(", #%d, which this issue is below", d.root)
-	}
+	text := "On hold, not closed, since " + d.why(n)
 	if pr > 0 && merged {
 		return text + fmt.Sprintf(", but its PR #%d merged first ([the plan](%s)).\n\n", pr, d.plan) +
 			"I close this issue for that merge: as completed for the App's or a trusted user's merge, and as not planned for anyone else's. " +
@@ -395,11 +430,7 @@ func droppedClosedBy(is state.Issue, key state.Key) bool {
 // droppedText is the comment of the close of issue n in d's subtree,
 // which Transition escapes: the item ID is the planner's.
 func droppedText(d droppedItem, n int) string {
-	text := fmt.Sprintf("Closed as not planned, since #%d's plan, rev %d, drops %s", d.parent, d.rev, d.item)
-	if n != d.root {
-		text += fmt.Sprintf(", #%d, which this issue is below", d.root)
-	}
-	return text + fmt.Sprintf(" ([the plan](%s)).", d.plan)
+	return "Closed as not planned, since " + d.why(n) + fmt.Sprintf(" ([the plan](%s)).", d.plan)
 }
 
 // droppedUnlink removes every dependency link to and from issue n, whose

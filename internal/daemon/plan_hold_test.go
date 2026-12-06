@@ -1,22 +1,32 @@
 package daemon_test
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/mertenvg/issuedog/internal/daemon"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 )
 
 // Plan review across a hold (#271, SPEC §6.4): /approve, /revise and a 👍
 // on a plan revision, given while the issue is held from plan-review,
-// wait (state.Command.Waits), and go through their normal checks once the
-// issue is back at plan-review, by /resume or by the interviewer's
-// unchanged move. After a discussion hold, a /revise that waited is the
-// interviewer's revision notes instead (#294), as after a hold from
-// spec-review: its move names it, whatever the outcome.
+// wait (state.Command.Waits). Plan review is no longer a stage, so once
+// the issue is back at plan-review, by /resume or by the interviewer's
+// unchanged move, none of them approves the plan or sends it back: an
+// /approve or a /revise is rejected there, as at any stage but
+// spec-review, and a 👍 on the plan comment approves nothing. Nor does the
+// interviewer's move back say a plan revision still stands. Instead
+// PlanReviewEndedVisit, which the loop runs right after step 1, moves the
+// issue on: to planned with plan revision 1 while it matches its hash,
+// else to planning for a new plan. After a discussion hold, the
+// interviewer gets no /revise that waited as its revision notes, as it
+// would after a hold from spec-review (ivHoldRevises): its move names
+// none, and the /revise waits for a stage where it's applied or rejected
+// as usual.
 
 // planHoldMallory is mallory's comment that holds the issue for
 // discussion.
@@ -74,10 +84,50 @@ func planHoldChanged(f *githubtest.Fake) {
 	f.EditComment(1003, app, strings.Replace(planComment(1, 1), "Do it.", "Do it now.", 1))
 }
 
-// planHoldReason is why an /approve of plan revision 1 is rejected once its
-// comment no longer matches its hash.
-var planHoldReason = "the comment of plan revision 1 was edited after I posted it, so it no longer matches that revision's hash, `" +
-	planHash(1, 1) + "`. " + replanHint
+// planHoldWrongStage is the App's reply rejecting body, an /approve or a
+// /revise in comment id, at stage, as it applies only at spec-review.
+func planHoldWrongStage(body string, id int64, stage string) string {
+	return rejected(body, fmt.Sprintf("wrong stage: `%s` applies only at `spec-review`, and this issue is at `%s`", strings.Fields(body)[0], stage),
+		strconv.FormatInt(id, 10))
+}
+
+// planHoldEnded runs PlanReviewEndedVisit on issue 1 of f, at plan-review,
+// as the loop does right after step 1, and fails t unless it moves the
+// epic on: to planned with plan revision 1, or, once changed, as that
+// revision's comment no longer matches its hash, to planning. A second
+// visit writes nothing.
+func planHoldEnded(t testing.TB, f *githubtest.Fake, changed bool) {
+	t.Helper()
+	visit := func() {
+		t.Helper()
+		c := f.Client(t)
+		s, err := c.Snapshot(context.Background(), "o", "r", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := &daemon.Step{Applier: &daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: slug}, Trust: discTrust{}}
+		if err := st.PlanReviewEndedVisit(context.Background(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if l := ivLabels(f, 1); !slices.Equal(l, []string{"stage:plan-review", "type:epic"}) {
+		t.Fatalf("labels %q before the visit; want plan-review", l)
+	}
+	visit()
+	to, fields := "planned", fmt.Sprintf("rev=1 body=%s event=o", planHash(1, 1))
+	if changed {
+		to, fields = "planning", "event=o"
+	}
+	if l, c := ivLabels(f, 1), newestComment(f, 1); !slices.Equal(l, []string{"stage:" + to, "type:epic"}) ||
+		!strings.HasPrefix(c, "Plan review is no longer a stage") || !strings.Contains(c, "from=plan-review to="+to+" "+fields) {
+		t.Errorf("labels %q, newest comment %q; want PlanReviewEndedVisit's move to %s", l, c, to)
+	}
+	writes := len(f.Writes())
+	visit()
+	if w := f.Writes(); len(w) != writes {
+		t.Errorf("a second visit wrote %+v; want nothing", w[writes:])
+	}
+}
 
 // planHoldWritesNothing runs resolvePass on f, failing t unless it writes
 // nothing and leaves the issue held.
@@ -130,25 +180,30 @@ func TestPlanHoldWaits(t *testing.T) {
 	}
 }
 
+// planHoldResumeCases are the holds from plan-review that /resume ends,
+// with or without plan revision 1's comment changed since, so it no longer
+// matches its hash.
+var planHoldResumeCases = []struct {
+	name           string
+	owner, changed bool
+}{
+	{"/hold, the hash matches", true, false},
+	{"/hold, the plan changed", true, true},
+	{"a discussion hold, the hash matches", false, false},
+	{"a discussion hold, the plan changed", false, true},
+}
+
 // An /approve posted while held from plan-review waits, and once /resume
-// takes the issue back to plan-review, in the same pass, it's applied
-// while plan revision 1 is still the latest and matches its hash, and
-// rejected with the reason once it doesn't. Under /hold, the /approve
-// comes first, to show it waits; under a discussion hold, the /resume
-// does, as an /approve before it would counter mallory's comment
-// (TestResolveCounterThenResume).
+// takes the issue back to plan-review, in the same pass, it's rejected
+// there, as an /approve applies only at spec-review, whether or not plan
+// revision 1 still matches its hash, so it approves nothing. The /resume's
+// move says no plan revision stands, and PlanReviewEndedVisit then moves
+// the issue on. Under /hold, the /approve comes first, to show it waits;
+// under a discussion hold, the /resume does, as an /approve before it
+// would counter mallory's comment (TestResolveCounterThenResume).
 func TestPlanHoldApproveAfterResume(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct {
-		name    string
-		owner   bool
-		changed bool
-	}{
-		{"/hold, the hash matches", true, false},
-		{"/hold, the plan changed", true, true},
-		{"a discussion hold, the hash matches", false, false},
-		{"a discussion hold, the plan changed", false, true},
-	} {
+	for _, tt := range planHoldResumeCases {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var approve, resume int64
@@ -165,58 +220,44 @@ func TestPlanHoldApproveAfterResume(t *testing.T) {
 				}
 			})
 			resolveCheck(t, setup, 1, func(*githubtest.Fake) issueWant {
-				a := strconv.FormatInt(approve, 10)
-				if tt.changed {
-					return issueWant{[]string{"stage:plan-review", "type:epic"}, []string{planHoldResumed(resume),
-						final("/approve", "I didn't apply this command", planHoldReason, a)}}
-				}
-				return issueWant{[]string{"stage:planned", "type:epic"}, []string{planHoldResumed(resume),
-					planApproved(1, "owner's `/approve`", a, a)}}
+				return issueWant{[]string{"stage:plan-review", "type:epic"}, []string{planHoldResumed(resume),
+					planHoldWrongStage("/approve", approve, "plan-review")}}
 			})
+			planHoldEnded(t, run(t, setup, resolvePass(t, 1)), tt.changed)
 		})
 	}
 }
 
 // A trusted 👍 on plan revision 1, given while held from plan-review,
-// approves it once /resume takes the issue back there, in the same pass,
-// while it still matches its hash. Once it doesn't, it approves nothing,
-// and the issue stays at plan-review.
+// approves nothing once /resume takes the issue back there, whether or not
+// the revision still matches its hash: the issue stays at plan-review, and
+// PlanReviewEndedVisit then moves it on, by no 👍.
 func TestPlanHoldThumbAfterResume(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct {
-		name    string
-		owner   bool
-		changed bool
-	}{
-		{"/hold, the hash matches", true, false},
-		{"/hold, the plan changed", true, true},
-		{"a discussion hold, the hash matches", false, false},
-		{"a discussion hold, the plan changed", false, true},
-	} {
+	for _, tt := range planHoldResumeCases {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var thumb, resume int64
+			var resume int64
 			setup := planHeld(tt.owner, func(t testing.TB, f *githubtest.Fake) {
 				if tt.changed {
 					planHoldChanged(f)
 				}
-				thumb = f.AddReaction(1003, "owner", "+1")
+				f.AddReaction(1003, "owner", "+1")
 				resume = f.AddComment(1, "owner", "/resume")
 			})
 			resolveCheck(t, setup, 1, func(*githubtest.Fake) issueWant {
-				if tt.changed {
-					return issueWant{[]string{"stage:plan-review", "type:epic"}, []string{planHoldResumed(resume)}}
-				}
-				return issueWant{[]string{"stage:planned", "type:epic"}, []string{planHoldResumed(resume),
-					planApproved(1, "owner's 👍", fmt.Sprintf("r%d", thumb), strconv.FormatInt(resume, 10))}}
+				return issueWant{[]string{"stage:plan-review", "type:epic"}, []string{planHoldResumed(resume)}}
 			})
+			planHoldEnded(t, run(t, setup, resolvePass(t, 1)), tt.changed)
 		})
 	}
 }
 
 // A /revise posted while held from plan-review waits, and once /resume
-// takes the issue back there, in the same pass, it sends the plan back to
-// planning, with its notes (TestRevisePlan).
+// takes the issue back there, in the same pass, it's rejected, as a
+// /revise applies only at spec-review, so it sends nothing back.
+// PlanReviewEndedVisit then moves the issue to planned with plan revision
+// 1, which the /revise didn't send back.
 func TestPlanHoldReviseAfterResume(t *testing.T) {
 	t.Parallel()
 	for name, owner := range map[string]bool{"/hold": true, "a discussion hold": false} {
@@ -233,16 +274,10 @@ func TestPlanHoldReviseAfterResume(t *testing.T) {
 				}
 			})
 			resolveCheck(t, setup, 1, func(*githubtest.Fake) issueWant {
-				return issueWant{[]string{"stage:planning", "type:epic"}, []string{planHoldResumed(resume), planSentBack(strconv.FormatInt(revise, 10))}}
+				return issueWant{[]string{"stage:plan-review", "type:epic"}, []string{planHoldResumed(resume),
+					planHoldWrongStage("/revise split T1", revise, "plan-review")}}
 			})
-			// The /revise is the notes: the first of planning's Inputs.
-			var in []string
-			if err := visit(t, owners, &in)(run(t, setup, resolvePass(t, 1))); err != nil {
-				t.Fatal(err)
-			}
-			if len(in) == 0 || in[0] != "/revise split T1" {
-				t.Errorf("planning's inputs %q; want the /revise first", in)
-			}
+			planHoldEnded(t, run(t, setup, resolvePass(t, 1)), false)
 		})
 	}
 }
@@ -261,19 +296,24 @@ func planHoldDisc(t testing.TB, f *githubtest.Fake, more func(f *githubtest.Fake
 }
 
 // planHoldUnchanged is the start of the interviewer's unchanged move back
-// to plan-review, with standing, the line on the plan revision that still
-// stands, if any, and the cc line.
-func planHoldUnchanged(standing string) string {
-	text := "Nothing in the discussion during the hold changes this issue, so it goes back to `plan-review`.\n\n"
-	if standing != "" {
-		text += standing + "\n\n"
-	}
-	return text + "cc @owner\n\n<!-- issuedog:transition "
-}
+// to plan-review, after which come its message, if any, then its marker:
+// no plan revision stands, and no cc line asks the owner for anything.
+const planHoldUnchanged = "Nothing in the discussion during the hold changes this issue, so it goes back to `plan-review`.\n\n"
 
-// planHoldStands is the line of the unchanged move on plan revision 1,
-// which still stands.
-var planHoldStands = "Revision 1 of the plan, `" + planHash(1, 1) + "`, still stands: to approve it, react 👍 to it, or post `/approve`."
+// planHoldUnchangedMove fails t unless body, the newest comment, is the
+// interviewer's unchanged move back to plan-review with message, if any,
+// and no line on a plan revision that still stands, nor a cc line.
+func planHoldUnchangedMove(t testing.TB, body, message string) {
+	t.Helper()
+	want := planHoldUnchanged
+	if message != "" {
+		want += message + "\n\n"
+	}
+	want += "<!-- issuedog:transition "
+	if !strings.HasPrefix(body, want) || strings.Contains(body, "still stands") || strings.Contains(body, "cc @owner") {
+		t.Errorf("the unchanged move =\n%s\nwant it to start\n%s\nwith no revision that stands, nor a cc line", body, want)
+	}
+}
 
 // planHoldNew is a rig on f with ivHoldRig, whose fake claude returns
 // unchanged.
@@ -285,9 +325,11 @@ func planHoldNew(t *testing.T, f *githubtest.Fake) *rig {
 // After a discussion hold from plan-review where nothing changed, the
 // interviewer's unchanged move takes the issue back to plan-review, in the
 // same pass the discussion ends, with origin and no revision. Its comment
-// names plan revision 1, which still stands, and ends in the cc line. The
-// pass after makes no write and no run, and a 👍 on plan revision 1 then
-// approves it. The unchanged pass is safe to replay.
+// names no plan revision that still stands, as nothing approves one, and
+// has no cc line. The pass after makes no write and no run, and nor does
+// one after a 👍 on plan revision 1, which approves nothing:
+// PlanReviewEndedVisit then moves the issue to planned with that revision.
+// The unchanged pass is safe to replay.
 func TestPlanHoldUnchanged(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -297,9 +339,7 @@ func TestPlanHoldUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := newestComment(f, 1)
-	if want := planHoldUnchanged(planHoldStands); !strings.HasPrefix(body, want) {
-		t.Errorf("the unchanged move =\n%s\nwant it to start\n%s", body, want)
-	}
+	planHoldUnchangedMove(t, body, "")
 	ivHoldFields(t, ivHoldMove(t, body), map[string]string{"from": "clarifying", "to": "plan-review", "run": "run1", "origin": "plan-review",
 		"rev": "", "body": "", "cmd": ""})
 	if l := ivLabels(f, 1); !slices.Equal(l, []string{"stage:plan-review", "type:epic"}) || g.runs() != 1 {
@@ -312,23 +352,23 @@ func TestPlanHoldUnchanged(t *testing.T) {
 	if w := f.Writes(); len(w) != writes || g.runs() != 1 {
 		t.Errorf("a second pass wrote %+v with %d runs; want nothing, after one run", w[writes:], g.runs())
 	}
-	thumb := f.AddReaction(1003, "owner", "+1")
+	f.AddReaction(1003, "owner", "+1")
 	if err := g.work(1); err != nil {
 		t.Fatal(err)
 	}
-	if l, c := ivLabels(f, 1), newestComment(f, 1); !slices.Equal(l, []string{"stage:planned", "type:epic"}) ||
-		!strings.Contains(c, fmt.Sprintf("from=plan-review to=planned rev=1 body=%s cmd=r%d", planHash(1, 1), thumb)) {
-		t.Errorf("labels %q, newest comment %q; want plan revision 1 approved by the 👍", l, c)
+	if w := f.Writes(); len(w) != writes || g.runs() != 1 {
+		t.Errorf("a pass after the 👍 wrote %+v with %d runs; want nothing: the 👍 approves nothing", w[writes:], g.runs())
 	}
+	planHoldEnded(t, f, false)
 	replayRuns(t, func(tb testing.TB, f *githubtest.Fake, _ string) { planHoldDisc(tb, f, nil) }, func(g *rig) {
 		ivHoldRig(g)
 		g.claude(ivResult(t, map[string]any{"outcome": "unchanged"}), 0)
 	})
 }
 
-// Once plan revision 1 no longer matches its hash, nothing approves it, so
-// the unchanged move names no revision that stands, and still ends in the
-// cc line.
+// Once plan revision 1 no longer matches its hash, the unchanged move is
+// the same, naming no revision that stands and with no cc line, and
+// PlanReviewEndedVisit then moves the issue to planning for a new plan.
 func TestPlanHoldUnchangedNoneStands(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -337,13 +377,8 @@ func TestPlanHoldUnchangedNoneStands(t *testing.T) {
 	if err := g.work(1); err != nil {
 		t.Fatal(err)
 	}
-	body := newestComment(f, 1)
-	if want := planHoldUnchanged(""); !strings.HasPrefix(body, want) || strings.Contains(body, "still stands") {
-		t.Errorf("the unchanged move =\n%s\nwant it to start\n%s", body, want)
-	}
-	if l := ivLabels(f, 1); !slices.Equal(l, []string{"stage:plan-review", "type:epic"}) {
-		t.Errorf("labels %q; want plan-review", l)
-	}
+	planHoldUnchangedMove(t, newestComment(f, 1), "")
+	planHoldEnded(t, f, true)
 }
 
 // planHoldReacted fails t if issue 1's comment with body has any reaction:
@@ -427,41 +462,30 @@ func planHoldBack(t *testing.T, body string, more func(f *githubtest.Fake)) func
 }
 
 // After the interviewer's unchanged move back to plan-review, the next
-// pass applies what waited through the hold, with its normal checks
+// pass handles what waited through the hold, and approves nothing
 // (resolveCheck: under Replay, and a second pass writes nothing):
-//   - an /approve approves plan revision 1 while it matches its hash, and
-//     is rejected with the reason once it doesn't;
-//   - a trusted 👍 on plan revision 1 approves it while it matches its
-//     hash, and approves nothing once it doesn't.
+//   - an /approve is rejected, as it applies only at spec-review, whether
+//     or not plan revision 1 still matches its hash;
+//   - a trusted 👍 on plan revision 1 approves nothing, and writes
+//     nothing.
 //
-// A /revise isn't among them: the interviewer's move names it, so it never
-// applies back at plan-review (TestPlanHoldReviseUnchanged, #294).
+// The issue stays at plan-review, and PlanReviewEndedVisit then moves it
+// on. A /revise is among them too (TestPlanHoldReviseUnchanged).
 func TestPlanHoldAfterUnchanged(t *testing.T) {
 	t.Parallel()
-	atReview, planned := []string{"stage:plan-review", "type:epic"}, []string{"stage:planned", "type:epic"}
 	for _, tt := range []struct {
 		name    string
 		body    string // the command posted during the hold, if any
 		changed bool
-		want    func(cmd, thumb int64) issueWant
 	}{
-		{"/approve", "/approve", false, func(cmd, _ int64) issueWant {
-			c := strconv.FormatInt(cmd, 10)
-			return issueWant{planned, []string{planApproved(1, "owner's `/approve`", c, c)}}
-		}},
-		{"/approve on a changed plan", "/approve", true, func(cmd, _ int64) issueWant {
-			return issueWant{atReview, []string{final("/approve", "I didn't apply this command", planHoldReason, strconv.FormatInt(cmd, 10))}}
-		}},
-		// Its seen is the newest comment read that isn't the App's,
-		// mallory's.
-		{"a 👍", "", false, func(_, thumb int64) issueWant {
-			return issueWant{planned, []string{planApproved(1, "owner's 👍", fmt.Sprintf("r%d", thumb), "1004")}}
-		}},
-		{"a 👍 on a changed plan", "", true, func(int64, int64) issueWant { return issueWant{labels: atReview} }},
+		{"/approve", "/approve", false},
+		{"/approve on a changed plan", "/approve", true},
+		{"a 👍", "", false},
+		{"a 👍 on a changed plan", "", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var cmd, thumb int64
+			var cmd int64
 			setup := planHoldBack(t, tt.body, func(f *githubtest.Fake) {
 				if tt.changed {
 					planHoldChanged(f)
@@ -469,10 +493,17 @@ func TestPlanHoldAfterUnchanged(t *testing.T) {
 				if tt.body != "" {
 					cmd = f.AddComment(1, "owner", tt.body)
 				} else {
-					thumb = f.AddReaction(1003, "owner", "+1")
+					f.AddReaction(1003, "owner", "+1")
 				}
 			})
-			resolveCheck(t, setup, 1, func(*githubtest.Fake) issueWant { return tt.want(cmd, thumb) })
+			resolveCheck(t, setup, 1, func(*githubtest.Fake) issueWant {
+				want := issueWant{labels: []string{"stage:plan-review", "type:epic"}}
+				if tt.body != "" {
+					want.comments = []string{planHoldWrongStage(tt.body, cmd, "plan-review")}
+				}
+				return want
+			})
+			planHoldEnded(t, run(t, setup, resolvePass(t, 1)), tt.changed)
 		})
 	}
 }
@@ -488,20 +519,48 @@ func planHoldRevised(t testing.TB, f *githubtest.Fake) {
 	planHoldDisc(t, f, func(f *githubtest.Fake) { f.AddComment(1, "owner", planHoldRevise) })
 }
 
-// planHoldAcked fails t unless the /revise has the App's 👍 alone.
-func planHoldAcked(t testing.TB, f *githubtest.Fake) {
+// planHoldReviseReactions fails t unless the /revise has the reactions
+// want, in order.
+func planHoldReviseReactions(t testing.TB, f *githubtest.Fake, want ...string) {
 	t.Helper()
 	for _, c := range f.State().Issues[0].Comments {
-		if c.Body == planHoldRevise && !slices.Equal(c.Reactions, []string{app + " +1"}) {
-			t.Errorf("reactions on the /revise %q; want the App's 👍", c.Reactions)
+		if c.Body == planHoldRevise && !slices.Equal(c.Reactions, want) {
+			t.Errorf("reactions on the /revise %q; want %q", c.Reactions, want)
 		}
 	}
 }
 
-// #294, replacing #271's interim rule: the interviewer at the clarifying
-// after a hold from plan-review reads a /revise that waited through the
-// hold as its revision notes, as after a hold from spec-review
-// (TestIvHoldReviseContext).
+// planHoldReplay checks under Replay a pass of passes rig works on issue
+// 1, set up by setup, with ivHoldRig, whose fake claude prints out, as
+// replayRuns does for one: a /revise that waited through a hold from
+// plan-review is handled in the work after the interviewer's move, so the
+// pass that gets the issue back to a stage takes two.
+func planHoldReplay(t *testing.T, setup func(testing.TB, *githubtest.Fake), out map[string]any, passes int) {
+	t.Helper()
+	o := newOrigin(t)
+	roots := map[*githubtest.Fake]string{}
+	githubtest.Replay(t, func(tb testing.TB) *githubtest.Fake {
+		f := newFake(tb)
+		roots[f] = t.TempDir()
+		setup(tb, f)
+		return f
+	}, func(f *githubtest.Fake) error {
+		g := newRig(t, f, o, roots[f])
+		ivHoldRig(g)
+		g.claude(ivResult(t, out), 0)
+		for range passes {
+			if err := g.work(1); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// The interviewer at the clarifying after a hold from plan-review doesn't
+// read a /revise that waited through the hold as its revision notes, as
+// it would after a hold from spec-review (TestIvHoldReviseContext): only a
+// hold from spec-review hands it one (ivHoldRevises).
 func TestPlanHoldReviseNotes(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -512,64 +571,57 @@ func TestPlanHoldReviseNotes(t *testing.T) {
 	if l := ivLabels(f, 1); !slices.Equal(l, []string{"stage:clarifying", "type:epic"}) {
 		t.Fatalf("labels %q; want clarifying after the hold", l)
 	}
-	id := ivHoldFind(t, f, planHoldRevise)
 	files := ivContext(t, ivDaemon(t, f, newOrigin(t)), 1)
-	if w := fmt.Sprintf("## Comment %d by owner: a `/revise` that waited through the hold, whose text is the revision notes\n\n```text\n%s\n```", id, planHoldRevise); !strings.Contains(files["input.md"], w) {
-		t.Errorf("input.md lacks\n%s\nin\n%s", w, files["input.md"])
+	if in := files["input.md"]; strings.Contains(in, planHoldRevise) || strings.Contains(in, "a `/revise` that waited through the hold") {
+		t.Errorf("input.md has the /revise as revision notes:\n%s", in)
 	}
 }
 
 // After unchanged, the /revise that waited through the hold from
-// plan-review is used up (#294): the move names it with cmd= beside run=,
-// and 👍s it, so it isn't applied again at plan-review, and plan revision
-// 1, which still stands, approves by a 👍 while its hash matches. The
-// unchanged pass is safe to replay.
+// plan-review isn't the interviewer's: the move names no cmd, and gives it
+// no reaction, nor says a plan revision still stands. The next pass, at
+// plan-review, rejects it, as a /revise applies only at spec-review, so it
+// sends nothing back; the pass after writes nothing, and
+// PlanReviewEndedVisit then moves the issue to planned with plan revision
+// 1. The unchanged pass and the next are safe to replay.
 func TestPlanHoldReviseUnchanged(t *testing.T) {
 	t.Parallel()
+	out := map[string]any{"outcome": "unchanged", "message": "T1 is as small as it gets."}
 	f := newFake(t)
 	planHoldRevised(t, f)
-	g := ivHoldNew(t, f, map[string]any{"outcome": "unchanged", "message": "T1 is as small as it gets."})
+	g := ivHoldNew(t, f, out)
 	if err := g.work(1); err != nil {
 		t.Fatal(err)
 	}
 	id := ivHoldFind(t, f, planHoldRevise)
 	body := newestComment(f, 1)
-	if want := "Nothing in the discussion during the hold changes this issue, so it goes back to `plan-review`.\n\n" + planHoldStands +
-		"\n\nT1 is as small as it gets.\n\ncc @owner\n\n<!-- issuedog:transition "; !strings.HasPrefix(body, want) {
-		t.Errorf("the unchanged move =\n%s\nwant it to start\n%s", body, want)
-	}
+	planHoldUnchangedMove(t, body, "T1 is as small as it gets.")
 	ivHoldFields(t, ivHoldMove(t, body), map[string]string{"from": "clarifying", "to": "plan-review", "run": "run1", "origin": "plan-review",
-		"cmd": strconv.FormatInt(id, 10)})
-	planHoldAcked(t, f)
+		"cmd": ""})
+	planHoldReviseReactions(t, f)
+	if err := g.work(1); err != nil {
+		t.Fatal(err)
+	}
+	if c := newestComment(f, 1); c != planHoldWrongStage(planHoldRevise, id, "plan-review") {
+		t.Errorf("newest comment %q; want the /revise rejected at plan-review", c)
+	}
+	planHoldReviseReactions(t, f, app+" -1")
 	writes := len(f.Writes())
 	if err := g.work(1); err != nil {
 		t.Fatal(err)
 	}
 	if w := f.Writes(); len(w) != writes || g.runs() != 1 {
-		t.Errorf("a pass at plan-review wrote %+v with %d runs; want nothing: the /revise isn't applied again", w[writes:], g.runs())
+		t.Errorf("a pass at plan-review wrote %+v with %d runs; want nothing", w[writes:], g.runs())
 	}
-	if l := ivLabels(f, 1); !slices.Equal(l, []string{"stage:plan-review", "type:epic"}) {
-		t.Errorf("labels %q; want plan-review", l)
-	}
-	thumb := f.AddReaction(1003, "owner", "+1")
-	if err := g.work(1); err != nil {
-		t.Fatal(err)
-	}
-	if l, c := ivLabels(f, 1), newestComment(f, 1); !slices.Equal(l, []string{"stage:planned", "type:epic"}) ||
-		!strings.Contains(c, fmt.Sprintf("from=plan-review to=planned rev=1 body=%s cmd=r%d", planHash(1, 1), thumb)) {
-		t.Errorf("labels %q, newest comment %q; want plan revision 1 approved by the 👍", l, c)
-	}
-	replayRuns(t, func(tb testing.TB, f *githubtest.Fake, _ string) { planHoldRevised(tb, f) }, func(g *rig) {
-		ivHoldRig(g)
-		g.claude(ivResult(t, map[string]any{"outcome": "unchanged"}), 0)
-	})
+	planHoldEnded(t, f, false)
+	planHoldReplay(t, func(tb testing.TB, f *githubtest.Fake) { planHoldRevised(tb, f) }, out, 2)
 }
 
-// A /revise that waited through a hold from plan-review was meant for the
-// plan, but when the interviewer rewrites the spec instead, its spec move
-// names the /revise and 👍s it, so it's used up there, answered in the
-// spec's message, and never lands at spec-review as a revision request
-// for the new spec (#294).
+// A /revise that waited through a hold from plan-review, when the
+// interviewer rewrites the spec instead, isn't named by its spec move,
+// which gives it no reaction: it waits on, and at spec-review, the next
+// pass applies it as usual, sending the new spec back to clarifying with
+// it as the notes, and 👍s it.
 func TestPlanHoldReviseSpec(t *testing.T) {
 	t.Parallel()
 	out := ivSpec()
@@ -582,20 +634,15 @@ func TestPlanHoldReviseSpec(t *testing.T) {
 	}
 	id := ivHoldFind(t, f, planHoldRevise)
 	ivHoldFields(t, ivHoldMove(t, newestComment(f, 1)), map[string]string{"from": "clarifying", "to": "spec-review", "run": "run1",
-		"origin": "plan-review", "cmd": strconv.FormatInt(id, 10)})
-	planHoldAcked(t, f)
-	writes := len(f.Writes())
-	if err := g.work(1); err != nil {
-		t.Fatal(err)
-	}
-	if w := f.Writes(); len(w) != writes || g.runs() != 1 {
-		t.Errorf("a pass at spec-review wrote %+v with %d runs; want nothing: the /revise doesn't send the new spec back", w[writes:], g.runs())
-	}
+		"origin": "plan-review", "cmd": ""})
+	planHoldReviseReactions(t, f)
 	if l := ivLabels(f, 1); !slices.Equal(l, []string{"stage:spec-review", "type:epic"}) {
 		t.Errorf("labels %q; want spec-review", l)
 	}
-	replayRuns(t, func(tb testing.TB, f *githubtest.Fake, _ string) { planHoldRevised(tb, f) }, func(g *rig) {
-		ivHoldRig(g)
-		g.claude(ivResult(t, out), 0)
-	})
+	if err := g.work(1); err != nil {
+		t.Fatal(err)
+	}
+	ivHoldFind(t, f, fmt.Sprintf("The spec is sent back for revision, with owner's comment as the notes.\n\n"+
+		"<!-- issuedog:transition from=spec-review to=clarifying cmd=%d seen=%d -->", id, id))
+	planHoldReviseReactions(t, f, app+" +1")
 }

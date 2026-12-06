@@ -41,8 +41,8 @@ func factsFor(name string) planFacts {
 
 // internal/agent's golden epic and story plans pass, and so does its
 // question round.
-// So do a story plan for an epic, a story without a parent, and a plan
-// that skips review.
+// So do a story plan for an epic, a story without a parent, and a
+// revision's number.
 func TestCheckPlanGolden(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"epic-plan", "story-plan", "questions"} {
@@ -60,9 +60,9 @@ func TestCheckPlanGolden(t *testing.T) {
 		t.Errorf("a story without a parent: %v", err)
 	}
 	f = storyFacts()
-	f.NoReview, f.Rev = true, 2
+	f.Rev = 2
 	if err := checkPlan(plannerOutput(t, "story-plan"), f); err != nil {
-		t.Errorf("a plan that skips review: %v", err)
+		t.Errorf("a plan posted as rev 2: %v", err)
 	}
 }
 
@@ -740,8 +740,8 @@ func TestCheckPlanLengthCountsData(t *testing.T) {
 }
 
 // planCommentBody is exactly the comment Applier.Transition posts for the
-// plan, with a run ID as long, so the length rule counts what's posted. A
-// plan that skips review is counted with its move to planned.
+// plan, with a run ID as long, so the length rule counts what's posted, with
+// its move to planned and the closing paragraph.
 func TestPlanCommentBodyIsPosted(t *testing.T) {
 	t.Parallel()
 	p := *bigPlan(t, 3, 100).Plan
@@ -757,7 +757,7 @@ func TestPlanCommentBodyIsPosted(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog"}
-	mv := Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "abcdefgh"}, PlanRev: f.Rev,
+	mv := Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "abcdefgh"}, PlanRev: f.Rev,
 		Text: renderPlan(p, f.view()), Markers: []github.Marker{m}}
 	if err := a.Transition(context.Background(), s, func(int64) bool { return false }, mv); err != nil {
 		t.Fatal(err)
@@ -779,13 +779,12 @@ func TestPlanCommentBodyIsPosted(t *testing.T) {
 		t.Errorf("planCommentBody\n%s\nposted\n%s", want, posted)
 	}
 
-	f.NoReview = true
 	got, err := planCommentBody(p, f)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(got, "\n\n<!-- issuedog:transition from=planning to=planned rev=1 run="+planLengthRunID+" -->\n<!-- issuedog:plan-data v=1 ") ||
-		!strings.Contains(got, "This plan skips review") {
-		t.Errorf("a plan that skips review is counted as\n%s", got)
+		!strings.Contains(got, planWorkedLine(f.Issue)) || strings.Contains(got, "To approve") {
+		t.Errorf("the plan comment is posted as\n%s", got)
 	}
 }

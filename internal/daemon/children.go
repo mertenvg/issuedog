@@ -80,6 +80,15 @@ import (
 // leaves it out, so it can't keep the record from standing, and once the
 // record stands no pass looks for it again (#297).
 //
+// For a first plan, an issue the App filed before the plan was first
+// approved (childrenSince) is no child of it, but stale: a pass filed it
+// from an earlier plan, but was cut short before the record, and that
+// plan's comment was made dirty, so the planner wrote the plan again
+// (reviewDirtyRestore). It's closed as a dropped item's child is, before
+// the record, so the parent holds no item twice (staleClose, #1212). Of
+// two issues for one item, the one a record names wins (childRule), so a
+// later revision finds the new child, not the stale one.
+//
 // Each child it may write to is reported to Touched first, or, for one it
 // files, once it has its number, so it skips the rest of the pass and is
 // read again on the next. Each write is checked first, so a pass that
@@ -173,7 +182,16 @@ func (st *Step) ChildrenVisit(ctx context.Context, s *github.Snapshot) error {
 	if err != nil {
 		return fail(err)
 	}
-	found, err := st.childrenFind(ctx, s, childrenSince(s, st.AppSlug, d.Has, move))
+	// A first plan's items are its children only once filed after its
+	// first approval: one filed before is stale, from a plan written
+	// again (#1212).
+	since := childrenSince(s, st.AppSlug, d.Has, move)
+	revised := slices.ContainsFunc(plan.Items, func(it planItem) bool { return it.Status != "" })
+	rule := childRule{Recorded: state.RecordedChildren(is)}
+	if !revised {
+		rule.Before = since
+	}
+	found, stale, err := st.childrenFind(ctx, s, since, rule)
 	if err != nil {
 		return wrap(err)
 	}
@@ -214,7 +232,6 @@ func (st *Step) ChildrenVisit(ctx context.Context, s *github.Snapshot) error {
 	// links. A new item depends on no dropped one (SPEC §11.3), and a kept
 	// or changed item's child is found by now (childrenGone), so each
 	// dependency has a child.
-	revised := slices.ContainsFunc(plan.Items, func(it planItem) bool { return it.Status != "" })
 	linked := plan.Items
 	if revised {
 		linked = slices.DeleteFunc(slices.Clone(plan.Items), func(it planItem) bool { return !planFiles(it.Status) })
@@ -234,6 +251,11 @@ func (st *Step) ChildrenVisit(ctx context.Context, s *github.Snapshot) error {
 		if err := st.droppedClose(ctx, s, rev.Rev, planComment, key, plan.Items, children); err != nil {
 			return fail(err)
 		}
+	}
+	// A first plan's stale children are closed as a dropped item's are,
+	// so the parent holds no item twice (#1212), before the record too.
+	if err := st.staleClose(ctx, s, rev.Rev, planComment, key, stale); err != nil {
+		return fail(err)
 	}
 	if err := st.childrenRecord(ctx, s, rev.Rev, plan.Items, children); err != nil {
 		return wrap(err)
@@ -259,30 +281,31 @@ type childFound struct {
 // (childrenSince), which also hold one filed but not yet linked when a
 // pass stopped, and one someone unlinked by hand. Both lists are
 // consistent, unlike search, which lags behind writes (SPEC §5.2,
-// "Finding a child, without search"). It returns them by item (childMatch),
-// with the Origin of each sub-issue whose listed body gives none
-// (childOrigins), a person's adopted issue's included (#372), and of each
-// issue the App filed whose listed body someone edited
-// (childEditedOrigins, #501).
-func (st *Step) childrenFind(ctx context.Context, s *github.Snapshot, since time.Time) (map[string]childFound, error) {
+// "Finding a child, without search"). It returns them by item, and the
+// stale ones apart, as rule tells them (childMatch), with the Origin of
+// each sub-issue whose listed body gives none (childOrigins), a person's
+// adopted issue's included (#372), and of each issue the App filed whose
+// listed body someone edited (childEditedOrigins, #501).
+func (st *Step) childrenFind(ctx context.Context, s *github.Snapshot, since time.Time, rule childRule) (map[string]childFound, []childStale, error) {
 	subs, err := st.Client.SubIssues(ctx, st.Owner, st.Repo, s.Number)
 	if err != nil {
-		return nil, fmt.Errorf("find children: %w", err)
+		return nil, nil, fmt.Errorf("find children: %w", err)
 	}
 	listed, err := st.Client.IssuesSince(ctx, st.Owner, st.Repo, since)
 	if err != nil {
-		return nil, fmt.Errorf("find children: %w", err)
+		return nil, nil, fmt.Errorf("find children: %w", err)
 	}
 	origins, err := st.childOrigins(ctx, subs)
 	if err != nil {
-		return nil, fmt.Errorf("find children: %w", err)
+		return nil, nil, fmt.Errorf("find children: %w", err)
 	}
 	edited, err := st.childEditedOrigins(ctx, s.Number, subs, listed)
 	if err != nil {
-		return nil, fmt.Errorf("find children: %w", err)
+		return nil, nil, fmt.Errorf("find children: %w", err)
 	}
 	maps.Copy(origins, edited)
-	return childMatch(s.Number, st.AppSlug, subs, listed, st.inRepo, origins), nil
+	found, stale := childMatch(s.Number, st.AppSlug, subs, listed, st.inRepo, origins, rule)
+	return found, stale, nil
 }
 
 // childrenSince is when parent s's plan was first approved: the earliest
@@ -666,8 +689,32 @@ func childListedOrigin(is *gogithub.Issue, appSlug string) state.Origin {
 	return state.Derive(&github.Snapshot{Number: is.GetNumber(), Author: author, Body: is.GetBody()}, appSlug, func(int64) bool { return false }).Origin
 }
 
+// childRule is how childMatch tells a plan's children from issues that
+// name its items too (SPEC §5.2, "Finding a child, without search").
+type childRule struct {
+	// Recorded holds the children a clean record of the parent's names
+	// (state.RecordedChildren): one of them wins its item over any other
+	// issue that names it, as a child a plan cut short filed, then closed
+	// as stale, does.
+	Recorded map[int]bool
+	// Before, for a first plan, is when it was first approved
+	// (childrenSince), or zero for a revision. An issue the App filed
+	// before it is stale: it was filed from an earlier plan whose comment
+	// was made dirty before its record, which the planner wrote again
+	// (#1212), as no child is filed before its plan's move.
+	Before time.Time
+}
+
+// childStale is an issue a plan cut short filed for its item Item, which
+// isn't a child of the plan written again (childRule.Before).
+type childStale struct {
+	Item string
+	childFound
+}
+
 // childMatch returns the children of parent's plan items among subs, the
-// parent's sub-issues, and listed, issues of this repo, by item. A child
+// parent's sub-issues, and listed, issues of this repo, by item, and the
+// stale ones apart, in the same order, as rule tells them. A child
 // is an issue whose origin names plan=#<parent>, whatever its rev (SPEC
 // §5.2). For an issue the App filed, it's read by Derive from a snapshot
 // of what the listing gives, its author and body, unless origins has its
@@ -685,11 +732,14 @@ func childListedOrigin(is *gogithub.Issue, appSlug string) state.Origin {
 // as Derive reads no marker a person wrote, and only a sub-issue's
 // snapshot is read. A sub-issue in another repo, as inRepo tells by its
 // repository_url, and a pull request are skipped. One that's a sub-issue
-// is Linked. Should two issues name the same item, the first wins: the
-// sub-issues in link order, then the rest by number, so the one linked, or
-// else the one filed first.
-func childMatch(parent int, appSlug string, subs, listed []*gogithub.Issue, inRepo func(string) bool, origins map[int]state.Origin) map[string]childFound {
+// is Linked. Should two issues name the same item, one the record names
+// wins (childRule.Recorded), or else the first: the sub-issues in link
+// order, then the rest by number, so the one linked, or else the one filed
+// first.
+func childMatch(parent int, appSlug string, subs, listed []*gogithub.Issue, inRepo func(string) bool, origins map[int]state.Origin,
+	rule childRule) (map[string]childFound, []childStale) {
 	found := map[string]childFound{}
+	var stale []childStale
 	seen := map[int]bool{}
 	add := func(is *gogithub.Issue, linked bool) {
 		n := is.GetNumber()
@@ -708,11 +758,21 @@ func childMatch(parent int, appSlug string, subs, listed []*gogithub.Issue, inRe
 		if o.Plan != parent {
 			return
 		}
-		if had, ok := found[o.Item]; ok {
-			logr.Warnf("#%d and #%d are both the child of item %s of #%d's plan, so #%d is the one kept", had.Number, n, o.Item, parent, had.Number)
+		f := childFound{Number: n, ID: is.GetID(), Linked: linked, Closed: is.GetState() == "closed"}
+		author := github.Author{Login: is.GetUser().GetLogin(), Type: is.GetUser().GetType()}
+		if is.GetCreatedAt().Before(rule.Before) && state.IsApp(author, appSlug) {
+			stale = append(stale, childStale{Item: o.Item, childFound: f})
 			return
 		}
-		found[o.Item] = childFound{Number: n, ID: is.GetID(), Linked: linked, Closed: is.GetState() == "closed"}
+		if had, ok := found[o.Item]; ok {
+			kept := had
+			if rule.Recorded[n] && !rule.Recorded[had.Number] {
+				kept, found[o.Item] = f, f
+			}
+			logr.Warnf("#%d and #%d are both the child of item %s of #%d's plan, so #%d is the one kept", had.Number, n, o.Item, parent, kept.Number)
+			return
+		}
+		found[o.Item] = f
 	}
 	for _, is := range subs {
 		if !inRepo(is.GetRepositoryURL()) {
@@ -726,7 +786,7 @@ func childMatch(parent int, appSlug string, subs, listed []*gogithub.Issue, inRe
 	for _, is := range listed {
 		add(is, false)
 	}
-	return found
+	return found, stale
 }
 
 // childWrite writes what's missing of c's child, under parent s, in order:
@@ -956,6 +1016,14 @@ func (st *Step) firstMove(ctx context.Context, parent, n int, what string, stage
 		}
 		child, dirty = s, d.Has
 	}
+	return st.firstMoveOn(ctx, n, child, dirty, stage, key, created)
+}
+
+// firstMoveOn is firstMove on child, issue n, with its dirty content dirty,
+// once it's read: none if it has a move that stands for its first
+// (childMoved), and else intake → stage, or held → held for a held one.
+// child is updated with the move, so the rest of a visit sees it.
+func (st *Step) firstMoveOn(ctx context.Context, n int, child *github.Snapshot, dirty func(int64) bool, stage state.Stage, key state.Key, created string) error {
 	if childMoved(child, st.AppSlug, dirty) {
 		return nil
 	}

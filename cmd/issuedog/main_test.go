@@ -316,10 +316,11 @@ func TestNewStepModels(t *testing.T) {
 	}
 }
 
-// NewStep approves a plan at plan-review, by a 👍 on the plan revision on
-// one epic and by /approve on another. Each plan comment is posted as the
-// planner's run posts it, by a move with PlanRev.
-func TestNewStepApprovesPlan(t *testing.T) {
+// NewStep approves no plan: on an epic whose plan comment moved it
+// straight to planned, a trusted 👍 on the plan comment writes nothing,
+// and a trusted /approve on another moves nothing: it gets the App's 👎
+// and a reply naming spec-review as the only stage /approve applies at.
+func TestNewStepApprovesNoPlan(t *testing.T) {
 	const app = "issuedog-dev[bot]"
 	f := githubtest.New(t, "o/r", "issuedog-dev")
 	c := f.Client(t)
@@ -336,17 +337,14 @@ func TestNewStepApprovesPlan(t *testing.T) {
 	for range 2 {
 		n := f.AddIssue("owner", "Epic", "body")
 		f.SetType(n, "Epic")
-		f.AddLabel(n, app, "stage:planning")
+		f.AddLabel(n, app, "stage:planned")
 		f.AddComment(n, app, "<!-- issuedog:transition from=spec-review to=planning rev=1 body="+state.BodyHash("body")+" cmd=r9 -->")
-		s := snap(n)
-		m := daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1, Text: "Plan."}
-		if err := a.Transition(context.Background(), s, func(int64) bool { return false }, m); err != nil {
-			t.Fatal(err)
-		}
-		plans = append(plans, s.Comments[len(s.Comments)-1].ID)
+		above := "Plan.\n\n<!-- issuedog:transition from=planning to=planned rev=1 run=p1 -->"
+		plans = append(plans, f.AddComment(n, app, above+"\n<!-- issuedog:revision kind=plan rev=1 body="+state.BodyHash(above)+" -->"))
 	}
 	f.AddReaction(plans[0], "owner", "+1")
-	f.AddComment(2, "owner", "/approve")
+	approve := f.AddComment(2, "owner", "/approve")
+	f.ForgetWrites()
 	st := daemon.NewStep(a, trustSet{"owner": true}, noModels)
 	for n := 1; n <= 2; n++ {
 		if _, err := st.Run(context.Background(), snap(n)); err != nil {
@@ -356,9 +354,19 @@ func TestNewStepApprovesPlan(t *testing.T) {
 		if !slices.Equal(is.Labels, []string{"stage:planned"}) {
 			t.Errorf("#%d's labels = %v, want stage:planned", n, is.Labels)
 		}
-		if last := is.Comments[len(is.Comments)-1].Body; !strings.Contains(last, "Revision 1 of the plan is approved") {
-			t.Errorf("#%d's last comment = %q, want the plan's approval", n, last)
+		for _, cm := range is.Comments {
+			if strings.Contains(cm.Body, "from=planned") {
+				t.Errorf("#%d has a move from planned: %q", n, cm.Body)
+			}
 		}
+	}
+	if w := f.Writes(); len(w) != 2 {
+		t.Errorf("writes = %+v, want only the 👎 and the reply on #2's /approve", w)
+	}
+	is := f.State().Issues[1]
+	if last := is.Comments[len(is.Comments)-1].Body; !strings.Contains(last, "wrong stage: `/approve` applies only at `spec-review`, and this issue is at `planned`.") ||
+		!strings.Contains(last, fmt.Sprintf("cmd=%d", approve)) {
+		t.Errorf("#2's last comment = %q, want the reply naming only spec-review", last)
 	}
 }
 

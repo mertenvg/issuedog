@@ -75,10 +75,10 @@ func humanPlanData(t testing.TB) github.Marker {
 	return github.Marker{Kind: "plan-data", Fields: map[string]string{"v": "1", "data": base64.RawURLEncoding.EncodeToString(z.Bytes())}}
 }
 
-// humanAtReview is issue 1, a story, at plan-review with humanPlan in
-// comment 1002, and the owner's 👍 on it.
+// humanAtReview is issue 1, a story, planned on humanPlan, posted in
+// comment 1002 with the planner's move, and the owner's 👍 on it, which approves nothing.
 var humanAtReview = atPlanning(humanKind, func(t testing.TB, f *githubtest.Fake) {
-	moveOn(t, f, 1, daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1,
+	moveOn(t, f, 1, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1,
 		Text: planText(1, 1), Markers: []github.Marker{humanPlanData(t)}}, 1002)
 	thumbsUp(t, f)
 })

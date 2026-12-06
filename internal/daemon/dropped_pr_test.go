@@ -666,12 +666,13 @@ func TestDroppedPRStory(t *testing.T) {
 
 // Through the loop, as TestChildrenDroppedRunResult, but with T2's PR open
 // while a review has sent it back to in-progress: its run's result fails
-// to apply, its move written or not, so the lease waits. Then the owner's
-// 👍 on the revision that drops T2 is handled, by the same daemon or a new
-// one, as after a restart: T2's child is held for its PR, not closed, and
-// its waiting result is dropped, uncounted, with nothing of it written:
-// not its move, if it wasn't written, nor its follow-up. The lease and the
-// run's files go, and no run starts again.
+// to apply, its move written or not, so the lease waits. Then the
+// planner's revision that drops T2 is posted as the move to planned
+// (droppedRunPlan), and the next pass, by the same daemon or a new one,
+// as after a restart, applies it: T2's child is held for its PR, not
+// closed, and its waiting result is dropped, uncounted, with nothing of
+// it written: not its move, if it wasn't written, nor its follow-up. The
+// lease and the run's files go, and no run starts again.
 func TestDroppedPRRunResult(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct{ before, restart bool }{
@@ -683,7 +684,8 @@ func TestDroppedPRRunResult(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			o, root := droppedPROrigin(t), t.TempDir()
-			f, r := droppedPRFake(t, o, "in-progress")
+			f := newFake(t)
+			r := droppedRunStory(t, f, droppedPRAt(t, o, "in-progress"))
 			newDroppedRig := func(st *droppedRunStage) *rig {
 				g := newRig(t, f, o, root)
 				g.claude(okOut, 0)
@@ -708,7 +710,7 @@ func TestDroppedPRRunResult(t *testing.T) {
 			if tt.restart {
 				g = newDroppedRig(&droppedRunStage{before: tt.before, failed: true})
 			}
-			g.d.Step.Reactions = daemon.ApproveByReaction(g.d.Step.CurrentTrust())
+			droppedRunPlan(t, f, r)
 			g.d.Step.Models = g.d.CurrentModels
 			g.pass()
 			t2 := f.State().Issues[r.t2-1]

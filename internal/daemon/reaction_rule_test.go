@@ -11,12 +11,11 @@ import (
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 )
 
-// One rule takes the 👍 of a plan's approval (SPEC §7.4), a hand-off's end
-// (SPEC §9.3), a follow-up's approval (SPEC §10.2), on the issue or on its
-// addendum on its story, a flag's answer (SPEC §6.2), and a round's answer
-// (SPEC §9.1): the earliest 👍
-// by a user trust trusts, not a bot (SPEC §6.1). This runs one set of
-// reactions through all of them, so they can't drift apart.
+// One rule takes the 👍 of a spec's approval (SPEC §7.4), a hand-off's end
+// (SPEC §9.3), a flag's answer (SPEC §6.2), and a round's answer (SPEC
+// §9.1): the earliest 👍 by a user trust trusts, not a bot (SPEC §6.1).
+// This runs one set of reactions through all of them, so they can't drift
+// apart. No 👍 moves a follow-up, which enters by its first move.
 
 // ruleThumb is one reaction of a case: its user and its content.
 type ruleThumb struct{ login, content string }
@@ -42,34 +41,11 @@ func ruleOn(trigger func(github.Trust) func(ctx context.Context, a *daemon.Appli
 	}
 }
 
-// ruleHeld gives f's snapshot of issue n, as Iterate gives the daemon's
-// (Step.HeldSnap), failing t on a read that fails.
-func ruleHeld(t testing.TB, f *githubtest.Fake) func(n int) *github.Snapshot {
-	return func(n int) *github.Snapshot {
-		s, err := f.Client(t).Snapshot(context.Background(), "o", "r", n)
-		if err != nil {
-			t.Errorf("read #%d: %v", n, err)
-			return nil
-		}
-		return s
-	}
-}
-
 var ruleTriggers = []ruleTrigger{
-	{"plan approval", planReview(func(testing.TB, *githubtest.Fake) {}),
-		func(f *githubtest.Fake, login, content string) int64 { return f.AddReaction(1003, login, content) }, ruleOn(daemon.ApproveByReaction)},
+	{"spec approval", review(func(testing.TB, *githubtest.Fake) {}),
+		func(f *githubtest.Fake, login, content string) int64 { return f.AddReaction(1001, login, content) }, ruleOn(daemon.ApproveByReaction)},
 	{"hand-off", handbackTask(func(testing.TB, *githubtest.Fake) {}),
 		func(f *githubtest.Fake, login, content string) int64 { return f.AddReaction(1002, login, content) }, ruleOn(daemon.HandoffByReaction)},
-	{"follow-up", approvalFiled(func(testing.TB, *githubtest.Fake) {}),
-		func(f *githubtest.Fake, login, content string) int64 { return f.AddIssueReaction(1, login, content) },
-		func(_ testing.TB, _ *githubtest.Fake, tr github.Trust) func(ctx context.Context, a *daemon.Applier, s *github.Snapshot, d daemon.Dirt) error {
-			return daemon.FollowUpByReaction(tr, nil)
-		}},
-	{"follow-up's addendum", approvalFiled(func(t testing.TB, f *githubtest.Fake) { storyAddendumOf(t, f, 1, 1001) }),
-		func(f *githubtest.Fake, login, content string) int64 { return f.AddReaction(1001, login, content) },
-		func(t testing.TB, f *githubtest.Fake, tr github.Trust) func(ctx context.Context, a *daemon.Applier, s *github.Snapshot, d daemon.Dirt) error {
-			return daemon.FollowUpByReaction(tr, ruleHeld(t, f))
-		}},
 	{"flag answer", flagIssue("eve", flagWith("handle", nil)),
 		func(f *githubtest.Fake, login, content string) int64 { return f.AddReaction(1001, login, content) }, ruleOn(daemon.FlagByReaction)},
 	{"round answer", func(t testing.TB) *githubtest.Fake {
@@ -113,8 +89,7 @@ func TestReactionRuleShared(t *testing.T) {
 				if _, err := st.Run(context.Background(), s); err != nil {
 					t.Fatalf("step 1: %v", err)
 				}
-				// The newest comment, or none on a follow-up nobody has
-				// commented on that no 👍 moved.
+				// The newest comment, or none.
 				last := ""
 				if comments := f.State().Issues[0].Comments; len(comments) > 0 {
 					last = comments[len(comments)-1].Body

@@ -600,8 +600,7 @@ func plannerTask(number int, dir string, files map[string][]byte) string {
 //     bound a first plan's items and a revision's new ones;
 //   - whether the plan is a first plan, whose items have no status, or a
 //     revision of approved plan revision prior.Rev, and the revision's
-//     rules (checkStatuses), its dependencies on kept items, and its
-//     review, which plan.review doesn't skip (SPEC §7.2);
+//     rules (checkStatuses) and its dependencies on kept items;
 //   - the rounds so far, every stage's (all), of them the planner's
 //     (planned), the next round's number (nextRound), and
 //     loop.max_questions_per_round;
@@ -654,8 +653,7 @@ func plannerPreamble(c *config.Config, s *github.Snapshot, children int, prior *
 			"- A `new` item's ID is no child's, and no item's of the approved revision.",
 			"- `depends_on` may name `kept`, `changed` and `new` items, never a `dropped` one. " +
 				"A `kept` item keeps its dependencies from the approved revision, and the cycle check and the link limits count them.",
-			"- `plan.max_tasks` counts the open and new tasks: the `changed` and `new` ones, and the `kept` ones whose child is open. A closed child's `kept` task doesn't count. " +
-				"A revision always waits for the owner's review, whatever `plan.review` says.",
+			"- `plan.max_tasks` counts the open and new tasks: the `changed` and `new` ones, and the `kept` ones whose child is open. A closed child's `kept` task doesn't count.",
 		}
 	}
 	asked := fmt.Sprintf("No questions have been asked on this issue yet, so a question round now is round %d.", nextRound(all))
