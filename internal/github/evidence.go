@@ -18,10 +18,11 @@ import (
 // still to be observed.
 type clientEvidence struct {
 	mu       sync.Mutex
-	told     sync.Map                 // by key and subject
-	children map[string]*createdChild // by subject, owner/name#number in lower case
-	patched  sync.Map                 // the App's login, by body node (NotePatch)
-	runs     sync.Map                 // the App's check runs known, by checkRunsKey: by ID, its external_id posted, nil if listed
+	toldMu   sync.Mutex
+	told     map[evidence.Key]*toldSubjects // the newest subjects told of, by key
+	children map[string]*createdChild       // by subject, owner/name#number in lower case
+	patched  sync.Map                       // the App's login, by body node (NotePatch)
+	runs     sync.Map                       // the App's check runs known, by checkRunsKey: by ID, its external_id posted, nil if listed
 }
 
 // createdChild is a child the App created (CreateChild): where and when,
@@ -39,15 +40,59 @@ type createdChild struct {
 	labelled bool // create-writes-label-events is observed
 }
 
+// maxTold is how many subjects the client keeps, for each key, of those it
+// told its Observer of: the newest, so a long-running daemon's memory
+// doesn't grow with each subject it sees.
+const maxTold = 1024
+
+// toldSubjects is the newest subjects told of for one key, at most
+// maxTold, the oldest forgotten first.
+type toldSubjects struct {
+	seen  map[string]bool
+	order []string // in the order told, from next on once it holds maxTold
+	next  int      // the oldest in order once it's full, forgotten next
+}
+
+// add adds subject, forgetting the oldest if it holds maxTold already, and
+// reports whether it was new.
+func (t *toldSubjects) add(subject string) bool {
+	if t.seen[subject] {
+		return false
+	}
+	if len(t.order) < maxTold {
+		t.order = append(t.order, subject)
+	} else {
+		delete(t.seen, t.order[t.next])
+		t.order[t.next] = subject
+		t.next = (t.next + 1) % maxTold
+	}
+	t.seen[subject] = true
+	return true
+}
+
 // Observe tells c's Observer of key's observation about subject, such as
 // an event's node ID, unless it told it of one already: a read the daemon
-// makes on every pass reports each thing it sees once. The daemon reports
-// its own observations through it too.
+// makes on every pass reports each thing it sees once. It keeps only the
+// newest maxTold subjects of each key, so a subject seen again after that
+// many newer ones is told of again, which the Observer only logs, as a
+// key's record is made once (SPEC §16). The daemon reports its own
+// observations through it too.
 func (c *Client) Observe(key evidence.Key, subject string, confirmed bool, summary string) {
 	if c == nil || c.Observer == nil {
 		return
 	}
-	if _, told := c.ev.told.LoadOrStore(string(key)+" "+subject, true); !told {
+	c.ev.toldMu.Lock()
+	if c.ev.told == nil {
+		c.ev.told = map[evidence.Key]*toldSubjects{}
+	}
+	t := c.ev.told[key]
+	if t == nil {
+		t = &toldSubjects{seen: map[string]bool{}}
+		c.ev.told[key] = t
+	}
+	added := t.add(subject)
+	c.ev.toldMu.Unlock()
+	if added {
 		c.Observer.Observe(key, confirmed, summary)
 	}
 }
