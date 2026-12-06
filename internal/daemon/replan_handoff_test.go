@@ -18,8 +18,9 @@ import (
 // (SPEC §8.3): the planner's failed runs re-planning it hand it off from
 // planning with round one's account, and a second cap, from failed
 // implementer runs, the checks' findings or the verifier's, hands it off
-// with round one's account, the re-plan's reason and round two's account.
-// A trusted /done or 👍 on any of them sends the task back to ready.
+// with round one's account, the re-plan's reason and round two's account,
+// and a later cap with each later round's too. A trusted /done or 👍 on
+// any of them sends the task back to ready.
 
 // The re-plan of historyTask, as the daemon writes it: round 1's account
 // in its notice, and the planner's reason in its move to ready.
@@ -151,6 +152,39 @@ func TestReplanSecondCapFromRuns(t *testing.T) {
 		t.Fatalf("#%d is at %s, its newest comment\n%s\nwant needs-human, on the cap's hand-off starting\n%s", n, pickStage(f, n), last.Body, want)
 	}
 	handoffEnds(t, f, n, last.ID, "👍")
+}
+
+// After a second cap's hand-off, a /done starts a third round, whose
+// implementer runs fail loop.max_attempts times too: its hand-off gives
+// round one's account, the planner's reason, round two's account, as the
+// second cap's hand-off gave it, and the third round's, each under its
+// own number.
+func TestReplanThirdCapFromRuns(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	g, n := replanLoop(t, f)
+	g.claude(ivResult(t, planReplanOutput(t, "docs")), 0)
+	g.pass()
+	g.claude(failOut, 1)
+	for range 3 {
+		g.pass()
+	}
+	cs := implementerComments(t, f, n)
+	handoffEnds(t, f, n, cs[len(cs)-1].ID, "/done")
+	for range 3 {
+		g.pass()
+	}
+	cs = implementerComments(t, f, n)
+	last := cs[len(cs)-1]
+	turns := strings.Join([]string{maxTurnsBullet(1), maxTurnsBullet(2), maxTurnsBullet(3)}, "\n\n")
+	want := "This task's 3 attempts in this round failed, so I've stopped running the implementer here.\n\n" +
+		"The last attempt, a run, failed:\n\n```text\nrun failed with subtype \"error_max_turns\"\n```\n\n" +
+		"**Round 1, 3 attempts:**\n\n" + turns + "\n\n**The re-plan:**\n\nWhy: " + planReplanReason + "\n\n" +
+		"**Round 2, 3 attempts:**\n\n" + turns + "\n\n**Round 3, 3 attempts:**\n\n" + turns +
+		"\n\n**Goal:** Set what only you hold that the implementer's runs on this task need: "
+	if pickStage(f, n) != "stage:needs-human" || !strings.HasPrefix(last.Body, want) || !strings.Contains(last.Body, " to=needs-human event=a") {
+		t.Fatalf("#%d is at %s, its newest comment\n%s\nwant needs-human, on the cap's hand-off starting\n%s", n, pickStage(f, n), last.Body, want)
+	}
 }
 
 // The checks' findings on the round's last attempt of a re-planned task

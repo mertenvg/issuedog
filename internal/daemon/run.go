@@ -1616,8 +1616,8 @@ func (r *Runs) atCap(ctx context.Context, st Stage, l Lease) error {
 // taskRoundBound (roundAccount), which quotes why each failed run failed
 // (accountFailures). It hands nothing off, so it has no cc line.
 // On a task re-planned before, it hands off, and the comment gives,
-// after its opening, round one's account, the re-plan's reason and this
-// round's account (replanHistory).
+// after its opening, round one's account, the re-plan's reason, each
+// earlier capped round's account since and this round's (replanHistory).
 //
 // With l.Stage verifying, it's the verifier's cap: l's run was the last of
 // loop.max_attempts failed in a row on the head, so the task moves

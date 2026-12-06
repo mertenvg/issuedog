@@ -546,8 +546,9 @@ func commandsFailed(results []verify.CommandResult) int {
 // and no cc line (SPEC §8.3). A move to verifying that names no attempt,
 // as one by hand, never reaches the cap. The hand-off, on a task re-planned before, as
 // any here is, gives, after its opening, round one's
-// account, the re-plan's reason and round two's account, these findings
-// as its last attempt's (replanHistory). Each account quotes why each
+// account, the re-plan's reason, each earlier capped round's account
+// since and this round's, these findings as its last attempt's
+// (replanHistory). Each account quotes why each
 // failed run of the round failed, as kept past the implementer's move to
 // verifying (Runs.accountFailures).
 //
