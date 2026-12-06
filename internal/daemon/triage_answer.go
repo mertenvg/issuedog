@@ -37,16 +37,21 @@ func FlagCommands() map[string]Handler {
 	}
 }
 
-// flagTrackCheck rejects a /track on a follow-up, saying how to approve
-// it, as only its approval moves it on (SPEC §6.2), on an issue filed for
-// a failure on a story branch, which only its first move puts in the
-// pipeline (failureTrackReason), and when the table has no move to
+// flagTrackCheck rejects a /track on a story verification's finding's
+// task, which only its first move puts in the pipeline
+// (findingTrackReason), on a follow-up, saying how to approve it, as only
+// its approval moves it on (SPEC §6.2), on an issue filed for a failure on
+// a story branch, which only its first move puts in the pipeline
+// (failureTrackReason), and when the table has no move to
 // clarifying for the issue, as for a type the pipeline doesn't know. Once
 // Apply's marker exists, the stage is clarifying, so Step finishes the
 // command before it asks Check.
 func flagTrackCheck(_ context.Context, a *Applier, c Cmd) error {
 	is := state.Derive(c.S, a.AppSlug, c.Dirt.Has)
 	if is.Item.FollowUp {
+		if is.Origin.Finding {
+			return Rejection{Reason: findingTrackReason, Final: true}
+		}
 		if c.S.Parent != 0 && c.S.ParentRepo == "" {
 			return Rejection{Reason: followUpStoryTrackReason, Final: true}
 		}
@@ -74,6 +79,12 @@ const followUpTrackReason = "this is a follow-up, which `/track` doesn't admit. 
 // between its filing and its first move (SPEC §6.2, §7.5).
 const failureTrackReason = "this issue was filed for a failure on its story's branch, which `/track` doesn't admit: " +
 	"its own first move, written when that failing tip is checked again, puts it in the pipeline"
+
+// findingTrackReason is why /track doesn't admit a story verification's
+// finding's task, at intake only when a crash came between its filing and
+// its first move, which no 👍 stands in for (SPEC §6.2, §10.3).
+const findingTrackReason = "this issue was filed for a finding of its story's verification, which `/track` doesn't admit, nor does a 👍: " +
+	"its own first move, written on its story's next visit, puts it in the pipeline"
 
 // followUpStoryTrackReason is followUpTrackReason for a follow-up in a
 // story, whose addendum on the story a 👍 approves it on too (SPEC §10.2).

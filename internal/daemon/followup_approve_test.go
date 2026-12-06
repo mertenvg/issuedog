@@ -410,6 +410,36 @@ func TestFollowUpFindingTaskAtIntake(t *testing.T) {
 	approvalState(t, f, []string{"priority:p3", "stage:intake"}, nil)
 }
 
+// /track on a story verification's finding's task at intake, in its story,
+// is rejected with the App's 👎 and one reply saying its first move, on
+// its story's next visit, puts it in the pipeline, not that a 👍 approves
+// it, as a 👍 approves nothing there. It stays at intake.
+func TestFollowUpFindingTaskTrack(t *testing.T) {
+	t.Parallel()
+	o := newOrigin(t)
+	setup := func(t testing.TB) *githubtest.Fake {
+		f := newFake(t)
+		f.AddIssue(app, "Refuse an expired quote", "Refuse it.\n\n<!-- issuedog:origin verify=#2 run=sv1 item=F1 tip="+strings.Repeat("a", 40)+" -->")
+		f.SetType(1, "task")
+		f.AddLabel(1, app, "priority:p3")
+		f.AddLabel(1, app, "stage:intake")
+		f.SetParent(1, f.AddIssue("owner", "A story", "The story."))
+		if id := f.AddComment(1, "owner", "/track"); id != 1001 {
+			t.Fatalf("/track's comment ID = %d, want 1001", id)
+		}
+		return f
+	}
+	githubtest.Replay(t, setup, approvalPass(t, o))
+
+	f := run(t, setup, approvalPass(t, o))
+	approvalState(t, f, []string{"priority:p3", "stage:intake"}, []string{"/track",
+		"> /track\n\nI didn't apply this command: this issue was filed for a finding of its story's verification, which `/track` doesn't admit, nor does a 👍: " +
+			"its own first move, written on its story's next visit, puts it in the pipeline.\n\n<!-- issuedog:reply reason=rejected cmd=1001 -->"})
+	if r := f.State().Issues[0].Comments[0].Reactions; !slices.Equal(r, []string{app + " -1"}) {
+		t.Errorf("/track's reactions = %q, want the App's 👎", r)
+	}
+}
+
 // A follow-up someone retyped as a bug isn't a task the daemon filed any
 // more, so a 👍 on it approves nothing, and its reactions aren't read: the
 // type check (SPEC §5.3) is what speaks to a type change. Nothing is
