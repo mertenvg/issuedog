@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -56,5 +57,44 @@ func TestPlannerContextDigest(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestPlannerContextEvidenceParent: a story whose parent is the evidence
+// issue, which someone made its parent, gets a parent.md saying so, as for
+// the digest, and nothing of the evidence issue is read: neither its body
+// nor its evidence comments (SPEC §9.4, #1183).
+func TestPlannerContextEvidenceParent(t *testing.T) {
+	t.Parallel()
+	f := digestPinned(t)
+	ev := evidenceFiled(f)
+	f.AddComment(ev, app, "Recorded.\n\n<!-- issuedog:evidence confirmed=squash-tree -->")
+	n := f.AddIssue("owner", "The story", "")
+	f.AddLabel(n, "owner", "type:story")
+	f.AddComment(n, app, "Approved.\n\n<!-- issuedog:transition from=spec-review to=planning cmd=r7 rev=1 body=abcd1234 -->")
+	f.SetParent(n, ev)
+	d := ivDaemon(t, f, newOrigin(t))
+	d.Digest = true
+	iterate(t, d) // finds the digest and the evidence issue
+	in := ivInput(t, d, n)
+	from := len(f.Requests())
+	got, err := (&daemon.Planner{Daemon: d}).Context(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# Parent\n\nThis story's parent is issuedog's evidence issue, which isn't in the pipeline, so issuedog doesn't read it.\n"
+	if text := string(got["parent.md"]); text != want {
+		t.Errorf("parent.md = %q, want %q", text, want)
+	}
+	for _, file := range []string{"parent.md", "untrusted.md", "input.md"} {
+		if strings.Contains(string(got[file]), "issuedog posts here") || strings.Contains(string(got[file]), "Recorded.") {
+			t.Errorf("%s holds the evidence issue's text:\n%s", file, got[file])
+		}
+	}
+	p := fmt.Sprintf("/issues/%d", ev)
+	for _, r := range f.Requests()[from:] {
+		if r.Path == p || strings.HasPrefix(r.Path, p+"/") {
+			t.Errorf("the planner sent %+v; want nothing of the evidence issue read", r)
+		}
 	}
 }
