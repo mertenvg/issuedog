@@ -54,29 +54,38 @@ func TestReviewEvidenceRefuted(t *testing.T) {
 	}
 }
 
-// A delete of one of the App's branches answered with a 422 that names a
-// ruleset's rule violation, or a 403, refutes app-bypass-delete. A 422
-// with another message, as a validation error, observes nothing.
+// A delete of one of the App's branches answered with a 403, or with a 422
+// that isn't a validation error, refutes app-bypass-delete: a ruleset's
+// "Repository rule violations found", or a refusal worded otherwise, as a
+// changed or localised message. A validation error, a 422 whose message
+// starts "Validation Failed" or whose errors name a field, observes
+// nothing.
 func TestDeleteEvidenceRefuted(t *testing.T) {
 	t.Parallel()
 	c, o := &Client{}, &observations{}
 	c.Observer = o
-	answer := func(status int, msg string) (*gogithub.Response, error) {
+	answer := func(status int, msg string, errs ...gogithub.Error) (*gogithub.Response, error) {
 		resp := &gogithub.Response{Response: &http.Response{StatusCode: status}}
-		return resp, &gogithub.ErrorResponse{Response: resp.Response, Message: msg}
+		return resp, &gogithub.ErrorResponse{Response: resp.Response, Message: msg, Errors: errs}
 	}
 	for i, a := range []struct {
 		status int
 		msg    string
+		errs   []gogithub.Error
 	}{
-		{http.StatusUnprocessableEntity, "Validation Failed"},
-		{http.StatusUnprocessableEntity, "Repository rule violations found\n\nCannot delete this branch"},
-		{http.StatusForbidden, "Resource not accessible by integration"},
+		{http.StatusUnprocessableEntity, "Validation Failed", nil},
+		{http.StatusUnprocessableEntity, "Unprocessable", []gogithub.Error{{Resource: "Reference", Field: "ref", Code: "invalid"}}},
+		{http.StatusUnprocessableEntity, "Repository rule violations found\n\nCannot delete this branch", nil},
+		{http.StatusUnprocessableEntity, "Cannot delete this branch: a ruleset protects it", nil},
+		{http.StatusUnprocessableEntity, "Violations des règles du dépôt", []gogithub.Error{{Message: "Impossible de supprimer cette branche"}}},
+		{http.StatusForbidden, "Resource not accessible by integration", nil},
 	} {
-		resp, err := answer(a.status, a.msg)
+		resp, err := answer(a.status, a.msg, a.errs...)
 		c.evidenceDelete("o/r issuedog/"+strconv.Itoa(i)+"-task", resp, err)
 	}
 	want := []string{
+		"app-bypass-delete refuted: the App's delete of one of its branches answered 422",
+		"app-bypass-delete refuted: the App's delete of one of its branches answered 422",
 		"app-bypass-delete refuted: the App's delete of one of its branches answered 422",
 		"app-bypass-delete refuted: the App's delete of one of its branches answered 403",
 	}
