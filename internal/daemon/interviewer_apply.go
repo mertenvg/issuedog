@@ -167,7 +167,9 @@ func ivMoveFits(it state.Item, out interviewOutput, origin state.Stage) error {
 //     the priority its header names (taskParent, priority), for its length;
 //   - for a human task, the scope its header names (scopeOf), the check on
 //     its origin marker, which its rewrite keeps, and the issue its "Why
-//     it blocks" names with no other (humanBlocksOn), for its length.
+//     it blocks" names with no other (humanBlocksOn), for its length;
+//   - for a settings draft, the config on main, whose value of a key its
+//     reset names, for its length (#1166).
 func (iv *Interviewer) facts(ctx context.Context, r Result) (interviewFacts, error) {
 	d := iv.Daemon
 	a := d.Step.Applier
@@ -204,6 +206,7 @@ func (iv *Interviewer) facts(ctx context.Context, r Result) (interviewFacts, err
 		Scope:        scopeOf(r.S),
 		Check:        is.Origin.Check,
 		BlocksOn:     humanBlocksOn(r.S),
+		Main:         d.Config,
 	}, nil
 }
 
@@ -568,13 +571,7 @@ func (iv *Interviewer) applySettings(ctx context.Context, a *Applier, r Result, 
 	m.Text = renderSettingsNote(out)
 	dirt := r.Dirt
 	if !moved {
-		mainValues := map[string]string{}
-		for _, e := range out.Settings {
-			if v, ok := configValue(iv.Daemon.Config, e.Key); ok {
-				mainValues[e.Key] = v
-			}
-		}
-		draft, err := renderSettingsDraft(out.Settings, mainValues)
+		draft, err := renderSettingsDraft(out.Settings, settingsMainValues(iv.Daemon.Config, out.Settings))
 		if err != nil {
 			return err
 		}
@@ -636,6 +633,19 @@ func ivSettingsRefusal(keys []string, notify []string) string {
 		"so nothing in this request is applied, and I've closed it:\n\n" + strings.Join(codes, "\n") + "\n\n" +
 		"To change other settings, open a new request without these."
 	return strings.Join(append([]string{text}, ccLines(notify)...), "\n\n")
+}
+
+// settingsMainValues is cfg's value of each entry's key that it has one
+// under (configValue), by the key, as renderSettingsDraft names it for a
+// reset.
+func settingsMainValues(cfg *config.Config, entries []interviewSetting) map[string]string {
+	values := map[string]string{}
+	for _, e := range entries {
+		if v, ok := configValue(cfg, e.Key); ok {
+			values[e.Key] = v
+		}
+	}
+	return values
 }
 
 // configValue is cfg's value of key, a dotted key (config.ValidKey), as
