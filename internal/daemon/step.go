@@ -69,7 +69,8 @@ func (st *Step) HeldSnap(n int) *github.Snapshot {
 // (discussion), trusted comments oldest first,
 // from the first again each time one takes the issue out of held, then
 // Reactions, and the comments again if a reaction trigger took the issue
-// out of held, as when a discussion hold ends (ResolveByReaction). Dirty
+// out of held, as when a discussion hold ends (ResolveByReaction), then a
+// settings approval's Decisions lines that won't finish (settingsWithdraw). Dirty
 // is read before CheckLabels, which needs it. Writes are added to s, and each
 // is checked first, so a pass that crashed part way can run again (SPEC
 // §5.2). It returns s's Inputs, which are only right after a Run that
@@ -167,6 +168,9 @@ func (st *Step) Run(ctx context.Context, s *github.Snapshot) ([]github.Comment, 
 				return nil, wrap(err)
 			}
 		}
+	}
+	if err := st.settingsWithdraw(ctx, s, d); err != nil {
+		return nil, wrap(err)
 	}
 	return state.Derive(s, st.AppSlug, d.Has).Inputs(s, func(c github.Comment) bool { return counts[c.ID] }), nil
 }

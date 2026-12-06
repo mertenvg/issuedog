@@ -542,17 +542,22 @@ func decisionsBody(body string, derived []string) (string, bool) {
 
 // sectionBody is body with its Decisions section (decisionsSection) made
 // of lines, each numbered "- D<n>. " in order, the one writer of the
-// section, for decisionsBody and recordedBody: the section keeps only its
-// bullets, so a lone "None." goes. A body with no section gets one after
-// its last section, before its trailing marker lines. A body with any
-// \r\n line ending, as a human's edit may leave, comes back with \r\n
-// ending every line, the section's too, so its endings aren't mixed
-// (#951), and one that ends in a line ending still does.
+// section, for decisionsBody, recordedBody and settingsWithdrawnBody: the
+// section keeps only its bullets, so a lone "None." goes, and with no
+// line it says "None yet.", as a settings draft's does. A body with no
+// section gets one after its last section, before its trailing marker
+// lines. A body with any \r\n line ending, as a human's edit may leave,
+// comes back with \r\n ending every line, the section's too, so its
+// endings aren't mixed (#951), and one that ends in a line ending still
+// does.
 func sectionBody(body string, lines []string) string {
 	head, _, tail, _ := decisionsSection(body)
 	section := []string{decisionsHeading, ""}
 	for i, l := range lines {
 		section = append(section, fmt.Sprintf("- D%d. %s", i+1, l))
+	}
+	if len(lines) == 0 {
+		section = append(section, "None yet.")
 	}
 	parts := []string{strings.Join(section, "\n")}
 	if len(head) > 0 {
