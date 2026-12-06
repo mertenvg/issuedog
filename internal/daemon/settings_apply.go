@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	gogithub "github.com/google/go-github/v92/github"
 	"github.com/mertenvg/logr/v2"
 
 	"github.com/mertenvg/issuedog/internal/config"
@@ -166,13 +167,82 @@ func (a *Applier) applySettings(ctx context.Context, s *github.Snapshot, d Dirt,
 func settingsDecisionLines(changes []config.Change, login string, at time.Time) []string {
 	lines := make([]string, len(changes))
 	for i, c := range changes {
-		what := "Applied " + settingsCode(c.Key) + "=" + settingsCode(c.Value)
-		if c.Reset {
-			what = "Returned " + settingsCode(c.Key) + " to main's value"
-		}
-		lines[i] = github.Escape(fmt.Sprintf("%s, approved by %s at %s", what, defuse(login), at.UTC().Format(time.RFC3339)))
+		lines[i] = github.Escape(fmt.Sprintf("%s%s at %s", settingsDecisionWhat(c), defuse(login), at.UTC().Format(time.RFC3339)))
 	}
 	return lines
+}
+
+// settingsDecisionWhat is how c's Decisions line starts, up to the
+// approver's login (settingsDecisionLines): "Applied <key>=<value>,
+// approved by ", or "Returned <key> to main's value, approved by ".
+func settingsDecisionWhat(c config.Change) string {
+	if c.Reset {
+		return "Returned " + settingsCode(c.Key) + " to main's value, approved by "
+	}
+	return "Applied " + settingsCode(c.Key) + "=" + settingsCode(c.Value) + ", approved by "
+}
+
+// settingsWithdraw takes the Decisions lines out of the body of s, a
+// settings request, when an approval wrote them before a crash and won't
+// finish (SPEC §7.4): s is open at clarifying or spec-review, its body is
+// clean and the App's rewrite on an approval's key, and that rewrite has
+// lines for its draft's changes (settingsWithdrawnBody). Step 1 runs it
+// after the comments and the reactions, so by then a live approval has
+// replayed and closed the issue: what's left is one the owner withdrew,
+// by removing the 👍 or sending the spec back, or one a replay sent back
+// on settings-invalid. Nothing of it is in force, so its lines go, and
+// the interviewer, or ReviewVisit's next revision, gets the draft without
+// them. A hold waits: its /resume may replay the approval.
+func (a *Applier) settingsWithdraw(ctx context.Context, s *github.Snapshot, d Dirt) error {
+	is := state.Derive(s, a.AppSlug, d.Has)
+	if s.Closed || !is.Item.Settings || is.Stage != state.Clarifying && is.Stage != state.SpecReview ||
+		d.Has(state.BodyID) || !state.IsApp(s.BodyEdit.By, a.AppSlug) {
+		return nil
+	}
+	body, ok := settingsWithdrawnBody(s.Body)
+	if !ok {
+		return nil
+	}
+	logr.Infof("%s/%s#%d: taking the Decisions lines of a settings approval that didn't finish out of the body", a.Owner, a.Repo, s.Number)
+	updated, _, err := a.Client.Issues.Update(ctx, a.Owner, a.Repo, s.Number, gogithub.UpdateIssueRequest{Body: &body})
+	if err != nil {
+		return fmt.Errorf("take the settings decisions out of the body: %w", err)
+	}
+	s.Body, s.BodyEdit = updated.GetBody(), github.Edit{By: github.Author{Login: a.AppSlug + "[bot]", Type: "Bot"}, At: updated.GetUpdatedAt().Time}
+	return nil
+}
+
+// settingsWithdrawnBody is body, the App's rewrite on an approval's key
+// (applySettings), without the Decisions lines of its settings draft's
+// changes (settingsDecisionWhat), whoever approved them and when, under
+// the same marker: the section keeps its other lines, renumbered, and with
+// none left says "None yet.", as the draft did (sectionBody). It's false
+// when body is no such rewrite, or has no such line.
+func settingsWithdrawnBody(body string) (string, bool) {
+	m, rest, ok := state.ParseRewrite(body)
+	if !ok || m.Fields["cmd"] == "" {
+		return "", false
+	}
+	changes, ok := settingsDraftOf(rest)
+	if !ok {
+		return "", false
+	}
+	_, have, _, _ := decisionsSection(rest)
+	var kept []string
+	for _, l := range have {
+		t := decisionText(l)
+		if !slices.ContainsFunc(changes, func(c config.Change) bool { return strings.HasPrefix(t, github.Escape(settingsDecisionWhat(c))) }) {
+			kept = append(kept, t)
+		}
+	}
+	if len(kept) == len(have) {
+		return "", false
+	}
+	f, err := github.FormatMarker(m)
+	if err != nil {
+		return "", false
+	}
+	return f + "\n" + sectionBody(rest, kept), true
 }
 
 // settingsApplied lists changes as the close's text does: a bullet per
