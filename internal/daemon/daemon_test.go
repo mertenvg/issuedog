@@ -80,10 +80,13 @@ var (
 const repoTemplatePattern = "issuedog-test-repos-"
 
 // lockedTempDir makes a dir in parent, as os.MkdirTemp does, and holds a
-// shared lock on it until the returned file closes, as it does when the
-// test binary exits, however it exits. A sweepTempDirs that takes the dir
-// before it's locked leaves it gone, so lockedTempDir makes another.
-func lockedTempDir(parent, pattern string) (string, *os.File, error) {
+// shared lock on it, taken with flock (syscall.Flock), until the returned
+// file closes, as it does when the test binary exits, however it exits. A
+// sweepTempDirs that takes the dir before it's locked leaves it gone, so
+// lockedTempDir makes another. On a filesystem whose flock fails, such as
+// some NFS or FUSE mounts, it returns the dir unlocked: a sweep's flock
+// fails there too, so it leaves the dir, and a binary that dies leaks it.
+func lockedTempDir(parent, pattern string, flock func(fd, how int) error) (string, *os.File, error) {
 	for {
 		dir, err := os.MkdirTemp(parent, pattern)
 		if err != nil {
@@ -95,9 +98,8 @@ func lockedTempDir(parent, pattern string) (string, *os.File, error) {
 		} else if err != nil {
 			return "", nil, err
 		}
-		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
-			_ = f.Close()
-			return "", nil, err
+		if flock(int(f.Fd()), syscall.LOCK_SH) != nil {
+			return dir, f, nil
 		}
 		held, err := f.Stat()
 		if err != nil {
@@ -147,7 +149,7 @@ func sweepTempDirs(parent, pattern string) {
 // repos' empty hooks directories, for a test's hook, and their objects in a
 // pack.
 var repoTemplate = sync.OnceValues(func() (string, error) {
-	dir, lock, err := lockedTempDir(os.TempDir(), repoTemplatePattern)
+	dir, lock, err := lockedTempDir(os.TempDir(), repoTemplatePattern, syscall.Flock)
 	if err != nil {
 		return "", err
 	}
@@ -262,7 +264,7 @@ func TestSweepTempDirs(t *testing.T) {
 	}
 	_ = cmd.Wait()
 
-	running, lock, err := lockedTempDir(parent, repoTemplatePattern)
+	running, lock, err := lockedTempDir(parent, repoTemplatePattern, syscall.Flock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,6 +293,25 @@ func TestSweepTempDirs(t *testing.T) {
 	}
 }
 
+// On a filesystem whose flock fails, lockedTempDir still makes the dir,
+// unlocked, rather than failing every test that needs the template.
+func TestLockedTempDirFlockFails(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	failing := func(int, int) error { return syscall.ENOLCK }
+	dir, lock, err := lockedTempDir(parent, repoTemplatePattern, failing)
+	if err != nil {
+		t.Fatalf("lockedTempDir with a failing flock: %v, want the dir unlocked", err)
+	}
+	defer func() { _ = lock.Close() }()
+	if filepath.Dir(dir) != parent || !strings.HasPrefix(filepath.Base(dir), repoTemplatePattern) {
+		t.Errorf("lockedTempDir's dir = %s, want one in %s named for %s", dir, parent, repoTemplatePattern)
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		t.Errorf("lockedTempDir's dir: %v, want one", err)
+	}
+}
+
 // TestLockedTempDirHelper is TestSweepTempDirs' test binary to kill: it
 // locks a template dir in ISSUEDOG_LOCKED_TEMP_DIR, prints it, and waits.
 func TestLockedTempDirHelper(t *testing.T) {
@@ -298,7 +319,7 @@ func TestLockedTempDirHelper(t *testing.T) {
 	if parent == "" {
 		return
 	}
-	dir, lock, err := lockedTempDir(parent, repoTemplatePattern)
+	dir, lock, err := lockedTempDir(parent, repoTemplatePattern, syscall.Flock)
 	if err != nil {
 		t.Fatal(err)
 	}
