@@ -364,7 +364,8 @@ func runMoved(is state.Issue, r Result, triggers map[state.Stage]state.Trigger) 
 //     and its comment linking the story's round (renderTaskAsked). A story
 //     not at planned, with no round of the run's on it, makes the apply
 //     wait for a later pass (errApplyWaits), the task still at
-//     in-progress.
+//     in-progress; one that has left planned for good, closed or
+//     dropped, fails rule question-story, a failed attempt (questionStory).
 //   - handoff: in-progress → needs-human on implementer-blocked, and its
 //     comment the hand-off (renderHandoff), ending in the cc line.
 //
@@ -401,19 +402,13 @@ func (im *Implementer) Apply(ctx context.Context, a *Applier, r Result) error {
 		return wrap(err)
 	}
 	if out.Outcome == implementerQuestion {
-		// The story is read again, as the task is, before its move.
-		story, err := a.Client.Snapshot(ctx, a.Owner, a.Repo, f.Story.Number)
+		story, dirt, err := questionStory(ctx, a, im.Daemon.Step.Trust, f.Story.Number, r)
+		var rule *ruleError
+		if errors.As(err, &rule) {
+			return wrap(&checkError{fmt.Errorf("its result failed the %s stage's check: %w", implementerAgent, err)})
+		}
 		if err != nil {
 			return wrap(err)
-		}
-		dirt, err := a.Dirty(ctx, story, im.Daemon.Step.Trust)
-		if err != nil {
-			return wrap(err)
-		}
-		sis := state.Derive(story, a.AppSlug, dirt.Has)
-		if key := (state.Key{Field: "run", ID: r.RunID}); !sis.Moved(key) && sis.Stage != state.Planned {
-			logr.Infof("%s/%s#%d: run %s's question waits for its story #%d, at %s, to be at %s", a.Owner, a.Repo, r.S.Number, r.RunID, story.Number, sis.Stage, state.Planned)
-			return wrap(fmt.Errorf("story #%d is at %s, not %s: %w", story.Number, sis.Stage, state.Planned, errApplyWaits))
 		}
 		round, err := askOnStory(ctx, a, story, dirt, r, out.Questions, implementerAgent, f.Notify)
 		if err != nil {
