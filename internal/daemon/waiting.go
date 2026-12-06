@@ -1298,6 +1298,28 @@ type holdItemTrigger struct {
 // after its "@".
 var holdItemCCRE = regexp.MustCompile(`(?m)^cc @[^\s\x{200b}]`)
 
+// ccLineIn reports whether body has a cc line (holdItemCCRE) outside a
+// fence, as block keeps them (fenceRE): a line inside one is code, which
+// GitHub never mentions on and defuse leaves alone (#1177). open is the
+// fence body ends inside, if any, which a line appended to body has to
+// close first.
+func ccLineIn(body string) (found bool, open string) {
+	for _, line := range strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(body), "\n") {
+		switch {
+		case open != "":
+			if closesFence(line, open) {
+				open = ""
+			}
+		case fenceRE.MatchString(line):
+			m := fenceRE.FindStringSubmatch(line)
+			open = m[1] + m[2]
+		case holdItemCCRE.MatchString(line):
+			found = true
+		}
+	}
+	return found, open
+}
+
 // holdItemOf returns the hold item of in.S, which is held with in.Holds
 // open, oldest first (#192): the id its key ends in, and its lines.
 //

@@ -57,10 +57,12 @@ func mergedHandoffMove(m github.Marker) bool {
 // prMerge is a task's PR merged into its story branch, or into main once
 // retargeted there, Main, as one read of it gave it, and who merged it:
 // the App, a trusted user, or, with neither, anyone else, someone GitHub
-// doesn't name included.
+// doesn't name included. Unclosed is the PR of a held task with no story
+// merged into main by a body that doesn't close it (droppedMerge), whose
+// merger isn't judged.
 type prMerge struct {
-	PR                 github.PullRequest
-	App, Trusted, Main bool
+	PR                           github.PullRequest
+	App, Trusted, Main, Unclosed bool
 }
 
 // prMerged judges task s, at pr-open, needs-human, in-progress or

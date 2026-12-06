@@ -133,3 +133,31 @@ func TestDroppedOrder(t *testing.T) {
 		t.Errorf("below #4 is #%d; want none", got)
 	}
 }
+
+// A PR's body closes issue 7 of o/r on its merge into main, as GitHub
+// reads it, only with a closing keyword before its reference: #7, o/r#7 or
+// its URL, in any case, with or without a colon. A reference to another
+// issue or repo, a defused one, a mention with no keyword, or a body with
+// the line edited out closes nothing.
+func TestPRCloses(t *testing.T) {
+	t.Parallel()
+	for body, want := range map[string]bool{
+		"Closes #7\n\nWhat changed.":            true,
+		"What changed.\n\nfixes: #7":            true,
+		"RESOLVED O/R#7":                        true,
+		"Close https://github.com/o/r/issues/7": true,
+		"closed #7, and fixes #8":               true,
+		"What changed.":                         false,
+		"Task #7, in story #1":                  false,
+		"Closes #70":                            false,
+		"Closes #7a":                            false,
+		"Closes o/other#7":                      false,
+		"Closes #\u200b7":                       false,
+		"Discloses #7":                          false,
+		"See #7, which this fixes.":             false,
+	} {
+		if got := prCloses(body, "o", "r", 7); got != want {
+			t.Errorf("prCloses(%q) = %t; want %t", body, got, want)
+		}
+	}
+}
