@@ -121,11 +121,11 @@ func evidenceKeys(list string) []evidence.Key {
 }
 
 // evidenceKnown returns the records the App's never-edited evidence
-// comments on issue n hold, the oldest comment's first, so a key two of
-// them name is the older's. A record's time is its comment's, and its
-// summary is its line's, as escaped there, which the spec task quotes
+// comments on the issues nums hold, the oldest comment's first, so a key
+// two of them name is the older's. A record's time is its comment's, and
+// its summary is its line's, as escaped there, which the spec task quotes
 // (evidenceSpecTask): a comment nobody edited is all the App's text.
-func (g *digestState) evidenceKnown(n int) []evidence.Record {
+func (g *digestState) evidenceKnown(nums ...int) []evidence.Record {
 	ids := slices.SortedFunc(maps.Keys(g.evidence), func(a, b int64) int {
 		return cmp.Or(g.evidence[a].at.Compare(g.evidence[b].at), cmp.Compare(a, b))
 	})
@@ -133,7 +133,7 @@ func (g *digestState) evidenceKnown(n int) []evidence.Record {
 	var out []evidence.Record
 	for _, id := range ids {
 		c := g.evidence[id]
-		if c.issue != n || c.edited {
+		if !slices.Contains(nums, c.issue) || c.edited {
 			continue
 		}
 		add := func(keys []evidence.Key, result evidence.Result) {
@@ -197,15 +197,21 @@ func (d *Daemon) evidenceLoad() {
 
 // evidenceRecords returns the records the App's never-edited evidence
 // comments hold: those on the digest, as read once on this start
-// (evidenceLoad), then those on the evidence issue whose keys they don't
-// hold.
+// (evidenceLoad), then those on the evidence issue, and on each one this
+// start dropped as gone (evidencePost), whose keys they don't hold. So an
+// evidence issue deleted or transferred, and the one created in its
+// place, which holds none of its comments, make none of its keys
+// unobserved again till a restart (#1061), as a dropped digest keeps its
+// digest-new comments (digestDrop).
 func (d *Daemon) evidenceRecords() []evidence.Record {
 	out := slices.Clone(d.evidenceOnDigest)
+	nums := slices.Collect(maps.Keys(d.digest.evGone))
 	if n := d.digest.evidenceIssue(); n != 0 {
-		for _, r := range d.digest.evidenceKnown(n) {
-			if !slices.ContainsFunc(out, func(o evidence.Record) bool { return o.Key == r.Key }) {
-				out = append(out, r)
-			}
+		nums = append(nums, n)
+	}
+	for _, r := range d.digest.evidenceKnown(nums...) {
+		if !slices.ContainsFunc(out, func(o evidence.Record) bool { return o.Key == r.Key }) {
+			out = append(out, r)
 		}
 	}
 	return out
@@ -250,8 +256,8 @@ func (d *Daemon) evidenceClose(ctx context.Context, n int) error {
 // may be the evidence issue (digestTake), so there's never a second one.
 // A post that fails is logged, and its records stay pending for the next
 // pass; one that finds the evidence issue gone, deleted or transferred,
-// drops it, and every issue is listed again, to find it or create
-// another. On a repo whose main has no SPEC.md with a section 16, each is
+// drops it, its records kept (evidenceRecords), and every issue is listed
+// again, to find it or create another. On a repo whose main has no SPEC.md with a section 16, each is
 // logged and marked written, and nothing is posted; before main's SPEC.md
 // is first read, nothing is done. A refutation of a relied-on item gets
 // its bug first (evidenceBugs).
@@ -303,6 +309,10 @@ func (d *Daemon) evidencePost(ctx context.Context) error {
 	if gone(err) {
 		logr.Warnf("%s/%s#%d, the evidence issue, is gone, so it's dropped, and every issue is listed again to find or create one: %v", a.Owner, a.Repo, n, err)
 		delete(g.evIssues, n)
+		if g.evGone == nil {
+			g.evGone = map[int]bool{}
+		}
+		g.evGone[n] = true
 		d.issuesSince = time.Time{}
 	}
 	if err != nil {

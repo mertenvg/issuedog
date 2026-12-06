@@ -198,3 +198,63 @@ func TestEvidenceIssueNeverTriaged(t *testing.T) {
 		t.Errorf("runs on %v; want one triage run, on the user's issue 1", got)
 	}
 }
+
+// An evidence issue deleted keeps its records till a restart (#1061): the
+// post that finds it gone drops it, the next pass creates another for the
+// pending record alone, and a key recorded on the deleted one is observed
+// again with nothing posted.
+func TestEvidenceIssueGoneKeepsRecords(t *testing.T) {
+	t.Parallel()
+	f, o := digestPinned(t), evidenceOrigin(t)
+	evidenceFiled(f)
+	d, rec := evidenceDaemon(t, f, o)
+	rec.Observe("squash-tree", true, "same tree")
+	if got, want := digestPass(t, f, d), []string{"POST /issues/2/comments"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("writes = %q; want %q", got, want)
+	}
+	f.DeleteIssue()
+	rec.Observe("lease-push-ff", true, "landed")
+	if got, want := digestPass(t, f, d), []string{"POST /issues/2/comments"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("writes = %q; want %q, which finds it gone", got, want)
+	}
+	if got, want := digestPass(t, f, d), []string{"POST /issues", "PATCH /issues/3", "POST /issues/3/comments"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("writes = %q; want %q", got, want)
+	}
+	if _, bodies := evidenceComments(t, f); len(bodies) != 1 || !strings.HasSuffix(bodies[0], "<!-- issuedog:evidence confirmed=lease-push-ff -->") {
+		t.Fatalf("evidence comments = %q; want one for lease-push-ff alone", bodies)
+	}
+	if got := evidenceKeys(rec.Records()); !reflect.DeepEqual(got, []evidence.Key{"squash-tree", "lease-push-ff"}) {
+		t.Fatalf("records = %q; want squash-tree, from the deleted issue, and lease-push-ff", got)
+	}
+	rec.Observe("squash-tree", true, "again")
+	if got := digestPass(t, f, d); len(got) != 0 || len(rec.Pending()) != 0 {
+		t.Errorf("a repeated observation wrote %q, left %+v pending; want nothing", got, rec.Pending())
+	}
+}
+
+// A digest transferred, and the one created in its place, which holds none
+// of its comments, keep the records its evidence comments held (#1061):
+// a key recorded there is observed again with nothing posted.
+func TestEvidenceDigestGoneKeepsRecords(t *testing.T) {
+	t.Parallel()
+	f, o := digestPinned(t), evidenceOrigin(t)
+	f.AddComment(1, app, "<!-- issuedog:evidence confirmed=squash-tree -->")
+	d, rec := evidenceDaemon(t, f, o)
+	iterate(t, d)
+	f.Transfer(1, "o/elsewhere")
+	digestError(f, "A", "5") // so the next pass writes the digest, and finds it gone
+	if err := d.Iterate(context.Background()); err == nil || !strings.Contains(err.Error(), "the digest is gone") {
+		t.Fatalf("Iterate = %v; want the digest gone", err)
+	}
+	iterate(t, d)
+	if got := f.State().Issues; len(got) != 3 || got[2].Title != "issuedog digest" {
+		t.Fatalf("issues = %+v; want a new digest", got)
+	}
+	rec.Observe("squash-tree", true, "again")
+	if got := digestPass(t, f, d); len(got) != 0 || len(rec.Pending()) != 0 || evidenceIssueOf(t, f) != 0 {
+		t.Errorf("a repeated observation wrote %q, left %+v pending; want nothing", got, rec.Pending())
+	}
+	if got := evidenceKeys(rec.Records()); !reflect.DeepEqual(got, []evidence.Key{"squash-tree"}) {
+		t.Errorf("records = %q; want squash-tree, from the transferred digest", got)
+	}
+}

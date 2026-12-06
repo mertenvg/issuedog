@@ -101,6 +101,10 @@ type digestState struct {
 	// each was last listed or written open. Like a digest, none is ever in
 	// the pipeline.
 	evIssues map[int]bool
+	// evGone are the evidence issues this start dropped as gone, deleted or
+	// transferred (evidencePost), whose evidence comments count still, till
+	// a restart (evidenceRecords).
+	evGone map[int]bool
 	// evMarked records, by issue number, whether a version of the issue's
 	// body the App wrote has the evidence issue's identity marker, from the
 	// same read as marked.
