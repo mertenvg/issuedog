@@ -747,3 +747,44 @@ func TestDigestRenderBodySettingsCut(t *testing.T) {
 		t.Errorf("the body doesn't end with %q, the section and the marker:\n%s", more, body[len(body)-300:])
 	}
 }
+
+// A settings section over the size limit on its own (#1179): every item is
+// cut, then the overrides at the end are, as many as it takes and no more,
+// and a line after the section says how many, so the body fits and still
+// ends with the identity marker. With no items, it's the same.
+func TestDigestRenderBodySettingsAlone(t *testing.T) {
+	t.Parallel()
+	var overrides []config.Override
+	for i := range 400 {
+		overrides = append(overrides, config.Override{Key: fmt.Sprintf("stages.model.k%03d", i), Value: strings.Repeat("v", 200), Issue: 7, By: "o", At: time.Unix(0, 0)})
+	}
+	if s := digestRenderSize(digestRenderSettings(overrides)); s <= digestRenderLimit {
+		t.Fatalf("the section's size is %d, want it over %d", s, digestRenderLimit)
+	}
+	for _, items := range [][]waitItem{digestRenderBig(70), nil} {
+		body := digestRenderBody(digestRenderPinNote, items, overrides)
+		digestRenderCheck(t, body)
+		if digestRenderSize(body) > digestRenderLimit {
+			t.Errorf("with %d items, the body's size is %d, over %d", len(items), digestRenderSize(body), digestRenderLimit)
+		}
+		if strings.Contains(body, "\n### ") || len(digestKeptParse(body)) > 0 {
+			t.Errorf("with %d items, the body keeps an item:\n%s", len(items), body[:300])
+		}
+		if len(items) > 0 && !strings.Contains(body, fmt.Sprintf("\n\n…and %d more, cut to fit GitHub's limit on an issue body.\n\n%s\n", len(items), digestRenderSettingsIntro)) {
+			t.Errorf("with %d items, the body has no line on items cut before the section:\n%s", len(items), body[:300])
+		}
+		j := strings.Count(body, "\n- `stages.model.k")
+		if j == 0 || j >= len(overrides) {
+			t.Fatalf("with %d items, the body keeps %d of %d overrides; want fewer, but some", len(items), j, len(overrides))
+		}
+		more := fmt.Sprintf("…and %d more settings, cut to fit GitHub's limit on an issue body.", len(overrides)-j)
+		if !strings.HasSuffix(body, "\n\n"+digestRenderSettings(overrides[:j])+"\n\n"+more+"\n\n"+digestRenderIdentity) {
+			t.Errorf("with %d items, the body doesn't end with the first %d overrides, %q and the marker:\n%s", len(items), j, more, body[len(body)-400:])
+		}
+		// One override more wouldn't fit.
+		bigger := strings.Replace(body, digestRenderSettings(overrides[:j]), digestRenderSettings(overrides[:j+1]), 1)
+		if digestRenderSize(bigger) <= digestRenderLimit {
+			t.Errorf("with %d items, %d overrides are kept, but %d fit", len(items), j, j+1)
+		}
+	}
+}
