@@ -148,7 +148,9 @@ func TestVerifyCapHandsOff(t *testing.T) {
 
 // A round whose first run fails and whose second commits a head that fails
 // verify, with loop.max_attempts 2: the hand-off gives the findings, and
-// quotes no run's failure, as the last attempt's run didn't fail.
+// its opening quotes no run's failure, as the last attempt's run didn't
+// fail. Round 2's account quotes why the first run failed, kept past the
+// second's apply.
 func TestVerifyCapAfterFailedRun(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -162,11 +164,11 @@ func TestVerifyCapAfterFailedRun(t *testing.T) {
 	head, main := g.trimmed("commit.2"), gitIn(t, g.d.Clone.Dir(), "rev-parse", "main")
 	cs = implementerComments(t, f, n)
 	got := cs[len(cs)-1].Body
-	if want := verifyCapText(2, 2, head, main, replannedHistory(2, loggedBullet(1), foundBullet(2, roundTitle, falseFindings(2, 2, head, main, false)))) + "\n\n" + verifyCapMarker(move, move); got != want || pickStage(f, n) != "stage:needs-human" {
+	if want := verifyCapText(2, 2, head, main, replannedHistory(2, maxTurnsBullet(1), foundBullet(2, roundTitle, falseFindings(2, 2, head, main, false)))) + "\n\n" + verifyCapMarker(move, move); got != want || pickStage(f, n) != "stage:needs-human" {
 		t.Errorf("the newest comment =\n%s\nwith the task at %s; want\n%s\nat needs-human", got, pickStage(f, n), want)
 	}
-	if strings.Contains(got, "error_max_turns") || strings.Contains(got, "a run, failed") {
-		t.Errorf("the hand-off =\n%s\nwant no run's failure quoted", got)
+	if strings.Count(got, "error_max_turns") != 1 || strings.Contains(got, "a run, failed") {
+		t.Errorf("the hand-off =\n%s\nwant the run's failure quoted in the account alone, not in the opening", got)
 	}
 }
 

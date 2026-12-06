@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/state"
 )
@@ -140,5 +141,22 @@ func TestRoundAccountFits(t *testing.T) {
 	}
 	if n := textLen(got); n > maxText-textRoom {
 		t.Errorf("the account of %d attempts is %d characters, over %d", attempts, n, maxText-textRoom)
+	}
+}
+
+// The verifier's re-plan notice and its hand-off's history give the
+// round's account with why each failed run failed as its result carries
+// them (Result.Failures), kept past the implementer's move to verifying,
+// in place of pointing to the daemon's log.
+func TestVerifierFactsQuoteKeptFailures(t *testing.T) {
+	t.Parallel()
+	s, is := accountTask(t, "findings")
+	v := &Verifier{Daemon: &Daemon{Config: config.Defaults()}}
+	f := v.facts(Result{S: s, Failures: map[int]string{2: "rule x: one"}}, is, accountSlug)
+	want := "- Attempt 2: the run failed before it committed:\n\n  ```text\n  rule x: one\n  ```\n\n- Attempt 3: "
+	for name, got := range map[string]string{"the re-plan notice": f.Replan(3, "last"), "the hand-off's history": f.History("last")} {
+		if !strings.Contains(got, want) || strings.Contains(got, "daemon's log") {
+			t.Errorf("%s =\n%s\nwant it to hold\n%s\nand no pointer to the daemon's log", name, got, want)
+		}
 	}
 }

@@ -547,7 +547,9 @@ func commandsFailed(results []verify.CommandResult) int {
 // as one by hand, never reaches the cap. The hand-off, on a task re-planned before, as
 // any here is, gives, after its opening, round one's
 // account, the re-plan's reason and round two's account, these findings
-// as its last attempt's (replanHistory).
+// as its last attempt's (replanHistory). Each account quotes why each
+// failed run of the round failed, as kept past the implementer's move to
+// verifying (Runs.accountFailures).
 //
 // Before the move, it reads the issue again, and runs CheckLabels and the
 // look for discussion triggers on it, as a run's apply does (SPEC §8.2).
@@ -594,9 +596,10 @@ func (r *Runs) verifyFindings(ctx context.Context, rd Ready, is state.Issue, hea
 		seen = max(seen, c.ID)
 	}
 	attempt := verifyAttempt(is)
+	failed := r.accountFailures(Lease{Issue: n, AttemptKey: taskAttemptKey(now)})
 	if attempt >= r.limit() && !replannedBefore(now) {
 		m := Move{To: state.Planning, Trigger: state.TriggerReplan, Key: verifyKey(is.TransitionComment), Fields: replanFields(seen),
-			Text: replanText(s, now, attempt, findingsText(head, t.label(), attempt, r.limit(), fs, cmds))}
+			Text: replanText(s, now, attempt, failed, findingsText(head, t.label(), attempt, r.limit(), fs, cmds))}
 		if head != "" {
 			m.Fields["head"] = head
 		}
@@ -609,7 +612,7 @@ func (r *Runs) verifyFindings(ctx context.Context, rd Ready, is state.Issue, hea
 	}
 	if attempt >= r.limit() {
 		last := findingsText(head, t.label(), attempt, r.limit(), fs, cmds)
-		history := replanHistory(s, now, roundAccount(s, now, taskRoundBound(now), nil, last))
+		history := replanHistory(s, now, roundAccount(s, now, taskRoundBound(now), failed, last))
 		m := Move{To: state.NeedsHuman, Trigger: state.TriggerAttemptCap, Key: verifyKey(is.TransitionComment),
 			Text: renderVerifyCapHandoff(attempt, history, last, n, r.Daemon.Config.Notify)}
 		if seen > 0 {

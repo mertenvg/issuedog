@@ -144,14 +144,14 @@ type verifierFacts struct {
 }
 
 // facts are what checkVerifier holds r's output to, on an issue in state is
-// whose App is appSlug.
+// whose App is appSlug. The round's account quotes r.Failures.
 func (v *Verifier) facts(r Result, is state.Issue, appSlug string) verifierFacts {
 	c := v.Daemon.Config
 	return verifierFacts{Head: r.Start, Attempt: verifyAttempt(is), Limit: int(c.Loop.MaxAttempts), Issue: r.S.Number, Notify: c.Notify, Scopes: c.Scopes,
 		MaxQuestions: int(c.Loop.MaxQuestionsPerRound), Round: nextRound(allRounds(r.S, appSlug, r.Dirt.Has)),
-		Replanned: replannedBefore(is), Replan: func(attempts int, last string) string { return replanText(r.S, is, attempts, last) },
+		Replanned: replannedBefore(is), Replan: func(attempts int, last string) string { return replanText(r.S, is, attempts, r.Failures, last) },
 		History: func(last string) string {
-			return replanHistory(r.S, is, roundAccount(r.S, is, taskRoundBound(is), nil, last))
+			return replanHistory(r.S, is, roundAccount(r.S, is, taskRoundBound(is), r.Failures, last))
 		}}
 }
 
