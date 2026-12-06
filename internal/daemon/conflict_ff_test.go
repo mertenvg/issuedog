@@ -59,8 +59,15 @@ const conflictFFSiblingTitle = "Refuse a stale quote"
 // pr-open, with tip= the tip, each on its own pass.
 func conflictFFReady(t *testing.T, sibling bool) *conflictFF {
 	t.Helper()
+	return conflictFFReadyWith(t, sibling, "")
+}
+
+// conflictFFReadyWith is conflictFFReady, with commands, more of
+// verify.commands, as newVerdictRigWith takes them.
+func conflictFFReadyWith(t *testing.T, sibling bool, commands string) *conflictFF {
+	t.Helper()
 	f := newFake(t)
-	v := newVerdictRig(t, f, 3).conflictRunWire()
+	v := newVerdictRigWith(t, f, 3, "", commands).conflictRunWire()
 	c := &conflictFF{f: f, v: v, bug: conflictRunBug}
 	tipStory(t, f)
 	v.passes(2)
