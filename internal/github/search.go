@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 
@@ -28,7 +29,8 @@ func readyBlockedQuery(owner, repo string) string {
 // and closes, so a caller confirms a candidate through Blockers before
 // acting on it (8.1). It observes whether the search accepts its query, and
 // whether a page of two or more is oldest first (SPEC §16), and keeps the
-// set for Blockers' observation of a hit's blockers.
+// set for Blockers' observation of a hit's blockers, a copy of its own, so
+// a caller adding to the set it returns adds no hit.
 func (c *Client) ReadyBlocked(ctx context.Context, owner, repo string) (map[int]bool, error) {
 	q := readyBlockedQuery(owner, repo)
 	opts := &gogithub.SearchOptions{Sort: "created", Order: "asc", AdvancedSearch: new(true), ListOptions: gogithub.ListOptions{PerPage: 100}}
@@ -50,7 +52,7 @@ func (c *Client) ReadyBlocked(ctx context.Context, owner, repo string) (map[int]
 		}
 		if resp.NextPage == 0 {
 			c.hitsMu.Lock()
-			c.hits = map[string]map[int]bool{strings.ToLower(owner + "/" + repo): blocked}
+			c.hits = map[string]map[int]bool{strings.ToLower(owner + "/" + repo): maps.Clone(blocked)}
 			c.hitsMu.Unlock()
 			return blocked, nil
 		}

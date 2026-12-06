@@ -265,3 +265,23 @@ func TestNilAndNop(t *testing.T) {
 	var o Observer = Nop{}
 	o.Observe("squash-tree", true, "seen")
 }
+
+// Recorded reports a key with a record, loaded or observed, and no other:
+// not one whose refutation, of a confirm-only item, made none. A nil
+// Recorder has none.
+func TestRecorded(t *testing.T) {
+	t.Parallel()
+	r := &Recorder{}
+	r.Load([]Record{{Key: "squash-tree", Result: Confirmed}})
+	r.Observe("blocked-by-state", false, "seen")
+	r.Observe("search-blocked-finds", false, "seen")
+	for key, want := range map[Key]bool{"squash-tree": true, "blocked-by-state": true, "search-blocked-finds": false, "search-etag": false} {
+		if got := r.Recorded(key); got != want {
+			t.Errorf("Recorded(%s) = %t; want %t", key, got, want)
+		}
+	}
+	var none *Recorder
+	if none.Recorded("squash-tree") {
+		t.Error("a nil Recorder's Recorded = true; want false")
+	}
+}

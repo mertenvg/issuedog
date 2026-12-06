@@ -473,3 +473,26 @@ func TestPersonalOwnerFromSnapshot(t *testing.T) {
 		}
 	}
 }
+
+// The search's answer is the caller's to change: an issue the caller adds
+// to it, as the pick adds one it finds blocked, is no hit, so its blockers
+// observe nothing of the search.
+func TestObserveSearchHitsOwnCopy(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := githubtest.New(t, "o/r", "issuedog")
+	a, _ := observeReadyIssues(f)
+	f.FreezeSearch()
+	lagging := f.AddIssue("owner", "C", "body", "stage:ready")
+	f.SetBlockedBy(lagging, f.AddIssue("owner", "Blocker of C", "body"))
+	c, log := observedClient(t, f, nil)
+	got, err := c.ReadyBlocked(ctx, "o", "r")
+	if err != nil || !got[a] || got[lagging] {
+		t.Fatalf("ReadyBlocked = %v, %v; want #%d and not #%d", got, err, a, lagging)
+	}
+	got[lagging] = true
+	if _, err := c.Blockers(ctx, "o", "r", lagging); err != nil {
+		t.Fatal(err)
+	}
+	log.none(t, "search-blocked-finds")
+}

@@ -323,6 +323,11 @@ type Runs struct {
 	// it found one of, whose tasks it passes over too (schedule.go).
 	pickBlocked  map[int]bool
 	pickSearched time.Time
+	// pickHits are the issue search's last answer alone, and pickHitRead
+	// whether a hit's blockers were read since, for search-blocked-finds
+	// (pickHitEvidence).
+	pickHits    map[int]bool
+	pickHitRead bool
 	// pickLogged is the key of the last log of why no task in a story is
 	// picked, by the story's number, so a wait that lasts is logged once
 	// (pickStoryOnce). A closed story's is pruned (pruneClosed).
