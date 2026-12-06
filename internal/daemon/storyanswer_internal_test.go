@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -123,5 +124,43 @@ func TestStoryRoundsOpen(t *testing.T) {
 				t.Errorf("storyRoundOpen = round %q, %v, storyRoundWaits = %v; want the newest of %v", m.Fields["round"], open, storyRoundWaits(tc.s, "issuedog"), tc.want)
 			}
 		})
+	}
+}
+
+// The answers in words a story's move read stop before the next round a
+// task asked after its key: round 3's answer, under it, keeps the bound
+// above it as its seen, past round 4 and round 4's answer, yet reads only
+// its own reply, and round 4's reads its own (#1238).
+func TestStoryWordAnswersUnderOlderRound(t *testing.T) {
+	t.Parallel()
+	const round4 = "<!-- issuedog:transition from=planned to=planned round=4 run=rq4 asker=verifier questions=1 task=3 -->"
+	s := storyAnswerSnap(storyAnswerPlanned, storyAnswerRound, "", round4, "",
+		"<!-- issuedog:transition from=planned to=planned round=4 cmd=104 seen=104 task=3 -->",
+		"<!-- issuedog:transition from=planned to=planned round=3 cmd=102 seen=104 task=2 -->")
+	for _, i := range []int{2, 4} {
+		s.Comments[i].Author = github.Author{Login: "owner"}
+		s.Comments[i].Body = fmt.Sprintf("reply %d", s.Comments[i].ID)
+	}
+	is := state.Derive(s, "issuedog", func(int64) bool { return false })
+	if got := storyRoundAfter(is, 102); got != 103 {
+		t.Errorf("storyRoundAfter(102) = %d; want 103, round 4's", got)
+	}
+	tc := trustCache{st: &Step{Trust: ivHoldTestTrust{"owner": true}}, verdicts: map[string]bool{}}
+	for _, c := range []struct {
+		move int
+		want []int64
+	}{{5, []int64{104}}, {6, []int64{102}}} {
+		m := github.ParseMarkers(s.Comments[c.move].Body)[0]
+		answers, err := storyWordAnswers(t.Context(), s, "issuedog", m, Dirt{}, tc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []int64
+		for _, a := range answers {
+			ids = append(ids, a.ID)
+		}
+		if !slices.Equal(ids, c.want) {
+			t.Errorf("storyWordAnswers(%v) = %v; want %v", m.Fields, ids, c.want)
+		}
 	}
 }

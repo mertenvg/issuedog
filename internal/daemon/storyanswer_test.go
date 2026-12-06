@@ -393,3 +393,72 @@ func TestStoryAnswerTwoRoundsThumb(t *testing.T) {
 		t.Errorf("after the reply, #3's labels are %v; want stage:ready", labels)
 	}
 }
+
+// A reply posted under task 2's round 1 before task 3's round 2 is asked,
+// both read in one pass, answers round 1, though it's below the latest
+// bound, and sends #2 to ready, with seen that bound, so the bound never
+// goes back; round 2 stays open, and the next reply answers it (#1238).
+func TestStoryAnswerUnderOlderRound(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	storyAnswerFiles(f)
+	under := f.AddComment(1, "owner", "Refuse it")
+	task := f.AddIssue("owner", "Log an expired quote", "Log each refusal.")
+	f.SetType(task, "Task")
+	f.SetParent(task, 1)
+	f.AddLabel(task, app, "stage:clarifying")
+	newer := storyAnswerAsk(f, 1, task, 2, 1)
+	d := answerDaemon(t, f)
+
+	iterate(t, d)
+	key := strconv.FormatInt(under, 10)
+	if moves := storyAnswerMoves(f, 1, key); len(moves) != 1 || !strings.Contains(moves[0], fmt.Sprintf("round=1 cmd=%s seen=%d task=2 ", key, newer)) {
+		t.Fatalf("the story's moves keyed by the reply under round 1 = %q; want one answering round 1 for #2, seen=%d", moves, newer)
+	}
+	if two, three := f.State().Issues[1].Labels, f.State().Issues[2].Labels; !slices.Contains(two, "stage:ready") || !slices.Contains(three, "stage:clarifying") {
+		t.Fatalf("after the reply under round 1, #2's labels are %v and #3's %v; want ready and clarifying", two, three)
+	}
+
+	reply := f.AddComment(1, "owner", "Log it")
+	iterate(t, d)
+	key2 := strconv.FormatInt(reply, 10)
+	if moves := storyAnswerMoves(f, 1, key2); len(moves) != 1 || !strings.Contains(moves[0], "round=2 cmd="+key2+" seen="+key2+" task=3 ") {
+		t.Errorf("the story's moves keyed by the next reply = %q; want one answering round 2 for #3", moves)
+	}
+	if labels := f.State().Issues[2].Labels; !slices.Contains(labels, "stage:ready") {
+		t.Errorf("after the next reply, #3's labels are %v; want stage:ready", labels)
+	}
+	if moves := storyAnswerMoves(f, 1, key); len(moves) != 1 {
+		t.Errorf("the story's moves keyed by the reply under round 1 = %q; want one still", moves)
+	}
+}
+
+// With a reply under task 2's round 1 and another after task 3's round 2,
+// the later reply answers round 2 first, and the next pass's visit answers
+// round 1 with the reply under it, each once (#1238).
+func TestStoryAnswerUnderOlderRoundAndAfter(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	storyAnswerFiles(f)
+	under := f.AddComment(1, "owner", "Refuse it")
+	task := f.AddIssue("owner", "Log an expired quote", "Log each refusal.")
+	f.SetType(task, "Task")
+	f.SetParent(task, 1)
+	f.AddLabel(task, app, "stage:clarifying")
+	storyAnswerAsk(f, 1, task, 2, 1)
+	after := f.AddComment(1, "owner", "Log it")
+	d := answerDaemon(t, f)
+
+	iterate(t, d)
+	iterate(t, d)
+	key, key2 := strconv.FormatInt(under, 10), strconv.FormatInt(after, 10)
+	if moves := storyAnswerMoves(f, 1, key2); len(moves) != 1 || !strings.Contains(moves[0], "round=2 cmd="+key2+" seen="+key2+" task=3 ") {
+		t.Errorf("the story's moves keyed by the reply after round 2 = %q; want one answering round 2 for #3", moves)
+	}
+	if moves := storyAnswerMoves(f, 1, key); len(moves) != 1 || !strings.Contains(moves[0], "round=1 cmd="+key+" seen="+key2+" task=2 ") {
+		t.Errorf("the story's moves keyed by the reply under round 1 = %q; want one answering round 1 for #2, seen=%s", moves, key2)
+	}
+	if two, three := f.State().Issues[1].Labels, f.State().Issues[2].Labels; !slices.Contains(two, "stage:ready") || !slices.Contains(three, "stage:ready") {
+		t.Errorf("after both replies, #2's labels are %v and #3's %v; want both ready", two, three)
+	}
+}
