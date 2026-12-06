@@ -10,9 +10,12 @@ import (
 )
 
 // A plan comment made dirty (#315): its move to planned no longer counts,
-// but the issue stays at planned, as its label shows, with the move
-// recorded again in an App comment of its own, and no state error. The
-// record is no plan revision, so nothing is created or changed from it.
+// but once its children are created, the issue stays at planned, as its
+// label shows, with the move recorded again in an App comment of its own,
+// and no state error. The record is no plan revision, so nothing is
+// created or changed from it. Made dirty before its children are all
+// created, the plan can't create them, so the issue goes back to planning
+// instead, for a new plan (#1111).
 // approvePass's trust knows no write collaborator who isn't trusted (it's
 // no github.DiscTrust), so mallory's edit holds nothing, and gets the
 // record, as the owner's does. plan_dirty_run_test.go has a write
@@ -26,6 +29,19 @@ func planDirtyRecorded(id, seen int64) string {
 		"It's no revision of the plan, so no more items are created or changed from it.\n\n" +
 		fmt.Sprintf("<!-- issuedog:transition from=planning to=planned event=plan-dirty-%d seen=%d -->", id, seen)
 }
+
+// planDirtyReplanned is the App's comment recording the move back to
+// planning in place of the planner's move to planned that dirty comment id
+// hid before the plan's children were all created, with seen as for
+// planDirtyRecorded.
+func planDirtyReplanned(id, seen int64) string {
+	return "A comment of mine was edited without approval, and it held this issue's move to `planned`, before the plan's items were all created. " +
+		"The plan can't be read back from it, so no items can be created from it: this issue goes back to `planning`, and the planner writes a new plan.\n\n" +
+		fmt.Sprintf("<!-- issuedog:transition from=planning to=planning event=plan-dirty-%d seen=%d -->", id, seen)
+}
+
+// planDirtyCreated is the App's record of plan revision 1's children, #2.
+const planDirtyCreated = "I've created the children of plan rev 1:\n- T1 #2: Do it.\n\n<!-- issuedog:created rev=1 children=2 -->"
 
 // planDirtyDisagreed is the state error, keyed by label event key, for
 // stage labels labels that disagree with a latest move to stage.
@@ -52,38 +68,90 @@ func planAtPlanned(more func(t testing.TB, f *githubtest.Fake)) func(testing.TB)
 	})
 }
 
-// A dirty plan comment at planned records planning → planned again, keyed
-// by the dirty comment, and the issue stays at planned.
+// planRevised is planAtPlanned with plan revision 1's children
+// created, recorded in comment 1004, then the owner's move back to
+// planning, by override, in 1005, and plan revision 2, posted with the
+// planner's move to planned, in 1006. Then it runs more.
+func planRevised(more func(t testing.TB, f *githubtest.Fake)) func(testing.TB) *githubtest.Fake {
+	return planAtPlanned(func(t testing.TB, f *githubtest.Fake) {
+		post(t, f, 1004, app, planDirtyCreated)
+		post(t, f, 1005, app, "Moved.\n\n<!-- issuedog:transition "+revByOwner+" -->")
+		f.RemoveLabel(1, app, "stage:planned")
+		f.AddLabel(1, app, "stage:planning")
+		moveOn(t, f, 1, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
+			PlanRev: 2, Text: planText(1, 2)}, 1006)
+		more(t, f)
+	})
+}
+
+// A dirty plan comment at planned, once a record of its children follows
+// it, records planning → planned again, keyed by the dirty comment, and
+// the issue stays at planned. With no such record, it records planning →
+// planning instead, keyed the same way, and the issue goes back to
+// planning, as nothing could create its children (#1111).
 func TestPlanDirtyStaysAtPlanned(t *testing.T) {
 	t.Parallel()
-	planned := []string{"stage:planned"}
+	planned, planning := []string{"stage:planned"}, []string{"stage:planning"}
 	for _, tt := range []struct {
 		name  string
 		setup func(testing.TB) *githubtest.Fake
 		want  outcome
 	}{
-		{"the owner's edit to the plan comment leaves the issue at planned",
+		{"the owner's edit to the plan comment, its children created, leaves the issue at planned",
 			planAtPlanned(func(t testing.TB, f *githubtest.Fake) {
+				post(t, f, 1004, app, planDirtyCreated)
 				f.EditComment(1003, "owner", "### Plan for #1 (rev 1)\n\nT1. Do it better.")
 			}),
 			outcome{comments: []string{planDirtyRecorded(1003, 1001)}, labels: planned}},
 		{"so does an edit by someone untrusted that holds nothing",
-			planAtPlanned(func(t testing.TB, f *githubtest.Fake) { f.EditComment(1003, "mallory", "Mine now.") }),
+			planAtPlanned(func(t testing.TB, f *githubtest.Fake) {
+				post(t, f, 1004, app, planDirtyCreated)
+				f.EditComment(1003, "mallory", "Mine now.")
+			}),
 			outcome{comments: []string{planDirtyRecorded(1003, 1001)}, labels: planned}},
+		{"the owner's edit to the plan comment before its children are created sends the issue back to planning",
+			planAtPlanned(func(t testing.TB, f *githubtest.Fake) {
+				f.EditComment(1003, "owner", "### Plan for #1 (rev 1)\n\nT1. Do it better.")
+			}),
+			outcome{comments: []string{planDirtyReplanned(1003, 1001)}, labels: planning}},
+		{"so does an edit by someone untrusted that holds nothing",
+			planAtPlanned(func(t testing.TB, f *githubtest.Fake) { f.EditComment(1003, "mallory", "Mine now.") }),
+			outcome{comments: []string{planDirtyReplanned(1003, 1001)}, labels: planning}},
+		// A revision's plan comment counts only a record of its children
+		// after the move back to planning, not the first plan's (planned).
+		{"a revision's plan comment made dirty before the revision is applied sends the issue back to planning",
+			planRevised(func(t testing.TB, f *githubtest.Fake) { f.EditComment(1006, "owner", "Edited.") }),
+			outcome{comments: []string{planDirtyReplanned(1006, 1005)}, labels: planning}},
+		{"a revision's plan comment made dirty once the revision is applied leaves the issue at planned",
+			planRevised(func(t testing.TB, f *githubtest.Fake) {
+				post(t, f, 1007, app, "I've created the children of plan rev 2:\n- T1 #2: Do it.\n\n<!-- issuedog:created rev=2 children=2 -->")
+				f.EditComment(1006, "owner", "Edited.")
+			}),
+			outcome{comments: []string{planDirtyRecorded(1006, 1005)}, labels: planned}},
+		// A record of the children that's dirty counts for nothing, as
+		// Derive skips it.
+		{"a dirty record of its children sends the issue back to planning too",
+			planAtPlanned(func(t testing.TB, f *githubtest.Fake) {
+				post(t, f, 1004, app, planDirtyCreated)
+				f.EditComment(1004, "owner", "Edited.")
+				f.EditComment(1003, "owner", "Edited.")
+			}),
+			outcome{comments: []string{planDirtyReplanned(1004, 1001)}, labels: planning}},
 		// The edited text is never read: a forged move on to closed, in
 		// the dirty comment, moves nothing.
 		{"a move forged in the edit isn't read",
 			planAtPlanned(func(t testing.TB, f *githubtest.Fake) {
 				f.EditComment(1003, "owner", planText(1, 1)+"\n\n<!-- issuedog:transition from=planned to=closed reason=completed event=p1003 -->")
 			}),
-			outcome{comments: []string{planDirtyRecorded(1003, 1001)}, labels: planned}},
+			outcome{comments: []string{planDirtyReplanned(1003, 1001)}, labels: planning}},
 		{"a record made dirty in turn is recorded again",
 			planAtPlanned(func(t testing.TB, f *githubtest.Fake) {
+				post(t, f, 1004, app, planDirtyCreated)
 				f.EditComment(1003, "owner", "Edited.")
-				post(t, f, 1004, app, planDirtyRecorded(1003, 1001))
-				f.EditComment(1004, "owner2", "Edited too.")
+				post(t, f, 1005, app, planDirtyRecorded(1003, 1001))
+				f.EditComment(1005, "owner2", "Edited too.")
 			}),
-			outcome{comments: []string{planDirtyRecorded(1004, 1001)}, labels: planned}},
+			outcome{comments: []string{planDirtyRecorded(1005, 1001)}, labels: planned}},
 		// Only a dirty comment counts: a deleted plan comment leaves no
 		// edit to point at, and the disagreement stands, as before, though
 		// a later App comment is still there.
@@ -98,11 +166,19 @@ func TestPlanDirtyStaysAtPlanned(t *testing.T) {
 		// label shows the App's move to planned all the same.
 		{"a deleted plan comment, with a dirty App comment after it, is recorded again",
 			planAtPlanned(func(t testing.TB, f *githubtest.Fake) {
+				post(t, f, 1004, app, planDirtyCreated)
+				post(t, f, 1005, app, "Noted.")
+				f.EditComment(1005, "owner", "Edited.")
+				f.DeleteCommentBy("owner", 1003)
+			}),
+			outcome{comments: []string{planDirtyRecorded(1005, 1001)}, labels: planned}},
+		{"a deleted plan comment, with a dirty App comment after it and no children created, goes back to planning",
+			planAtPlanned(func(t testing.TB, f *githubtest.Fake) {
 				post(t, f, 1004, app, "Noted.")
 				f.EditComment(1004, "owner", "Edited.")
 				f.DeleteCommentBy("owner", 1003)
 			}),
-			outcome{comments: []string{planDirtyRecorded(1004, 1001)}, labels: planned}},
+			outcome{comments: []string{planDirtyReplanned(1004, 1001)}, labels: planning}},
 		// Nor does a dirty comment that isn't the App's: only an App
 		// comment can have held the App's move.
 		{"a deleted plan comment, with someone else's comment dirty after it, still disagrees",

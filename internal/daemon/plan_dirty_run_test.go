@@ -87,42 +87,52 @@ func planDirtyRunRounds(l *planReviewRunLoop, k int) {
 
 // mertenvg's edit of the plan comment makes it dirty, which used to put
 // the epic back at planning, with a disagreement, for a planner run of
-// its own. Now the pass records the move to planned again
-// (planDirtyRecorded), and notes the edit on the plan comment, with no
-// state error and no run, and an unchanged pass
-// costs no rate limit. The record is no revision of the plan, so no items
-// are created or changed from it: made dirty before the pass that would
-// create them, the plan creates none, and a 👍 on it does nothing, and
-// made dirty after, its stories stay as they were, and go on to their
-// planner runs. A restart writes nothing.
+// its own. Now, once its items are created, the pass records the move to
+// planned again (planDirtyRecorded), and notes the edit on the plan
+// comment, with no state error and no run, and an unchanged pass costs no
+// rate limit. The record is no revision of the plan, so no items are
+// created or changed from it: made dirty after the pass that creates
+// them, its stories stay as they were, and go on to their planner runs.
+// Made dirty before that pass, the plan can't create its items, so the
+// pass records the move back to planning in its place
+// (planDirtyReplanned), with no state error, and the planner writes a new
+// plan in the same pass, whose items the pass after creates (#1111). A
+// restart writes nothing.
 func TestPlanDirtyRun(t *testing.T) {
 	t.Parallel()
 	t.Run("before its items are created", func(t *testing.T) {
 		t.Parallel()
-		l, rev1, _ := planDirtyRunAlone(t)
+		out := planReviewRunOutput(t, nil)
+		l, rev1, _ := planDirtyRunAlone(t, out)
 		f := l.f
 		f.EditComment(rev1.ID, planReviewRunOwner, "### Plan for #1 (rev 1)\n\nMine now.")
-		l.step("the plan comment made dirty", 1, "POST /issues/1/comments", fmt.Sprintf("PATCH /issues/comments/%d", rev1.ID))
+		l.step("the plan comment made dirty", 2, "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planned",
+			fmt.Sprintf("PATCH /issues/comments/%d", rev1.ID),
+			"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning")
 		// The record's seen is that of the spec's approval, which put the
-		// epic at planning: spec revision 1, the epic's first comment.
-		if record, want := l.newest("the plan comment made dirty", 1), planDirtyRecorded(rev1.ID, l.comments(1)[0].ID); record.Body != want {
-			t.Errorf("the plan comment made dirty: the newest comment =\n%s\nwant\n%s", record.Body, want)
+		// epic at planning: spec revision 1, the epic's first comment. The
+		// new plan's is the record, the newest comment when its run began.
+		cs := l.comments(1)
+		record := cs[len(cs)-2]
+		if want := planDirtyReplanned(rev1.ID, cs[0].ID); record.Body != want {
+			t.Errorf("the plan comment made dirty: the record =\n%s\nwant\n%s", record.Body, want)
 		}
+		l.planComment("the plan comment made dirty", cs[len(cs)-1], 1, 1, 2, record.ID, out)
 		l.labels("the plan comment made dirty", 1, "stage:planned", "type:epic")
 		planDirtyRunNoError(t, l, "the plan comment made dirty")
-		if n, items := len(f.State().Issues), l.digest(2); n != 2 || len(items) != 0 {
-			t.Errorf("the plan comment made dirty: %d issues, items %q; want the epic and the digest, and nothing waiting", n, items)
-		}
-		assignWant(t, f, "the plan comment made dirty", nil)
-		l.quiet("the plan comment made dirty")
-
-		f.AddReaction(rev1.ID, planReviewRunOwner, "+1")
-		l.step("a 👍 on the dirty plan comment", 1)
-		l.labels("a 👍 on the dirty plan comment", 1, "stage:planned", "type:epic")
 		if n := len(f.State().Issues); n != 2 {
-			t.Errorf("a 👍 on the dirty plan comment: %d issues; want no item created", n)
+			t.Errorf("the plan comment made dirty: %d issues; want the epic and the digest", n)
 		}
-		l.restart("the end")
+
+		l.step("the new plan's items created", 2, "POST /issues", "POST /issues/1/sub_issues", "POST /issues/3/comments",
+			"POST /issues", "POST /issues/1/sub_issues", "POST /issues/4/comments",
+			"POST /issues", "POST /issues/1/sub_issues", "POST /issues/5/comments",
+			"POST /issues/4/dependencies/blocked_by", "POST /issues/5/dependencies/blocked_by", "POST /issues/1/comments")
+		if children := planDirtyRunChildren(f); len(children) != 3 {
+			t.Errorf("the new plan's items created: %q; want its 3 stories", children)
+		}
+		l.labels("the new plan's items created", 1, "stage:planned", "type:epic")
+		planDirtyRunNoError(t, l, "the new plan's items created")
 	})
 	t.Run("after its items are created", func(t *testing.T) {
 		t.Parallel()
