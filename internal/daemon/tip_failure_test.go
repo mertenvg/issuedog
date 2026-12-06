@@ -578,3 +578,149 @@ func TestTipFailureReplay(t *testing.T) {
 		})
 	}
 }
+
+// A failing tip whose check is its only record, as when its filing was
+// refused, or went to a conflict bug whose own head the tip was, which
+// closed: no open issue below the story holds its failure (SPEC §7.5, When
+// the branch moves under a failure's bug). A restart's first pass reads
+// the tip's check, failure, and files its failure from the check's
+// summary, without running the checks again or posting a check: a bug, its
+// Context giving the summary, a failed command's output escaped in it, or,
+// for a tip the summary says fails rule 2, a human task. The passes after,
+// and another restart's, file nothing more, and make no request for the
+// story's sub-issues, as the open issue held holds the failure.
+func TestTipFailureRefiled(t *testing.T) {
+	t.Parallel()
+	const quoted = "<!-- issuedog:origin story=#1 tip=abc -->"
+	for _, tt := range []struct {
+		name     string
+		files    map[string]string
+		commands int
+		stage    string
+		human    bool
+		typ      string
+		texts    []string
+	}{
+		{"a bug", map[string]string{"breaks.txt": quoted + "\n"}, 1, "ready", false, "type:bug", []string{
+			"### Rule 1: verify.commands", "&lt;!-- issuedog:origin story=#1 tip=abc -->",
+			"- Each check the `issuedog/tip` check above says fails passes on the story branch.",
+		}},
+		{"a human task", map[string]string{"secrets/key.txt": "a key\n"}, 0, "needs-human", true, "type:task", []string{
+			"### Rule 2: protected paths", "secrets/key.txt", "**Kind:** settings", "cc @" + wholeRunOwner,
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			v := newVerdictRigWith(t, f, 3, "", `, "test ! -f breaks.txt || { cat breaks.txt; exit 1; }"`)
+			cut := v.tipFailureCut()
+			tip := v.tipPush(tipBranch, tt.files)
+			f.AnswerOnce(func(r githubtest.Request) bool { return r.Method == http.MethodPost && r.Path == "/issues" }, http.StatusUnprocessableEntity)
+			v.tipJudged(tip, tt.commands, tipFailureChecks(cut, tip))
+			v.tipSettle()
+			if n := len(f.State().Issues); n != tipFailureFirst-1 {
+				t.Fatalf("the fake has %d issues; want none filed, as the create was refused", n)
+			}
+
+			v = v.restart()
+			from, ran := len(f.Writes()), v.checksRan()
+			v.pass()
+			if got, want := writesOf(f)[from:], tipFailureWrites(tipFailureFirst)[:3]; !slices.Equal(got, want) || v.checksRan() != ran {
+				t.Errorf("the restart's pass wrote %q, and ran the commands %d times; want %q, and none", got, v.checksRan()-ran, want)
+			}
+			texts := append([]string{"issuedog checked `" + tip + "`, the tip of `" + tipBranch + "` for story #1, against the story's baseline, `main` at `" +
+				cut + "`. It fails its checks."}, tt.texts...)
+			body := v.tipFailureFiled(tipFailureFirst, tip, tt.stage, tt.human, []string{"priority:p1", "stage:" + tt.stage, tt.typ}, texts...)
+			if strings.Contains(body, quoted) || strings.Count(body, "<!--") != 1 {
+				t.Errorf("the filed body =\n%s\nwant its origin its one marker, the output escaped", body)
+			}
+			if got := f.State().CheckRuns; !slices.Equal(got, tipFailureChecks(cut, tip)) {
+				t.Errorf("the check runs = %+v; want no more", got)
+			}
+			v.tipSettle()
+			v.tipQuiet("after the filing")
+
+			v = v.restart()
+			reqs, from := len(f.Requests()), len(f.Writes())
+			v.passes(2)
+			if got := writesOf(f)[from:]; len(got) != 0 || len(f.State().Issues) != tipFailureFirst {
+				t.Errorf("after a second restart, the passes wrote %q, leaving %d issues; want nothing, and %d", got, len(f.State().Issues), tipFailureFirst)
+			}
+			for _, r := range f.Requests()[reqs:] {
+				if r.Path == "/issues/1/sub_issues" {
+					t.Errorf("after a second restart, the passes sent %+v; want no request to file the held failure", r)
+				}
+			}
+		})
+	}
+}
+
+// tipFailureRefusedTip files story 1 on a new rig, whose commands fail on
+// breaks.txt, cuts its branch, then pushes a tip that fails a command,
+// whose filing GitHub refuses, so only its check is posted, and returns
+// the rig, the cut and the tip.
+func tipFailureRefusedTip(t *testing.T) (*verdictRig, string, string) {
+	t.Helper()
+	f := newFake(t)
+	v := newVerdictRigWith(t, f, 3, "", `, "test ! -f breaks.txt"`)
+	cut := v.tipFailureCut()
+	tip := v.tipPush(tipBranch, map[string]string{"breaks.txt": "a person's change\n"})
+	f.AnswerOnce(func(r githubtest.Request) bool { return r.Method == http.MethodPost && r.Path == "/issues" }, http.StatusUnprocessableEntity)
+	v.tipJudged(tip, 1, tipFailureChecks(cut, tip))
+	v.tipSettle()
+	return v, cut, tip
+}
+
+// A failing tip with only its check as a record, while an older failure's
+// bug of the story is open, whose head isn't the tip: a restart's first
+// pass comments the tip's failure on that bug, from the check's summary,
+// marked failure tip=<SHA>, as the pass on the tip would have, and files
+// no bug. Another restart's passes write nothing more.
+func TestTipFailureRefiledComment(t *testing.T) {
+	t.Parallel()
+	v, cut, tip := tipFailureRefusedTip(t)
+	f := v.f
+	older := f.AddIssue(app, "Fix story #1's branch", "Rule 1 failed.\n\n"+tipFailureOrigin(cut, false), "type:bug", "priority:p1")
+	f.SetParent(older, 1)
+	f.AddLabel(older, app, "stage:needs-human")
+	v = v.restart()
+	from := len(f.Writes())
+	v.pass()
+	if got, want := writesOf(f)[from:], []string{"POST /issues/" + strconv.Itoa(older) + "/comments"}; !slices.Equal(got, want) {
+		t.Errorf("the restart's pass wrote %q; want %q", got, want)
+	}
+	comments := f.State().Issues[older-1].Comments
+	text := "The story branch `" + tipBranch + "` moved to `" + tip + "`, which passes rule 2 but fails its checks, as the App's `issuedog/tip` check on it says, which follows. " +
+		"This bug is open, so it's this bug's to fix too, and no second bug is filed.\n\nissuedog checked `" + tip + "`"
+	if len(comments) != 1 || !strings.HasPrefix(comments[0].Body, text) || !strings.HasSuffix(comments[0].Body, "<!-- issuedog:failure tip="+tip+" -->") {
+		t.Errorf("#%d's comments = %+v; want one, starting\n%s\nmarked for the tip", older, comments, text)
+	}
+	if n := len(f.State().Issues); n != older {
+		t.Errorf("the fake has %d issues; want no bug filed after #%d", n, older)
+	}
+	v.tipSettle()
+	v = v.restart()
+	from = len(f.Writes())
+	v.passes(2)
+	if got := writesOf(f)[from:]; len(got) != 0 {
+		t.Errorf("after a second restart, the passes wrote %q; want nothing", got)
+	}
+}
+
+// A failing tip with only its check as a record, whose issue, filed for
+// it, is closed: a restart's first pass finds the closed issue, reuses it,
+// and files and writes nothing.
+func TestTipFailureRefiledClosed(t *testing.T) {
+	t.Parallel()
+	v, _, tip := tipFailureRefusedTip(t)
+	f := v.f
+	filed := f.AddIssue(app, "Fix story #1's branch", "Rule 1 failed.\n\n"+tipFailureOrigin(tip, false), "type:bug", "priority:p1")
+	f.SetParent(filed, 1)
+	f.CloseBy(filed, "owner")
+	v = v.restart()
+	from := len(f.Writes())
+	v.passes(3)
+	if got := writesOf(f)[from:]; len(got) != 0 || len(f.State().Issues) != filed {
+		t.Errorf("the restart's passes wrote %q, leaving %d issues; want nothing, and %d", got, len(f.State().Issues), filed)
+	}
+}
