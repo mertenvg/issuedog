@@ -393,22 +393,36 @@ func TestPlannerParent(t *testing.T) {
 // TestPlannerReplanPreamble: on a task, plannerPreamble is the re-plan's,
 // whatever the sub-issues, the prior plan and the rounds, and with no
 // scopes it says to keep the task's own, as a question is invalid there.
+// Its checkout is main's, with no branch or main, or else the story
+// branch's tip, named in a code span (#1158).
 func TestPlannerReplanPreamble(t *testing.T) {
 	t.Parallel()
 	c := config.Defaults()
 	rounds := []interviewerRound{{Number: 1, Questions: 2}}
 	for _, typ := range []string{"task", "bug"} {
 		got := plannerPreamble(c, &github.Snapshot{Number: 9, Type: typ, Parent: 1}, 3, nil, rounds, rounds)
-		if want := plannerReplanPreamble(c); got != want {
+		if want := plannerReplanPreamble(c, ""); got != want {
 			t.Errorf("a %s's preamble =\n%s\nwant the re-plan's\n%s", typ, got, want)
 		}
 	}
-	got := plannerReplanPreamble(c)
+	got := plannerReplanPreamble(c, "")
 	if want := "- This repo lists no scopes, so keep the task's scope as issue.md gives it."; !strings.Contains(got, want) {
 		t.Errorf("the preamble lacks\n%s\nin\n%s", want, got)
 	}
 	if strings.Contains(got, "as a question") {
 		t.Errorf("the re-plan's preamble offers a question:\n%s", got)
+	}
+	onMain := "- You run in a detached checkout of main's commit, with its history but no branches and no remote, so git commands name HEAD, not main. " +
+		"Read the code, but don't change it."
+	for _, branch := range []string{"", "main"} {
+		if got := plannerReplanPreamble(c, branch); !strings.Contains(got, onMain) {
+			t.Errorf("with branch %q, the preamble lacks\n%s\nin\n%s", branch, onMain, got)
+		}
+	}
+	onStory := "- You run in a detached checkout of the tip of the task's story branch, `issuedog/1-quote-expiry`, which holds the work merged into the story so far, " +
+		"with its history but no branches and no remote, so git commands name HEAD, not the branch. Read the code, but don't change it."
+	if got := plannerReplanPreamble(c, "issuedog/1-quote-expiry"); !strings.Contains(got, onStory) || strings.Contains(got, "main's commit") {
+		t.Errorf("on a story branch, the preamble =\n%s\nwant it to say\n%s\nand nothing of main's commit", got, onStory)
 	}
 }
 
