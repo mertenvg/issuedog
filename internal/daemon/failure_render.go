@@ -54,15 +54,16 @@ func failureHeader(story int, pri string) string {
 // renderFailureHuman is the body of the human task filed for story's
 // branch, branch, in owner/repo, whose tip tip fails rule 2 (SPEC §7.5,
 // Rule 2; §9.3, A story branch's failure), escaped: its header, what
-// failed, rule 2's finding, rule2, cut and fenced (findingSection), then
-// the template's fields in the daemon's own words, of the kind settings
+// failed, rule2, rule 2's failure, escaped: its finding, cut and fenced
+// (findingSection), or the tip's check's summary (failureCheckSummary),
+// then the template's fields in the daemon's own words, of the kind settings
 // and naming what only the owner holds, the protected paths in the config
 // on main and the right to land a change to them on main: revert the
 // change on the story branch with a new commit, and land it on main in a
 // PR of its own if it's wanted. Its "Done when" is its tip check, that
 // the branch's tip isn't tip any more (humanDoneWhen), and the cc line for
 // notify closes it.
-func renderFailureHuman(owner, repo string, story int, pri, branch, tip string, rule2 verify.Finding, notify []string) (string, error) {
+func renderFailureHuman(owner, repo string, story int, pri, branch, tip, rule2 string, notify []string) (string, error) {
 	done, err := humanDoneWhen("", state.Check{Kind: state.CheckTip, Value: tip})
 	if err != nil {
 		return "", fmt.Errorf("its done when: %w", err)
@@ -87,7 +88,7 @@ func renderFailureHuman(owner, repo string, story int, pri, branch, tip string, 
 		failureHeader(story, pri),
 		fmt.Sprintf("Story #%d's branch %s fails rule 2 at `%s`: it changes a protected path against the story's baseline, which only a person can change. "+
 			"So no command ran on it, and the story's tasks wait until a later tip passes its checks.", story, checkCode(branch), tip),
-		findingSection(rule2),
+		rule2,
 		humanFields(h, why, done),
 	}
 	return github.Escape(strings.Join(append(parts, ccLines(notify)...), "\n\n")), nil
@@ -134,6 +135,39 @@ func renderFailureBug(story int, pri, branch, tip, base string, fs []verify.Find
 	for _, f := range fs {
 		criteria = append(criteria, fmt.Sprintf("Rule %d: %s passes on the story branch.", f.Rule, f.Name))
 	}
+	return failureBugBody(story, pri, branch, facts, criteria)
+}
+
+// renderFailureBugCheck is the body of the bug filed for story's branch,
+// branch, whose tip tip passes rule 2 and fails another rule, from summary,
+// the summary of the App's issuedog/tip on tip, escaped already, when no
+// open issue holds that failure (Runs.tipRefile), escaped: as
+// renderFailureBug's, its Context naming the tip and giving the summary
+// (failureCheckSummary), and one criterion for every check it says fails.
+func renderFailureBugCheck(story int, pri, branch, tip, summary string) string {
+	facts := []string{fmt.Sprintf("Story #%d's branch %s fails its checks at `%s`, as the App's `%s` check on it says, which follows. "+
+		"It passes rule 2, so this bug is their fix: the story's other tasks wait while it's open.", story, checkCode(branch), tip, github.TipCheck),
+		failureCheckSummary(summary)}
+	criteria := []string{fmt.Sprintf("Each check the `%s` check above says fails passes on the story branch.", github.TipCheck)}
+	return failureBugBody(story, pri, branch, facts, criteria)
+}
+
+// failureCheckMax is the most of a failing tip's check's summary an issue
+// or a comment filed from it gives (failureCheckSummary), leaving room in
+// its body, as GitHub caps one, for the rest of it and its marker.
+const failureCheckMax = childMaxBody - 4096
+
+// failureCheckSummary is summary, the summary of the App's issuedog/tip on
+// a failing tip, escaped, and cut to failureCheckMax, ending in "…".
+func failureCheckSummary(summary string) string {
+	return cutText(github.Escape(summary), failureCheckMax)
+}
+
+// failureBugBody is a failure's bug's body for story's branch, branch,
+// escaped: an SPEC §11.2 task, its header, with pri, the story's priority,
+// then its Context, facts, its Change, its Acceptance criteria, criteria,
+// its Definition of done and its Test plan, in the daemon's own words.
+func failureBugBody(story int, pri, branch string, facts, criteria []string) string {
 	return github.Escape(strings.Join([]string{
 		failureHeader(story, pri),
 		"## Context\n\n" + strings.Join(facts, "\n\n"),
@@ -184,4 +218,15 @@ func renderFailureComment(branch, tip, base string, fs []verify.Finding, cmds []
 	intro := fmt.Sprintf("The story branch %s moved to `%s`, which passes rule 2 but fails its checks against the story's baseline, `main` at `%s`. "+
 		"This bug is open, so it's this bug's to fix too, and no second bug is filed.", checkCode(branch), tip, base)
 	return github.Escape(strings.Join(append([]string{intro}, failureSections(fs, cmds)...), "\n\n"))
+}
+
+// renderFailureCommentCheck is renderFailureComment's comment for tip, a
+// later tip of branch that passes rule 2 and fails another rule, from
+// summary, the summary of the App's issuedog/tip on tip, escaped already,
+// when no open issue holds that failure (Runs.tipRefile), escaped: it
+// names the branch and the tip, and gives the summary (failureCheckSummary).
+func renderFailureCommentCheck(branch, tip, summary string) string {
+	intro := fmt.Sprintf("The story branch %s moved to `%s`, which passes rule 2 but fails its checks, as the App's `%s` check on it says, which follows. "+
+		"This bug is open, so it's this bug's to fix too, and no second bug is filed.", checkCode(branch), tip, github.TipCheck)
+	return github.Escape(intro + "\n\n" + failureCheckSummary(summary))
 }

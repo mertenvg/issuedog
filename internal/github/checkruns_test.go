@@ -113,7 +113,7 @@ func TestVerifyChecksAppID(t *testing.T) {
 
 // PostVerifyCheck posts a completed issuedog/verify run on the SHA, as the
 // App, with its conclusion, title, summary and details URL, and returns it
-// as GitHub answers. VerifyChecks then lists it.
+// as GitHub answers, its summary with it. VerifyChecks then lists it.
 func TestPostVerifyCheck(t *testing.T) {
 	t.Parallel()
 	f, git := pullsFake(t, "issuedog/7-task")
@@ -124,7 +124,8 @@ func TestPostVerifyCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := github.CheckRun{ID: run.ID, HeadSHA: sha, Name: github.VerifyCheck, Status: "completed", Conclusion: "success", AppID: githubtest.AppID}
+	want := github.CheckRun{ID: run.ID, HeadSHA: sha, Name: github.VerifyCheck, Status: "completed", Conclusion: "success", AppID: githubtest.AppID,
+		Summary: "The verifier passed this head."}
 	if run != want || run.ID == 0 {
 		t.Errorf("posted %+v; want %+v", run, want)
 	}
@@ -347,7 +348,7 @@ func TestCheckRunsNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := github.CheckRun{ID: posted.ID, HeadSHA: tip, Name: "issuedog/tip", Status: "completed", Conclusion: "success", AppID: githubtest.AppID,
-		ExternalID: "branch=issuedog/5-story"}
+		ExternalID: "branch=issuedog/5-story", Summary: "The story branch's tip passed."}
 	if github.TipCheck != "issuedog/tip" || posted != want {
 		t.Errorf("posted %+v; want %+v", posted, want)
 	}

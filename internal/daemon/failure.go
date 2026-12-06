@@ -278,7 +278,12 @@ func failureEdited(s *github.Snapshot, appSlug string) func(int64) bool {
 // tip other than tip, as one filed for tip itself is its own filing, which
 // failureFile finishes. One touched this pass, as by a move or a close in
 // step 2, such as its close on its PR's merge, isn't one, as its snapshot
-// is out of date. Of several, the lowest number is.
+// is out of date. Nor is one whose own head is tip, the head its PR was
+// verified at (prHeadOf), as a conflict bug's once the App fast-forwards
+// the branch to it, before step 2 reads its PR as merged and closes it:
+// tip's failure is then filed on its own, as with no bug open. The head is
+// read from the bug's own markers, at no request, and a bug with none, so
+// with no PR, was never fast-forwarded. Of several, the lowest number is.
 func (d *Daemon) failureOpenBug(story int, tip string) (*github.Snapshot, bool) {
 	slug := d.Step.AppSlug
 	for _, n := range slices.Sorted(maps.Keys(d.snaps)) {
@@ -286,11 +291,30 @@ func (d *Daemon) failureOpenBug(story int, tip string) (*github.Snapshot, bool) 
 		if s == nil || s.Closed || d.stale[n] || s.Parent != story || s.ParentRepo != "" || s.Type != "bug" {
 			continue
 		}
-		if o := failureHeldOrigin(s, slug); o.Story == story && o.Tip != tip {
+		is := state.Derive(s, slug, failureEdited(s, slug))
+		if o := is.Origin; o.Story == story && o.Tip != tip && prHeadOf(is) != tip {
 			return s, true
 		}
 	}
 	return nil, false
+}
+
+// failureHeld reports whether an open issue the daemon holds below story,
+// in this repo, holds the failure of tip, its branch's failing tip: its
+// App origin, read as failureOpenBug reads it (failureHeldOrigin), names a
+// failure on story's branch at tip, as a bug's or a human task's does
+// (SPEC §7.5). It reads only the snapshots held, at no request.
+func (d *Daemon) failureHeld(story int, tip string) bool {
+	for _, n := range slices.Sorted(maps.Keys(d.snaps)) {
+		s := d.snaps[n]
+		if s == nil || s.Closed || s.Parent != story || s.ParentRepo != "" {
+			continue
+		}
+		if o := failureHeldOrigin(s, d.Step.AppSlug); o.Story == story && o.Tip == tip {
+			return true
+		}
+	}
+	return false
 }
 
 // failureComment comments text, escaped already, on bug, an open failure's

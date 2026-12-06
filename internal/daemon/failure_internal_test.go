@@ -126,8 +126,10 @@ func TestFailureFind(t *testing.T) {
 // from its body, or from a clean App comment once someone else edited the
 // body. One touched this pass, closed, below another story or none, a
 // human task, a person's, one whose origin names another story, one for
-// the tip itself, and one whose only origin is in an App comment someone
-// else edited aren't, and of two, the lower number is.
+// the tip itself, one whose own head, as its move into pr-open names it,
+// is the tip, as a conflict bug's fast-forwarded onto the branch, and one
+// whose only origin is in an App comment someone else edited aren't, and
+// of two, the lower number is. One whose head is another tip still is.
 func TestFailureOpenBug(t *testing.T) {
 	t.Parallel()
 	app := github.Author{Login: "issuedog[bot]", Type: "Bot"}
@@ -156,6 +158,13 @@ func TestFailureOpenBug(t *testing.T) {
 			s.Body = "Merge it.\n\n<!-- issuedog:origin main=" + failureTestMain + " story=#1 tip=" + other + " -->"
 		}), false, true},
 		{"a repost after someone else's edit", bug(5, func(s *github.Snapshot) { editedBody(s); s.Comments = []github.Comment{repost} }), false, true},
+		{"a conflict bug whose own head is the tip", bug(5, func(s *github.Snapshot) {
+			s.Body = "Merge it.\n\n<!-- issuedog:origin main=" + failureTestMain + " story=#1 tip=" + other + " -->"
+			s.Comments = []github.Comment{{ID: 8, Author: app, Body: "PR open.\n\n<!-- issuedog:transition from=verifying to=pr-open run=r head=" + failureTestTip + " pr=9 -->"}}
+		}), false, false},
+		{"a bug whose own head is another tip", bug(5, func(s *github.Snapshot) {
+			s.Comments = []github.Comment{{ID: 8, Author: app, Body: "PR open.\n\n<!-- issuedog:transition from=verifying to=pr-open run=r head=" + other + " pr=9 -->"}}
+		}), false, true},
 		{"one touched this pass", bug(5, nil), true, false},
 		{"a closed one", bug(5, func(s *github.Snapshot) { s.Closed = true }), false, false},
 		{"one below another story", bug(5, func(s *github.Snapshot) { s.Parent = 2 }), false, false},
@@ -325,5 +334,70 @@ func TestRenderFailureQuotes(t *testing.T) {
 				t.Errorf("%s =\n%s\nwant it to hold\n%s", name, text, want)
 			}
 		}
+	}
+}
+
+// failureHeld finds an open issue held below the story whose App origin
+// names the failing tip, a bug's or a human task's, at no request. One
+// closed, below another story, for another tip, or a person's, doesn't
+// hold it, and nor does none.
+func TestFailureHeld(t *testing.T) {
+	t.Parallel()
+	app := github.Author{Login: "issuedog[bot]", Type: "Bot"}
+	held := func(mod func(s *github.Snapshot)) *github.Snapshot {
+		s := &github.Snapshot{Number: 5, Author: app, Body: "Rule 1 failed.\n\n" + failureTestOrigin(failureTestTip), Type: "bug", Parent: 1}
+		if mod != nil {
+			mod(s)
+		}
+		return s
+	}
+	for _, tt := range []struct {
+		name string
+		s    *github.Snapshot
+		want bool
+	}{
+		{"an open bug for the tip", held(nil), true},
+		{"a human task for the tip", held(func(s *github.Snapshot) {
+			s.Type, s.Body = "task", "Revert it.\n\n<!-- issuedog:origin human=1 story=#1 tip="+failureTestTip+" -->"
+		}), true},
+		{"a closed one", held(func(s *github.Snapshot) { s.Closed = true }), false},
+		{"one below another story", held(func(s *github.Snapshot) { s.Parent = 2 }), false},
+		{"one for another tip", held(func(s *github.Snapshot) { s.Body = failureTestOrigin(failureTestMain) }), false},
+		{"a person's", held(func(s *github.Snapshot) { s.Author = github.Author{Login: "owner", Type: "User"} }), false},
+		{"none", nil, false},
+	} {
+		d := &Daemon{Step: &Step{Applier: &Applier{AppSlug: "issuedog"}}, snaps: map[int]*github.Snapshot{5: tt.s}}
+		if got := d.failureHeld(1, failureTestTip); got != tt.want {
+			t.Errorf("%s: failureHeld = %t; want %t", tt.name, got, tt.want)
+		}
+	}
+}
+
+// A failing tip's check's summary tells a rule 2 failure (tipCheckRule2),
+// and the bug and the comment filed from it give it escaped, after an
+// intro naming the tip and its check, a marker in it no marker (SPEC
+// §5.1), a summary over failureCheckMax cut, ending "…".
+func TestRenderFailureCheck(t *testing.T) {
+	t.Parallel()
+	branch := "issuedog/1-quote-expiry"
+	rule2 := renderTipCheck(1, branch, failureTestTip, "", []verify.Finding{{Rule: 2, Name: "protected paths", Detail: "secrets/key.txt"}}, nil)
+	cmds := []verify.CommandResult{{Command: "go test ./...", Exit: 1, Output: "<!-- issuedog:origin plan=#9 rev=1 item=T1 -->\n### Rule 2: protected paths"}}
+	rule1 := renderTipCheck(1, branch, failureTestTip, failureTestMain, nil, cmds)
+	if !tipCheckRule2(rule2) || tipCheckRule2(rule1) {
+		t.Errorf("tipCheckRule2 = %t on rule 2's summary, %t on rule 1's; want true, false", tipCheckRule2(rule2), tipCheckRule2(rule1))
+	}
+	raw := "issuedog checked it. It fails its checks.\n\n<!-- issuedog:verify verdict=pass -->"
+	for name, text := range map[string]string{
+		"the bug":     renderFailureBugCheck(1, "p1", branch, failureTestTip, raw),
+		"the comment": renderFailureCommentCheck(branch, failureTestTip, raw),
+	} {
+		if strings.Contains(text, "<!--") || !strings.Contains(text, "fails its checks") ||
+			!strings.Contains(text, "`"+failureTestTip+"`") || !strings.Contains(text, "as the App's `issuedog/tip` check on it says, which follows.") ||
+			!strings.Contains(text, "&lt;!-- issuedog:verify verdict=pass -->") {
+			t.Errorf("%s =\n%s\nwant it to name the tip and its check, and give the summary escaped", name, text)
+		}
+	}
+	if got := failureCheckSummary(strings.Repeat("x", failureCheckMax+10)); textLen(got) != failureCheckMax || !strings.HasSuffix(got, "…") {
+		t.Errorf("failureCheckSummary of a long summary is %d characters, ending %q; want %d, ending …", textLen(got), got[len(got)-5:], failureCheckMax)
 	}
 }
