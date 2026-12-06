@@ -9,6 +9,8 @@ import (
 
 	"github.com/mertenvg/issuedog/internal/evidence"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
+	"github.com/mertenvg/issuedog/internal/logtest"
+	"github.com/mertenvg/logr/v2"
 )
 
 // What a run's result shows of Claude Code's structured output and its
@@ -125,5 +127,34 @@ func TestResumeEvidence(t *testing.T) {
 				t.Errorf("after %d runs, records = %q; want no run, and %q", g.runs(), got, tt.want)
 			}
 		})
+	}
+}
+
+// A planner run, or a long run, after planner-schema-unions and
+// json-schema-long-run have a record tells the recorder nothing more of
+// them, so it logs no warning of a key recorded already (#1231).
+func TestRunEvidenceRecordedOnce(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output.
+	g, rec := evidenceRig(t, "planner")
+	loaded := []evidence.Record{
+		{Key: "planner-schema-unions", Result: evidence.Confirmed, Summary: "an earlier planner run"},
+		{Key: "json-schema-long-run", Result: evidence.Confirmed, Summary: "an earlier long run"},
+	}
+	rec.Load(loaded)
+	g.claude(turnsOut(60), 0)
+	stop := logtest.Capture(t, logr.W)
+	err := g.work(1)
+	logs := stop()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.runs() != 1 {
+		t.Fatalf("claude ran %d times; want once", g.runs())
+	}
+	if strings.Contains(logs, "already") {
+		t.Errorf("logs = %q; want no warning of a key recorded already", logs)
+	}
+	if got := rec.Records(); !slices.Equal(got, loaded) {
+		t.Errorf("records = %+v; want only the loaded %+v", got, loaded)
 	}
 }
