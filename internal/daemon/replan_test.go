@@ -12,6 +12,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/daemon"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
+	"github.com/mertenvg/issuedog/internal/state"
 )
 
 // This file is a task's re-plan on its first attempt cap (SPEC §8.3): a
@@ -201,4 +202,52 @@ func TestReplanWaitsOnNobody(t *testing.T) {
 	if l := f.State().Issues[0].Labels; !slices.Equal(l, []string{"stage:planning"}) {
 		t.Errorf("after a 👍 and /done, the task's labels = %q; want planning", l)
 	}
+}
+
+// A run that fails with a public cause, then a later run of the round that
+// commits, whose apply ends the round's count in memory: the re-plan's
+// notice at the round's cap still quotes the first run's cause, fenced,
+// whichever path reaches the cap, the checks' findings, the verifier's or
+// a run that fails after findings.
+func TestRoundAccountKeepsFailuresPastApply(t *testing.T) {
+	t.Parallel()
+	commits := ivResult(t, implementerOutput(t, "commits"))
+	changes := ivResult(t, verifierOutput(t, "request_changes"))
+	committed := "\n\n- Attempt 2: the implementer committed a head titled " + roundTitle + ", and verify found:\n\n"
+	t.Run("the checks' findings", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		n := implementerTask(f)
+		g := roundRig(t, f, roundConfig(2, "high"), failOut, commits)
+		for range 3 {
+			g.pass()
+		}
+		cs := implementerComments(t, f, n)
+		replanCheck(t, pickStage(f, n), cs[len(cs)-1].Body, 2, replanOpening(2)+maxTurnsBullet(1)+committed)
+	})
+	t.Run("the verifier's findings", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		v := newVerifierRoundRig(t, f, 2)
+		v.out(1, failOut)
+		v.out(2, commits)
+		v.out(3, changes)
+		n := verifierRoundTask(f)
+		v.pass()
+		v.pass()
+		v.passes(2)
+		v.checkRun(3, state.Verifying, 1, "low")
+		replanCheck(t, pickStage(f, n), verifierNewest(f, n), 2, replanOpening(2)+maxTurnsBullet(1)+committed)
+	})
+	t.Run("a failed run after findings", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		n := implementerTask(f)
+		g := roundRig(t, f, roundConfig(3, "high"), failOut, commits, failOut)
+		for range 4 {
+			g.pass()
+		}
+		cs := implementerComments(t, f, n)
+		replanCheck(t, pickStage(f, n), cs[len(cs)-1].Body, 3, replanOpening(3)+maxTurnsBullet(1)+committed, "````\n\n"+maxTurnsBullet(3)+replanClosing)
+	})
 }

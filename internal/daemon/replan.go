@@ -106,12 +106,12 @@ func renderReplanNotice(attempts int, account string) string {
 
 // replanText is renderReplanNotice's comment for task is, as Derive read
 // it from s, at the cap after attempts attempts, with the round's account
-// since taskRoundBound (roundAccount), last its last attempt's findings,
-// not yet posted. At verifying, the implementer's move there ended the
-// round's count of failed runs in memory (Runs.apply), so the account
-// points to the daemon's log for each.
-func replanText(s *github.Snapshot, is state.Issue, attempts int, last string) string {
-	return renderReplanNotice(attempts, roundAccount(s, is, taskRoundBound(is), nil, last))
+// since taskRoundBound (roundAccount), failures why each failed run
+// failed, as kept past the implementer's move to verifying
+// (Runs.accountFailures), and last its last attempt's findings, not yet
+// posted.
+func replanText(s *github.Snapshot, is state.Issue, attempts int, failures map[int]string, last string) string {
+	return renderReplanNotice(attempts, roundAccount(s, is, taskRoundBound(is), failures, last))
 }
 
 // The headings and introduction of the planner's attempts.md on a task

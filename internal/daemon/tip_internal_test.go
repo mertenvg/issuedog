@@ -16,9 +16,9 @@ import (
 )
 
 // A pass forgets what the daemon remembers of each closed story and task
-// (Runs.pruneClosed): its log keys by issue number, and its branch's tip
-// as judged, merged onto and backed off. An open one's stay, and so does
-// a branch of no issue.
+// (Runs.pruneClosed): its log keys and its round's kept failures by issue
+// number, and its branch's tip as judged, merged onto and backed off. An
+// open one's stay, and so does a branch of no issue.
 func TestPruneClosed(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
@@ -50,6 +50,7 @@ func TestPruneClosed(t *testing.T) {
 	d.prMergeLogged = keys(closedTask, openTask)
 	r.startWaited = keys(closedTask, openTask)
 	r.pickLogged = keys(closedStory, openStory)
+	r.kept = map[int]keptFailures{closedTask: {Key: "in-progress-1"}, openTask: {Key: "in-progress-1"}}
 	closedBranch, openBranch, other := "issuedog/1-closed-story", "issuedog/2-open-story", "feature/1-x"
 	d.tips = map[string]tipJudged{closedBranch: {Tip: "a"}, openBranch: {Tip: "b"}, other: {Tip: "c"}}
 	d.tipsMerged = map[string]string{closedBranch: "a", openBranch: "b"}
@@ -65,6 +66,7 @@ func TestPruneClosed(t *testing.T) {
 		"prMergeLogged": {slices.Sorted(maps.Keys(d.prMergeLogged)), []int{openTask}},
 		"startWaited":   {slices.Sorted(maps.Keys(r.startWaited)), []int{openTask}},
 		"pickLogged":    {slices.Sorted(maps.Keys(r.pickLogged)), []int{openStory}},
+		"kept":          {slices.Sorted(maps.Keys(r.kept)), []int{openTask}},
 	} {
 		if !slices.Equal(tc.got, tc.want) {
 			t.Errorf("after the pass, %s holds %v; want %v", name, tc.got, tc.want)

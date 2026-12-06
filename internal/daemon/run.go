@@ -163,6 +163,10 @@ type Result struct {
 	// Start is the commit the run's clone started from (Lease.Start): for a
 	// verifier run, the head it judged.
 	Start string
+	// Failures are why each failed run of the task's round failed, by
+	// attempt number, kept past its applied runs (accountFailures), for the
+	// round's account at verifying, or nil for none.
+	Failures map[int]string
 
 	moveKey string            // see moveKey
 	fields  map[string]string // the run's model, effort and ran (runFields)
@@ -322,6 +326,12 @@ type Runs struct {
 	// attempt cap's error, which quotes the last (latestFailure), and the
 	// round's account (roundFailures).
 	failures map[string]map[int]string
+	// kept holds, by issue number, the failures of a task's round that an
+	// applied run of it ended in memory (keep), for the round's account at
+	// verifying and at a later cap (accountFailures), never for the cap's
+	// error. A new round's replace them, and a closed issue's are pruned
+	// (pruneClosed).
+	kept map[int]keptFailures
 
 	// pickBlocked are the ready tasks the pick passes over as blocked: the
 	// issue search's last answer, as of pickSearched, by GitHub's clock,
@@ -355,6 +365,13 @@ type Runs struct {
 	// (Daemon.prPolls) when it last tried, so it tries again only once a
 	// poll lists one changed (openPR).
 	prExists map[int]int
+}
+
+// keptFailures are why each failed run of a round failed, by attempt
+// number, and the round's attempt key (attemptKey).
+type keptFailures struct {
+	Key      string
+	Failures map[int]string
 }
 
 // checksPassed is a pass of SPEC §10.1's checks: the head, and the target
@@ -1187,7 +1204,8 @@ func (r *Runs) apply(ctx context.Context, l Lease, st Stage, raw []byte, out jso
 		return fmt.Errorf("apply run %s: %w", l.RunID, err)
 	}
 	key := moveKey(l.AttemptKey, is.Item)
-	res := Result{RunID: l.RunID, Seen: l.Seen, S: s, Dirt: d, Output: out, Head: head, Attempt: l.Attempt, Start: l.Start, moveKey: key, fields: runFields(l, raw)}
+	res := Result{RunID: l.RunID, Seen: l.Seen, S: s, Dirt: d, Output: out, Head: head, Attempt: l.Attempt, Start: l.Start,
+		Failures: r.accountFailures(Lease{Issue: l.Issue, AttemptKey: taskAttemptKey(is)}), moveKey: key, fields: runFields(l, raw)}
 	if c, ok := st.(Checker); ok && !moved {
 		var read *checkReadError
 		switch err := c.Check(ctx, res); {
@@ -1209,7 +1227,11 @@ func (r *Runs) apply(ctx context.Context, l Lease, st Stage, raw []byte, out jso
 	logr.Infof("%s/%s#%d: applied run %s", a.Owner, a.Repo, l.Issue, l.RunID)
 	r.Daemon.assignApplied(s, d, moved) // a revision or a round waits on the owner again (SPEC §9.6)
 	// The round's count of failed runs ends here. For a task's move to
-	// verifying, the move's attempt= holds the round's count now (SPEC §8.3).
+	// verifying, the move's attempt= holds the round's count now (SPEC §8.3),
+	// and its failures are kept for the round's account.
+	if l.Stage == state.InProgress {
+		r.keep(l)
+	}
 	delete(r.attempts, countKey(l.Issue, l.AttemptKey))
 	delete(r.failures, countKey(l.Issue, l.AttemptKey))
 	return r.finish(ctx, l)
@@ -1592,7 +1614,7 @@ func (r *Runs) atCap(ctx context.Context, st Stage, l Lease) error {
 // the task is re-planned once before any hand-off (SPEC §8.3). Its
 // comment is renderReplanNotice's, with the round's account since
 // taskRoundBound (roundAccount), which quotes why each failed run failed
-// (roundFailures). It hands nothing off, so it has no cc line.
+// (accountFailures). It hands nothing off, so it has no cc line.
 // On a task re-planned before, it hands off, and the comment gives,
 // after its opening, round one's account, the re-plan's reason and this
 // round's account (replanHistory).
@@ -1647,7 +1669,7 @@ func (r *Runs) capHandoff(ctx context.Context, st Stage, l Lease) error {
 	}
 	attempts := max(r.limit(), l.Attempt)
 	if l.Stage == state.InProgress && !replannedBefore(is) {
-		account := roundAccount(s, is, taskRoundBound(is), roundFailures(l, r.failures), "")
+		account := roundAccount(s, is, taskRoundBound(is), r.accountFailures(l), "")
 		m := Move{To: state.Planning, Trigger: state.TriggerReplan, Key: capHandoffKey(l.AttemptKey), Fields: replanFields(l.Seen),
 			Text: renderReplanNotice(attempts, account)}
 		if err := a.Transition(ctx, s, d.Has, m); err != nil {
@@ -1667,7 +1689,7 @@ func (r *Runs) capHandoff(ctx context.Context, st Stage, l Lease) error {
 		text = renderReplanCapHandoff(attempts, l.PublicFailure, round1, l.Issue, notify)
 		failed = fmt.Sprintf("the %s's %d runs re-planning the task failed", st.Agent(), attempts)
 	default:
-		history := replanHistory(s, is, roundAccount(s, is, taskRoundBound(is), roundFailures(l, r.failures), ""))
+		history := replanHistory(s, is, roundAccount(s, is, taskRoundBound(is), r.accountFailures(l), ""))
 		text = renderCapHandoff(attempts, l.PublicFailure, history, l.Issue, notify)
 		failed = fmt.Sprintf("the task's %d attempts in its round failed, %s runs and verifies", attempts, st.Agent())
 	}
@@ -1699,8 +1721,8 @@ func (r *Runs) count(l Lease) int {
 
 // roundFailures is why each failed run of l's round failed, by attempt
 // number: those mem, Runs.failures, holds for it, then those l holds, its
-// Failures and its PublicFailure at its Attempt, or nil for none. It's a
-// copy, for capHandoff and the verify paths to pass to roundAccount.
+// Failures and its PublicFailure at its Attempt, or nil for none: the
+// failures since the round's latest applied run. It's a copy.
 func roundFailures(l Lease, mem map[string]map[int]string) map[int]string {
 	var fs map[int]string
 	add := func(k int, f string) {
@@ -1720,6 +1742,39 @@ func roundFailures(l Lease, mem map[string]map[int]string) map[int]string {
 	}
 	add(l.Attempt, l.PublicFailure)
 	return fs
+}
+
+// accountFailures is why each failed run of l's round failed, by attempt
+// number, for its account (roundAccount): those kept past an applied run
+// of it (keep), then roundFailures', or nil for none. It's a copy. The
+// cap's error reads roundFailures' alone, the failures since the round's
+// latest applied run, so a cap reached through findings quotes no run's.
+func (r *Runs) accountFailures(l Lease) map[int]string {
+	fs := roundFailures(l, r.failures)
+	k, ok := r.kept[l.Issue]
+	if !ok || k.Key != l.AttemptKey {
+		return fs
+	}
+	all := maps.Clone(k.Failures)
+	maps.Copy(all, fs)
+	return all
+}
+
+// keep keeps the failures of l's round, a task's at in-progress, as its
+// account reads them (accountFailures), past the apply of l's result,
+// which ends the round's count in memory. They replace any kept for
+// another round of l's issue. They live in memory alone, so after a
+// restart the account says the daemon's log has why.
+func (r *Runs) keep(l Lease) {
+	fs := r.accountFailures(l)
+	if len(fs) == 0 {
+		delete(r.kept, l.Issue)
+		return
+	}
+	if r.kept == nil {
+		r.kept = map[int]keptFailures{}
+	}
+	r.kept[l.Issue] = keptFailures{Key: l.AttemptKey, Failures: fs}
 }
 
 // latestFailure is the failure of the latest attempt in fs, or "" for
@@ -2012,6 +2067,13 @@ func roundBound(is state.Issue) int64 {
 		bound = max(bound, is.TransitionComment)
 	}
 	return bound
+}
+
+// taskAttemptKey is the attempt key of task is's round at in-progress
+// (attemptKey), the implementer's runs', from any stage of its verify
+// loop, as taskRoundBound reads past the loop's own moves.
+func taskAttemptKey(is state.Issue) string {
+	return fmt.Sprintf("%s-%d", state.InProgress, taskRoundBound(is))
 }
 
 // taskRoundBound is the start of task is's round at in-progress (SPEC
@@ -2314,7 +2376,8 @@ func (r *Runs) limit() int { return int(r.Daemon.Config.Loop.MaxAttempts) }
 // pruneClosed forgets what the daemon remembers of each closed issue, so
 // its memory doesn't grow with every story and task that ever closed: by
 // issue number, the keys of the last logs in Daemon.storyWarned,
-// Daemon.prMergeLogged, startWaited and pickLogged, and by its branch,
+// Daemon.prMergeLogged, startWaited and pickLogged, its round's failures
+// kept past an apply (kept), and by its branch,
 // issuedog/<n>-, its tip as judged (Daemon.tips), as merged onto
 // (Daemon.tipsMerged) and as backed off (Daemon.tipFailed). An issue is
 // closed when the poll last listed it closed (Daemon.closedListed), or its
@@ -2331,6 +2394,7 @@ func (r *Runs) pruneClosed() {
 	for _, m := range []map[int]string{d.storyWarned, d.prMergeLogged, r.startWaited, r.pickLogged} {
 		maps.DeleteFunc(m, func(n int, _ string) bool { return closed(n) })
 	}
+	maps.DeleteFunc(r.kept, func(n int, _ keptFailures) bool { return closed(n) })
 	closedBranch := func(branch string) bool {
 		n, ok := branchIssue(branch)
 		return ok && closed(n)

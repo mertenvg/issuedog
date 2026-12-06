@@ -21,7 +21,7 @@ import (
 //     fenced, or for the last attempt, last, findings not yet posted, when
 //     set, cut and fenced the same;
 //   - for a run that failed before it committed, why, failures[k] (the
-//     run's Lease.PublicFailure, roundFailures), fenced as the attempt
+//     run's Lease.PublicFailure, Runs.accountFailures), fenced as the attempt
 //     cap's state error quotes it (publicCauseText), or for
 //     publicCauseLogged or none kept, that the daemon's log says why.
 //
