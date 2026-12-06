@@ -717,3 +717,61 @@ func TestDroppedPRRunResult(t *testing.T) {
 		})
 	}
 }
+
+// A held T2's child taken out of its story, so it's a task with no story,
+// whose PR merged into main, by the owner: with its "Closes #3", the merge
+// closes it, and the close judge accepts that, with no read of the PR; with
+// that line edited out, nothing on GitHub closes it, so it isn't left held.
+// The next pass reads the PR once and closes it as not planned, keyed apart
+// from its hold, saying why, its link to the bug removed. A pass after the
+// close's judging writes nothing to it. Each crash, then a fresh daemon,
+// writes nothing twice.
+func TestDroppedPRMergedNoStory(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, body, reason string
+		reads              int
+	}{
+		{"closes", "Closes #3\n\nWhat changed.", "completed", 0},
+		{"edited out", "What changed.", "not_planned", 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			o := droppedPROrigin(t)
+			setup := func(tb testing.TB) *githubtest.Fake {
+				f, _ := droppedPRSettled(tb, o)
+				f.SetParent(3, 0)
+				f.EditBody(6, "owner", tt.body)
+				f.MergePR(6, "owner")
+				f.ForgetWrites()
+				return f
+			}
+			f := setup(t)
+			p, _ := changedApproval(t, f)
+			d := droppedPRDaemon(t, f, o, false, false)
+			from := len(f.Requests())
+			iterate(t, d)
+			if got := mergedPRReads(f, from, 6); got != tt.reads {
+				t.Errorf("the pass read PR #6 %d times; want %d", got, tt.reads)
+			}
+			if t2 := f.State().Issues[2]; !t2.Closed || droppedReason(t, f, 3) != tt.reason {
+				t.Errorf("T2's child is closed %t, as %q, at %s; want it closed as %s", t2.Closed, droppedReason(t, f, 3), pickStage(f, 3), tt.reason)
+			}
+			if tt.reason == "not_planned" {
+				want := fmt.Sprintf("Closed as not planned: its PR #6 merged into `main` with no `Closes #3`, so the merge didn't close it, "+
+					"and a plan's revision dropped it.\n\n<!-- issuedog:transition from=held to=closed reason=not_planned event=p%d-closed -->", p)
+				if got := droppedPRNewest(f, 3); got != want {
+					t.Errorf("T2's child's newest comment is\n%s\nwant\n%s", got, want)
+				}
+				if got := f.State().Issues[4].BlockedBy; len(got) != 0 {
+					t.Errorf("the bug is blocked by %v; want nothing, as T2's child closed as not planned", got)
+				}
+			}
+			iterate(t, d) // judges the close
+			f.ForgetWrites()
+			iterate(t, d)
+			droppedNoWrite(t, f, 3, "closed after its PR's merge into main")
+			githubtest.Replay(t, setup, droppedPRPass(t, o, false))
+		})
+	}
+}

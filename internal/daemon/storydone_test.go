@@ -97,16 +97,23 @@ func TestPRCCReplay(t *testing.T) {
 }
 
 // A PR whose body has a cc line already isn't edited, whoever it names,
-// and one with a mention defused, as in agent text, isn't a cc line.
+// and one with a mention defused, as in agent text, or in a fence, as
+// agent text may keep it (#1177), isn't a cc line. A fence the body ends
+// inside is closed before the cc line, so a pass after it edits nothing.
 func TestPRCCKept(t *testing.T) {
 	t.Parallel()
 	o := prItemOrigin(t)
 	for _, tc := range []struct {
 		name, body string
 		edited     bool
+		closer     string // what closes a fence the body ends inside
 	}{
-		{"a cc line", "Closes #1\n\nWhat changed.\n\ncc @someone", false},
-		{"a defused mention", "Closes #1\n\ncc @\u200bsomeone", true},
+		{"a cc line", "Closes #1\n\nWhat changed.\n\ncc @someone", false, ""},
+		{"a defused mention", "Closes #1\n\ncc @\u200bsomeone", true, ""},
+		{"a fenced cc line", "Closes #1\n\n```text\ncc @someone\n```", true, ""},
+		{"a tilde-fenced cc line", "Closes #1\n\n~~~\ncc @someone\n~~~", true, ""},
+		{"a cc line after a fence", "Closes #1\n\n```\ncode\n```\n\ncc @someone", false, ""},
+		{"a cc line in a fence left open", "Closes #1\n\n````\ncc @someone\n```", true, "\n````"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -123,10 +130,17 @@ func TestPRCCKept(t *testing.T) {
 			}
 			want := tc.body
 			if tc.edited {
-				want += "\n\ncc @" + digestRunOwner
+				want += tc.closer + "\n\ncc @" + digestRunOwner
 			}
 			if got := f.State().PRs[0].Body; got != want {
 				t.Errorf("the PR's body =\n%s\nwant\n%s", got, want)
+			}
+			f.ForgetWrites()
+			if err := prCCPass(t, o)(f); err != nil {
+				t.Fatal(err)
+			}
+			if got := writesOf(f); slices.Contains(got, "PATCH /issues/2") {
+				t.Errorf("a pass after it wrote %q; want no edit of the PR's body", got)
 			}
 		})
 	}
