@@ -245,15 +245,15 @@ func (st *Step) droppedOne(ctx context.Context, d droppedItem, n int, id int64, 
 		return false, fmt.Errorf("check #%d: %w", n, err)
 	}
 	is := state.Derive(s, st.AppSlug, dirt.Has)
-	pr, open := 0, false
+	pr, open, merged := 0, false, false
 	if st.PROpenOf != nil {
-		pr, open = st.PROpenOf(is)
+		pr, open, merged = st.PROpenOf(is)
 	}
-	if open || below {
-		if !open {
+	if open || merged || below {
+		if !open && !merged {
 			pr = 0
 		}
-		m := Move{To: state.Held, Trigger: state.TriggerDropped, Key: droppedKey(is, d.key), Fields: droppedHoldFields(is), Text: droppedHoldText(d, n, pr)}
+		m := Move{To: state.Held, Trigger: state.TriggerDropped, Key: droppedKey(is, d.key), Fields: droppedHoldFields(is), Text: droppedHoldText(d, n, pr, merged)}
 		err := st.Transition(ctx, s, dirt.Has, m)
 		if StateError(err) {
 			logr.Warnf("%s/%s#%d: left open, not held, though revision %d of #%d's plan drops %s while a PR waits: %v", st.Owner, st.Repo, n, d.rev, d.parent, d.item, err)
@@ -328,16 +328,23 @@ func droppedHold(m github.Marker) bool {
 }
 
 // droppedHoldText is the comment of the hold of issue n in d's subtree
-// for its PR, pr, or with pr 0 for the issues below it, which Transition
+// for its PR, pr, open, or merged since the last pass, as by the App's
+// merge on it, or with pr 0 for the issues below it, which Transition
 // escapes: the item ID is the planner's. Its first paragraph names the
 // revision and the PR, which the digest's item copies (waitDroppedLines),
 // and the second says what ends the hold: a task with a PR is in a story,
 // so its PR is into the story branch, and its merge there closes it
-// (dropped_pass.go).
-func droppedHoldText(d droppedItem, n, pr int) string {
+// (dropped_pass.go). A merged PR's hold says it merged, as droppedPass
+// closes the task for that merge, on the next pass.
+func droppedHoldText(d droppedItem, n, pr int, merged bool) string {
 	text := fmt.Sprintf("On hold, not closed, since #%d's plan, rev %d, drops %s", d.parent, d.rev, d.item)
 	if n != d.root {
 		text += fmt.Sprintf(", #%d, which this issue is below", d.root)
+	}
+	if pr > 0 && merged {
+		return text + fmt.Sprintf(", but its PR #%d merged first ([the plan](%s)).\n\n", pr, d.plan) +
+			"I close this issue for that merge: as completed for the App's or a trusted user's merge, and as not planned for anyone else's. " +
+			"Or close it yourself. `/resume` doesn't end this hold."
 	}
 	if pr > 0 {
 		return text + fmt.Sprintf(", while its PR #%d is open ([the plan](%s)).\n\n", pr, d.plan) +
