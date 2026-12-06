@@ -1,6 +1,7 @@
 package github
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -92,16 +93,20 @@ func (c *Client) evidenceCheckRuns(owner, repo, sha, name string, runs []CheckRu
 // evidenceDelete observes, of GitHub's answer to the App's delete of one
 // of its branches, resp with err, delete-ref-gone-422, confirmed by a gone
 // branch's 422 and refuted by a 404, and app-bypass-delete, confirmed by
-// a delete done and refuted by a 403, or a 422 for a branch not gone.
+// a delete done and refuted by a refusal: a 403, or a 422 whose message
+// names a rule violation, as a ruleset's. A 422 with another message, as
+// a validation error, says nothing of the bypass, so it observes nothing.
 func (c *Client) evidenceDelete(subject string, resp *gogithub.Response, err error) {
 	status := 0
 	if resp != nil {
 		status = resp.StatusCode
 	}
+	var er *gogithub.ErrorResponse
+	ruled := status == http.StatusUnprocessableEntity && errors.As(err, &er) && strings.Contains(strings.ToLower(er.Message), "rule violation")
 	switch {
 	case branchGone(resp, err):
 		c.Observe("delete-ref-gone-422", subject, status == http.StatusUnprocessableEntity, fmt.Sprintf("the App's delete of a gone branch answered %d", status))
-	case err == nil || status == http.StatusForbidden || status == http.StatusUnprocessableEntity:
+	case err == nil || status == http.StatusForbidden || ruled:
 		c.Observe("app-bypass-delete", subject, err == nil, fmt.Sprintf("the App's delete of one of its branches answered %d", status))
 	}
 }

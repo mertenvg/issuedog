@@ -86,7 +86,8 @@ func TestCheckRunEvidenceListed(t *testing.T) {
 // The App's delete of one of its branches confirms that its bypass lets
 // it delete, and a delete of the branch once it's gone that GitHub answers
 // a gone branch with a 422. A 404 for a gone branch refutes that, and a
-// 403 refutes the bypass.
+// 403 refutes the bypass. A 422 with a message other than "Reference does
+// not exist", as a validation error, observes nothing.
 func TestDeleteEvidence(t *testing.T) {
 	t.Parallel()
 	f, _ := pullsFake(t, "issuedog/7-task", "issuedog/5-story", "issuedog/6-story")
@@ -101,6 +102,7 @@ func TestDeleteEvidence(t *testing.T) {
 		{"issuedog/7-task", 0, []string{"app-bypass-delete confirmed"}},
 		{"issuedog/7-task", 0, []string{"delete-ref-gone-422 confirmed"}},
 		{"issuedog/5-story", http.StatusNotFound, []string{"delete-ref-gone-422 refuted"}},
+		{"issuedog/6-story", http.StatusUnprocessableEntity, nil},
 		{"issuedog/6-story", http.StatusForbidden, []string{"app-bypass-delete refuted"}},
 	} {
 		if tt.status != 0 {
