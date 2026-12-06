@@ -47,12 +47,13 @@ import (
 // going. Logins compare in any case, as GitHub's do.
 //
 // An unassign of notify users from an issue at clarifying or planning,
-// the stages whose stage work can bring it to spec-review or plan-review,
-// or post a new question round, waits until after the pass's stage work
+// the stages whose stage work can bring it to spec-review, or post a new
+// question round, waits until after the pass's stage work
 // (assignLaterPass), with anyone else it takes off, as a send-back's
 // does: step 1 moves the issue back with the owner's notes, and Work's
 // run then posts the next revision. So does an answered round's: the run
-// then posts the next round, or the spec or plan. Such work leaves the
+// then posts the next round, or the spec. A plan waits on nobody, as it
+// goes straight to planned (SPEC §7.2). Such work leaves the
 // issue waiting on the owner again (assignApplied), and then the unassign
 // isn't made, so the notify users stay, and anyone else it would have
 // taken off stays too, till the next pass, which finds the revision's or
@@ -318,8 +319,8 @@ func (d *Daemon) assignWorked(n int) {
 
 // assignApplied tells assignment of s, as a run's result just applied
 // left it, with its dirty content dirt: if what waits on the owner on it
-// (waitFind) has an item a stage run posts, a spec or plan revision's
-// approval or a question round, it waits on the owner again, and its
+// (waitFind) has an item a stage run posts, a spec revision's approval
+// or a question round, it waits on the owner again, and its
 // unassign put off until after Work, if any, isn't made (assignWorked).
 // Only those kinds count, as s is a fresh read, not step 1's, which
 // waitFind's other kinds, such as a labels error, may need (waitInput.S).
