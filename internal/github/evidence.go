@@ -22,7 +22,8 @@ type clientEvidence struct {
 	told     map[evidence.Key]*toldSubjects // the newest subjects told of, by key
 	children map[string]*createdChild       // by subject, owner/name#number in lower case
 	patched  sync.Map                       // the App's login, by body node (NotePatch)
-	runs     sync.Map                       // the App's check runs known, by checkRunsKey: by ID, its external_id posted, nil if listed
+	runs     map[string]map[int64]*string   // the App's check runs known, by checkRunsKey: by ID, its external_id posted, nil if listed
+	runKeys  toldSubjects                   // runs' keys, the newest maxTold of those made
 }
 
 // createdChild is a child the App created (CreateChild): where and when,
@@ -54,20 +55,24 @@ type toldSubjects struct {
 }
 
 // add adds subject, forgetting the oldest if it holds maxTold already, and
-// reports whether it was new.
-func (t *toldSubjects) add(subject string) bool {
+// reports whether it was new and whether it forgot one, and which.
+func (t *toldSubjects) add(subject string) (added, forgot bool, oldest string) {
 	if t.seen[subject] {
-		return false
+		return false, false, ""
+	}
+	if t.seen == nil {
+		t.seen = map[string]bool{}
 	}
 	if len(t.order) < maxTold {
 		t.order = append(t.order, subject)
 	} else {
-		delete(t.seen, t.order[t.next])
+		forgot, oldest = true, t.order[t.next]
+		delete(t.seen, oldest)
 		t.order[t.next] = subject
 		t.next = (t.next + 1) % maxTold
 	}
 	t.seen[subject] = true
-	return true
+	return true, forgot, oldest
 }
 
 // Observe tells c's Observer of key's observation about subject, such as
@@ -90,7 +95,7 @@ func (c *Client) Observe(key evidence.Key, subject string, confirmed bool, summa
 		t = &toldSubjects{seen: map[string]bool{}}
 		c.ev.told[key] = t
 	}
-	added := t.add(subject)
+	added, _, _ := t.add(subject)
 	c.ev.toldMu.Unlock()
 	if added {
 		c.Observer.Observe(key, confirmed, summary)

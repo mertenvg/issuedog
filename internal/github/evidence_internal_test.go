@@ -269,3 +269,35 @@ func TestObserveToldBounded(t *testing.T) {
 		t.Errorf("kept %d subjects of a key after one told again; want %d", n, maxTold)
 	}
 }
+
+// The client keeps the App's check runs known for only the newest maxTold
+// commits and names: posting on one more forgets the oldest's, which a
+// listing then can't find missing, while a kept one's still can.
+func TestEvidenceCheckRunsBounded(t *testing.T) {
+	t.Parallel()
+	o := &observations{}
+	c := &Client{Observer: o, appID: 7}
+	sha := func(i int) string { return "sha" + strconv.Itoa(i) }
+	c.evidencePosted("o", "r", "", CheckRun{ID: 1, HeadSHA: sha(0), Name: VerifyCheck, AppID: 7})
+	c.evidencePosted("o", "r", "", CheckRun{ID: 2, HeadSHA: sha(0), Name: VerifyCheck, AppID: 7})
+	for i := 1; i <= maxTold; i++ {
+		c.evidencePosted("o", "r", "", CheckRun{ID: int64(2*i + 1), HeadSHA: sha(i), Name: VerifyCheck, AppID: 7})
+		c.evidencePosted("o", "r", "", CheckRun{ID: int64(2*i + 2), HeadSHA: sha(i), Name: VerifyCheck, AppID: 7})
+	}
+	if n := len(c.ev.runs); n != maxTold {
+		t.Fatalf("kept the runs of %d commits and names; want %d", n, maxTold)
+	}
+	if _, ok := c.ev.runs[checkRunsKey("o", "r", sha(0), VerifyCheck)]; ok {
+		t.Errorf("kept the oldest commit's runs after %d newer ones", maxTold)
+	}
+	c.evidenceCheckRuns("o", "r", sha(0), VerifyCheck, []CheckRun{{ID: 2, HeadSHA: sha(0), Name: VerifyCheck, AppID: 7}})
+	c.evidenceCheckRuns("o", "r", sha(maxTold), VerifyCheck, []CheckRun{{ID: 2*maxTold + 2, HeadSHA: sha(maxTold), Name: VerifyCheck, AppID: 7}})
+	want := []string{"check-runs-app-id-filter confirmed", "check-runs-app-id-filter confirmed", "check-run-external-id confirmed",
+		"check-runs-filter-all refuted: a commit with 2 of the App's runs of one name known listed 1"}
+	if !reflect.DeepEqual(o.got, want) {
+		t.Errorf("observed %q; want %q", o.got, want)
+	}
+	if n := len(c.ev.runs); n != maxTold {
+		t.Errorf("kept the runs of %d commits and names after listing a forgotten one; want %d", n, maxTold)
+	}
+}

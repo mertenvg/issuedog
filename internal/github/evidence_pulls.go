@@ -17,10 +17,23 @@ func checkRunsKey(owner, repo, sha, name string) string {
 }
 
 // runsOf is the App's check runs known by checkRunsKey k, made if need be,
-// which is read and written holding c.ev.mu.
+// which is read and written holding c.ev.mu. It keeps the runs of only the
+// newest maxTold keys made, forgetting the oldest key's runs as it makes one
+// more, so a long-running daemon's memory doesn't grow with each commit: a
+// forgotten key's runs are known again from its next listing on.
 func (c *Client) runsOf(k string) map[int64]*string {
-	m, _ := c.ev.runs.LoadOrStore(k, map[int64]*string{})
-	return m.(map[int64]*string)
+	if m, ok := c.ev.runs[k]; ok {
+		return m
+	}
+	if c.ev.runs == nil {
+		c.ev.runs = map[string]map[int64]*string{}
+	}
+	if _, forgot, oldest := c.ev.runKeys.add(k); forgot {
+		delete(c.ev.runs, oldest)
+	}
+	m := map[int64]*string{}
+	c.ev.runs[k] = m
+	return m
 }
 
 // evidencePosted keeps r, a check run the App just posted in owner/repo,
