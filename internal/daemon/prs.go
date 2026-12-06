@@ -176,8 +176,8 @@ func (d *Daemon) prLabel(ctx context.Context, p listedPR, task int, want string)
 
 // prCCPass mentions notify on each PR a pull request item that stands
 // names (waitItem.AssignPR, digestCacheOf), as the PR waits on the owner
-// at pr-open (SPEC §9, #1103): a body with no cc line (holdItemCCRE) gets
-// one appended, and one with a cc line already, as after a restart, is
+// at pr-open (SPEC §9, #1103): a body with no cc line outside a fence
+// (ccLineIn) gets one appended, after a fence it ends inside is closed, and one with a cc line already, as after a restart, is
 // left alone. A task to be read again, as after step 2 failed to move it,
 // waits for that read. It's judged from what the poll listed and the
 // answer to the last write, so an unchanged poll makes no request.
@@ -204,10 +204,15 @@ func (d *Daemon) prCCPass(ctx context.Context) error {
 	var errs []error
 	for _, n := range slices.Sorted(maps.Keys(want)) {
 		p := d.prs[n]
-		if holdItemCCRE.MatchString(p.Body) {
+		found, open := ccLineIn(p.Body)
+		if found {
 			continue
 		}
-		body := join(p.Body, cc[0])
+		body := p.Body
+		if open != "" { // else the cc line is code, and each pass appends another
+			body += "\n" + open
+		}
+		body = join(body, cc[0])
 		got, _, err := a.Client.Issues.Update(ctx, a.Owner, a.Repo, n, gogithub.UpdateIssueRequest{Body: &body})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("the cc line of PR %s/%s#%d: %w", a.Owner, a.Repo, n, err))
