@@ -326,3 +326,38 @@ func TestDiscAccessObserves(t *testing.T) {
 		t.Errorf("observed %q; want %q", got, want)
 	}
 }
+
+// Once permission-none-404 and custom-role-name have a record, DiscAccess
+// tells the recorder nothing more of them, so a login checked again on a
+// later pass logs no warning of a key recorded already, nor does one
+// whose key was loaded from an earlier run's records.
+func TestDiscAccessObservesRecordedOnce(t *testing.T) {
+	api := fakeAPI(t, map[string]access{
+		"nina": {perm: "none", role: "none", typ: "User"},
+		"dora": {perm: "write", role: "deployer", typ: "User"},
+	}, nil)
+	ctx := context.Background()
+	s, err := Load(ctx, fakeFiles{}, api, "acme", "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &evidence.Recorder{}
+	rec.Load([]evidence.Record{{Key: "custom-role-name", Result: evidence.Confirmed}})
+	s.Observer = rec
+	stop := logtest.Capture(t, logr.All)
+	for range 3 {
+		for _, login := range []string{"gone", "nina", "dora"} {
+			if _, _, err := s.DiscAccess(ctx, login); err != nil && !errors.Is(err, ErrNoRecord) {
+				t.Fatal(err)
+			}
+		}
+	}
+	logs := stop()
+	if strings.Contains(logs, "recorded") && strings.Contains(logs, "already") {
+		t.Errorf("logs = %q; want no warning of a key recorded already", logs)
+	}
+	got := rec.Records()
+	if len(got) != 2 || got[1].Key != "permission-none-404" || got[1].Result != evidence.Confirmed {
+		t.Errorf("records = %+v; want custom-role-name loaded, then permission-none-404 confirmed", got)
+	}
+}

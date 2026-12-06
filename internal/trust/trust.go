@@ -227,10 +227,25 @@ func notFound(resp *gogithub.Response) bool {
 // but none, no role at all, is a custom role's (SPEC §16).
 var builtinRoles = []string{"admin", "maintain", "write", "triage", "read"}
 
-// observe tells s's Observer of an observation, if it has one. It makes
-// no request.
+// observe tells s's Observer of an observation, if it has one, while it
+// has no record of key (SPEC §16): DiscAccess reads a permission on every
+// pass that checks a login, and a key's record is made once, so telling it
+// again would only log a warning. It makes no request.
 func (s *Set) observe(key evidence.Key, confirmed bool, summary string) {
-	if s.Observer != nil {
+	if s.Observer != nil && !s.recorded(key) {
 		s.Observer.Observe(key, confirmed, summary)
 	}
+}
+
+// recordedObserver is an Observer that can say which keys have a record,
+// as evidence.Recorder can.
+type recordedObserver interface {
+	Recorded(key evidence.Key) bool
+}
+
+// recorded reports whether s's Observer has a record of key already. One
+// that can't say has none.
+func (s *Set) recorded(key evidence.Key) bool {
+	r, ok := s.Observer.(recordedObserver)
+	return ok && r.Recorded(key)
 }
