@@ -1635,9 +1635,12 @@ func (r *Runs) atCap(ctx context.Context, st Stage, l Lease) error {
 // as a run's apply does. Like reportCap, it moves nothing on an issue
 // that's closed, gone, or has moved on, by a marker or a stage label not
 // yet recorded. A task retyped since, which the table no longer moves to
-// needs-human, gets reportCap's state error instead. An error is the
-// caller's: RunStage makes the hand-off on its next pass instead of a
-// run, as it posts reportCap's state error then.
+// needs-human, gets reportCap's state error instead, and so does a task
+// at planning whose move there isn't a re-plan's (replanTask), as one a
+// person moved there by hand: it was never re-planned by that move, so
+// the hand-off would name a re-plan and round one's account it doesn't
+// have. An error is the caller's: RunStage makes the hand-off on its next
+// pass instead of a run, as it posts reportCap's state error then.
 func (r *Runs) capHandoff(ctx context.Context, st Stage, l Lease) error {
 	a := r.Daemon.Step.Applier
 	wrap := func(err error) error { return fmt.Errorf("hand off the attempt cap on #%d: %w", l.Issue, err) }
@@ -1661,7 +1664,7 @@ func (r *Runs) capHandoff(ctx context.Context, st Stage, l Lease) error {
 	if s.Closed || is.Stage != l.Stage || otherStage(s, l.Stage) {
 		return nil
 	}
-	if class, err := state.ClassOf(is.Item); err != nil || class&state.AnyTask == 0 {
+	if class, err := state.ClassOf(is.Item); err != nil || class&state.AnyTask == 0 || l.Stage == state.Planning && !replanTask(is) {
 		if err := r.reportCap(ctx, s, st, l); err != nil {
 			return wrap(err)
 		}

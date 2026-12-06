@@ -1,9 +1,12 @@
 package daemon_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -264,5 +267,48 @@ func TestReplanPlannerCapOnce(t *testing.T) {
 	}
 	if handoffs != 1 || g.runs() != 6 {
 		t.Errorf("%d hand-offs from planning, after %d runs; want one, after 6: a pass after the cap writes nothing", handoffs, g.runs())
+	}
+}
+
+// A task a person moved to planning by hand, with no re-plan's move there,
+// whose planner's runs failed loop.max_attempts times, as a run the
+// daemon left ended before a restart: it was never re-planned, so it gets
+// the planner's kind=attempts state error, not the re-plan's hand-off, and
+// stays at planning (#1164).
+func TestPlannerCapOnTaskMovedByHand(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	n := fileAt(f, "in-progress", "Refuse an expired quote.", "priority:p1", "scope:booking")
+	f.SetType(n, "Task")
+	f.RemoveLabel(n, app, "stage:in-progress")
+	f.AddLabel(n, app, "stage:planning")
+	moved := f.AddComment(n, app, "<!-- issuedog:transition from=in-progress to=planning event=9001 by=owner -->")
+	key := "planning-" + strconv.FormatInt(moved, 10)
+	root := t.TempDir()
+	l, err := json.Marshal(daemon.Lease{Issue: n, Stage: state.Planning, RunID: "old", Failed: true, Attempt: 3,
+		AttemptKey: key, PublicFailure: "run failed with subtype \"error_max_turns\""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "state"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "state", "lease.json"), l, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g := newRig(t, f, newOrigin(t), root)
+	g.d.Config.Loop.MaxAttempts = 3
+	g.r.Stages[state.Planning] = &daemon.Planner{Daemon: g.d}
+	g.claude(okOut, 0)
+	if err := g.work(n); err != nil {
+		t.Fatal(err)
+	}
+	want := "The planner run failed 3 times in a row, so I've stopped running it here. New input, or a move to another stage, lets it run again.\n\n" +
+		"The last attempt failed:\n\n```text\nrun failed with subtype \"error_max_turns\"\n```"
+	got := newestComment(f, n)
+	if stage := pickStage(f, n); stage != "stage:planning" || g.runs() != 0 || !strings.HasPrefix(got, want) ||
+		!slices.Equal(errorMarkers(f, n), []string{"<!-- issuedog:error kind=attempts key=" + key + " -->"}) || strings.Contains(got, "re-plan") {
+		t.Errorf("after the planner's cap, #%d is at %s, after %d runs, its newest comment\n%s\nwant planning, no run, and the cap's state error\n%s\nkeyed %s",
+			n, stage, g.runs(), got, want, key)
 	}
 }
