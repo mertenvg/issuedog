@@ -771,7 +771,7 @@ func TestPlanReviewRunApproveReasons(t *testing.T) {
 				fmt.Sprintf("Resumed by `/resume`, back to `plan-review`.\n\n<!-- issuedog:transition from=held to=plan-review cmd=%d seen=%d -->", resume, entry),
 				rejected("/approve", "wrong stage: `/approve` applies only at `spec-review`, and this issue is at `plan-review`", strconv.FormatInt(approve, 10)),
 				"Plan review is no longer a stage: there's no clean plan revision, so the planner writes a new plan.\n\n" +
-					fmt.Sprintf("<!-- issuedog:transition from=plan-review to=planning event=o%d -->", resumed.ID),
+					fmt.Sprintf("<!-- issuedog:transition from=plan-review to=planning event=o%d seen=%d -->", resumed.ID, entry),
 			}
 			// The planner runs at planning in the same pass, and asks its
 			// round 1 (the golden questions), last.
