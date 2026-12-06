@@ -58,6 +58,7 @@ const (
 	TriggerPlanQuestions          Trigger = "plan-questions"
 	TriggerPlanValid              Trigger = "plan-valid"
 	TriggerPlanReviewEnded        Trigger = "plan-review-ended"
+	TriggerPlanDirty              Trigger = "plan-dirty"
 	TriggerParentChangedTask      Trigger = "parent-changed-task"
 	TriggerParentChangedHumanTask Trigger = "parent-changed-human-task"
 	TriggerParentChangedStory     Trigger = "parent-changed-story"
@@ -148,6 +149,7 @@ var table = []Row{
 	{Planning, Planning, ClassEpic | AnyStory, TriggerPlanQuestions},
 	{Planning, Planning, ClassEpic | AnyStory, TriggerRoundAnswered},
 	{Planning, Planned, ClassEpic | AnyStory, TriggerPlanValid},
+	{Planning, Planning, ClassEpic | AnyStory, TriggerPlanDirty},
 	{PlanReview, Planned, ClassEpic | AnyStory, TriggerPlanReviewEnded},
 	{PlanReview, Planning, ClassEpic | AnyStory, TriggerPlanReviewEnded},
 	{AnyOpen, Ready, AnyTask, TriggerParentChangedTask},

@@ -18,6 +18,12 @@ import (
 const planDirtyText = "A comment of mine was edited without approval, and it held this issue's move to `planned`, so I've recorded the move again here. " +
 	"It's no revision of the plan, so no more items are created or changed from it."
 
+// planDirtyReplanText is the App's line above the move back to planning
+// that reviewDirtyRestore records in place of the planner's move to
+// planned, when the plan's children weren't all created (planCreatedAfter).
+const planDirtyReplanText = "A comment of mine was edited without approval, and it held this issue's move to `planned`, before the plan's items were all created. " +
+	"The plan can't be read back from it, so no items can be created from it: this issue goes back to `planning`, and the planner writes a new plan."
+
 // specDirtyText is the App's line above the move to spec-review it records
 // again (reviewDirtyRestore). The record is no spec revision: ReviewVisit
 // posts the next one, as for any stale or hidden one, unless the body is
@@ -107,8 +113,19 @@ var reviewDirtyMoves = []reviewDirtyMove{
 // the hidden move, so a type that has no such move gets no record, and the
 // disagreement stands, as before. The move's comment is added to s, so
 // Derive reads the review stage from it in the same pass, and a replay
-// finds it and records nothing more. Should anyone edit it, it's dirty in
-// turn, and recorded again, by its own ID. No revision is in it: at
+// finds it and records nothing more.
+//
+// The move to planned is recorded so only once a clean record of the
+// plan's children (state.CreatedRecord) was posted after the latest move
+// the markers show (planCreatedAfter). With none, the hidden plan's
+// children weren't all created, and ChildrenVisit can't create them from
+// a plan it can't read back, so the issue would sit at planned with no
+// children (#1111). It records instead the move back to planning,
+// planning → planning on TriggerPlanDirty, keyed and with seen as above,
+// and the planner writes a new plan, as after a deleted plan comment.
+//
+// Should anyone edit the record, it's dirty in turn, and recorded again,
+// by its own ID. No revision is in it: at
 // plan-review nothing is approved, as plan review ended and
 // PlanReviewEndedVisit moves the issue on, and at spec-review ReviewVisit
 // posts the next spec
@@ -159,6 +176,9 @@ func (a *Applier) reviewDirtyRestore(ctx context.Context, s *github.Snapshot, tr
 	}
 	m := Move{To: rm.to, Trigger: rm.trigger, Key: state.Key{Field: "event", ID: rm.prefix + strconv.FormatInt(hid, 10)},
 		Fields: fields, Text: rm.text}
+	if rm.to == state.Planned && !planCreatedAfter(is, is.TransitionComment) {
+		m.To, m.Trigger, m.Text = state.Planning, state.TriggerPlanDirty, planDirtyReplanText
+	}
 	// Checked here, so a move the table lacks reports no state error of
 	// its own: the disagreement stands for it, as before.
 	if why, err := noRow(is, m); err != nil {
@@ -171,8 +191,27 @@ func (a *Applier) reviewDirtyRestore(ctx context.Context, s *github.Snapshot, tr
 	if err := a.Transition(ctx, s, d.Has, m); err != nil {
 		return false, fmt.Errorf("record again the move to %s that comment %d hid: %w", rm.to, hid, err)
 	}
+	if m.To != rm.to {
+		logr.Infof("%s/%s#%d: moved back to %s, as comment %d, made dirty, hid the move to %s before the plan's children were all created",
+			a.Owner, a.Repo, s.Number, m.To, hid, rm.to)
+		return true, nil
+	}
 	logr.Infof("%s/%s#%d: recorded again the move to %s that comment %d, made dirty, hid", a.Owner, a.Repo, s.Number, rm.to, hid)
 	return true, nil
+}
+
+// planCreatedAfter reports whether a clean record of a plan's children,
+// a created marker (state.CreatedRecord), is in a comment after comment
+// id: after the latest move the markers show, it's the record of the
+// children of the plan whose move to planned a dirty comment hid, as no
+// children are created before the issue is at planned (ChildrenVisit).
+func planCreatedAfter(is state.Issue, id int64) bool {
+	for i, m := range is.Markers {
+		if c, ok := is.MarkerComment(i); ok && c > id && m.Kind == "created" {
+			return true
+		}
+	}
+	return false
 }
 
 // reviewDirtyResumeAt returns the resolved time for the record of a
