@@ -841,13 +841,13 @@ func renderUnchanged(out interviewOutput, origin state.Stage, standing string, n
 
 // renderPlanChange renders a plan outcome's comment (#294): that the
 // discussion changes the plan, so the issue goes to planning, then out's
-// message, then that the planner posts a new plan for the owner's 👍,
-// then the cc line for notify.
+// message, then that the planner posts a new plan, which goes straight
+// to planned with no approval (SPEC §7.2), then the cc line for notify.
 func renderPlanChange(out interviewOutput, notify []string) string {
 	parts := []string{
 		"The discussion during the hold changes this issue's plan, but not its spec, so it goes to `planning`.",
 		block(out.Message),
-		"The planner reads these notes and the discussion, and posts a new plan for your 👍.",
+		"The planner reads these notes and the discussion, and posts a new plan, which goes straight to `planned`: nothing waits on your approval.",
 	}
 	return github.Escape(strings.Join(append(parts, ccLines(notify)...), "\n\n"))
 }

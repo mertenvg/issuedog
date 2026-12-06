@@ -250,7 +250,7 @@ func TestReplanRun(t *testing.T) {
 		"PATCH /issues/2", "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:clarifying", "DELETE /issues/1/assignees")
 	added := l.added(epic)
 	planMove := "The discussion during the hold changes this issue's plan, but not its spec, so it goes to `planning`.\n\n" + replanRunNotes +
-		"\n\nThe planner reads these notes and the discussion, and posts a new plan for your 👍.\n\ncc @" + childrenRunOwner +
+		"\n\nThe planner reads these notes and the discussion, and posts a new plan, which goes straight to `planned`: nothing waits on your approval.\n\ncc @" + childrenRunOwner +
 		"\n\n<!-- issuedog:transition from=clarifying to=planning origin=planned run=run5 replan=1 seen="
 	if len(added) != 2 || !strings.Contains(added[0], fmt.Sprintf("\n\n<!-- issuedog:transition from=held to=clarifying at=planned origin=planned event=h%d ", hold)) ||
 		!strings.HasPrefix(added[1], planMove) {
