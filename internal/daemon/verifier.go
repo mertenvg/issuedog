@@ -270,10 +270,13 @@ type followUp struct {
 // move, so with none there's nothing to read. Each is read from its listed
 // author and body, as SPEC §5.2 finds a plan's children: only an origin the
 // App wrote counts (github.TrustedMarkers), so a marker someone else wrote
-// in their own issue names nothing. A pull request is skipped, as the
-// listing has those too, and so is a sub-issue in another repo, whose number
-// isn't this repo's. It's read only when a run starts (Context), so an
-// unchanged pass makes no request for it.
+// in their own issue names nothing. A story finding's task, whose origin
+// names a tip (SPEC §5), is no follow-up, so it's left out, as the story
+// verifier leaves it out: a defect it named that still stands is a finding
+// or a candidate again. A pull request is skipped, as the listing has those
+// too, and so is a sub-issue in another repo, whose number isn't this
+// repo's. It's read only when a run starts (Context), so an unchanged pass
+// makes no request for it.
 func verifierFollowUps(ctx context.Context, a *Applier, s *github.Snapshot, is state.Issue) ([]followUp, error) {
 	var listed []*gogithub.Issue
 	var err error
@@ -285,7 +288,9 @@ func verifierFollowUps(ctx context.Context, a *Applier, s *github.Snapshot, is s
 	if err != nil {
 		return nil, fmt.Errorf("read the follow-ups: %w", err)
 	}
-	return followUpsIn(a, listed, s.Parent != 0, func(verified int, _ string) bool { return s.Parent != 0 || verified == s.Number }), nil
+	return followUpsIn(a, listed, s.Parent != 0, func(verified int, tip string) bool {
+		return tip == "" && (s.Parent != 0 || verified == s.Number)
+	}), nil
 }
 
 // followUpsIn are the follow-ups among listed whose origin the App wrote
