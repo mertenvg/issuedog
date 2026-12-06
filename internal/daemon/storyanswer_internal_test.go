@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/mertenvg/issuedog/internal/github"
@@ -44,6 +45,9 @@ func TestStoryRoundOpenAfterAnswer(t *testing.T) {
 			t.Parallel()
 			is := state.Derive(tc.s, "issuedog", noDirt)
 			m, open := storyRoundOpen(is)
+			if !open {
+				m = ivHoldLatest(is, true)
+			}
 			if open != tc.open || storyRoundWaits(tc.s, "issuedog") != tc.open {
 				t.Errorf("storyRoundOpen = %v, storyRoundWaits = %v; want %v", open, storyRoundWaits(tc.s, "issuedog"), tc.open)
 			}
@@ -71,5 +75,53 @@ func TestAnswerLine(t *testing.T) {
 	want := "Round 3 for #2 → Refuse it, ask @\u200balice &lt;!-- issuedog:x -->: answered in words in comment 55 (owner, answer to round 3)"
 	if got != want {
 		t.Errorf("answerLine =\n%q\nwant\n%q", got, want)
+	}
+}
+
+// The rounds open on a story are each task's round no answer's move
+// names: two tasks that both asked before either was answered both wait,
+// the newer first by storyRoundOpen, and the older alone once the newer's
+// answer is written; a task's newer round replaces its older one; a hold
+// it went back from keeps them, and any other move ends them.
+func TestStoryRoundsOpen(t *testing.T) {
+	t.Parallel()
+	const (
+		round4    = "<!-- issuedog:transition from=planned to=planned round=4 run=rq4 asker=verifier questions=2 task=5 -->"
+		answer4   = "<!-- issuedog:transition from=planned to=planned round=4 cmd=110 seen=110 task=5 -->"
+		round4For = "<!-- issuedog:transition from=planned to=planned round=4 run=rq4 asker=verifier questions=2 task=2 -->"
+		replanned = "<!-- issuedog:transition from=planned to=planning cmd=111 -->"
+		planned   = "<!-- issuedog:transition from=plan-review to=planned cmd=112 -->"
+	)
+	noDirt := func(int64) bool { return false }
+	for _, tc := range []struct {
+		name string
+		s    *github.Snapshot
+		want []string
+	}{
+		{"two tasks' rounds", storyAnswerSnap(storyAnswerPlanned, storyAnswerRound, round4), []string{"3", "4"}},
+		{"the newer answered", storyAnswerSnap(storyAnswerPlanned, storyAnswerRound, round4, answer4), []string{"3"}},
+		{"the older answered", storyAnswerSnap(storyAnswerPlanned, storyAnswerRound, round4, storyAnswerMove), []string{"4"}},
+		{"both answered", storyAnswerSnap(storyAnswerPlanned, storyAnswerRound, round4, answer4, storyAnswerMove), nil},
+		{"one task's two rounds", storyAnswerSnap(storyAnswerPlanned, storyAnswerRound, round4For), []string{"4"}},
+		{"through a hold", storyAnswerSnap(storyAnswerPlanned, storyAnswerRound, round4,
+			"<!-- issuedog:transition from=planned to=held at=planned reason=owner cmd=5 -->",
+			"<!-- issuedog:transition from=held to=planned cmd=6 seen=102 -->"), []string{"3", "4"}},
+		{"a new plan after", storyAnswerSnap(storyAnswerPlanned, storyAnswerRound, round4, replanned, planned), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			is := state.Derive(tc.s, "issuedog", noDirt)
+			var got []string
+			for _, m := range storyRoundsOpen(is) {
+				got = append(got, m.Fields["round"])
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("storyRoundsOpen's rounds = %v; want %v", got, tc.want)
+			}
+			m, open := storyRoundOpen(is)
+			if open != (len(tc.want) > 0) || open && m.Fields["round"] != tc.want[len(tc.want)-1] || storyRoundWaits(tc.s, "issuedog") != open {
+				t.Errorf("storyRoundOpen = round %q, %v, storyRoundWaits = %v; want the newest of %v", m.Fields["round"], open, storyRoundWaits(tc.s, "issuedog"), tc.want)
+			}
+		})
 	}
 }

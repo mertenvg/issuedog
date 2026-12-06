@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -34,14 +35,60 @@ func storyRoundMove(m github.Marker) bool {
 	return roundMoveAt(m, state.Planned) && m.Fields[fieldTask] != ""
 }
 
-// storyRoundOpen returns the round a task asked on the story in state is,
-// and true, while it waits: while the story's latest transition, looking
-// through a hold it went back from (ivHoldLatest), is that round's move
-// (storyRoundMove). Once the answer's move is written (storyAnsweredMove),
-// that move is the latest, so the round is no longer open.
+// storyRoundOpen returns the newest of the rounds tasks asked on the story
+// in state is that wait (storyRoundsOpen), and true, or false with none.
+// A reply in words answers it first (Step.StoryAnswerVisit).
 func storyRoundOpen(is state.Issue) (github.Marker, bool) {
-	m := ivHoldLatest(is, true)
-	return m, storyRoundMove(m)
+	open := storyRoundsOpen(is)
+	if len(open) == 0 {
+		return github.Marker{}, false
+	}
+	return open[len(open)-1], true
+}
+
+// storyRoundsOpen returns the rounds tasks asked on the story in state is
+// that wait, oldest first: the round moves (storyRoundMove) among the
+// story's latest transitions, looking through a hold it went back from
+// (ivHoldTrail), that are all rounds and their answers (storyAnsweredMove),
+// less those an answer's move names by round=, and those a later round
+// for the same task replaced. Any other move, as a new plan, ends them
+// all, as it did when only the latest transition was read. So two tasks
+// that each asked before either round was answered both wait, each till
+// its own answer's move.
+func storyRoundsOpen(is state.Issue) []github.Marker {
+	var open []github.Marker
+	for _, m := range ivHoldTrail(is, true) {
+		switch {
+		case storyRoundMove(m):
+			open = slices.DeleteFunc(open, func(r github.Marker) bool { return r.Fields[fieldTask] == m.Fields[fieldTask] })
+			open = append(open, m)
+		case storyAnsweredMove(m):
+			open = slices.DeleteFunc(open, func(r github.Marker) bool { return r.Fields["round"] == m.Fields["round"] })
+		default:
+			open = nil
+		}
+	}
+	return open
+}
+
+// storyRoundRead reads m, a round open on story s (storyRoundsOpen), whose
+// dirty content dirty reports: its number, its question count, the task
+// that asked it and its clean comment, or 0 for each when its round=,
+// questions= or task= doesn't read, and a comment of 0 when it has no clean
+// one.
+func storyRoundRead(s *github.Snapshot, appSlug string, dirty func(int64) bool, m github.Marker) (round, n, task int, comment int64) {
+	round, rerr := strconv.Atoi(m.Fields["round"])
+	n, nerr := strconv.Atoi(m.Fields["questions"])
+	task, tok := storyRoundTask(m)
+	if rerr != nil || nerr != nil || !tok || round < 1 || n < 1 {
+		return 0, 0, 0, 0
+	}
+	for _, r := range questionRounds(s, appSlug, dirty, storyRoundMove) {
+		if r.Number == round {
+			comment = r.Comment
+		}
+	}
+	return round, n, task, comment
 }
 
 // renderStoryRound renders questions as round round on story, as

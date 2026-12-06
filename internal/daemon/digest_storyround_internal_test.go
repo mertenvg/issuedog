@@ -165,3 +165,56 @@ func TestAssignStoryRound(t *testing.T) {
 		t.Errorf("the answered round: the story's assignees = %q; want none", got)
 	}
 }
+
+// digestStoryRound4 is the verifier's round 4 on story 1, asked for task
+// 5 before round 3 was answered, of one question.
+func digestStoryRound4() string {
+	return renderStoryRound([]interviewQuestion{storyRoundQuestion("Log the refusal?")}, 1, 4, 5, verifierAgent, []string{"owner"}) +
+		"\n\n<!-- issuedog:transition from=planned to=planned round=4 run=run4 asker=verifier questions=1 task=5 -->"
+}
+
+// Two tasks' rounds open on one story give two question items, oldest
+// first, each keyed by its round and linking its own comment, naming its
+// own task and copying its own questions. The newer's says a plain reply
+// or a 👍 answers it; the older's says a 👍 does, or a reply once the newer
+// is answered. Once the newer's answer is written, the older's item alone
+// stands, and says a plain reply answers it.
+func TestWaitStoryRoundsTwo(t *testing.T) {
+	t.Parallel()
+	snaps := digestStorySnaps(digestStoryPlanned, digestStoryRound(), digestStoryRound4())
+	items, err := waitFind(digestStoryIn(snaps, 1))
+	if err != nil || len(items) != 2 {
+		t.Fatalf("items = %+v, %v; want two", items, err)
+	}
+	older := "React 👍 to the round to take the recommended options, or reply here in plain words once round 4 is answered, as a reply answers that round first."
+	for i, want := range []struct {
+		key     string
+		comment int64
+		task    int
+		q       string
+		reply   string
+	}{{"q-1-3", 102, 2, "Refuse a quote at its expiry second?", older}, {"q-1-4", 103, 5, "Log the refusal?", waitReplyStory}} {
+		it := items[i]
+		if it.Kind != waitQuestion || it.Key != want.key || it.Comment != want.comment {
+			t.Errorf("item %d = %s %s linking %d; want a question round keyed %s linking %d", i, it.Kind, it.Key, it.Comment, want.key, want.comment)
+		}
+		if a := it.Lines[0].Asked; a == nil || a.Task != want.task {
+			t.Errorf("item %s's first line names %+v; want task %d", it.Key, a, want.task)
+		}
+		if !slices.ContainsFunc(it.Lines, func(l waitLine) bool { return l.Question > 0 && l.Text == want.q }) {
+			t.Errorf("item %s's lines = %+v; want question %q", it.Key, it.Lines, want.q)
+		}
+		if got := it.Lines[len(it.Lines)-1].Text; got != want.reply {
+			t.Errorf("item %s's last line = %q; want %q", it.Key, got, want.reply)
+		}
+	}
+	body := digestRenderBody("", items)
+	digestRenderCheck(t, body)
+
+	answered := digestStorySnaps(digestStoryPlanned, digestStoryRound(), digestStoryRound4(),
+		"Answered.\n\n<!-- issuedog:transition from=planned to=planned round=4 cmd=r8 seen=103 task=5 -->")
+	it := waitFindOne(t, digestStoryIn(answered, 1))
+	if it.Key != "q-1-3" || it.Comment != 102 || it.Lines[len(it.Lines)-1].Text != waitReplyStory {
+		t.Errorf("after round 4's answer, item %s links %d and ends %q; want q-1-3 linking 102, ending %q", it.Key, it.Comment, it.Lines[len(it.Lines)-1].Text, waitReplyStory)
+	}
+}

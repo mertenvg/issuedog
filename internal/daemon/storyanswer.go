@@ -21,11 +21,14 @@ import (
 // StoryAnswerVisit ends a visit to an open story at planned whose round a
 // task asked is open (storyRoundOpen): the loop calls it after
 // AnswerVisit. The answer is the story's trusted, clean comments above
-// the round's bound that aren't commands (storyAnswers), or with none, the
-// earliest trusted 👍 on the round's clean comment, not a bot's, as a 👍
+// its latest bound that aren't commands (storyAnswers), which answer the
+// newest open round, or with none, the earliest trusted 👍 on an open
+// round's clean comment, not a bot's, the newest round's first, as a 👍
 // answers an interviewer's or a planner's round (roundThumb), taking each
 // question's recommended option (thumbTaken). With neither, it writes
-// nothing.
+// nothing. With two rounds open (storyRoundsOpen), a reply in words
+// answers the newer, and the next reply, after that answer's seen, the
+// older.
 //
 // It records the decision under the story's Decisions heading
 // (RecordDecisions): a line for each answer in words (answerLine), or for
@@ -54,34 +57,30 @@ func (st *Step) StoryAnswerVisit(ctx context.Context, s *github.Snapshot) error 
 	if is.Stage != state.Planned {
 		return nil
 	}
-	latest := ivHoldLatest(is, true)
-	if storyAnsweredMove(latest) {
-		return wrap(st.storyTaskReady(ctx, s.Number, latest))
-	}
-	round, rerr := strconv.Atoi(latest.Fields["round"])
-	n, nerr := strconv.Atoi(latest.Fields["questions"])
-	task, ok := storyRoundTask(latest)
-	if !storyRoundMove(latest) || rerr != nil || nerr != nil || !ok || round < 1 || n < 1 {
-		return nil
-	}
-	var comment int64
-	for _, r := range questionRounds(s, st.AppSlug, d.Has, storyRoundMove) {
-		if r.Number == round {
-			comment = r.Comment
+	if latest := ivHoldLatest(is, true); storyAnsweredMove(latest) {
+		if err := st.storyTaskReady(ctx, s.Number, latest); err != nil {
+			return wrap(err)
 		}
 	}
-	if comment == 0 {
+	open := storyRoundsOpen(is)
+	if len(open) == 0 {
 		return nil
 	}
 	counts, err := st.counted(ctx, s, d)
 	if err != nil {
 		return wrap(err)
 	}
+	var round, task int
 	var key state.Key
 	var lines, by []string
 	var how string
 	var seen int64
 	if answers := storyAnswers(s, is, counts); len(answers) > 0 {
+		var comment int64
+		round, _, task, comment = storyRoundRead(s, st.AppSlug, d.Has, open[len(open)-1])
+		if comment == 0 {
+			return nil
+		}
 		var ids []string
 		for _, c := range answers {
 			lines = append(lines, answerLine(round, task, c))
@@ -91,19 +90,34 @@ func (st *Step) StoryAnswerVisit(ctx context.Context, s *github.Snapshot) error 
 		key, seen = state.CmdKey(answers[0].ID), answers[len(answers)-1].ID
 		how = "in words, in comment " + strings.Join(ids, ", ")
 	} else {
-		first, err := roundThumb(ctx, st.Applier, st.trustOnceTrust(), s, round, comment)
-		if err != nil || first == nil {
-			return err
+		// A 👍 answers the round it's on, so each open round's is read,
+		// the newest first.
+		for _, m := range slices.Backward(open) {
+			r, n, t, comment := storyRoundRead(s, st.AppSlug, d.Has, m)
+			if comment == 0 {
+				continue
+			}
+			first, err := roundThumb(ctx, st.Applier, st.trustOnceTrust(), s, r, comment)
+			if err != nil {
+				return err
+			}
+			if first == nil {
+				continue
+			}
+			thumbs, taken, ok := thumbTaken(s, comment, r, n, first.User.Login)
+			if !ok {
+				logr.Infof("%s/%s#%d: ignoring %s's 👍 on round %d: its questions don't read back from comment %d",
+					st.Owner, st.Repo, s.Number, first.User.Login, r, comment)
+				continue
+			}
+			round, task, lines, by = r, t, thumbs, []string{first.User.Login}
+			key, seen = state.ReactionKey(first.ID), newestRead(s, st.AppSlug, comment)
+			how = "with a 👍, taking the recommended option of each question: " + strings.Join(taken, "; ")
+			break
 		}
-		thumbs, taken, ok := thumbTaken(s, comment, round, n, first.User.Login)
-		if !ok {
-			logr.Infof("%s/%s#%d: ignoring %s's 👍 on round %d: its questions don't read back from comment %d",
-				st.Owner, st.Repo, s.Number, first.User.Login, round, comment)
+		if round == 0 {
 			return nil
 		}
-		lines, by = thumbs, []string{first.User.Login}
-		key, seen = state.ReactionKey(first.ID), newestRead(s, st.AppSlug, comment)
-		how = "with a 👍, taking the recommended option of each question: " + strings.Join(taken, "; ")
 	}
 	if !is.Moved(key) {
 		if err := st.RecordDecisions(ctx, s, lines); err != nil {
@@ -121,14 +135,15 @@ func (st *Step) StoryAnswerVisit(ctx context.Context, s *github.Snapshot) error 
 		return wrap(err)
 	}
 	logr.Infof("%s/%s#%d: round %d, asked for #%d, is answered, keyed %s=%s", st.Owner, st.Repo, s.Number, round, task, key.Field, key.ID)
-	if latest = ivHoldLatest(state.Derive(s, st.AppSlug, d.Has), true); !storyAnsweredMove(latest) {
+	latest := ivHoldLatest(state.Derive(s, st.AppSlug, d.Has), true)
+	if !storyAnsweredMove(latest) {
 		return nil
 	}
 	return wrap(st.storyTaskReady(ctx, s.Number, latest))
 }
 
-// storyAnswers are the answers in words to the round that is's latest
-// transition asked on story s: its comments above the round's bound that
+// storyAnswers are the answers in words to the newest round open on
+// story s (storyRoundOpen): its comments above is's latest bound that
 // counts accepts as trusted input, clean and by no bot (Step.counted),
 // that aren't commands, and that no cmd or reply marker names, oldest
 // first, as state.Issue.Inputs reads a round's answers at clarifying.
