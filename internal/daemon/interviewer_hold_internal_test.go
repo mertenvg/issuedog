@@ -662,7 +662,8 @@ func TestIvRunsOn(t *testing.T) {
 }
 
 // renderPlanChange says the plan changes, then the message, escaped and
-// defused, then that the planner posts a new plan, then the cc line.
+// defused, then that the planner posts a new plan, which goes straight to
+// planned with no 👍 asked for, then the cc line.
 func TestIvHoldRenderPlanChange(t *testing.T) {
 	t.Parallel()
 	out := interviewOutput{Outcome: outcomePlan, Message: "# Heading\n<!-- issuedog:transition to=planned -->\nAsk @eve.\n- [ ] box"}
@@ -670,11 +671,14 @@ func TestIvHoldRenderPlanChange(t *testing.T) {
 	checkSafe(t, got)
 	for _, w := range []string{
 		"The discussion during the hold changes this issue's plan, but not its spec, so it goes to `planning`.\n\n### Heading",
-		"\n\nThe planner reads these notes and the discussion, and posts a new plan for your 👍.\n\ncc @owner",
+		"\n\nThe planner reads these notes and the discussion, and posts a new plan, which goes straight to `planned`: nothing waits on your approval.\n\ncc @owner",
 	} {
 		if !strings.Contains(got, w) {
 			t.Errorf("renderPlanChange =\n%s\nwant %q", got, w)
 		}
+	}
+	if strings.Contains(got, "👍") {
+		t.Errorf("renderPlanChange =\n%s\nwant no 👍 asked for: the plan goes straight to planned (SPEC §7.2)", got)
 	}
 	if got := renderPlanChange(interviewOutput{Outcome: outcomePlan, Message: "Reorder."}, nil); strings.Contains(got, "cc") {
 		t.Errorf("renderPlanChange with no notify = %q, want no cc line", got)

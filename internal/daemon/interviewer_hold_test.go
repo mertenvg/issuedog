@@ -871,7 +871,7 @@ var ivPlanOut = map[string]any{"outcome": "plan", "message": ivPlanNotes}
 // ivPlanText is the start of the plan move's comment, up to its marker.
 const ivPlanText = "The discussion during the hold changes this issue's plan, but not its spec, so it goes to `planning`.\n\n" +
 	"Move T1 after T2, as @\u200bowner agreed: the cache needs the expiry job first.\n\n" +
-	"The planner reads these notes and the discussion, and posts a new plan for your 👍.\n\ncc @owner\n\n<!-- issuedog:transition "
+	"The planner reads these notes and the discussion, and posts a new plan, which goes straight to `planned`: nothing waits on your approval.\n\ncc @owner\n\n<!-- issuedog:transition "
 
 // ivPlanHeldPlanned files issue 1, an epic held for discussion from
 // planned by mallory's comment, which the owner's 👍 approves, with the
