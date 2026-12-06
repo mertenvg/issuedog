@@ -76,14 +76,15 @@ func (t *toldSubjects) add(subject string) (added, forgot bool, oldest string) {
 }
 
 // Observe tells c's Observer of key's observation about subject, such as
-// an event's node ID, unless it told it of one already: a read the daemon
-// makes on every pass reports each thing it sees once. It keeps only the
-// newest maxTold subjects of each key, so a subject seen again after that
-// many newer ones is told of again, which the Observer only logs, as a
-// key's record is made once (SPEC §16). The daemon reports its own
-// observations through it too.
+// an event's node ID, unless it told it of one already, or it has a record
+// of key: a read the daemon makes on every pass reports each thing it sees
+// once, and nothing once its key is recorded. It keeps only the newest
+// maxTold subjects of each key, so a subject seen again after that many
+// newer ones is told of again, which the Observer only logs, as a key's
+// record is made once (SPEC §16). The daemon reports its own observations
+// through it too.
 func (c *Client) Observe(key evidence.Key, subject string, confirmed bool, summary string) {
-	if c == nil || c.Observer == nil {
+	if c == nil || c.Observer == nil || c.recorded(key) {
 		return
 	}
 	c.ev.toldMu.Lock()
@@ -100,6 +101,19 @@ func (c *Client) Observe(key evidence.Key, subject string, confirmed bool, summa
 	if added {
 		c.Observer.Observe(key, confirmed, summary)
 	}
+}
+
+// recordedObserver is an Observer that can say which keys have a record,
+// as evidence.Recorder can.
+type recordedObserver interface {
+	Recorded(key evidence.Key) bool
+}
+
+// recorded reports whether c's Observer has a record of key already. One
+// that can't say has none.
+func (c *Client) recorded(key evidence.Key) bool {
+	r, ok := c.Observer.(recordedObserver)
+	return ok && r.Recorded(key)
 }
 
 // issueSubject is the subject of an observation about issue number of

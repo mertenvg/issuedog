@@ -140,10 +140,13 @@ func New(cfg Config) (*Client, error) {
 	return c, nil
 }
 
-// observe tells c's Observer of an observation, if c has one (SPEC §16).
-// It makes no request.
+// observe tells c's Observer of an observation, if c has one, while it has
+// no record of key (SPEC §16): a read made on every pass, such as the
+// search or an issue's reactions, observes on every answer, and a key's
+// record is made once, so telling it again would only log a warning. It
+// makes no request.
 func (c *Client) observe(key evidence.Key, confirmed bool, summary string) {
-	if c.Observer != nil {
+	if c.Observer != nil && !c.recorded(key) {
 		c.Observer.Observe(key, confirmed, summary)
 	}
 }
