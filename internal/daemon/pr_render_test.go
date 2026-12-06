@@ -612,3 +612,23 @@ func TestPRSummaryFollowUps(t *testing.T) {
 		t.Errorf("with only a dirty record, the follow-ups are %+v; want none, and the section None.", src.FollowUps)
 	}
 }
+
+// A run with a second filed record, as when filing is retried, lists only
+// the later record's follow-ups, each with its title from that record, not
+// the earlier record's titles, nor a number without its title.
+func TestPRSummaryFollowUpsOfARetriedRecord(t *testing.T) {
+	t.Parallel()
+	link := "https://github.com/o/r/issues/1#issuecomment-1"
+	record := func(filed []filedChild) string {
+		return filedText(link, filed) + "\n\n<!-- issuedog:filed run=r1 children=" + filedChildren(filed) + " -->"
+	}
+	s := waitSnap(1, []string{"stage:verifying"},
+		record([]filedChild{{"F1", 12, "Refuse a stale quote"}, {"F2", 13, "Log a refused booking"}}),
+		record([]filedChild{{"F1", 12, "Refuse a stale quote again"}, {"F2", 14, "Log a refused booking again"}}))
+	s.Type = "task"
+	is := state.Derive(s, waitSlug, func(int64) bool { return false })
+	want := []prFollowUp{{12, "Refuse a stale quote again"}, {14, "Log a refused booking again"}}
+	if got := prFollowUpsOf(s, is); !reflect.DeepEqual(got, want) {
+		t.Errorf("the follow-ups are %+v; want %+v", got, want)
+	}
+}

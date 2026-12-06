@@ -588,9 +588,12 @@ var filedLineRE = regexp.MustCompile(`(?m)^- F[0-9]+ #([0-9]+): (.*)$`)
 // prFollowUpsOf are the follow-ups task s's PR lists (SPEC §11.5): those
 // each filed record among is's markers names (state.FiledRecord), in
 // record order, each once, the first kept. is counts only clean markers,
-// so a record in a dirty comment names none. A title is read from its
-// record comment's line for its number, and a number with no line that
-// reads back has none.
+// so a record in a dirty comment names none. A run with more than one
+// record, as when filing is retried, gives only its latest, the one
+// state.FiledRecord reads (state.FiledRecordMarker), so its numbers and
+// titles come from the same record. A title is read from its record
+// comment's line for its number, and a number with no line that reads
+// back has none.
 func prFollowUpsOf(s *github.Snapshot, is state.Issue) []prFollowUp {
 	var out []prFollowUp
 	seen := map[int]bool{}
@@ -598,10 +601,11 @@ func prFollowUpsOf(s *github.Snapshot, is state.Issue) []prFollowUp {
 		if m.Kind != filedKind {
 			continue
 		}
-		nums, ok := state.FiledRecord(is, m.Fields["run"])
-		if !ok {
+		run := m.Fields["run"]
+		if latest, ok := state.FiledRecordMarker(is, run); !ok || latest != i {
 			continue
 		}
+		nums, _ := state.FiledRecord(is, run)
 		titles := map[int]string{}
 		if c, ok := markerCommentOf(s, is, i); ok {
 			for _, l := range filedLineRE.FindAllStringSubmatch(c.Body, -1) {

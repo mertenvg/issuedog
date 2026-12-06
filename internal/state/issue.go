@@ -377,16 +377,29 @@ func CreatedRecord(is Issue, rev int) ([]int, bool) {
 // count, since Derive skips it, nor does one of another run, or one whose
 // follow-ups don't all read back.
 func FiledRecord(is Issue, run string) ([]int, bool) {
-	var found []int
-	for _, m := range is.Markers {
+	i, ok := FiledRecordMarker(is, run)
+	if !ok {
+		return nil, false
+	}
+	children, _ := createdChildren(is.Markers[i].Fields["children"])
+	return children, true
+}
+
+// FiledRecordMarker returns the index among is's markers of the filed
+// record that FiledRecord reads for run, and true, or false if there's
+// none, so a reader of the record's comment reads the record whose
+// numbers FiledRecord gives, not an earlier one of the same run.
+func FiledRecordMarker(is Issue, run string) (int, bool) {
+	found := -1
+	for i, m := range is.Markers {
 		if m.Kind != "filed" || run == "" || m.Fields["run"] != run || m.Fields["children"] == CreatedNone {
 			continue
 		}
-		if children, ok := createdChildren(m.Fields["children"]); ok {
-			found = children
+		if _, ok := createdChildren(m.Fields["children"]); ok {
+			found = i
 		}
 	}
-	return found, found != nil
+	return found, found >= 0
 }
 
 // CreatedNone is a created marker's children= when its revision leaves
