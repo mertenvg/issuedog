@@ -39,9 +39,9 @@ func FlagCommands() map[string]Handler {
 
 // flagTrackCheck rejects a /track on a follow-up, saying how to approve
 // it, as only its approval moves it on (SPEC §6.2), on an issue filed for
-// a failure on a story branch, which only its first move puts in the
-// pipeline (failureTrackReason), and when the table has no move to
-// clarifying for the issue, as for a type the pipeline doesn't know. Once
+// a failure on a story branch, or by self-evidence, which only its first
+// move puts in the pipeline (failureTrackReason, evidenceTrackReason), and
+// when the table has no move to clarifying for the issue, as for a type the pipeline doesn't know. Once
 // Apply's marker exists, the stage is clarifying, so Step finishes the
 // command before it asks Check.
 func flagTrackCheck(_ context.Context, a *Applier, c Cmd) error {
@@ -54,6 +54,9 @@ func flagTrackCheck(_ context.Context, a *Applier, c Cmd) error {
 	}
 	if is.Item.FromFailure {
 		return Rejection{Reason: failureTrackReason, Final: true}
+	}
+	if is.Item.FromEvidence {
+		return Rejection{Reason: evidenceTrackReason, Final: true}
 	}
 	why, err := noRow(is, flagAdmit(c.S, state.CmdKey(c.Comment.ID), ""))
 	switch {
@@ -74,6 +77,12 @@ const followUpTrackReason = "this is a follow-up, which `/track` doesn't admit. 
 // between its filing and its first move (SPEC §6.2, §7.5).
 const failureTrackReason = "this issue was filed for a failure on its story's branch, which `/track` doesn't admit: " +
 	"its own first move, written when that failing tip is checked again, puts it in the pipeline"
+
+// evidenceTrackReason is failureTrackReason for an issue self-evidence
+// filed, a refuted observation's bug or the spec task, at intake only when
+// a crash came between its filing and its first move (SPEC §6.2, §16).
+const evidenceTrackReason = "this issue was filed by self-evidence, which `/track` doesn't admit: " +
+	"its own first move, written when self-evidence comes to file it again, puts it in the pipeline"
 
 // followUpStoryTrackReason is followUpTrackReason for a follow-up in a
 // story, whose addendum on the story a 👍 approves it on too (SPEC §10.2).
