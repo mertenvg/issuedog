@@ -288,3 +288,43 @@ func TestLoad(t *testing.T) {
 }
 
 var _ Reader = (*repo.Repo)(nil)
+
+// This repo's go test runs with a package deadline past go test's default
+// 10m and under command_timeout, so a loaded host doesn't time out a package,
+// and a hung one still panics with its goroutine dump. The Makefile runs the
+// same command, as its test targets say they run tests the way verify does.
+func TestRepoGoTestDeadline(t *testing.T) {
+	data, err := os.ReadFile("../../" + Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Parse(data)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	var goTest string
+	for _, cmd := range c.Verify.Commands {
+		if strings.HasPrefix(cmd, "go test ") {
+			goTest = cmd
+		}
+	}
+	fields := strings.Fields(goTest)
+	i := slices.Index(fields, "-timeout")
+	if i < 0 || i+1 >= len(fields) {
+		t.Fatalf("verify.commands' go test %q has no -timeout", goTest)
+	}
+	d, err := time.ParseDuration(fields[i+1])
+	if err != nil {
+		t.Fatalf("go test -timeout %q: %v", fields[i+1], err)
+	}
+	if d <= 10*time.Minute || d >= c.Verify.CommandTimeout {
+		t.Errorf("go test -timeout %v, want past 10m and under command_timeout %v", d, c.Verify.CommandTimeout)
+	}
+	mk, err := os.ReadFile("../../Makefile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "GO_TEST = " + goTest + "\n"; !strings.Contains(string(mk), want) {
+		t.Errorf("Makefile has no %q, matching verify.commands", want)
+	}
+}

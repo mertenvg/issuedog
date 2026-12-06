@@ -6,8 +6,14 @@ vet:
 lint:
 	golangci-lint run
 
+# go test's own deadline for each package, 18m, matches verify.commands in
+# .issuedog/config.yaml. It clears the default 10m, which internal/daemon can
+# reach on a loaded host, and stays under verify's 20m command_timeout, so a
+# package that hangs still panics with its goroutine dump.
+GO_TEST = go test -timeout 18m ./...
+
 test:
-	go test ./...
+	$(GO_TEST)
 
 # $(call logged,file,command) runs command and also writes its output to file,
 # which it empties first. The file starts and ends with the date and time, so
@@ -22,17 +28,17 @@ define logged
 	exit $$status
 endef
 
-# Runs go test ./... as test does, writing its output to logs/go-test.out too.
+# Runs go test as test does, writing its output to logs/go-test.out too.
 test-log:
-	$(call logged,logs/go-test.out,go test ./...)
+	$(call logged,logs/go-test.out,$(GO_TEST))
 
-# Needs Docker. Builds the image, then runs go test ./... in it as agent, the
+# Needs Docker. Builds the image, then runs go test in it as agent, the
 # way verify.commands run, on a copy of this checkout, writing the output to
 # logs/image-test.out too. HOME is agent's own: the image's HOME is
 # issuedog's /work, which agent can't write.
 IMAGE_TEST = docker run --rm --cap-add NET_ADMIN --user agent -e HOME=/home/agent \
 	--entrypoint /bin/sh -v "$(CURDIR):/src:ro" $(IMAGE) \
-	-c 'cp -r /src /tmp/src && cd /tmp/src && go version && go test ./...'
+	-c 'cp -r /src /tmp/src && cd /tmp/src && go version && $(GO_TEST)'
 image-test:
 	docker build -t $(IMAGE) .
 	$(call logged,logs/image-test.out,$(IMAGE_TEST))
