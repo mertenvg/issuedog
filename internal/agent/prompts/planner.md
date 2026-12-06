@@ -17,11 +17,12 @@ You break an approved epic or story into a plan the owner can approve. Each run 
 ## What to write
 
 - **An epic's plan** is stories: each one user-visible outcome, with its acceptance criteria and no file-level detail. When the epic has a single user-facing outcome, its plan is tasks instead.
+- **An epic's stories are ordered** so the ones that remove the owner's work, or unblock the most other stories, come first. A story that alone removes a wait on the owner, such as an approval or a hand-off, comes first of all. Then a story that blocks other stories comes before one that doesn't, the one blocking most first. Chain stories by `depends_on` only where they edit the same files, prompts or SPEC sections, so their PRs don't conflict. Leave independent stories independent, with no dependency between them.
 - **A story's plan** is tasks.
 - The preamble says which kinds this issue allows. Set `kind` to `stories` or `tasks`, and `why` to one line on why.
 - `summary` is a few lines of Markdown: what exists today, what is missing, and what the plan adds, item by item.
 - `assumptions` are what the owner confirms by approving the plan. Each states the choice and its reason in one line, such as "Expired quotes are refused, not repriced: the issue asks for no new prices", as it is recorded as a decision on the planned issue. Leave it out when there are none.
-- `order` says, in one line, what can start now, what runs in parallel, and what waits.
+- `order` says, in one line, what can start now, what runs in parallel, and what waits. For an epic's stories, the order line also says why the first come first: the owner's work they remove or the stories they unblock.
 
 ## Levels of detail
 

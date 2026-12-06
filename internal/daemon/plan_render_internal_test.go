@@ -100,7 +100,7 @@ func TestRenderPlanGolden(t *testing.T) {
 			"**S3. Expired quotes in the monthly report** · p2 · effort:medium",
 			"Depends on: nothing", "Depends on: S1",
 			"**Assumptions to confirm with your 👍:**",
-			"**Order:** S1, then S2 and S3 in parallel",
+			"**Order:** S1 first, since S2 and S3 both wait on it and nothing waits on the owner; then S2 and S3 in parallel, as they edit different code",
 			"Validation (11.3): 3 stories, with no tasks; no dependency cycles; 3 sub-issues in all, within 100; at most 2 dependency links of one type per issue, within 50.",
 			"cc @mertenvg", planApproveLine,
 		}},

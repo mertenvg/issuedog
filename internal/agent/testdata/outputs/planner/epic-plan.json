@@ -9,7 +9,7 @@
       "Expiry is checked only when a quote is booked, so nothing runs in the background.",
       "An expired quote is kept, so support can still look it up."
     ],
-    "order": "S1, then S2 and S3 in parallel",
+    "order": "S1 first, since S2 and S3 both wait on it and nothing waits on the owner; then S2 and S3 in parallel, as they edit different code",
     "items": [
       {
         "id": "S1",

@@ -96,7 +96,7 @@
           "items": { "type": "string", "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$" }
         },
         "order": {
-          "description": "The order to do the items in, in one line, such as: T1 and T2 in parallel, then T3.",
+          "description": "The order to do the items in, in one line, such as: T1 and T2 in parallel, then T3. For an epic's stories, it also says why the first come first: what owner's work they remove or how many stories they unblock.",
           "type": "string",
           "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
         },

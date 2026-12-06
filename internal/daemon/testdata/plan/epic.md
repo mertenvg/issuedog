@@ -39,7 +39,7 @@ Outcome: The monthly report lists expired quotes, marked as expired.
 
 Depends on: S1
 
-**Order:** S1, then S2 and S3 in parallel
+**Order:** S1 first, since S2 and S3 both wait on it and nothing waits on the owner; then S2 and S3 in parallel, as they edit different code
 
 Validation (11.3): 3 stories, with no tasks; no dependency cycles; 3 sub-issues in all, within 100; at most 2 dependency links of one type per issue, within 50.
 

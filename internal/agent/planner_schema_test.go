@@ -196,6 +196,15 @@ func TestPlannerPrompt(t *testing.T) {
 		// Each assumption is a choice and its reason, as it.s recorded as a
 		// decision on the planned issue.
 		"Each states the choice and its reason in one line", "as it is recorded as a decision on the planned issue",
+		// An epic's stories are ordered by the owner's work they remove and
+		// the stories they unblock, chained only where they edit the same
+		// files, and the order line says why (SPEC §11.3).
+		"so the ones that remove the owner's work, or unblock the most other stories, come first.",
+		"A story that alone removes a wait on the owner, such as an approval or a hand-off, comes first of all.",
+		"Then a story that blocks other stories comes before one that doesn't, the one blocking most first.",
+		"Chain stories by `depends_on` only where they edit the same files, prompts or SPEC sections, so their PRs don't conflict.",
+		"Leave independent stories independent, with no dependency between them.",
+		"For an epic's stories, the order line also says why the first come first: the owner's work they remove or the stories they unblock.",
 		// The run's clone has no main branch.
 		runClone,
 	} {
@@ -327,6 +336,48 @@ func TestPlannerSchemaDoneWhenShown(t *testing.T) {
 				t.Errorf("%s's description doesn't say %q: %q", d.name, want, desc)
 			}
 		}
+	}
+}
+
+// The schema, which every planner run is sent, says as the prompt does that
+// an epic's order line gives the reason its first stories come first: the
+// owner's work they remove or the stories they unblock (SPEC §11.3).
+func TestPlannerSchemaOrderReason(t *testing.T) {
+	t.Parallel()
+	raw, err := StageSchema("planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	desc, ok := valueAt(t, doc, "properties", "plan", "properties", "order", "description").(string)
+	if !ok {
+		t.Fatal("plan.order has no description")
+	}
+	for _, want := range []string{
+		"For an epic's stories, it also says why the first come first",
+		"what owner's work they remove or how many stories they unblock.",
+	} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("plan.order's description doesn't say %q: %q", want, desc)
+		}
+	}
+}
+
+// The golden epic plan's order line says why its first story comes first,
+// as the prompt asks, so a golden that drops the reason fails here.
+func TestPlannerGoldenEpicOrderReason(t *testing.T) {
+	t.Parallel()
+	order, ok := valueAt(t, golden(t, "planner", "epic-plan"), "plan", "order").(string)
+	if !ok {
+		t.Fatal("epic-plan: plan.order isn't a string")
+	}
+	because := strings.Contains(order, "since ") || strings.Contains(order, " as ")
+	what := strings.Contains(order, "wait") || strings.Contains(order, "unblock")
+	if !strings.HasPrefix(order, "S1 first") || !because || !what {
+		t.Errorf("epic-plan: order %q doesn't say why S1 comes first", order)
 	}
 }
 
