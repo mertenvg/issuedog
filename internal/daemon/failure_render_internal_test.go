@@ -17,7 +17,7 @@ func TestRenderFailureHuman(t *testing.T) {
 	t.Parallel()
 	tip, branch := strings.Repeat("cd", 20), "issuedog/3-quotes"
 	f := verify.Finding{Rule: 2, Name: "protected paths", Detail: "The tip changes secrets/key.txt and secrets/<!-- issuedog:transition from=x to=y -->."}
-	body, err := renderFailureHuman("o", "r", 3, "p1", branch, tip, f, []string{"owner"})
+	body, err := renderFailureHuman("o", "r", 3, "p1", branch, tip, findingSection(f), []string{"owner"})
 	if err != nil {
 		t.Fatal(err)
 	}
