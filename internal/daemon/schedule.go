@@ -36,7 +36,8 @@ const pickSearchEvery = 10 * time.Minute
 // any other parent isn't one, uncounted. Only once there is a candidate
 // does the pick ask the issue search for the blocked ready tasks
 // (pickSearch), and each candidate it finds blocked is passed over with no
-// request. The first of the others that pickOne picks is the one: a
+// request, but for the one read of a hit's blockers that
+// search-blocked-finds waits on (pickHitEvidence). The first of the others that pickOne picks is the one: a
 // candidate pickOne passes over leaves the next its turn. A candidate whose
 // story's branch pickOne cuts ends the pick too, with nothing picked that
 // pass (pickStory).
@@ -84,6 +85,7 @@ func (r *Runs) pickTask(ctx context.Context, ready []Ready) (bool, error) {
 	for _, c := range candidates {
 		if blocked[c.S.Number] {
 			logr.Debugf("%s/%s#%d isn't picked: the issue search finds it blocked", r.Daemon.Step.Owner, r.Daemon.Step.Repo, c.S.Number)
+			r.pickHitEvidence(ctx, c.S.Number)
 			continue
 		}
 		switch picked, err := r.pickOne(ctx, c.Ready, st, c.story); {
@@ -269,7 +271,28 @@ func (r *Runs) pickSearch(ctx context.Context) (map[int]bool, error) {
 		return nil, fmt.Errorf("the blocked ready tasks: %w", err)
 	}
 	r.pickBlocked, r.pickSearched, r.Daemon.pickStale = blocked, now, false
+	r.pickHits, r.pickHitRead = maps.Clone(blocked), false
 	return blocked, nil
+}
+
+// pickHitEvidence reads the blockers of n, a candidate the pick passes
+// over as the issue search found it blocked, so the client observes
+// search-blocked-finds (SPEC §16), as no other read is of a search hit's
+// blockers: only on a repo self-evidence runs on, as main's SPEC.md has a
+// section 16 (evidenceSpecRead), while that key has no record, and only
+// for the first hit passed over after each search, so it costs at most
+// one conditional request a search. n is passed over all the same, and a
+// failed read is only logged.
+func (r *Runs) pickHitEvidence(ctx context.Context, n int) {
+	d := r.Daemon
+	if r.pickHitRead || !r.pickHits[n] || d.Step.Evidence == nil || !d.evidenceSpec.has || d.Step.Evidence.Recorded("search-blocked-finds") {
+		return
+	}
+	r.pickHitRead = true
+	a := d.Step.Applier
+	if _, err := a.Client.Blockers(ctx, a.Owner, a.Repo, n); err != nil {
+		logr.Warnf("%s/%s#%d: reading the blockers of a search hit, for search-blocked-finds, failed: %v", a.Owner, a.Repo, n, err)
+	}
 }
 
 // pickText is the text of the pick's move.

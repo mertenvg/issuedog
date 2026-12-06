@@ -161,6 +161,21 @@ func (r *Recorder) Records() []Record {
 	return append([]Record(nil), r.records...)
 }
 
+// Recorded reports whether key has a record. A nil Recorder has none.
+func (r *Recorder) Recorded(key Key) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, rec := range r.records {
+		if rec.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
 // Unobserved returns the catalogue's keys with no record, in catalogue
 // order.
 func (r *Recorder) Unobserved() []Key {
