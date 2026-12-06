@@ -7,7 +7,8 @@
       "scope": "booking",
       "scenario": "A customer books in the same millisecond the quote expires, and the check runs just before it does.",
       "likelihood": "Rare: the window is the few milliseconds between the check and the write.",
-      "impact": "One booking at a price that has just expired, which support can refund."
+      "impact": "One booking at a price that has just expired, which support can refund.",
+      "likely": false
     }
   ],
   "decisions": [

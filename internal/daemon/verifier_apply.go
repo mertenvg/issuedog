@@ -27,11 +27,12 @@ const verifyKind = "verify"
 //	<!-- issuedog:verify-data v=1 data=<base64url(deflate(JSON))> -->
 //
 // v is the format's version, and a reader refuses any other. data is the
-// candidates as a JSON array, with the schema's field names (markerData). A
-// run's result is scratch, so this is the only copy, and it goes after the
-// comment's verify marker, whose run= it's read with, and its verify-notes
-// marker (verifyNotesMarker). Only the App's markers are read
-// (readVerifyData).
+// candidates as a JSON array, with the schema's field names (markerData), so
+// each keeps whether it's likely. A candidate kept before likely was added
+// has none, and reads as likely (wholeCandidate). A run's result is scratch,
+// so this is the only copy, and it goes after the comment's verify marker,
+// whose run= it's read with, and its verify-notes marker
+// (verifyNotesMarker). Only the App's markers are read (readVerifyData).
 const (
 	verifyDataKind    = "verify-data"
 	verifyDataVersion = "1"
@@ -73,6 +74,9 @@ type verifierFollowUp struct {
 	Scenario   string `json:"scenario"`
 	Likelihood string `json:"likelihood"`
 	Impact     string `json:"impact"`
+	// Likely is whether the scenario is likely in normal use, judged from
+	// Likelihood. nil is left out, which checkFollowUps fails.
+	Likely *bool `json:"likely"`
 }
 
 // decodeVerifier decodes a run's output. A field the types don't have is
@@ -247,9 +251,10 @@ func checkVerifier(out verifierOutput, f verifierFacts) error {
 	return fmt.Errorf("check verifier output: %w", errors.Join(errs...))
 }
 
-// checkFollowUps checks a pass's candidates: each field on one line, and
-// each scope one of scopes, exactly. With no scopes no candidate can name
-// one, so any candidate fails, as the preamble tells the run (verifierPreamble).
+// checkFollowUps checks a pass's candidates: each field on one line, each
+// scope one of scopes, exactly, and each saying whether it's likely. With no
+// scopes no candidate can name one, so any candidate fails, as the preamble
+// tells the run (verifierPreamble).
 func checkFollowUps(fs []verifierFollowUp, scopes []string, fail func(rule, format string, args ...any)) {
 	for i, c := range fs {
 		for _, field := range []struct{ name, value string }{
@@ -261,6 +266,9 @@ func checkFollowUps(fs []verifierFollowUp, scopes []string, fail func(rule, form
 		}
 		if !slices.Contains(scopes, c.Scope) {
 			fail(ruleScope, "the scope of follow-up candidate %d isn't one the repo lists", i+1)
+		}
+		if c.Likely == nil {
+			fail(ruleOutcome, "follow-up candidate %d doesn't say whether it's likely", i+1)
 		}
 	}
 }
@@ -482,14 +490,20 @@ func applyChanges(ctx context.Context, a *Applier, r Result, out verifierOutput,
 // renderPass renders the comment of a pass: the head the run judged, which
 // is git's, so it's the App's text, then its notes, the agent's text (block),
 // then each of fs, numbered from F1, as #621 names it, its fields the agent's
-// text too.
+// text too. Each one's heading line ends in the daemon's words for what
+// becomes of it: a likely one is to be filed, and a rare one noted on the
+// PR, never filed.
 func renderPass(head, notes string, fs []verifierFollowUp) string {
 	parts := []string{"The verifier passed `" + head + "`.", block(notes)}
 	if len(fs) > 0 {
-		parts = append(parts, "**Follow-up candidates, not filed yet:**")
+		parts = append(parts, "**Follow-up candidates:**")
 	}
 	for i, c := range fs {
-		parts = append(parts, fmt.Sprintf("**F%d. %s** · scope:%s\n%s", i+1, inline(ivWordingStrong(c.Title)), inline(c.Scope),
+		fate := "to be filed"
+		if c.Likely != nil && !*c.Likely {
+			fate = "noted on the PR, not filed"
+		}
+		parts = append(parts, fmt.Sprintf("**F%d. %s** · scope:%s · %s\n%s", i+1, inline(ivWordingStrong(c.Title)), inline(c.Scope), fate,
 			bullets([]string{"Scenario: " + c.Scenario, "Likelihood: " + c.Likelihood, "Impact: " + c.Impact})))
 	}
 	return strings.Join(parts, "\n\n")
@@ -582,15 +596,17 @@ func readVerifyData(c github.Comment, appSlug string) ([]verifierFollowUp, bool,
 }
 
 // candidateFields are a candidate's fields, as its JSON names them.
-var candidateFields = []string{"title", "scope", "scenario", "likelihood", "impact"}
+var candidateFields = []string{"title", "scope", "scenario", "likelihood", "impact", "likely"}
 
 // wholeCandidate reads raw, one entry of a verify-data marker's array, as a
-// whole candidate (SPEC §5): an object with exactly candidateFields as its
-// keys, in their case, each a string on one line that isn't blank
-// (oneLine), as checkFollowUps passed it. A missing field, another key, a
-// key in another case, a value that isn't a string, null among them, and an
-// empty, whitespace-only or multi-line one are each an error, naming the
-// field and not its text.
+// whole candidate (SPEC §5): an object with candidateFields as its keys, in
+// their case, each but likely a string on one line that isn't blank
+// (oneLine), as checkFollowUps passed it, and likely a JSON boolean. A
+// missing likely reads as true, as a candidate kept before the field was
+// added is filed. A missing field of the others, another key, a key in
+// another case, a value of the wrong type, null among them, and an empty,
+// whitespace-only or multi-line string are each an error, naming the field
+// and not its text.
 func wholeCandidate(raw json.RawMessage) (verifierFollowUp, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
@@ -601,8 +617,20 @@ func wholeCandidate(raw json.RawMessage) (verifierFollowUp, error) {
 			return verifierFollowUp{}, fmt.Errorf("the key %q isn't a candidate's field", key)
 		}
 	}
+	likely := true
+	if v, ok := fields["likely"]; ok {
+		if string(v) == "null" {
+			return verifierFollowUp{}, errors.New("the likely is null, not a boolean")
+		}
+		if err := json.Unmarshal(v, &likely); err != nil {
+			return verifierFollowUp{}, fmt.Errorf("the likely isn't a boolean: %w", err)
+		}
+	}
 	values := make(map[string]string, len(candidateFields))
 	for _, name := range candidateFields {
+		if name == "likely" {
+			continue
+		}
 		v, ok := fields[name]
 		if !ok {
 			return verifierFollowUp{}, fmt.Errorf("no %s", name)
@@ -621,6 +649,6 @@ func wholeCandidate(raw json.RawMessage) (verifierFollowUp, error) {
 	}
 	return verifierFollowUp{
 		Title: values["title"], Scope: values["scope"], Scenario: values["scenario"],
-		Likelihood: values["likelihood"], Impact: values["impact"],
+		Likelihood: values["likelihood"], Impact: values["impact"], Likely: &likely,
 	}, nil
 }

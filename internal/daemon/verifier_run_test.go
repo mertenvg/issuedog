@@ -356,8 +356,8 @@ func TestVerifierWholeRun(t *testing.T) {
 	}
 
 	notes, _ := pass["notes"].(string)
-	want := "The verifier passed `" + head + "`.\n\n" + notes + "\n\n**Follow-up candidates, not filed yet:**\n\n" +
-		"**F1. A quote that expires between the check and the write is still booked** · scope:booking\n" +
+	want := "The verifier passed `" + head + "`.\n\n" + notes + "\n\n**Follow-up candidates:**\n\n" +
+		"**F1. A quote that expires between the check and the write is still booked** · scope:booking · noted on the PR, not filed\n" +
 		"- Scenario: A customer books in the same millisecond the quote expires, and the check runs just before it does.\n" +
 		"- Likelihood: Rare: the window is the few milliseconds between the check and the write.\n" +
 		"- Impact: One booking at a price that has just expired, which support can refund.\n\n" +
