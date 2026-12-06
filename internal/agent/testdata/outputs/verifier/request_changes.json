@@ -11,6 +11,11 @@
       "criterion": "The booking API tells the customer how to get a new quote",
       "class": "regression",
       "detail": "`writeError` in `api/booking.go` now returns before it writes the body, so every failure, not just `410 Gone`, answers with an empty body. `TestBookingAPIOutOfStock` no longer reads it."
+    },
+    {
+      "criterion": "A quote past its expiry time can't be booked",
+      "class": "spec-drift",
+      "detail": "The booking API now refuses an expired quote with `410 Gone`, but SPEC §4.2 \"Booking a quote\" still says any quote can be booked until it's withdrawn, and the diff leaves `SPEC.md` as it was."
     }
   ],
   "decisions": [

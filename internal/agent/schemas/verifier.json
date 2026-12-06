@@ -28,8 +28,8 @@
             "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
           },
           "class": {
-            "description": "The line of the blocking bar the finding falls under.",
-            "enum": ["criterion", "regression", "code-rule", "quiet-pass", "common-scenario", "trust"]
+            "description": "The line of the blocking bar the finding falls under. A spec-drift finding's detail names the SPEC section that describes the behaviour.",
+            "enum": ["criterion", "regression", "code-rule", "spec-drift", "quiet-pass", "common-scenario", "trust"]
           },
           "detail": {
             "description": "A few lines of Markdown, without headings: what's wrong, and where.",

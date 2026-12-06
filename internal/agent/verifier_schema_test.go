@@ -14,7 +14,7 @@ var verifierVerdicts = []string{"pass", "request_changes", "question"}
 
 // verifierClasses are the blocking bar's classes, one for each line of SPEC
 // §10.2, in its order.
-var verifierClasses = []string{"criterion", "regression", "code-rule", "quiet-pass", "common-scenario", "trust"}
+var verifierClasses = []string{"criterion", "regression", "code-rule", "spec-drift", "quiet-pass", "common-scenario", "trust"}
 
 // verifierSchemaDoc is the shipped verifier schema, decoded.
 func verifierSchemaDoc(t *testing.T) map[string]any {
@@ -283,6 +283,14 @@ func TestVerifierPrompt(t *testing.T) {
 		"- `criterion`: the acceptance criterion it's tied to",
 		"- `class`: the bar's line it falls under",
 		"- `detail`: what's wrong",
+		// The spec-drift line holds only with a SPEC at the repo root,
+		// spares a diff touching no SPEC-described behaviour, is never a
+		// candidate, and its detail names the section (SPEC §10.2).
+		"`spec-drift` applies only in a checkout with `SPEC.md` at the repo root, and never otherwise.",
+		"It never fails a diff that touches no behaviour the SPEC describes, as a test-only change doesn't.",
+		"A `spec-drift` defect is a finding, never a follow-up candidate.",
+		"Its `detail` names the SPEC section, by number or heading, that describes the behaviour the diff changed.",
+		"A `spec-drift` finding's detail names the SPEC section that describes the behaviour.",
 		// A candidate's fields, and that a repeat of a filed one is never
 		// returned (SPEC §10.2).
 		"- `title`:", "- `scope`: one scope from the preamble's list, without the `scope:` prefix.",

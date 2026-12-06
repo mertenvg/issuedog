@@ -293,6 +293,45 @@ func TestVerifierPromptBar(t *testing.T) {
 	}
 }
 
+// specStagePrompt returns SPEC §12's bullet on the named stage's prompt,
+// the one that opens "The <stage>'s prompt".
+func specStagePrompt(t *testing.T, stage string) string {
+	t.Helper()
+	spec, err := os.ReadFile(filepath.Join("..", "..", "SPEC.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := strings.Cut(string(spec), "## 12. Agents and skills")
+	section, _, _ = strings.Cut(section, "\n## 13.")
+	for _, line := range strings.Split(section, "\n") {
+		if text, ok := strings.CutPrefix(strings.TrimSpace(line), "- The "+stage+"'s prompt "); ok {
+			return text
+		}
+	}
+	t.Fatalf("SPEC §12 has no bullet on the %s's prompt", stage)
+	return ""
+}
+
+// SPEC §12 names every class of the bar among the verifier's, in the bar's
+// order, and the implementer's rule to update the SPEC in the same diff.
+func TestSpecStagePromptsNameTheSpecRule(t *testing.T) {
+	t.Parallel()
+	var classes []string
+	for _, class := range verifierClasses {
+		classes = append(classes, "`"+class+"`")
+	}
+	want := strings.Join(classes[:len(classes)-1], ", ") + " and " + classes[len(classes)-1] + ", in the bar's order"
+	if got := specStagePrompt(t, "verifier"); !strings.Contains(got, want) {
+		t.Errorf("SPEC §12's verifier's prompt bullet doesn't contain %q", want)
+	}
+	implementer := specStagePrompt(t, "implementer")
+	for _, want := range []string{"to update the SPEC, `SPEC.md` at the repo root", "in the same diff", "such as a test-only change, needs none"} {
+		if !strings.Contains(implementer, want) {
+			t.Errorf("SPEC §12's implementer's prompt bullet doesn't contain %q", want)
+		}
+	}
+}
+
 // The shipped implementer's prompt says how to return commits with nothing
 // to change, as commits needs a commit past the run's start (SPEC §12).
 func TestImplementerPromptEmptyCommit(t *testing.T) {

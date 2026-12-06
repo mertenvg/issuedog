@@ -171,6 +171,25 @@ func TestRenderVerdict(t *testing.T) {
 	}
 }
 
+// A request_changes whose finding is spec-drift, the bar's SPEC line, passes
+// the check, and its comment names that class and gives the detail, which
+// names the SPEC section (SPEC §10.2).
+func TestSpecDriftFinding(t *testing.T) {
+	t.Parallel()
+	f := verifierFacts{Head: "abc", Attempt: 1, Limit: 3, Issue: 7, Notify: []string{"owner"}, Scopes: []string{"booking"}, MaxQuestions: 2, Round: 1}
+	detail := "The refusal is new, but SPEC §4.2 \"Booking a quote\" still says any quote can be booked."
+	out := verifierOutput{Verdict: verdictRequestChanges, Findings: []verifierFinding{{Criterion: "c", Class: "spec-drift", Detail: detail}}}
+	if err := checkVerifier(out, f); err != nil {
+		t.Errorf("checkVerifier = %v, want nil", err)
+	}
+	got := renderVerdict("abc", 1, 3, out)
+	for _, want := range []string{"Class: `spec-drift`", detail} {
+		if !strings.Contains(got, want) {
+			t.Errorf("renderVerdict =\n%s\nwant it to contain %q", got, want)
+		}
+	}
+}
+
 // A move into verifying with no attempt= gives a comment naming none, and
 // no readable verdict gives its one paragraph, ending in what the retry must
 // not take for a defect.

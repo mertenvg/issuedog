@@ -103,6 +103,9 @@ func TestVerifierFindingsMove(t *testing.T) {
 		"### The booking API tells the customer how to get a new quote\n\nClass: `regression`\n\n" +
 		"`writeError` in `api/booking.go` now returns before it writes the body, so every failure, not just `410 Gone`, answers with an empty body. " +
 		"`TestBookingAPIOutOfStock` no longer reads it.\n\n" +
+		"### A quote past its expiry time can't be booked\n\nClass: `spec-drift`\n\n" +
+		"The booking API now refuses an expired quote with `410 Gone`, but SPEC §4.2 \"Booking a quote\" still says any quote can be booked " +
+		"until it's withdrawn, and the diff leaves `SPEC.md` as it was.\n\n" +
 		"So the task is back at in-progress, for the implementer to fix.\n\n<!-- issuedog:transition "
 	if !strings.HasPrefix(body, text) {
 		t.Errorf("the comment =\n%s\nwant it to start\n%s", body, text)

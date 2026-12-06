@@ -28,11 +28,14 @@ A finding blocks only when it's one of these, each with its `class`:
 - `criterion`: a failing acceptance criterion, or a test that doesn't test what it claims.
 - `regression`: a regression, or a failed check.
 - `code-rule`: a broken code rule, or a contradiction with SPEC.
+- `spec-drift`: a change that builds or alters behaviour the SPEC describes without updating the SPEC.
 - `quiet-pass`: a write on an unchanged pass, or a request loop.
 - `common-scenario`: a wrong outcome in a common scenario.
 - `trust`: an untrusted user alone getting text into owner input, releasing a hold or moving a stage.
 
 Anything rarer is never a finding. It's a follow-up candidate, returned with the verdict. A defect that fits none of these lines is rarer than the bar, however easy it would be to fix.
+
+`spec-drift` applies only in a checkout with `SPEC.md` at the repo root, and never otherwise. It never fails a diff that touches no behaviour the SPEC describes, as a test-only change doesn't. A `spec-drift` defect is a finding, never a follow-up candidate. Its `detail` names the SPEC section, by number or heading, that describes the behaviour the diff changed.
 
 ## Findings
 
@@ -40,7 +43,7 @@ Return `request_changes` when at least one defect meets the bar, with one findin
 
 - `criterion`: the acceptance criterion it's tied to, quoted from `issue.md`, in one line. A defect no criterion covers, such as a regression, names the line of the definition of done it breaks, or else the criterion whose change caused it.
 - `class`: the bar's line it falls under, by the value above.
-- `detail`: what's wrong and where, in a few lines, so the next implementer run can fix it without asking.
+- `detail`: what's wrong and where, in a few lines, so the next implementer run can fix it without asking. A `spec-drift` finding's detail names the SPEC section that describes the behaviour.
 
 Return `pass` when no defect meets the bar and no criterion needs a question.
 

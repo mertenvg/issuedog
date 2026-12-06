@@ -246,6 +246,13 @@ func TestImplementerPrompt(t *testing.T) {
 		// Tests with every change, and no skip markers.
 		"Add or update tests with every source change",
 		"Add no skip markers, and delete no test file.",
+		// The SPEC at the repo root changes with the behaviour it
+		// describes, in the same diff, and not for a test-only change
+		// (SPEC §10.2, §12).
+		"When the change builds or alters behaviour the SPEC describes, update the SPEC in the same diff.",
+		"The SPEC is `SPEC.md` at the repo root, where the repo has one.",
+		"A change that touches no behaviour the SPEC describes, such as a test-only change, needs no SPEC change.",
+		"The verifier requests changes on a diff that changes SPEC-described behaviour without updating the SPEC.",
 		// The limits the preamble gives.
 		"within the line limit the preamble gives",
 		// Rule 6 counts no test lines (SPEC §10.1).
