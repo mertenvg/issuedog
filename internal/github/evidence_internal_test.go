@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -233,5 +234,38 @@ func TestEvidenceChildForgotten(t *testing.T) {
 		if !reflect.DeepEqual(o.got, tc.want) {
 			t.Errorf("with no parent %t, observed\n%q; want\n%q", tc.noParent, o.got, tc.want)
 		}
+	}
+}
+
+// Observe tells of each subject of a key once, and keeps only the newest
+// maxTold of them: one seen again after maxTold newer ones is told of
+// again, while a newer one isn't, and another key's subjects are kept
+// apart.
+func TestObserveToldBounded(t *testing.T) {
+	t.Parallel()
+	o := &observations{}
+	c := &Client{Observer: o}
+	c.Observe("closed-event-node-id", "CE_0", true, "")
+	c.Observe("closer-shape", "CE_0", true, "")
+	for i := 1; i <= maxTold; i++ {
+		c.Observe("closed-event-node-id", "CE_"+strconv.Itoa(i), true, "")
+	}
+	if n := len(o.got); n != maxTold+2 {
+		t.Fatalf("observed %d times after %d distinct subjects; want %d", n, maxTold+2, maxTold+2)
+	}
+	if n := len(c.ev.told["closed-event-node-id"].seen); n != maxTold {
+		t.Errorf("kept %d subjects of a key; want at most %d", n, maxTold)
+	}
+	c.Observe("closed-event-node-id", "CE_"+strconv.Itoa(maxTold), true, "")
+	c.Observe("closer-shape", "CE_0", true, "")
+	if n := len(o.got); n != maxTold+2 {
+		t.Errorf("observed %d times after a kept subject again; want %d", n, maxTold+2)
+	}
+	c.Observe("closed-event-node-id", "CE_0", true, "")
+	if n := len(o.got); n != maxTold+3 {
+		t.Errorf("observed %d times after a forgotten subject again; want %d", n, maxTold+3)
+	}
+	if n := len(c.ev.told["closed-event-node-id"].seen); n != maxTold {
+		t.Errorf("kept %d subjects of a key after one told again; want %d", n, maxTold)
 	}
 }
