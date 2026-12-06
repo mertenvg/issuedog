@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"testing"
 
@@ -128,5 +129,50 @@ func TestPRCCKept(t *testing.T) {
 				t.Errorf("the PR's body =\n%s\nwant\n%s", got, want)
 			}
 		})
+	}
+}
+
+// A PR body edited after the poll listed it, before the cc line's write,
+// keeps the edit under the line (#1176): the edit lands on the pass's
+// first request to PR 2, which is the body's read just before the write.
+func TestPRCCEditAfterPoll(t *testing.T) {
+	t.Parallel()
+	o := prItemOrigin(t)
+	f := prItemFake(t, o)
+	edited := "Closes #1\n\nWhat changed, edited."
+	f.BeforeRequest(func(r githubtest.Request) bool {
+		return r.Path == "/issues/2" && (r.Method == http.MethodGet || r.Method == http.MethodPatch)
+	}, func() {
+		if _, err := f.Client(t).UpdatePullRequest(context.Background(), "o", "r", 2, nil, &edited, nil); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := prCCPass(t, o)(f); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.State().PRs[0].Body, edited+"\n\ncc @"+digestRunOwner; got != want {
+		t.Errorf("the PR's body =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A PR body given a cc line after the poll listed it, before the cc line's
+// write, isn't written: the read just before the write finds the line.
+func TestPRCCLineAfterPoll(t *testing.T) {
+	t.Parallel()
+	o := prItemOrigin(t)
+	f := prItemFake(t, o)
+	edited := "Closes #1\n\nWhat changed.\n\ncc @someone"
+	f.BeforeRequest(func(r githubtest.Request) bool {
+		return r.Path == "/issues/2" && (r.Method == http.MethodGet || r.Method == http.MethodPatch)
+	}, func() {
+		if _, err := f.Client(t).UpdatePullRequest(context.Background(), "o", "r", 2, nil, &edited, nil); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := prCCPass(t, o)(f); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.State().PRs[0].Body; got != edited {
+		t.Errorf("the PR's body =\n%s\nwant\n%s", got, edited)
 	}
 }

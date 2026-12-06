@@ -180,9 +180,12 @@ func (d *Daemon) prLabel(ctx context.Context, p listedPR, task int, want string)
 // one appended, and one with a cc line already, as after a restart, is
 // left alone. A task to be read again, as after step 2 failed to move it,
 // waits for that read. It's judged from what the poll listed and the
-// answer to the last write, so an unchanged poll makes no request.
-// Iterate runs it after the digest, if Daemon.Assign is set, as it goes
-// with the PR's assignees (assignPRs). A failed write is the pass's error, and the rest
+// answer to the last write, so an unchanged poll makes no request. A body
+// the poll listed with no cc line is read again just before its write, and
+// the line goes under what that read answers, so an edit made since the
+// poll is kept, not overwritten (#1176). Iterate runs it after the digest,
+// if Daemon.Assign is set, as it goes with the PR's assignees
+// (assignPRs). A failed read or write is the pass's error, and the rest
 // carry on: the next pass writes again if the body still has no cc line.
 func (d *Daemon) prCCPass(ctx context.Context) error {
 	a := d.Step.Applier
@@ -204,6 +207,16 @@ func (d *Daemon) prCCPass(ctx context.Context) error {
 	var errs []error
 	for _, n := range slices.Sorted(maps.Keys(want)) {
 		p := d.prs[n]
+		if holdItemCCRE.MatchString(p.Body) {
+			continue
+		}
+		read, _, err := a.Client.Issues.Get(ctx, a.Owner, a.Repo, n)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read the body of PR %s/%s#%d: %w", a.Owner, a.Repo, n, err))
+			continue
+		}
+		p.Body = read.GetBody()
+		d.prs[n] = p
 		if holdItemCCRE.MatchString(p.Body) {
 			continue
 		}
