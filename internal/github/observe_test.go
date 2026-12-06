@@ -15,6 +15,8 @@ import (
 	"github.com/mertenvg/issuedog/internal/evidence"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
+	"github.com/mertenvg/issuedog/internal/logtest"
+	"github.com/mertenvg/logr/v2"
 )
 
 // observeReport is one report to an observeLog.
@@ -495,4 +497,66 @@ func TestObserveSearchHitsOwnCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	log.none(t, "search-blocked-finds")
+}
+
+// A read on every pass observes on every answer, but once its key has a
+// record, the client tells the recorder nothing more, so it logs no warning
+// of a key recorded already: not for the search's pages, an issue's
+// reactions, its blocked_by and blocking listings, or a search hit's
+// blockers, nor for a key loaded from an earlier run's records, nor for a
+// new subject of a recorded key.
+func TestObserveRecordedOnce(t *testing.T) {
+	ctx := context.Background()
+	f := githubtest.New(t, "o/r", "issuedog")
+	a, _ := observeReadyIssues(f)
+	f.AddIssueReaction(a, "owner", "+1")
+	c := rateMeterClient(t, f, func(*http.Response) {})
+	rec := &evidence.Recorder{}
+	rec.Load([]evidence.Record{{Key: "blocking-etag", Result: evidence.Confirmed}})
+	c.Observer = rec
+	stop := logtest.Capture(t, logr.All)
+	for range 3 {
+		if _, err := c.ReadyBlocked(ctx, "o", "r"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.IssueReactions(ctx, "o", "r", a); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Blockers(ctx, "o", "r", a); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Blocking(ctx, "o", "r", a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.Observe("closed-event-node-id", "CE_1", true, "seen")
+	c.Observe("closed-event-node-id", "CE_2", false, "seen")
+	logs := stop()
+	if strings.Contains(logs, "recorded") && strings.Contains(logs, "already") {
+		t.Errorf("logs = %q; want no warning of a key recorded already", logs)
+	}
+	for _, key := range []evidence.Key{"search-etag", "search-blocked-accepts", "search-blocked-order", "reactions-etag",
+		"blocked-by-etag", "blocked-by-state", "search-blocked-finds", "blocking-etag", "closed-event-node-id"} {
+		if !rec.Recorded(key) {
+			t.Errorf("%s has no record; want one", key)
+		}
+	}
+	for _, r := range rec.Records() {
+		if r.Key == "closed-event-node-id" && r.Result != evidence.Confirmed {
+			t.Errorf("closed-event-node-id recorded %s; want its first observation, confirmed", r.Result)
+		}
+	}
+}
+
+// An Observer that can't say which keys it has a record of is told of
+// each subject, as before.
+func TestObserveUnrecordedObserver(t *testing.T) {
+	t.Parallel()
+	f := githubtest.New(t, "o/r", "issuedog")
+	c, log := observedClient(t, f, nil)
+	c.Observe("closed-event-node-id", "CE_1", true, "seen")
+	c.Observe("closed-event-node-id", "CE_2", true, "seen")
+	if n := len(log.of("closed-event-node-id")); n != 2 {
+		t.Errorf("closed-event-node-id reported %d times; want twice, once a subject", n)
+	}
 }
