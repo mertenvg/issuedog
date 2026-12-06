@@ -312,3 +312,84 @@ func TestStoryAnswerAfterResumeReplay(t *testing.T) {
 		return newDaemon(t, f, o, nil).Iterate(t.Context())
 	})
 }
+
+// storyAnswerTwo files story 1 at planned with two tasks at clarifying,
+// each waiting on its own round on the story, asked before either was
+// answered: task 2's round 1, of two questions, and task 3's round 2, of
+// one. It returns the rounds' comments.
+func storyAnswerTwo(f *githubtest.Fake) (int64, int64) {
+	first := storyAnswerFiles(f)
+	task := f.AddIssue("owner", "Log an expired quote", "Log each refusal.")
+	f.SetType(task, "Task")
+	f.SetParent(task, 1)
+	f.AddLabel(task, app, "stage:clarifying")
+	return first, storyAnswerAsk(f, 1, task, 2, 1)
+}
+
+// With two tasks' rounds open on one story, a reply in words answers the
+// newer round, round 2, and sends its task, #3, to ready, while #2 waits
+// on round 1, which is still open. The next reply answers round 1, and
+// sends #2 to ready, and neither answer is written twice.
+func TestStoryAnswerTwoRoundsWords(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	storyAnswerTwo(f)
+	d := answerDaemon(t, f)
+
+	newer := f.AddComment(1, "owner", "Log it")
+	iterate(t, d)
+	key := strconv.FormatInt(newer, 10)
+	if moves := storyAnswerMoves(f, 1, key); len(moves) != 1 || !strings.Contains(moves[0], "round=2 cmd="+key+" seen="+key+" task=3 ") {
+		t.Fatalf("the story's moves keyed by the first reply = %q; want one answering round 2 for #3", moves)
+	}
+	if two, three := f.State().Issues[1].Labels, f.State().Issues[2].Labels; !slices.Contains(two, "stage:clarifying") || !slices.Contains(three, "stage:ready") {
+		t.Fatalf("after the first reply, #2's labels are %v and #3's %v; want clarifying and ready", two, three)
+	}
+
+	older := f.AddComment(1, "owner", "Refuse it")
+	iterate(t, d)
+	iterate(t, d)
+	key1 := strconv.FormatInt(older, 10)
+	if moves := storyAnswerMoves(f, 1, key1); len(moves) != 1 || !strings.Contains(moves[0], "round=1 cmd="+key1+" seen="+key1+" task=2 ") {
+		t.Errorf("the story's moves keyed by the second reply = %q; want one answering round 1 for #2", moves)
+	}
+	if moves := storyAnswerMoves(f, 2, key1); len(moves) != 1 || !strings.Contains(moves[0], "from=clarifying to=ready round=1 cmd="+key1+" story=1") {
+		t.Errorf("#2's moves keyed by the second reply = %q; want its move to ready", moves)
+	}
+	if moves := storyAnswerMoves(f, 1, key); len(moves) != 1 {
+		t.Errorf("the story's moves keyed by the first reply = %q; want one still", moves)
+	}
+	if labels := f.State().Issues[1].Labels; !slices.Contains(labels, "stage:ready") {
+		t.Errorf("after the second reply, #2's labels are %v; want stage:ready", labels)
+	}
+}
+
+// With two tasks' rounds open on one story, a 👍 on the older round
+// answers it, though a newer round is open, and sends its task to ready;
+// the newer round stays open, and a reply then answers it.
+func TestStoryAnswerTwoRoundsThumb(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	older, _ := storyAnswerTwo(f)
+	d := answerDaemon(t, f)
+
+	thumb := f.AddReaction(older, "owner", "+1")
+	iterate(t, d)
+	key := "r" + strconv.FormatInt(thumb, 10)
+	if moves := storyAnswerMoves(f, 1, key); len(moves) != 1 || !strings.Contains(moves[0], "round=1 cmd="+key+" seen=") {
+		t.Fatalf("the story's moves keyed by the 👍 = %q; want one answering round 1", moves)
+	}
+	if two, three := f.State().Issues[1].Labels, f.State().Issues[2].Labels; !slices.Contains(two, "stage:ready") || !slices.Contains(three, "stage:clarifying") {
+		t.Fatalf("after the 👍, #2's labels are %v and #3's %v; want ready and clarifying", two, three)
+	}
+
+	reply := f.AddComment(1, "owner", "Log it")
+	iterate(t, d)
+	key = strconv.FormatInt(reply, 10)
+	if moves := storyAnswerMoves(f, 1, key); len(moves) != 1 || !strings.Contains(moves[0], "round=2 cmd="+key+" seen="+key+" task=3 ") {
+		t.Errorf("the story's moves keyed by the reply = %q; want one answering round 2 for #3", moves)
+	}
+	if labels := f.State().Issues[2].Labels; !slices.Contains(labels, "stage:ready") {
+		t.Errorf("after the reply, #3's labels are %v; want stage:ready", labels)
+	}
+}
