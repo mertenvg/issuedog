@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,5 +79,53 @@ func TestConfigValue(t *testing.T) {
 	}
 	if got, ok := configValue(nil, "plan.review"); ok {
 		t.Errorf("configValue of no config = %q, want none", got)
+	}
+}
+
+// A settings draft's length counts main's value on a reset's line, as its
+// apply renders it (#1166): a draft that fits with the reset unnamed, but
+// not with main's long list named, fails the length rule.
+func TestCheckSettingsCountsMainValues(t *testing.T) {
+	t.Parallel()
+	cfg := config.Defaults()
+	cfg.Verify.TestGlobs = nil
+	for i := range 100 {
+		cfg.Verify.TestGlobs = append(cfg.Verify.TestGlobs, fmt.Sprintf("internal/package%03d/**/*_test.go", i))
+	}
+	out := interviewOutput{Outcome: outcomeSettings, Settings: []interviewSetting{
+		{Key: "stages.model.planner", Value: "x"},
+		{Key: "verify.test_globs", Reset: true},
+	}}
+	f := interviewFacts{Issue: 123, MaxQuestions: 7, Notify: []string{"mertenvg"}}
+	// Pad the value as long as the draft, with the reset unnamed, is
+	// within the limit.
+	lo, hi := 1, maxText
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		out.Settings[0].Value = strings.Repeat("x", mid)
+		if checkInterview(out, f) == nil {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	out.Settings[0].Value = strings.Repeat("x", lo)
+	if err := checkInterview(out, f); err != nil {
+		t.Fatalf("with no config on main: %v", err)
+	}
+	f.Main = cfg
+	if got := rules(checkInterview(out, f)); !slices.Equal(got, []string{ruleLength}) {
+		t.Errorf("with main's long list: rules %q, want length", got)
+	}
+	// The body checked is the one applySettings posts.
+	posted, err := renderSettingsDraft(out.Settings, settingsMainValues(cfg, out.Settings))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := configValue(cfg, "verify.test_globs"); !strings.Contains(posted, "(now `"+want+"`)") {
+		t.Errorf("the draft doesn't name main's value %q:\n%s", want, posted)
+	}
+	if n := textLen(posted); n <= maxText-textRoom {
+		t.Errorf("the posted draft is %d characters, want over %d", n, maxText-textRoom)
 	}
 }

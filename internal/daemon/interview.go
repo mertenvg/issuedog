@@ -241,6 +241,9 @@ type interviewFacts struct {
 	// Unclassed is set for the implementer's and the verifier's questions,
 	// which have no kind, so checkQuestions skips the kind rules.
 	Unclassed bool
+	// Main is the config on main, whose value of a key a settings draft's
+	// reset names (settingsMainValues), for the draft's length.
+	Main *config.Config
 }
 
 // The rules checkInterview enforces. Each failure names one.
@@ -649,11 +652,11 @@ func renderedTexts(out interviewOutput, f interviewFacts) ([]rendered, error) {
 	}
 	if out.Outcome == outcomeSettings {
 		texts := []rendered{{"revision comment", discCC(renderSettingsNote(out), f.Notify)}}
-		// Main's values aren't known here, so a reset's line is counted
-		// without one, which a few characters of textRoom cover. A draft
+		// A reset's line names main's value, as applySettings renders it,
+		// so a long one, such as a list's, counts too (#1166). A draft
 		// whose marker an entry breaks renders no body: checkSettings
 		// fails it already.
-		if body, err := renderSettingsDraft(out.Settings, nil); err == nil {
+		if body, err := renderSettingsDraft(out.Settings, settingsMainValues(f.Main, out.Settings)); err == nil {
 			texts = append(texts, rendered{"body", body})
 		}
 		return texts, nil
