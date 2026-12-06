@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -102,7 +103,7 @@ func TestPlanReviewEndedClean(t *testing.T) {
 
 // An epic whose plan comment is dirty, recorded again at plan-review by
 // the App before plan review ended, has no clean plan revision: it moves
-// to planning once, keyed event=o1003 by the record, and nothing is
+// to planning once, keyed event=o1003 by the record, with its seen, and nothing is
 // created. The move's comment says the planner writes a new plan.
 func TestPlanReviewEndedNoCleanPlan(t *testing.T) {
 	t.Parallel()
@@ -113,8 +114,8 @@ func TestPlanReviewEndedNoCleanPlan(t *testing.T) {
 	githubtest.Replay(t, setup, endedPass(t, twoStories))
 	f := run(t, setup, endedPass(t, twoStories))
 	c, m := endedMove(t, f, "o1003")
-	if m.Fields["from"] != "plan-review" || m.Fields["to"] != "planning" || m.Fields["rev"] != "" || m.Fields["body"] != "" {
-		t.Errorf("the move is %v; want plan-review → planning, naming no revision", m.Fields)
+	if m.Fields["from"] != "plan-review" || m.Fields["to"] != "planning" || m.Fields["rev"] != "" || m.Fields["body"] != "" || m.Fields["seen"] != "1001" {
+		t.Errorf("the move is %v; want plan-review → planning with seen 1001, the round's bound, naming no revision", m.Fields)
 	}
 	if want := "Plan review is no longer a stage: there's no clean plan revision, so the planner writes a new plan."; !strings.HasPrefix(c.Body, want+"\n\n") {
 		t.Errorf("the move's comment is\n%s\nwant it to start %q", c.Body, want)
@@ -204,4 +205,107 @@ func endedMoveOn(t *testing.T, p *planRun, key string) (github.Comment, github.M
 	}
 	t.Fatalf("no move keyed event=%s", key)
 	return github.Comment{}, github.Marker{}
+}
+
+// An epic, and a story, at plan-review with a clean plan revision, comment
+// 1002, and the owner's plain comment after it, 1003, a revision request
+// under the old flow, move to planning, not planned, once, keyed
+// event=o1002, with seen 1002, the round's bound at plan-review, so the
+// request is the planner's input and not passed over (#1112): the next
+// pass's step 1 👍s it as planning's input (requestPass). Nothing is
+// created, and the move's comment names the request's author.
+func TestPlanReviewEndedRequest(t *testing.T) {
+	t.Parallel()
+	for _, k := range []childPlan{twoStories, threeTasks} {
+		t.Run(k.golden, func(t *testing.T) {
+			t.Parallel()
+			setup := planLeftAtReview(k, func(t testing.TB, f *githubtest.Fake) {
+				post(t, f, 1003, "owner", "Split the second item in two, please.")
+			})
+			githubtest.Replay(t, setup, requestPass(t, k))
+			f := run(t, setup, requestPass(t, k))
+			c, m := endedMove(t, f, "o1002")
+			if m.Fields["from"] != "plan-review" || m.Fields["to"] != "planning" || m.Fields["rev"] != "" || m.Fields["body"] != "" || m.Fields["seen"] != "1002" {
+				t.Errorf("the move is %v; want plan-review → planning with seen 1002, naming no revision", m.Fields)
+			}
+			if want := "Plan review is no longer a stage: owner's comment after revision 1 of the plan asks for a change to it, so the planner writes a new plan."; !strings.HasPrefix(c.Body, want+"\n\n") {
+				t.Errorf("the move's comment is\n%s\nwant it to start %q", c.Body, want)
+			}
+			st := f.State()
+			if got := st.Issues[0].Labels; !slices.Contains(got, "stage:planning") {
+				t.Errorf("issue 1 is labelled %v, want stage:planning", got)
+			}
+			if len(st.Issues) != 1 {
+				t.Errorf("%d issues; want only issue 1, as nothing is created", len(st.Issues))
+			}
+			if got := st.Issues[0].Comments[2].Reactions; !slices.Contains(got, app+" +1") {
+				t.Errorf("the request has reactions %v; want the App's 👍, as planning's input", got)
+			}
+		})
+	}
+}
+
+// Comments after a clean plan revision that planning wouldn't take as
+// input are no revision request: an untrusted user's, and a command, which
+// step 1 rejects at plan-review. The epic still moves to planned with its
+// revision, its seen the newest comment read.
+func TestPlanReviewEndedNoRequest(t *testing.T) {
+	t.Parallel()
+	setup := planLeftAtReview(twoStories, func(t testing.TB, f *githubtest.Fake) {
+		post(t, f, 1003, "eve", "Split the second story, please.")
+		post(t, f, 1004, "owner", "/approve")
+	})
+	githubtest.Replay(t, setup, endedPass(t, twoStories))
+	f := run(t, setup, endedPass(t, twoStories))
+	checkChildren(t, f, twoStories)
+	_, m := endedMove(t, f, "o1002")
+	if m.Fields["to"] != "planned" || m.Fields["rev"] != "1" || m.Fields["seen"] != "1004" {
+		t.Errorf("the move is %v; want plan-review → planned with rev 1 and seen 1004", m.Fields)
+	}
+}
+
+// requestPass is endedPass, then step 1 on issue 1 read again, as the next
+// pass's step 1 runs it.
+func requestPass(t *testing.T, k childPlan) func(*githubtest.Fake) error {
+	return func(f *githubtest.Fake) error {
+		if err := endedPass(t, k)(f); err != nil {
+			return err
+		}
+		st := childrenStep(t, f, k)
+		s, err := st.Client.Snapshot(context.Background(), "o", "r", 1)
+		if err != nil {
+			return err
+		}
+		_, err = st.Run(context.Background(), s)
+		return err
+	}
+}
+
+// The whole loop: an epic left at plan-review with a clean plan comment
+// and the owner's plain comment after it, a revision request under the old
+// flow, moves to planning in its first pass, not planned, and the planner
+// runs on it with the request in its input.md (#1112).
+func TestPlanReviewEndedRequestRun(t *testing.T) {
+	t.Parallel()
+	p := newPlanRun(t)
+	f := p.f
+	p.outputs(plGolden(t, "epic-plan"))
+	p.n = f.AddIssue(wholeRunOwner, "Quote expiry", wholeRunBody, "type:epic")
+	f.AddLabel(p.n, app, "stage:plan-review")
+	f.AddComment(p.n, app, "Approved.\n\n<!-- issuedog:transition "+plEntry+" -->")
+	plan := f.AddComment(p.n, app, planComment(p.n, 1))
+	request := f.AddComment(p.n, wholeRunOwner, "Split the expiry check from the refund, please.")
+	p.pass()
+	_, m := endedMoveOn(t, p, fmt.Sprintf("o%d", plan))
+	if m.Fields["from"] != "plan-review" || m.Fields["to"] != "planning" || m.Fields["seen"] != strconv.FormatInt(plan, 10) {
+		t.Errorf("the move is %v; want plan-review → planning with seen %d", m.Fields, plan)
+	}
+	if p.runs() != 1 {
+		t.Fatalf("%d claude runs; want the planner's one", p.runs())
+	}
+	files := p.context(1, state.Planning)
+	if want := fmt.Sprintf("## Comment %d by %s", request, wholeRunOwner); !strings.Contains(files["input.md"], want) ||
+		!strings.Contains(files["input.md"], "Split the expiry check from the refund, please.") {
+		t.Errorf("planner run 1: input.md =\n%s\nwant the request, under %q", files["input.md"], want)
+	}
 }
