@@ -367,6 +367,25 @@ func CreatedRecord(is Issue, rev int) ([]int, bool) {
 	return found, found != nil
 }
 
+// RecordedChildren returns every child that a record of any of the plan's
+// revisions names, among is's markers that count, by number: the children
+// each revision's creation wrote. A child filed from a plan whose comment
+// was made dirty before its record, then written again, is in none (SPEC
+// §5.2).
+func RecordedChildren(is Issue) map[int]bool {
+	recorded := map[int]bool{}
+	for _, m := range is.Markers {
+		if m.Kind != "created" {
+			continue
+		}
+		children, _ := createdChildren(m.Fields["children"])
+		for _, n := range children {
+			recorded[n] = true
+		}
+	}
+	return recorded
+}
+
 // FiledRecord returns the follow-ups that the filed record of verifier
 // run run's pass names (SPEC §5, §10.2), by number in the pass's order,
 // and true, or false if there's none: the latest filed marker among is's

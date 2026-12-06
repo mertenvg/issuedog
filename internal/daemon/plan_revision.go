@@ -54,6 +54,8 @@ type planPrior struct {
 	Items []planItem // its items, as its plan-data marker keeps them
 	move  github.Comment
 	since time.Time // the plan's first approval, which its children are listed since (childrenSince)
+	// recorded holds the children its records name (childRule.Recorded).
+	recorded map[int]bool
 	// Children are the issues matched to the plan's items by their
 	// origin (childMatch), in plan order, then any other item's by
 	// number.
@@ -116,7 +118,8 @@ func planPriorOf(s *github.Snapshot, appSlug string, is state.Issue, dirty func(
 	if !ok || !moved {
 		return nil, errNoApprovedPlan
 	}
-	return &planPrior{Rev: rev.Rev, Items: plan.Items, move: move, since: childrenSince(s, appSlug, dirty, move)}, nil
+	return &planPrior{Rev: rev.Rev, Items: plan.Items, move: move, since: childrenSince(s, appSlug, dirty, move),
+		recorded: state.RecordedChildren(is)}, nil
 }
 
 // read reads the children of the plan on issue s, as creating the
@@ -151,7 +154,7 @@ func (pr *planPrior) read(ctx context.Context, st *Step, s *github.Snapshot) err
 		return fmt.Errorf("its children: %w", err)
 	}
 	maps.Copy(origins, edited)
-	found := childMatch(s.Number, a.AppSlug, subs, listed, a.inRepo, origins)
+	found, _ := childMatch(s.Number, a.AppSlug, subs, listed, a.inRepo, origins, childRule{Recorded: pr.recorded})
 	pr.Children = nil
 	byNumber := map[int]*gogithub.Issue{}
 	for _, is := range append(slices.Clone(listed), subs...) { // a sub-issue's listing wins

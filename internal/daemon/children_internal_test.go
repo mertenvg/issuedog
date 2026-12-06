@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	gogithub "github.com/google/go-github/v92/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/state"
 )
@@ -62,7 +63,7 @@ func TestChildMatch(t *testing.T) {
 		ids[is.GetNumber()] = is.GetID()
 	}
 	a := &Applier{Owner: "o", Repo: "r"}
-	got := childMatch(1, childSlug, subs, listed, a.inRepo, nil)
+	got := childFoundOf(1, subs, listed, a.inRepo, nil)
 	want := map[string]childFound{
 		"S1": {Number: 2, ID: ids[2], Linked: true},
 		"S2": {Number: 3, ID: ids[3]},
@@ -85,11 +86,11 @@ func TestChildMatch(t *testing.T) {
 	}
 
 	// Another plan's children are those of its own parent.
-	if got := childMatch(9, childSlug, nil, listed, a.inRepo, nil); !reflect.DeepEqual(got, map[string]childFound{"S3": {Number: 4, ID: ids[4]}}) {
+	if got := childFoundOf(9, nil, listed, a.inRepo, nil); !reflect.DeepEqual(got, map[string]childFound{"S3": {Number: 4, ID: ids[4]}}) {
 		t.Errorf("childMatch for #9 = %+v, want S3, #4", got)
 	}
 	// With no listing, only the sub-issues in this repo count.
-	if got := childMatch(1, childSlug, subs, nil, a.inRepo, nil); !reflect.DeepEqual(got, map[string]childFound{
+	if got := childFoundOf(1, subs, nil, a.inRepo, nil); !reflect.DeepEqual(got, map[string]childFound{
 		"S1": {Number: 2, ID: ids[2], Linked: true}, "S6": {Number: 10, ID: ids[10], Linked: true}}) {
 		t.Errorf("childMatch of the sub-issues alone = %+v, want S1, #2, and S6, #10", got)
 	}
@@ -133,12 +134,93 @@ func TestAdoptedChildMatch(t *testing.T) {
 	}
 	a := &Applier{Owner: "o", Repo: "r"}
 	origins := map[int]state.Origin{2: {Plan: 1, Rev: 1, Item: "S1", Comment: 7}}
-	if got, want := childMatch(1, childSlug, subs, listed, a.inRepo, origins), map[string]childFound{
+	if got, want := childFoundOf(1, subs, listed, a.inRepo, origins), map[string]childFound{
 		"S1": {Number: 2, ID: ids[2], Linked: true}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("childMatch = %+v\nwant %+v", got, want)
 	}
-	if got, want := childMatch(1, childSlug, subs, listed, a.inRepo, nil), map[string]childFound{
+	if got, want := childFoundOf(1, subs, listed, a.inRepo, nil), map[string]childFound{
 		"S1": {Number: 5, ID: ids[5], Linked: true}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("childMatch with no origins = %+v\nwant %+v, the App's alone", got, want)
+	}
+}
+
+// childFoundOf is childMatch's children with no childRule, so none stale.
+func childFoundOf(parent int, subs, listed []*gogithub.Issue, inRepo func(string) bool, origins map[int]state.Origin) map[string]childFound {
+	found, stale := childMatch(parent, childSlug, subs, listed, inRepo, origins, childRule{})
+	if len(stale) > 0 {
+		panic("stale children with no rule")
+	}
+	return found
+}
+
+// childMatch's rule (#1212). Before a first plan's move, at Before, the
+// App's #2, #3 and #4 were filed from a plan cut short, and are stale,
+// whether linked or not, but the person's #5, adopted by origins, isn't:
+// it's S4's child. #6 and #7, filed after, are S1's and S2's, though #2,
+// linked first, names S1 too. Once a record names #6, a revision finds it
+// as S1's child over #2, the stale one, which the first plan closed, but
+// with no record, #2, linked first, wins.
+func TestChildMatchRule(t *testing.T) {
+	t.Parallel()
+	const app = childSlug + "[bot]"
+	origin := func(item string) string {
+		return "A child.\n\n<!-- issuedog:origin plan=#1 rev=1 item=" + item + " -->"
+	}
+	f := githubtest.New(t, "o/r", childSlug)
+	f.AddIssue("owner", "Parent", "body")      // 1
+	f.AddIssue(app, "S1", origin("S1"))        // 2: stale, linked
+	f.AddIssue(app, "S2", origin("S2"))        // 3: stale, not linked
+	f.AddIssue(app, "S3", origin("S3"))        // 4: stale, linked, closed
+	f.AddIssue("owner", "S4", "Owner's words") // 5: adopted, linked
+	f.AddIssue(app, "S1 again", origin("S1"))  // 6: linked
+	f.AddIssue(app, "S2 again", origin("S2"))  // 7: not linked
+	for _, n := range []int{2, 4, 5, 6} {
+		f.SetParent(n, 1)
+	}
+	f.Close(4)
+	c := f.Client(t)
+	ctx := context.Background()
+	subs, err := c.SubIssues(ctx, "o", "r", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := c.IssuesSince(ctx, "o", "r", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[int]int64{}
+	var before time.Time
+	for _, is := range listed {
+		ids[is.GetNumber()] = is.GetID()
+		if is.GetNumber() == 6 {
+			before = is.GetCreatedAt().Time
+		}
+	}
+	a := &Applier{Owner: "o", Repo: "r"}
+	origins := map[int]state.Origin{5: {Plan: 1, Rev: 1, Item: "S4", Comment: 9}}
+
+	found, stale := childMatch(1, childSlug, subs, listed, a.inRepo, origins, childRule{Before: before})
+	if want := map[string]childFound{
+		"S1": {Number: 6, ID: ids[6], Linked: true},
+		"S2": {Number: 7, ID: ids[7]},
+		"S4": {Number: 5, ID: ids[5], Linked: true},
+	}; !reflect.DeepEqual(found, want) {
+		t.Errorf("childMatch before #6 = %+v\nwant %+v", found, want)
+	}
+	if want := []childStale{
+		{Item: "S1", childFound: childFound{Number: 2, ID: ids[2], Linked: true}},
+		{Item: "S3", childFound: childFound{Number: 4, ID: ids[4], Linked: true, Closed: true}},
+		{Item: "S2", childFound: childFound{Number: 3, ID: ids[3]}},
+	}; !reflect.DeepEqual(stale, want) {
+		t.Errorf("childMatch before #6: stale %+v\nwant %+v", stale, want)
+	}
+
+	found, stale = childMatch(1, childSlug, subs, listed, a.inRepo, origins, childRule{Recorded: map[int]bool{5: true, 6: true, 7: true}})
+	if got, want := found["S1"], (childFound{Number: 6, ID: ids[6], Linked: true}); got != want || len(stale) > 0 {
+		t.Errorf("childMatch with #6 recorded: S1's child %+v, stale %+v; want %+v, none stale", got, stale, want)
+	}
+	found, _ = childMatch(1, childSlug, subs, listed, a.inRepo, origins, childRule{})
+	if got, want := found["S1"], (childFound{Number: 2, ID: ids[2], Linked: true}); got != want {
+		t.Errorf("childMatch with no rule: S1's child %+v; want %+v, linked first", got, want)
 	}
 }
