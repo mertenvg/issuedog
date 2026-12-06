@@ -98,6 +98,35 @@ func TestDigestSpendNone(t *testing.T) {
 	}
 }
 
+// A spend record that can't be read gives a spend line with no figure,
+// rather than $0.00, until a pass reads it.
+func TestDigestSpendUnread(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "spend.json")
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := digestPinned(t)
+	o := digestSpendOrigin(t, "10")
+	d := digestSpendDaemon(t, f, o, path)
+	iterate(t, d)
+	if body, want := f.State().Issues[0].Body, "Spend this month, UTC: unknown, as the spend record can't be read; the ceiling is $10.00.\n\n"+digestList; body != want {
+		t.Errorf("body = %q; want %q", body, want)
+	}
+	digestSpendCeiling(o, "")
+	iterate(t, d)
+	if body, want := f.State().Issues[0].Body, "Spend this month, UTC: unknown, as the spend record can't be read; no ceiling is set.\n\n"+digestList; body != want {
+		t.Errorf("with no ceiling, body = %q; want %q", body, want)
+	}
+	if err := os.WriteFile(path, []byte(`{"month":"2026-01","total_usd":4,"last_run":"r0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	iterate(t, d)
+	if body, want := f.State().Issues[0].Body, "Spend this month, UTC: $4.00; no ceiling is set.\n\n"+digestList; body != want {
+		t.Errorf("once read, body = %q; want %q", body, want)
+	}
+}
+
 // The spending ceiling's item: at the ceiling it's listed first, above an
 // item that unblocks more, and announced once with the mention. A later
 // pass, a fresh daemon, a ceiling raised and lowered again in the month

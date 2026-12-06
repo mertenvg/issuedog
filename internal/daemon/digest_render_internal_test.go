@@ -697,6 +697,18 @@ func TestDigestRenderSpend(t *testing.T) {
 	}
 }
 
+// While the spend record can't be read, the spend line gives no figure,
+// and the ceiling, or that none is set.
+func TestDigestRenderSpendUnread(t *testing.T) {
+	t.Parallel()
+	if got, want := digestRenderSpendUnread(50, true), "Spend this month, UTC: unknown, as the spend record can't be read; the ceiling is $50.00."; got != want {
+		t.Errorf("with a ceiling: %q; want %q", got, want)
+	}
+	if got, want := digestRenderSpendUnread(0, false), "Spend this month, UTC: unknown, as the spend record can't be read; no ceiling is set."; got != want {
+		t.Errorf("with none: %q; want %q", got, want)
+	}
+}
+
 // The spend line goes after the pin note and before the count line, or
 // first with no note, and an empty one is left out.
 func TestDigestRenderBodySpend(t *testing.T) {
