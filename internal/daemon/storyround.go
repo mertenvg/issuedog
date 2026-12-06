@@ -95,6 +95,40 @@ func askOnStory(ctx context.Context, a *Applier, story *github.Snapshot, storyDi
 	return round, nil
 }
 
+// questionStory reads story n again, as the task is, before r's question
+// round on it (askOnStory), and returns it and its dirty content, with
+// trust for Dirty. A story with a transition keyed by r's run already, as
+// after a crash, is returned as it is. Otherwise, one that has left
+// planned for good, closed or held for a PR as a revision dropped it
+// (droppedHeld), is an error wrapping a *ruleError of rule question-story,
+// as for a task with no story, so the run is a failed attempt instead of a
+// wait no pass ends; and one not at planned for now, as while held or
+// being planned again, is an error wrapping errApplyWaits.
+func questionStory(ctx context.Context, a *Applier, trust github.Trust, n int, r Result) (*github.Snapshot, Dirt, error) {
+	story, err := a.Client.Snapshot(ctx, a.Owner, a.Repo, n)
+	if err != nil {
+		return nil, Dirt{}, err
+	}
+	dirt, err := a.Dirty(ctx, story, trust)
+	if err != nil {
+		return nil, Dirt{}, err
+	}
+	sis := state.Derive(story, a.AppSlug, dirt.Has)
+	if sis.Moved(state.Key{Field: "run", ID: r.RunID}) {
+		return story, dirt, nil
+	}
+	_, dropped := droppedHeld(sis)
+	switch {
+	case story.Closed || dropped:
+		logr.Infof("%s/%s#%d: run %s's question can't be asked on its story #%d, which is closed or dropped", a.Owner, a.Repo, r.S.Number, r.RunID, story.Number)
+		return nil, Dirt{}, &ruleError{Rule: ruleQuestionStory, Detail: fmt.Sprintf("the task's story #%d is closed or dropped, so the task asks no question", story.Number)}
+	case sis.Stage != state.Planned:
+		logr.Infof("%s/%s#%d: run %s's question waits for its story #%d, at %s, to be at %s", a.Owner, a.Repo, r.S.Number, r.RunID, story.Number, sis.Stage, state.Planned)
+		return nil, Dirt{}, fmt.Errorf("story #%d is at %s, not %s: %w", story.Number, sis.Stage, state.Planned, errApplyWaits)
+	}
+	return story, dirt, nil
+}
+
 // taskStory returns task s's story, as storyOf finds it among the
 // snapshots step 1 left, and its dirty content (Applier.Dirty, kept from
 // step 1), or nil with none, as for a task with no parent.

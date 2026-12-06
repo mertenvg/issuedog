@@ -368,7 +368,9 @@ func verdictRun(is state.Issue, runID string) bool {
 // A question is a question round on the task's story, and the owner's
 // answer starts a new round of attempts. See Verifier.applyQuestion. Its
 // notes, candidates and decisions are dropped. A story not at planned makes
-// the apply wait for a later pass (errApplyWaits).
+// the apply wait for a later pass (errApplyWaits), but one that has left
+// planned for good, closed or dropped, makes the question no readable
+// verdict, a request_changes, as for a task with no story.
 func (v *Verifier) Apply(ctx context.Context, a *Applier, r Result) error {
 	wrap := func(err error) error {
 		return fmt.Errorf("apply verifier run %s on %s/%s#%d: %w", r.RunID, a.Owner, a.Repo, r.S.Number, err)
@@ -397,6 +399,18 @@ func (v *Verifier) Apply(ctx context.Context, a *Applier, r Result) error {
 		logr.Warnf("%s/%s#%d: run %s gave no readable verdict, which counts as %s: %v", a.Owner, a.Repo, r.S.Number, r.RunID, verdictRequestChanges, err)
 		out = noVerdict(err)
 	}
+	if out.Verdict == verdictQuestion {
+		err := v.applyQuestion(ctx, a, r, out, f)
+		var rule *ruleError
+		if !errors.As(err, &rule) {
+			if err != nil {
+				return wrap(err)
+			}
+			return nil
+		}
+		logr.Warnf("%s/%s#%d: run %s's question can't be asked, which counts as %s: %v", a.Owner, a.Repo, r.S.Number, r.RunID, verdictRequestChanges, err)
+		out = noVerdict(err)
+	}
 	if out.Verdict == verdictRequestChanges {
 		if personHead(is) {
 			err = v.personChanges(ctx, r, is, out, f)
@@ -404,12 +418,6 @@ func (v *Verifier) Apply(ctx context.Context, a *Applier, r Result) error {
 			err = applyChanges(ctx, a, r, out, f)
 		}
 		if err != nil {
-			return wrap(err)
-		}
-		return nil
-	}
-	if out.Verdict == verdictQuestion {
-		if err := v.applyQuestion(ctx, a, r, out, f); err != nil {
 			return wrap(err)
 		}
 		return nil
@@ -455,21 +463,13 @@ func (v *Verifier) Apply(ctx context.Context, a *Applier, r Result) error {
 // That releases the worker (SPEC §8.1), and the task waits there for the
 // story's answer. A story not at planned, with no round of the run's on it,
 // makes the apply wait for a later pass (errApplyWaits), the task still at
-// verifying.
+// verifying; one that has left planned for good, closed or dropped, fails
+// rule question-story (questionStory), which Apply counts as no readable
+// verdict.
 func (v *Verifier) applyQuestion(ctx context.Context, a *Applier, r Result, out verifierOutput, f verifierFacts) error {
-	// The story is read again, as the task is, before its move.
-	story, err := a.Client.Snapshot(ctx, a.Owner, a.Repo, f.Story.Number)
+	story, dirt, err := questionStory(ctx, a, v.Daemon.Step.Trust, f.Story.Number, r)
 	if err != nil {
 		return fmt.Errorf("read the task's story #%d: %w", f.Story.Number, err)
-	}
-	dirt, err := a.Dirty(ctx, story, v.Daemon.Step.Trust)
-	if err != nil {
-		return fmt.Errorf("read the task's story #%d: %w", story.Number, err)
-	}
-	sis := state.Derive(story, a.AppSlug, dirt.Has)
-	if key := (state.Key{Field: "run", ID: r.RunID}); !sis.Moved(key) && sis.Stage != state.Planned {
-		logr.Infof("%s/%s#%d: run %s's question waits for its story #%d, at %s, to be at %s", a.Owner, a.Repo, r.S.Number, r.RunID, story.Number, sis.Stage, state.Planned)
-		return fmt.Errorf("story #%d is at %s, not %s: %w", story.Number, sis.Stage, state.Planned, errApplyWaits)
 	}
 	round, err := askOnStory(ctx, a, story, dirt, r, out.Questions, verifierAgent, f.Notify)
 	if err != nil {

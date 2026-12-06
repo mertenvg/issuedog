@@ -206,3 +206,36 @@ func TestVerifierStoryRoundReusesADirtyRound(t *testing.T) {
 		t.Errorf("the task's newest comment =\n%s\nwant its move naming round 3", got)
 	}
 }
+
+// A verifier's question whose story has left planned for good since step 1
+// read it, closed or dropped, doesn't wait for a later pass: it fails rule
+// question-story, which is no readable verdict, so the task goes back to
+// in-progress on findings, naming the rule, and nothing is posted on the
+// story.
+func TestVerifierStoryRoundStoryGone(t *testing.T) {
+	t.Parallel()
+	for _, tt := range storyRoundGone {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := verifierStoryFake(t, "planned")
+			out, err := json.Marshal(verifierOutput{Verdict: verdictQuestion, Questions: []interviewQuestion{storyRoundQuestion("Refuse a quote at its expiry second?")}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := storyRoundDaemon(t, f)
+			tt.change(f)
+			stories := len(f.State().Issues[0].Comments)
+			if err := (&Verifier{Daemon: d}).Apply(context.Background(), d.Step.Applier, Result{RunID: "run1", S: d.snaps[2], Output: out, Start: verifierStoryHead}); err != nil {
+				t.Fatalf("Apply = %v; want the question applied as no readable verdict, not a wait", err)
+			}
+			got := storyRoundLast(f, 2)
+			if !strings.Contains(got, "rule question-story: the task's story #1 is closed or dropped, so the task asks no question") ||
+				!strings.Contains(got, "from=verifying to=in-progress") || strings.Contains(got, "### Questions") {
+				t.Errorf("the task's newest comment =\n%s\nwant the move back to in-progress naming rule question-story, and no round", got)
+			}
+			if n := len(f.State().Issues[0].Comments); n != stories {
+				t.Errorf("the story has %d comments, want %d", n, stories)
+			}
+		})
+	}
+}

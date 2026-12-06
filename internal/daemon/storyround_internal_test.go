@@ -255,3 +255,71 @@ func TestStoryRoundMove(t *testing.T) {
 		t.Errorf("a round is open with none, or with a later move")
 	}
 }
+
+// storyRoundGone are the ways a story leaves planned for good after step
+// 1 read it at planned, each a change to f: closed, as completed or as not
+// planned, or held for a PR, as a revision dropped it (droppedHeld).
+var storyRoundGone = []struct {
+	name   string
+	change func(f *githubtest.Fake)
+}{
+	{"closed", func(f *githubtest.Fake) { f.CloseBy(1, "owner") }},
+	{"closed as not planned", func(f *githubtest.Fake) { f.CloseAs(1, "owner", "not_planned") }},
+	{"dropped", func(f *githubtest.Fake) {
+		f.RemoveLabel(1, storyRoundBot, "stage:planned")
+		f.AddLabel(1, storyRoundBot, "stage:held")
+		f.AddComment(1, storyRoundBot, "<!-- issuedog:transition from=planned to=held at=planned reason=dropped event=p20 -->")
+	}},
+}
+
+// A question whose story has left planned for good since step 1 read it,
+// closed or dropped, never gets its round, so its apply doesn't wait for
+// one, uncounted, as for a held story: it fails rule question-story, a
+// failed attempt (checkError), writing nothing, the task still at
+// in-progress (SPEC §9.1).
+func TestStoryRoundStoryGone(t *testing.T) {
+	t.Parallel()
+	for _, tt := range storyRoundGone {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := storyRoundFake(t, "planned")
+			out, err := json.Marshal(implementerOutput{Outcome: implementerQuestion, Questions: []interviewQuestion{storyRoundQuestion("Refuse a quote at its expiry second?")}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := storyRoundDaemon(t, f)
+			tt.change(f)
+			writes := len(f.Writes())
+			err = (&Implementer{Daemon: d}).Apply(context.Background(), d.Step.Applier, Result{RunID: "run1", S: d.snaps[2], Output: out})
+			var check *checkError
+			if applyWaits(err) || !errors.As(err, &check) || !strings.Contains(err.Error(), "rule question-story: the task's story #1 is closed or dropped, so the task asks no question") {
+				t.Errorf("Apply = %v; want a failed attempt on rule question-story, not a wait", err)
+			}
+			if w := f.Writes()[writes:]; len(w) != 0 {
+				t.Errorf("Apply wrote %+v; want nothing", w)
+			}
+			if labels := f.State().Issues[1].Labels; !slices.Contains(labels, "stage:in-progress") {
+				t.Errorf("the task's labels are %v, want it left at in-progress", labels)
+			}
+		})
+	}
+}
+
+// A story with the run's round on it already, as after a crash before the
+// task's move, then closed, still gets the task's move, naming that round.
+func TestStoryRoundWrittenThenClosed(t *testing.T) {
+	t.Parallel()
+	f := storyRoundFake(t, "planned", "Round 4.\n\n<!-- issuedog:transition from=planned to=planned round=4 run=run1 asker=implementer questions=1 task=2 -->")
+	out, err := json.Marshal(implementerOutput{Outcome: implementerQuestion, Questions: []interviewQuestion{storyRoundQuestion("Refuse a quote at its expiry second?")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := storyRoundDaemon(t, f)
+	f.CloseBy(1, "owner")
+	if err := (&Implementer{Daemon: d}).Apply(context.Background(), d.Step.Applier, Result{RunID: "run1", S: d.snaps[2], Output: out}); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if got := storyRoundLast(f, 2); !strings.HasSuffix(got, "from=in-progress to=clarifying round=4 run=run1 story=1 -->") {
+		t.Errorf("the task's newest comment =\n%s\nwant its move naming round 4", got)
+	}
+}
