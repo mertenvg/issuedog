@@ -247,3 +247,68 @@ func TestStoryAnswerReplay(t *testing.T) {
 		})
 	}
 }
+
+// A task held at clarifying when the owner answers its round on the story
+// gets no move then, as it isn't waiting there, and the story's answer is
+// written. Once /resume takes the task back to clarifying, the visit that
+// resumes it finds the story's answer and sends it to ready, keyed the
+// same, though nothing on the story changed. The pass after writes it
+// again nowhere.
+func TestStoryAnswerAfterResume(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	storyAnswerFiles(f)
+	d := answerDaemon(t, f)
+	f.AddComment(2, "owner", "/hold")
+	iterate(t, d)
+	if labels := f.State().Issues[1].Labels; !slices.Contains(labels, "stage:held") {
+		t.Fatalf("the task's labels are %v; want stage:held", labels)
+	}
+
+	answer := f.AddComment(1, "owner", "Refuse it")
+	iterate(t, d)
+	iterate(t, d)
+	key := strconv.FormatInt(answer, 10)
+	if story, task := storyAnswerMoves(f, 1, key), storyAnswerMoves(f, 2, key); len(story) != 1 || len(task) != 0 {
+		t.Fatalf("with the task held, the moves keyed by the answer are %q on the story and %q on the task; want one, and none", story, task)
+	}
+
+	f.AddComment(2, "owner", "/resume")
+	iterate(t, d)
+	want := fmt.Sprintf("Round 1 on story #1 has an answer, so the task goes back to `ready`.\n\n"+
+		"<!-- issuedog:transition from=clarifying to=ready round=1 cmd=%d story=1 -->", answer)
+	if moves := storyAnswerMoves(f, 2, key); !slices.Equal(moves, []string{want}) {
+		t.Errorf("after /resume, the task's moves keyed by the answer = %q; want\n%s", moves, want)
+	}
+	if labels := f.State().Issues[1].Labels; !slices.Contains(labels, "stage:ready") {
+		t.Errorf("after /resume, the task's labels are %v; want stage:ready", labels)
+	}
+	iterate(t, d)
+	if moves := storyAnswerMoves(f, 2, key); len(moves) != 1 {
+		t.Errorf("after the pass after, the task's moves keyed by the answer = %q; want one", moves)
+	}
+}
+
+// The resumed task's move to ready, a crash at each of its writes, then a
+// restart: the replay ends with the same writes, the move once (SPEC §5.2).
+func TestStoryAnswerAfterResumeReplay(t *testing.T) {
+	t.Parallel()
+	o := newOrigin(t)
+	githubtest.Replay(t, func(tb testing.TB) *githubtest.Fake {
+		f := newFake(tb)
+		storyAnswerFiles(f)
+		f.AddComment(2, "owner", "/hold")
+		if err := newDaemon(tb, f, o, nil).Iterate(tb.Context()); err != nil {
+			tb.Fatalf("the hold's pass: %v", err)
+		}
+		f.AddComment(1, "owner", "Refuse it")
+		if err := newDaemon(tb, f, o, nil).Iterate(tb.Context()); err != nil {
+			tb.Fatalf("the answer's pass: %v", err)
+		}
+		f.AddComment(2, "owner", "/resume")
+		f.ForgetWrites()
+		return f
+	}, func(f *githubtest.Fake) error {
+		return newDaemon(t, f, o, nil).Iterate(t.Context())
+	})
+}

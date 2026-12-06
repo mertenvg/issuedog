@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/mertenvg/logr/v2"
@@ -23,7 +24,9 @@ import (
 // /resume (ivHoldLatest), as the digest's question item does, is that
 // question round (taskRoundMove), and one asked on the task itself: a round
 // on its story, whose move names the story by story= (askOnStory), waits
-// for the story's answer, not the task's. Then the task's answers are its trusted,
+// for the story's answer, not the task's: one the story has written
+// already, while the task was held, sends it to ready here
+// (storyAnsweredReady). Then the task's answers are its trusted,
 // clean comments above the round bound that aren't commands, as step 1
 // gives them (state.Issue.Inputs): no App comment, no other bot's and no
 // untrusted one counts. With any, it moves the task clarifying → ready on
@@ -48,7 +51,13 @@ func (st *Step) AnswerVisit(ctx context.Context, s *github.Snapshot) error {
 	}
 	is := state.Derive(s, st.AppSlug, d.Has)
 	round := ivHoldLatest(is, true)
-	if is.Stage != state.Clarifying || !taskRoundMove(round) || round.Fields[fieldStory] != "" {
+	if is.Stage != state.Clarifying || !taskRoundMove(round) {
+		return nil
+	}
+	if round.Fields[fieldStory] != "" {
+		if err := st.storyAnsweredReady(ctx, round); err != nil {
+			return wrap(err)
+		}
 		return nil
 	}
 	counts, err := st.counted(ctx, s, d)
@@ -72,6 +81,34 @@ func (st *Step) AnswerVisit(ctx context.Context, s *github.Snapshot) error {
 	}
 	logr.Infof("%s/%s#%d: round %s has %d answers, so the task goes back to %s, keyed cmd=%d", st.Owner, st.Repo, s.Number,
 		round.Fields["round"], len(answers), state.Ready, first.ID)
+	return nil
+}
+
+// storyAnsweredReady sends a task at clarifying back to ready when the
+// round it waits on, whose move on the task names its story by story=,
+// is answered on the story already: the story's answer to that round
+// (storyAnsweredMove) is written, but the task's move isn't, as the task
+// was held when the story wrote it, and storyTaskReady writes none on a
+// task off clarifying (#1145). The story no longer waits on the round, so
+// no visit to it writes the move again; the task's visit, as its /resume
+// makes, does. The story is the snapshot the daemon holds (Step.HeldSnap):
+// with none, a closed one, or no answer to the round, it writes nothing.
+// storyTaskReady writes the move, checked first, keyed as the answer is.
+func (st *Step) storyAnsweredReady(ctx context.Context, round github.Marker) error {
+	n, err := strconv.Atoi(round.Fields[fieldStory])
+	story := st.HeldSnap(n)
+	if err != nil || story == nil || story.Closed {
+		return nil
+	}
+	d, err := st.Dirty(ctx, story, st.trustOnceTrust())
+	if err != nil {
+		return fmt.Errorf("story #%d's answer: %w", n, err)
+	}
+	for _, m := range slices.Backward(state.Derive(story, st.AppSlug, d.Has).Markers) {
+		if storyAnsweredMove(m) && m.Fields["round"] == round.Fields["round"] {
+			return st.storyTaskReady(ctx, n, m)
+		}
+	}
 	return nil
 }
 
