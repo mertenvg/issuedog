@@ -178,15 +178,16 @@ func (d *Daemon) prLabel(ctx context.Context, p listedPR, task int, want string)
 // names (waitItem.AssignPR, digestCacheOf), as the PR waits on the owner
 // at pr-open (SPEC §9, #1103): a body with no cc line outside a fence
 // (ccLineIn) gets one appended, after a fence it ends inside is closed,
-// and one with a cc line already, as after a restart, is left alone. A task to be read again, as after step 2 failed to move it,
-// waits for that read. It's judged from what the poll listed and the
-// answer to the last write, so an unchanged poll makes no request. A body
-// the poll listed with no cc line is read again just before its write, and
-// the line goes under what that read answers, so an edit made since the
-// poll is kept, not overwritten (#1176). Iterate runs it after the digest,
-// if Daemon.Assign is set, as it goes with the PR's assignees
-// (assignPRs). A failed read or write is the pass's error, and the rest
-// carry on: the next pass writes again if the body still has no cc line.
+// and one with a cc line already, as after a restart, is left alone. A
+// task to be read again, as after step 2 failed to move it, waits for
+// that read. It's judged from what the poll listed and the answer to the
+// last write, so an unchanged poll makes no request. A body the poll
+// listed with no cc line is read again just before its write, and the
+// line goes under what that read answers, so an edit made since the poll
+// is kept, not overwritten (#1176). Iterate runs it after the digest, if
+// Daemon.Assign is set, as it goes with the PR's assignees (assignPRs). A
+// failed read or write is the pass's error, and the rest carry on: the
+// next pass writes again if the body still has no cc line.
 func (d *Daemon) prCCPass(ctx context.Context) error {
 	a := d.Step.Applier
 	cc := ccLines(a.Notify)
@@ -207,8 +208,7 @@ func (d *Daemon) prCCPass(ctx context.Context) error {
 	var errs []error
 	for _, n := range slices.Sorted(maps.Keys(want)) {
 		p := d.prs[n]
-		found, open := ccLineIn(p.Body)
-		if found {
+		if found, _ := ccLineIn(p.Body); found {
 			continue
 		}
 		read, _, err := a.Client.Issues.Get(ctx, a.Owner, a.Repo, n)
@@ -218,7 +218,8 @@ func (d *Daemon) prCCPass(ctx context.Context) error {
 		}
 		p.Body = read.GetBody()
 		d.prs[n] = p
-		if found, open = ccLineIn(p.Body); found {
+		found, open := ccLineIn(p.Body)
+		if found {
 			continue
 		}
 		body := p.Body

@@ -360,7 +360,6 @@ func TestDroppedPREnd(t *testing.T) {
 // and the next pass closes it as completed, for the owner's merge.
 func TestDroppedPRNotOpen(t *testing.T) {
 	t.Parallel()
-	o := droppedPROrigin(t)
 	for name, end := range map[string]func(f *githubtest.Fake){
 		"closed": func(f *githubtest.Fake) { f.ClosePR(6, "owner") },
 		"merged": func(f *githubtest.Fake) {
@@ -370,6 +369,7 @@ func TestDroppedPRNotOpen(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			o := droppedPROrigin(t) // its own, as the merge deletes the PR's branch
 			f, r := droppedPRFake(t, o, "pr-open")
 			end(f)
 			f.ForgetWrites()
