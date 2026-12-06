@@ -18,6 +18,9 @@ type NewChild struct {
 	// Type is the org's issue type to set, by name, on a repo with issue
 	// types, or "" for none, which sends no type.
 	Type string
+	// NoParent says it's linked under no parent, as an evidence bug or a
+	// parentless task's follow-up isn't, so no sub-issue list ever shows it.
+	NoParent bool
 }
 
 // CreateChild files child as the App and returns the new issue, whose ID

@@ -174,7 +174,7 @@ func (st *Step) followUpsFile(ctx context.Context, s *github.Snapshot, run strin
 	for k, c := range children {
 		f, ok := found[c.Item]
 		if !ok {
-			if f, err = st.followUpWrite(ctx, s.Number, run, c); err != nil {
+			if f, err = st.followUpWrite(ctx, s, run, c); err != nil {
 				return fail(err)
 			}
 		}
@@ -306,14 +306,14 @@ func (st *Step) followUpsFind(ctx context.Context, s *github.Snapshot, run strin
 	return found, nil
 }
 
-// followUpWrite files c, the follow-up of a candidate of run's pass on task,
+// followUpWrite files c, the follow-up of a candidate of run's pass on task s,
 // as the App, with its title, body, labels and issue type at once
 // (CreateChild), and returns it, by its number and ID, linked under no parent
-// yet. A scope left off its labels is logged as a warning. A 422 is a failure
-// no later pass gets past (childRefused), as for an issue type the org
-// doesn't have.
-func (st *Step) followUpWrite(ctx context.Context, task int, run string, c followUpChild) (childFound, error) {
-	is, err := st.Client.CreateChild(ctx, st.Owner, st.Repo, github.NewChild{Title: c.Title, Body: c.Body, Labels: c.Labels, Type: c.IssueType})
+// yet, or ever, when s has none (NewChild.NoParent). A scope left off its
+// labels is logged as a warning. A 422 is a failure no later pass gets past
+// (childRefused), as for an issue type the org doesn't have.
+func (st *Step) followUpWrite(ctx context.Context, s *github.Snapshot, run string, c followUpChild) (childFound, error) {
+	is, err := st.Client.CreateChild(ctx, st.Owner, st.Repo, github.NewChild{Title: c.Title, Body: c.Body, Labels: c.Labels, Type: c.IssueType, NoParent: s.Parent == 0})
 	if err != nil {
 		if childRefused(err) {
 			return childFound{}, &followUpsStuck{why: fmt.Sprintf("GitHub refused to file the issue of candidate %s", c.Item),
@@ -322,10 +322,10 @@ func (st *Step) followUpWrite(ctx context.Context, task int, run string, c follo
 		return childFound{}, fmt.Errorf("file candidate %s: %w", c.Item, err)
 	}
 	n := is.GetNumber()
-	logr.Infof("%s/%s#%d: filed #%d for candidate %s of run %s's pass", st.Owner, st.Repo, task, n, c.Item, run)
+	logr.Infof("%s/%s#%d: filed #%d for candidate %s of run %s's pass", st.Owner, st.Repo, s.Number, n, c.Item, run)
 	if c.scopeLeftOff {
 		logr.Warnf("%s/%s#%d: filed #%d for candidate %s of run %s's pass without a scope label, as its scope %q isn't on config's list any more",
-			st.Owner, st.Repo, task, n, c.Item, run, c.scope)
+			st.Owner, st.Repo, s.Number, n, c.Item, run, c.scope)
 	}
 	return childFound{Number: n, ID: is.GetID()}, nil
 }

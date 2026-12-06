@@ -32,6 +32,7 @@ type createdChild struct {
 	at       time.Time
 	labels   []string
 	typ      string
+	noParent bool // it's linked under no parent (NewChild.NoParent)
 	polled   bool // a poll covering its creation listed it
 	sub      bool // its parent's sub-issue list showed it
 	listed   bool // new-issue-listed is observed
@@ -70,13 +71,16 @@ func (c *Client) evidenceCreated(owner, repo string, is *gogithub.Issue, child N
 		c.ev.children = map[string]*createdChild{}
 	}
 	ch := &createdChild{repo: strings.ToLower(owner + "/" + repo), number: is.GetNumber(), at: is.GetCreatedAt().Time,
-		labels: child.Labels, typ: child.Type}
+		labels: child.Labels, typ: child.Type, noParent: child.NoParent}
 	c.ev.children[issueSubject(ch.repo, ch.number)] = ch
 }
 
 // evidenceListed observes new-issue-listed of each child the App created
 // in owner/repo that issues, a listing of those updated since since,
-// covers: it's refuted if the listing leaves it out.
+// covers: it's refuted if the listing leaves it out. A child linked under
+// no parent has no sub-issue list to show it, so once a covering poll
+// lists it, its listing has nothing left to observe, and the poll alone
+// doesn't confirm it.
 func (c *Client) evidenceListed(owner, repo string, since time.Time, issues []*gogithub.Issue) {
 	numbers := map[int]bool{}
 	for _, is := range issues {
@@ -86,7 +90,7 @@ func (c *Client) evidenceListed(owner, repo string, since time.Time, issues []*g
 		switch {
 		case ch.repo != strings.ToLower(owner+"/"+repo) || ch.listed || since.After(ch.at):
 		case numbers[ch.number]:
-			ch.polled = true
+			ch.polled, ch.listed = true, ch.noParent
 		default:
 			ch.listed = true
 			tell("new-issue-listed", false, fmt.Sprintf("a poll since %s, before a child's creation at %s, didn't list it",
