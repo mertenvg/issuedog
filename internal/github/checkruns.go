@@ -22,12 +22,13 @@ const TipCheck = "issuedog/tip"
 // CheckRun is one check run as the daemon reads it: its ID, the commit it's
 // on, its name, its status ("queued", "in_progress" or "completed") and
 // conclusion ("" until it's completed), the ID of the App that posted it,
-// and its external_id, the reference that App gave it, or "" for none.
+// its external_id, the reference that App gave it, or "" for none, and its
+// output's summary, or "" for none.
 type CheckRun struct {
 	ID                                int64
 	HeadSHA, Name, Status, Conclusion string
 	AppID                             int64
-	ExternalID                        string
+	ExternalID, Summary               string
 }
 
 // NewCheckRun is a completed check run to post: the commit it goes on,
@@ -42,7 +43,8 @@ type NewCheckRun struct {
 // checkRunOf is the CheckRun GitHub's r describes.
 func checkRunOf(r *gogithub.CheckRun) CheckRun {
 	return CheckRun{ID: r.GetID(), HeadSHA: r.GetHeadSHA(), Name: r.GetName(), Status: r.GetStatus(),
-		Conclusion: r.GetConclusion(), AppID: r.GetApp().GetID(), ExternalID: r.GetExternalID()}
+		Conclusion: r.GetConclusion(), AppID: r.GetApp().GetID(), ExternalID: r.GetExternalID(),
+		Summary: r.GetOutput().GetSummary()}
 }
 
 // AppID is the ID of the App the client acts as, ISSUEDOG_APP_ID's

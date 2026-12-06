@@ -74,7 +74,11 @@ const (
 // conflict bug of the story, waits for the next pass. Then the App's
 // issuedog/tip checks on the tip are read, one request: the newest naming
 // the branch (tipChecked), as after a restart, or for a tip the App's merge
-// carried a check to, judges the tip, and nothing runs. A tip pushed by a
+// carried a check to, judges the tip, and nothing runs. A failure there
+// that no open issue below the story holds (failureHeld), as when a
+// conflict bug whose own head the tip is took it before its close, is
+// filed from the check's summary first (tipRefile), once: a failure to
+// file backs the tip off, as one of tipJudge's does. A tip pushed by a
 // person is checked as any other is. Then the tip is checked (tipJudge),
 // and its check posted. A failure there backs the tip off (tipFail), and
 // is returned on this pass alone, which Work returns once the rest of
@@ -137,6 +141,12 @@ func (r *Runs) tipCheck(ctx context.Context, ready []Ready, skip int) (bool, err
 			return false, fmt.Errorf("the tip of #%d's branch %s: read its checks: %w", n, branch, err)
 		}
 		if c, ok := tipChecked(runs, a.Client.AppID(), branch); ok {
+			if c.Conclusion == checkFailure && !d.failureHeld(n, tip) {
+				if err := r.tipRefile(ctx, s, branch, tip, c.Summary); err != nil {
+					d.tipFail(branch, tip, a.Client.Now())
+					return true, fmt.Errorf("the tip of #%d's branch %s: file its failure from its check: %w", n, branch, err)
+				}
+			}
 			d.tipJudge(branch, tip, c.Conclusion)
 			logr.Debugf("%s/%s#%d: its branch %s's tip %s has the App's %s naming it as %s already, so nothing runs",
 				a.Owner, a.Repo, n, branch, tip, github.TipCheck, c.Conclusion)
@@ -234,7 +244,13 @@ func (r *Runs) tipJudge(ctx context.Context, story *github.Snapshot, branch, tip
 		conclusion = checkFailure
 		logr.Infof("%s/%s#%d: its branch %s's tip %s fails its checks against main's %s, in %d rules and %d commands",
 			a.Owner, a.Repo, n, branch, tip, main, len(findings), commandsFailed(results))
-		if err := r.tipFile(ctx, story, branch, tip, base, findings, results); err != nil {
+		pri := "p" + strconv.Itoa(priority(story))
+		filing := tipFiling{Bug: renderFailureBug(n, pri, branch, tip, base, findings, results),
+			Comment: renderFailureComment(branch, tip, base, findings, results)}
+		if k := slices.IndexFunc(findings, func(f verify.Finding) bool { return f.Rule == 2 }); k >= 0 {
+			filing.Rule2 = findingSection(findings[k])
+		}
+		if err := r.tipFile(ctx, story, branch, tip, filing); err != nil {
 			return fmt.Errorf("file its failure: %w", err)
 		}
 	} else {
@@ -274,39 +290,45 @@ func (r *Runs) tipRules(ctx context.Context, f verify.Facts) ([]verify.Finding, 
 	return findings, results, nil
 }
 
+// tipFiling is what tipFile files for a failing tip, each escaped: Rule2,
+// rule 2's failure, for the human task's body (renderFailureHuman), or ""
+// for a tip that passes rule 2; Bug, the bug's body; and Comment, the
+// comment on an open failure's bug.
+type tipFiling struct {
+	Rule2, Bug, Comment string
+}
+
 // tipFile files the failure of tip, story's branch's tip, which fails its
-// checks against the story's baseline, base, with findings and the
-// commands' results (SPEC §7.5, A failure on the story branch), before
-// tipJudge posts its check:
+// checks, with f, what it files (SPEC §7.5, A failure on the story
+// branch), before tipJudge posts its check, or once tipRefile finds no
+// open issue holds it:
 //
 //   - a tip that fails rule 2, as one with no baseline does, files one
-//     human task (renderFailureHuman), whatever else it fails;
-//   - any other files one bug (renderFailureBug), naming each failed check
-//     and its output, unless a failure's bug of the story is open
-//     (failureOpenBug): then that bug gets one comment instead, naming the
-//     tip and its failed checks (renderFailureComment, failureComment).
+//     human task, whatever else it fails;
+//   - any other files one bug, naming each failed check and its output,
+//     unless a failure's bug of the story is open (failureOpenBug), other
+//     than one whose own head is tip: then that bug gets one comment
+//     instead, naming the tip and its failed checks (failureComment).
 //
 // Both file through failureFile, which finds what's filed first. A write
 // GitHub refuses with a 422 (errFailureRefused) is warned of once
 // (storyWarnOnce), and isn't an error, so the check is posted anyway and
 // the tip isn't checked again. Any other failure is returned.
-func (r *Runs) tipFile(ctx context.Context, story *github.Snapshot, branch, tip, base string, findings []verify.Finding,
-	results []verify.CommandResult) error {
+func (r *Runs) tipFile(ctx context.Context, story *github.Snapshot, branch, tip string, f tipFiling) error {
 	d := r.Daemon
 	a, n := d.Step.Applier, story.Number
 	pri := "p" + strconv.Itoa(priority(story))
 	var err error
-	if k := slices.IndexFunc(findings, func(f verify.Finding) bool { return f.Rule == 2 }); k >= 0 {
-		body, rerr := renderFailureHuman(a.Owner, a.Repo, n, pri, branch, tip, findings[k], a.Notify)
+	if f.Rule2 != "" {
+		body, rerr := renderFailureHuman(a.Owner, a.Repo, n, pri, branch, tip, f.Rule2, a.Notify)
 		if rerr != nil {
 			return fmt.Errorf("write the human task's body: %w", rerr)
 		}
 		_, err = d.failureFile(ctx, failureSpec{Story: story, Branch: branch, Tip: tip, Human: true, Title: failureHumanTitle(n, tip), Body: body})
 	} else if bug, ok := d.failureOpenBug(n, tip); ok {
-		err = d.failureComment(ctx, bug, tip, renderFailureComment(branch, tip, base, findings, results))
+		err = d.failureComment(ctx, bug, tip, f.Comment)
 	} else {
-		_, err = d.failureFile(ctx, failureSpec{Story: story, Branch: branch, Tip: tip, Title: failureBugTitle(n, tip),
-			Body: renderFailureBug(n, pri, branch, tip, base, findings, results)})
+		_, err = d.failureFile(ctx, failureSpec{Story: story, Branch: branch, Tip: tip, Title: failureBugTitle(n, tip), Body: f.Bug})
 	}
 	if errors.Is(err, errFailureRefused) {
 		d.storyWarnOnce(n, "failure:"+tip, "%s/%s#%d: its branch %s's failing tip %s isn't filed, so only its check is posted: %v",
@@ -317,6 +339,41 @@ func (r *Runs) tipFile(ctx context.Context, story *github.Snapshot, branch, tip,
 		return fmt.Errorf("the failing tip %s: %w", tip, err)
 	}
 	return nil
+}
+
+// tipRefile files the failure of tip, story's branch's tip, whose App
+// issuedog/tip naming the branch is failure, with summary, its summary,
+// escaped, when no open issue below the story holds it (failureHeld), as
+// when a conflict bug whose own head is tip took it as a comment before
+// its close (SPEC §7.5, When the branch moves under a failure's bug). It
+// files through tipFile from summary, not from the checks run again: a
+// human task when summary says the tip fails rule 2 (tipCheckRule2),
+// else a bug, or a comment on an open failure's bug of the story. As
+// failureFile finds what's filed first, and failureComment what's
+// commented, a replay or a restart files nothing more, and a closed issue
+// filed for the tip is reused.
+func (r *Runs) tipRefile(ctx context.Context, story *github.Snapshot, branch, tip, summary string) error {
+	a, n := r.Daemon.Step.Applier, story.Number
+	logr.Infof("%s/%s#%d: its branch %s's tip %s has the App's %s as failure, which no open issue below it holds, so it's filed from the check",
+		a.Owner, a.Repo, n, branch, tip, github.TipCheck)
+	f := tipFiling{Bug: renderFailureBugCheck(n, "p"+strconv.Itoa(priority(story)), branch, tip, summary),
+		Comment: renderFailureCommentCheck(branch, tip, summary)}
+	if tipCheckRule2(summary) {
+		f.Rule2 = failureCheckSummary(summary)
+	}
+	return r.tipFile(ctx, story, branch, tip, f)
+}
+
+// tipFailsText ends the first paragraph of a failing tip's check's
+// summary (renderTipCheck), which rule 2's section follows when the tip
+// fails it, as rule 2's failure stops the checks.
+const tipFailsText = " It fails its checks."
+
+// tipCheckRule2 reports whether summary, the summary of the App's
+// issuedog/tip on a tip, says the tip fails rule 2: rule 2's section,
+// headed as findingSection heads it, follows its first paragraph.
+func tipCheckRule2(summary string) bool {
+	return strings.Contains(summary, tipFailsText+"\n\n### Rule 2: ")
 }
 
 // tipMergeBasesDetail is rule 2's finding on a story branch's tip that
@@ -379,7 +436,7 @@ func renderTipCheck(story int, branch, tip, base string, fs []verify.Finding, cm
 	if len(fs) == 0 && commandsFailed(cmds) == 0 {
 		return cutText(github.Escape(intro+" The checks passed.\n\n"+tipResults(cmds)), checkSummaryMax)
 	}
-	parts := []string{intro + " It fails its checks."}
+	parts := []string{intro + tipFailsText}
 	for _, f := range fs {
 		if f.Rule == 2 {
 			parts = append(parts, findingSection(f))
