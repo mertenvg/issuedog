@@ -41,7 +41,13 @@ func doneRecord(children ...int) string {
 // of children (#277).
 func doneSnap(t *testing.T, n int, typ, golden string, children ...int) *github.Snapshot {
 	t.Helper()
-	m, err := planDataMarker(goldenPlan(t, golden))
+	return planSnap(t, n, typ, goldenPlan(t, golden), children...)
+}
+
+// planSnap is doneSnap with p as its plan's data.
+func planSnap(t *testing.T, n int, typ string, p planBody, children ...int) *github.Snapshot {
+	t.Helper()
+	m, err := planDataMarker(p)
 	if err != nil {
 		t.Fatal(err)
 	}
