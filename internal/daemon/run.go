@@ -862,10 +862,12 @@ func validated(st Stage, raw []byte, schema *agent.Schema, runErr error) (json.R
 }
 
 // schemaRefusalRE matches a failed planner run's result that shows the API
-// refused its schema: an API error that answers 400, or that names the
-// StructuredOutput tool's input_schema. A number that merely contains 400,
-// or a schema named for another reason, isn't one.
-var schemaRefusalRE = regexp.MustCompile(`(?s)\bAPI Error: (?:400\b|.*\binput_schema\b)`)
+// refused its schema: an API error that names the StructuredOutput tool's
+// input_schema, or that answers 400 naming a schema or a union keyword. A
+// 400 for another invalid request, such as a prompt over the context
+// limit, a number that merely contains 400, or a schema named outside an
+// API error, isn't one.
+var schemaRefusalRE = regexp.MustCompile(`(?s)\bAPI Error: (?:.*\binput_schema\b|400\b.*\b(?i:schema|oneOf|anyOf|allOf)\b)`)
 
 // longRunTurns is how many turns make a run long, for json-schema-long-run.
 const longRunTurns = 50
@@ -874,7 +876,7 @@ const longRunTurns = 50
 // printed raw and ended with runErr, shows of Claude Code's structured
 // output (SPEC §16): planner-schema-unions for a planner run, confirmed
 // when its output is valid against schema and refuted when it failed with
-// an API error naming the schema or answering 400, json-schema-long-run
+// an API error naming its schema, json-schema-long-run
 // for valid output after longRunTurns or more, and
 // structured-output-retries for a run that gave up on its output. It observes a run once, as resume reads
 // a waiting run's result again each pass, and tells the recorder nothing of a
@@ -897,7 +899,7 @@ func (r *Runs) runEvidence(st Stage, l Lease, raw []byte, schema *agent.Schema, 
 		case valid:
 			observeOnce(rec, "planner-schema-unions", true, fmt.Sprintf("a planner run with subtype %q returned structured output valid against its schema", res.Subtype))
 		case failed && schemaRefusalRE.MatchString(res.Result):
-			observeOnce(rec, "planner-schema-unions", false, fmt.Sprintf("a planner run failed with subtype %q and an API error naming the schema or answering 400", res.Subtype))
+			observeOnce(rec, "planner-schema-unions", false, fmt.Sprintf("a planner run failed with subtype %q and an API error naming its schema", res.Subtype))
 		}
 	}
 	if valid && turns >= longRunTurns {
