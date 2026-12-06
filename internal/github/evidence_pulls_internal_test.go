@@ -1,7 +1,9 @@
 package github
 
 import (
+	"net/http"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
@@ -46,6 +48,37 @@ func TestReviewEvidenceRefuted(t *testing.T) {
 	want := []string{
 		"reviewed-event-shape refuted: a reviewed event carried user false, a lower-case state false, submitted_at false, actor true and created_at true",
 		"review-comment-line refuted: a review comment gave line false and original_line false",
+	}
+	if !reflect.DeepEqual(o.got, want) {
+		t.Errorf("observed\n%q; want\n%q", o.got, want)
+	}
+}
+
+// A delete of one of the App's branches answered with a 422 that names a
+// ruleset's rule violation, or a 403, refutes app-bypass-delete. A 422
+// with another message, as a validation error, observes nothing.
+func TestDeleteEvidenceRefuted(t *testing.T) {
+	t.Parallel()
+	c, o := &Client{}, &observations{}
+	c.Observer = o
+	answer := func(status int, msg string) (*gogithub.Response, error) {
+		resp := &gogithub.Response{Response: &http.Response{StatusCode: status}}
+		return resp, &gogithub.ErrorResponse{Response: resp.Response, Message: msg}
+	}
+	for i, a := range []struct {
+		status int
+		msg    string
+	}{
+		{http.StatusUnprocessableEntity, "Validation Failed"},
+		{http.StatusUnprocessableEntity, "Repository rule violations found\n\nCannot delete this branch"},
+		{http.StatusForbidden, "Resource not accessible by integration"},
+	} {
+		resp, err := answer(a.status, a.msg)
+		c.evidenceDelete("o/r issuedog/"+strconv.Itoa(i)+"-task", resp, err)
+	}
+	want := []string{
+		"app-bypass-delete refuted: the App's delete of one of its branches answered 422",
+		"app-bypass-delete refuted: the App's delete of one of its branches answered 403",
 	}
 	if !reflect.DeepEqual(o.got, want) {
 		t.Errorf("observed\n%q; want\n%q", o.got, want)
