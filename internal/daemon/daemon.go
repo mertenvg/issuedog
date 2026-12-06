@@ -108,6 +108,10 @@ type Daemon struct {
 	// that the start's first poll listed, by number, with their closed_at,
 	// till the overrides are restored from them (settingsRestore).
 	settingsCandidates map[int]time.Time
+	// settingsRecords are the App's comments that the polls listed with a
+	// settings record, by ID, with their issue, till the overrides are
+	// restored: only a candidate with one is read (settingsRestore).
+	settingsRecords map[int64]int
 	// settingsFound is the set a start read from a record while
 	// SetOverrides refuses it, tried again after each reload till it takes.
 	settingsFound *settingsFound
@@ -895,6 +899,7 @@ func (d *Daemon) poll(ctx context.Context) error {
 				continue
 			}
 			d.digest.comment(a.AppSlug, n, c)
+			d.settingsComment(n, c) // for settingsRestore
 			if s := d.snaps[n]; s != nil && commentChanged(s, c) {
 				d.stale[n] = true
 			}

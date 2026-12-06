@@ -14,6 +14,7 @@ import (
 	"github.com/mertenvg/logr/v2"
 
 	"github.com/mertenvg/issuedog/internal/config"
+	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/state"
 )
 
@@ -97,12 +98,37 @@ func (d *Daemon) settingsList(is *gogithub.Issue) {
 	d.settingsCandidates[is.GetNumber()] = is.GetClosedAt().Time
 }
 
+// settingsComment records c, a comment on issue n that a poll listed, as
+// one that may hold n's settings record if it's the App's and carries a
+// whole one, till the overrides are restored. One edited since to carry
+// none is dropped.
+func (d *Daemon) settingsComment(n int, c *gogithub.IssueComment) {
+	if d.settingsRestored {
+		return
+	}
+	author := github.Author{Login: c.GetUser().GetLogin(), Type: c.GetUser().GetType()}
+	if !slices.ContainsFunc(github.TrustedMarkers(author, c.GetBody(), d.Step.AppSlug), func(m github.Marker) bool {
+		_, ok := state.SettingsRecordOf(m)
+		return ok
+	}) {
+		delete(d.settingsRecords, c.GetID())
+		return
+	}
+	if d.settingsRecords == nil {
+		d.settingsRecords = map[int64]int{}
+	}
+	d.settingsRecords[c.GetID()] = n
+}
+
 // settingsRestore restores the installation overrides once a start, after
 // its first poll: from the closed issues with the settings label it listed,
 // newest close first, it reads each and takes the newest settings record
 // in the App's clean comments (state.LatestSettingsRecord). The first
 // issue with one supplies the set, which SetOverrides applies; one with
-// none, or no longer closed with the label, is passed over. It logs what
+// none, or no longer closed with the label, is passed over. So is one
+// with no App comment the polls listed with a record (settingsComment),
+// such as a refused request, but with no read: the start's first poll
+// lists every comment, so its read would find none. It logs what
 // it restored, or that it found none. A failed read leaves the rest to the
 // next pass. A set SetOverrides refuses, such as one main's config no
 // longer takes, is logged and tried again after each reload till it
@@ -119,7 +145,15 @@ func (d *Daemon) settingsRestore(ctx context.Context) {
 	ns := slices.SortedFunc(maps.Keys(d.settingsCandidates), func(x, y int) int {
 		return cmp.Or(d.settingsCandidates[y].Compare(d.settingsCandidates[x]), cmp.Compare(y, x))
 	})
+	recorded := map[int]bool{}
+	for _, n := range d.settingsRecords {
+		recorded[n] = true
+	}
 	for _, n := range ns {
+		if !recorded[n] {
+			delete(d.settingsCandidates, n)
+			continue
+		}
 		s, err := a.Client.Snapshot(ctx, a.Owner, a.Repo, n)
 		if gone(err) {
 			delete(d.settingsCandidates, n)
@@ -139,11 +173,11 @@ func (d *Daemon) settingsRestore(ctx context.Context) {
 			delete(d.settingsCandidates, n)
 			continue
 		}
-		d.settingsRestored, d.settingsCandidates = true, nil
+		d.settingsRestored, d.settingsCandidates, d.settingsRecords = true, nil, nil
 		d.settingsTake(settingsFound{issue: n, set: set})
 		return
 	}
-	d.settingsRestored, d.settingsCandidates = true, nil
+	d.settingsRestored, d.settingsCandidates, d.settingsRecords = true, nil, nil
 	logr.Infof("%s/%s: no closed settings request has a settings record, so no installation settings overrides apply", a.Owner, a.Repo)
 }
 

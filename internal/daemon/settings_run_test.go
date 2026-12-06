@@ -323,3 +323,57 @@ func TestSettingsWholeRunInvalid(t *testing.T) {
 	p.draft("the second draft", 2, 3)
 	p.noSettings("the second draft")
 }
+
+// TestSettingsRestoreReadsOnlyRecorded: a start reads no closed settings
+// request whose comments, as its first poll lists them, hold no App
+// record, however new: the refused one, whose App comment has none, and
+// the one whose record isn't the App's. It reads the newest with an App
+// record and restores its set.
+func TestSettingsRestoreReadsOnlyRecorded(t *testing.T) {
+	p := newPlanRun(t)
+	f := p.f
+	applied := f.AddIssue(wholeRunOwner, "Run the planner on opus", "Please.", "settings")
+	f.AddComment(applied, app, settingsRecord(t, "Applied.", []config.Override{
+		{Key: "stages.model.planner", Value: "opus", Issue: applied, By: wholeRunOwner, At: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}}))
+	f.CloseBy(applied, app)
+	f.Advance(time.Minute)
+	var passed []int
+	for range 3 {
+		refused := f.AddIssue(wholeRunOwner, "Change the protected keys", "Please.", "settings")
+		f.AddComment(refused, app, "Refused.\n\n<!-- issuedog:transition from=clarifying to=closed reason=not_planned cmd=settings-refused -->")
+		f.CloseBy(refused, app)
+		f.Advance(time.Minute)
+		passed = append(passed, refused)
+	}
+	forged := f.AddIssue(wholeRunOwner, "Run the planner on sonnet", "Please.", "settings")
+	f.AddComment(forged, wholeRunOwner, settingsRecord(t, "Applied, says I.", []config.Override{
+		{Key: "stages.model.planner", Value: "haiku", Issue: forged, By: wholeRunOwner, At: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}}))
+	f.CloseBy(forged, wholeRunOwner)
+	passed = append(passed, forged)
+
+	from := len(f.Requests())
+	stop := logtest.Capture(t, logr.All)
+	p.pass()
+	logs := stop()
+	if got := p.d.Overrides(); len(got) != 1 || got[0].Value != "opus" || got[0].Issue != applied {
+		t.Errorf("Overrides() = %+v; want #%d's", got, applied)
+	}
+	if want := fmt.Sprintf("o/r#%d: restored 1 installation settings override", applied); !strings.Contains(logs, want) {
+		t.Errorf("logs %q; want %q", logs, want)
+	}
+	read := false
+	for _, r := range f.Requests()[from:] {
+		if r.Method != "GET" {
+			continue
+		}
+		read = read || r.Path == fmt.Sprintf("/issues/%d", applied)
+		for _, n := range passed {
+			if r.Path == fmt.Sprintf("/issues/%d", n) {
+				t.Errorf("the start read #%d, which has no App record: %+v", n, r)
+			}
+		}
+	}
+	if !read {
+		t.Errorf("the start never read #%d, which has the App's record", applied)
+	}
+}
