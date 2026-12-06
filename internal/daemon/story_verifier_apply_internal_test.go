@@ -303,6 +303,55 @@ func TestStoryVerifyMarker(t *testing.T) {
 	if got := storyVerifyMarker(storyVerifierOutput{Verdict: "pass"}, "r2", p, nil); len(got.Fields) != 4 || got.Fields["verdict"] != "pass" {
 		t.Errorf("a marker with no run fields = %+v", got)
 	}
+	if storyTitleTypeLatest(is) != "" {
+		t.Errorf("findings' marker %s names a title type", line)
+	}
+}
+
+// A pass's story-verify marker keeps the title type the verifier named,
+// so it reads back from the story's latest clean marker, a type with a
+// space or "%" whole; findings, or a pass after them, keep their own.
+func TestStoryVerifyMarkerTitleType(t *testing.T) {
+	t.Parallel()
+	p := storyPass{Tip: strings.Repeat("e", 40), Children: "2,3"}
+	format := func(out storyVerifierOutput, runID string) github.Marker {
+		t.Helper()
+		line, err := github.FormatMarker(storyVerifyMarker(out, runID, p, map[string]string{"title_type": "theirs"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms := github.ParseMarkers(line)
+		if len(ms) != 1 {
+			t.Fatalf("%s reads back as %d markers", line, len(ms))
+		}
+		return ms[0]
+	}
+	for _, typ := range []string{"feat", "fix", "big feat", "50%"} {
+		m := format(storyVerifierOutput{Verdict: "pass", TitleType: typ}, "r1")
+		if got := storyTitleTypeLatest(state.Issue{Markers: []github.Marker{m}}); got != typ {
+			t.Errorf("a pass with title type %q reads back %q from %+v", typ, got, m)
+		}
+	}
+	pass := format(storyVerifierOutput{Verdict: "pass", TitleType: "feat"}, "r1")
+	findings := format(storyVerifierOutput{Verdict: "findings", TitleType: "feat"}, "r2")
+	if _, ok := findings.Fields["title_type"]; ok {
+		t.Errorf("findings' marker keeps a title type: %+v", findings)
+	}
+	if got := storyTitleTypeLatest(state.Issue{Markers: []github.Marker{pass, findings}}); got != "" {
+		t.Errorf("findings after a pass read back title type %q", got)
+	}
+	later := format(storyVerifierOutput{Verdict: "pass", TitleType: "chore"}, "r3")
+	other := github.Marker{Kind: "verify-notes", Fields: map[string]string{"v": "1"}}
+	if got := storyTitleTypeLatest(state.Issue{Markers: []github.Marker{pass, findings, later, other}}); got != "chore" {
+		t.Errorf("the latest pass reads back title type %q; want chore", got)
+	}
+	if got := storyTitleTypeLatest(state.Issue{}); got != "" {
+		t.Errorf("no marker reads back title type %q", got)
+	}
+	bad := github.Marker{Kind: storyVerifyKind, Fields: map[string]string{"verdict": "pass", "title_type": "a%zz"}}
+	if got := storyTitleTypeLatest(state.Issue{Markers: []github.Marker{bad}}); got != "" {
+		t.Errorf("a title type that doesn't decode reads back %q", got)
+	}
 }
 
 // decodeStoryVerifier reads the shipped golden outputs, and refuses a
