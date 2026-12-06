@@ -79,36 +79,46 @@ func digestRenderSize(s string) int {
 // (digestRenderSettings), if there are any; then the identity marker. With
 // no items it says "Nothing is waiting on you." If the body would go over
 // digestRenderLimit, the items at the end, the lowest ranked, are cut, and
-// a line says how many.
+// a line says how many. The settings section isn't cut for items, but if
+// the body is over the limit with every item cut, the overrides at the end
+// are cut too, and a line after the section says how many (#1179).
 func digestRenderBody(note string, items []waitItem, overrides []config.Override) string {
-	var head, tail []string
+	var head []string
 	if note = strings.TrimSpace(note); note != "" {
 		head = append(head, github.Escape(defuse(note)))
 	}
-	if len(overrides) > 0 {
-		tail = append(tail, digestRenderSettings(overrides))
+	switch len(items) {
+	case 0:
+		head = append(head, "Nothing is waiting on you.")
+	case 1:
+		head = append(head, "1 item waits on you.")
+	default:
+		head = append(head, fmt.Sprintf("%d items wait on you, the ones that unblock the most first.", len(items)))
 	}
-	tail = append(tail, digestRenderIdentity)
-	if len(items) == 0 {
-		return strings.Join(slices.Concat(head, []string{"Nothing is waiting on you."}, tail), "\n\n")
-	}
-	intro := "1 item waits on you."
-	if len(items) > 1 {
-		intro = fmt.Sprintf("%d items wait on you, the ones that unblock the most first.", len(items))
-	}
-	head = append(head, intro)
 	parts := make([]string, len(items))
 	for i, it := range items {
 		parts[i] = digestRenderItem(i+1, it)
 	}
-	render := func(k int) string {
-		body := append(append([]string{}, head...), parts[:k]...)
+	render := func(k int, tail []string) string {
+		body := append(slices.Clone(head), parts[:k]...)
 		if k < len(items) {
 			body = append(body, fmt.Sprintf("…and %d more, cut to fit GitHub's limit on an issue body.", len(items)-k))
 		}
 		return strings.Join(append(body, tail...), "\n\n")
 	}
-	return render(digestRenderFit(len(items), render))
+	// settings(j) is the tail with the first j overrides.
+	settings := func(j int) []string {
+		var tail []string
+		if len(overrides) > 0 {
+			tail = append(tail, digestRenderSettings(overrides[:j]))
+		}
+		if j < len(overrides) {
+			tail = append(tail, fmt.Sprintf("…and %d more settings, cut to fit GitHub's limit on an issue body.", len(overrides)-j))
+		}
+		return append(tail, digestRenderIdentity)
+	}
+	tail := settings(digestRenderFit(len(overrides), func(j int) string { return render(0, settings(j)) }))
+	return render(digestRenderFit(len(items), func(k int) string { return render(k, tail) }), tail)
 }
 
 // digestRenderSettingsIntro starts the digest's installation settings
