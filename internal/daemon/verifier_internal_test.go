@@ -590,7 +590,8 @@ func followUpsOf(t *testing.T, a *Applier, task int) ([]followUp, error) {
 // listing of the repo, each with the run and item its origin names. A
 // sub-issue that isn't one counts for nothing: a
 // person's with the same marker, one from a plan, a pull request, and one in
-// another repo, whose number isn't this repo's. So does a follow-up of the
+// another repo, whose number isn't this repo's. So does a story finding's
+// task, whose origin names a tip, open or closed, and a follow-up of the
 // task that isn't under the story.
 func TestVerifierFollowUpsInAStory(t *testing.T) {
 	t.Parallel()
@@ -608,6 +609,9 @@ func TestVerifierFollowUpsInAStory(t *testing.T) {
 	sibling := under(bot, "A sibling's", origin(task+100, "F1"))
 	storyOwn := under(bot, "The story's", origin(story, "F2"))
 	f.CloseAs(sibling, "owner", "not_planned")
+	const tip = " tip=0123456789abcdef0123456789abcdef01234567 -->"
+	under(bot, "A story finding's task", strings.TrimSuffix(origin(story, "F1"), " -->")+tip)
+	f.CloseAs(under(bot, "A closed story finding's task", strings.TrimSuffix(origin(story, "F3"), " -->")+tip), "owner", "completed")
 	under("eve", "A person's", origin(task, "F2"))
 	under(bot, "A plan's", "<!-- issuedog:origin plan=#1 rev=1 item=T2 -->")
 	pull := under(bot, "A pull request", origin(task, "F3"))
