@@ -44,7 +44,7 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["title", "scope", "scenario", "likelihood", "impact"],
+        "required": ["title", "scope", "scenario", "likelihood", "impact", "likely"],
         "additionalProperties": false,
         "properties": {
           "title": {
@@ -71,6 +71,10 @@
             "description": "What goes wrong when it happens, in one line.",
             "type": "string",
             "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
+          },
+          "likely": {
+            "description": "true when the scenario is likely in normal use, judged from likelihood, and false when it's rare. Only a likely candidate of a pass is filed as a follow-up: a rare one goes in the task PR's 'Noted, not filed' list, with its scenario, and is never filed.",
+            "type": "boolean"
           }
         }
       }

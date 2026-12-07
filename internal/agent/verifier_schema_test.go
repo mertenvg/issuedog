@@ -111,7 +111,7 @@ func TestVerifierSchemaShape(t *testing.T) {
 }
 
 // The schema has what SPEC §12 says it holds: verdict and notes always, the
-// three verdicts, a finding's three fields, a candidate's five and a
+// three verdicts, a finding's three fields, a candidate's six and a
 // decision's two, each required, and nothing else at any of those levels.
 func TestVerifierSchemaFields(t *testing.T) {
 	t.Parallel()
@@ -128,7 +128,7 @@ func TestVerifierSchemaFields(t *testing.T) {
 	}
 	for name, want := range map[string][]string{
 		"findings":   {"criterion", "class", "detail"},
-		"follow_ups": {"title", "scope", "scenario", "likelihood", "impact"},
+		"follow_ups": {"title", "scope", "scenario", "likelihood", "impact", "likely"},
 		"decisions":  {"choice", "reason"},
 	} {
 		if got := verifierStringList(t, doc, "properties", name, "items", "required"); !slices.Equal(got, want) {
@@ -218,7 +218,7 @@ func TestVerifierBadOutputs(t *testing.T) {
 		"findings as a string":      {"request_changes", "It's broken.", []any{"findings"}, "at '/findings': got string, want array"},
 
 		// follow_ups: a title, a scope, the scenario, its likelihood and its
-		// impact, each on one line.
+		// impact, each on one line, and whether it's likely, a boolean.
 		"candidate with no title":      {"pass", remove, []any{"follow_ups", 0, "title"}, "at '/follow_ups/0': missing property 'title'"},
 		"candidate with no scope":      {"pass", remove, []any{"follow_ups", 0, "scope"}, "at '/follow_ups/0': missing property 'scope'"},
 		"candidate with no scenario":   {"pass", remove, []any{"follow_ups", 0, "scenario"}, "at '/follow_ups/0': missing property 'scenario'"},
@@ -234,6 +234,9 @@ func TestVerifierBadOutputs(t *testing.T) {
 		"multi-line scenario":          {"pass", "One.\nTwo.", []any{"follow_ups", 0, "scenario"}, "at '/follow_ups/0/scenario'"},
 		"multi-line likelihood":        {"pass", "Rare.\nReally.", []any{"follow_ups", 0, "likelihood"}, "at '/follow_ups/0/likelihood'"},
 		"multi-line impact":            {"pass", "Small.\nReally.", []any{"follow_ups", 0, "impact"}, "at '/follow_ups/0/impact'"},
+		"candidate with no likely":     {"pass", remove, []any{"follow_ups", 0, "likely"}, "at '/follow_ups/0': missing property 'likely'"},
+		"likely as a string":           {"pass", "yes", []any{"follow_ups", 0, "likely"}, "at '/follow_ups/0/likely': got string, want boolean"},
+		"null likely":                  {"pass", nil, []any{"follow_ups", 0, "likely"}, "at '/follow_ups/0/likely': got null, want boolean"},
 		"candidate with a priority":    {"pass", "p3", []any{"follow_ups", 0, "priority"}, "additional properties 'priority' not allowed"},
 
 		// questions: the interviewer's shape.
@@ -287,6 +290,11 @@ func TestVerifierPrompt(t *testing.T) {
 		// returned (SPEC §10.2).
 		"- `title`:", "- `scope`: one scope from the preamble's list, without the `scope:` prefix.",
 		"- `scenario`:", "- `likelihood`:", "- `impact`:",
+		// Whether it's likely, judged from its likelihood, decides whether it's
+		// filed or noted on the PR.
+		"- `likely`: `true` when the scenario is likely in normal use, judged from `likelihood`, and `false` when it's rare.",
+		"Only a likely candidate of a `pass` is filed as a follow-up.",
+		"A rare one goes in the task PR's 'Noted, not filed' list, with its scenario, and is never filed",
 		"Return none of the follow-ups `followups.md` lists, open or closed",
 		"Only a `pass` files its candidates: any other verdict files none.",
 		// A question only for an ambiguous criterion, in the interviewer's

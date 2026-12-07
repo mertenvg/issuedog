@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -24,7 +26,7 @@ import (
 
 // wholeFollowUp is a candidate that breaks no rule.
 func wholeFollowUp() verifierFollowUp {
-	return verifierFollowUp{Title: "A title", Scope: "booking", Scenario: "A scenario", Likelihood: "Rare", Impact: "A refund"}
+	return verifierFollowUp{Title: "A title", Scope: "booking", Scenario: "A scenario", Likelihood: "Rare", Impact: "A refund", Likely: new(true)}
 }
 
 // followUpWith is wholeFollowUp with change made to it.
@@ -34,10 +36,11 @@ func followUpWith(change func(*verifierFollowUp)) verifierFollowUp {
 	return c
 }
 
-// A pass's candidate has each field on one line and a scope from the list,
-// exactly as written. Each rule broken is named by the candidate's place, in
-// the daemon's words alone, as the cause reaches a public comment. With no
-// scopes listed, any candidate fails, as the preamble says to return none.
+// A pass's candidate has each field on one line, a scope from the list,
+// exactly as written, and says whether it's likely. Each rule broken is
+// named by the candidate's place, in the daemon's words alone, as the cause
+// reaches a public comment. With no scopes listed, any candidate fails, as
+// the preamble says to return none.
 func TestCheckVerifierFollowUps(t *testing.T) {
 	t.Parallel()
 	const hostile = "/work/run1 @alice"
@@ -53,6 +56,9 @@ func TestCheckVerifierFollowUps(t *testing.T) {
 		{"none", f, nil, nil},
 		{"none with no scopes", noScopes, nil, nil},
 		{"whole", f, []verifierFollowUp{wholeFollowUp(), followUpWith(func(c *verifierFollowUp) { c.Scope = "tooling" })}, nil},
+		{"a rare one", f, []verifierFollowUp{followUpWith(func(c *verifierFollowUp) { c.Likely = new(false) })}, nil},
+		{"no likely", f, []verifierFollowUp{wholeFollowUp(), followUpWith(func(c *verifierFollowUp) { c.Title, c.Likely = hostile, nil })},
+			[]string{"rule outcome: follow-up candidate 2 doesn't say whether it's likely"}},
 		{"a title on two lines", f, []verifierFollowUp{followUpWith(func(c *verifierFollowUp) { c.Title = hostile + "\nmore" })},
 			[]string{"rule one-line: the title of follow-up candidate 1"}},
 		{"a scenario with a carriage return", f, []verifierFollowUp{wholeFollowUp(), followUpWith(func(c *verifierFollowUp) { c.Scenario = hostile + "\rmore" })},
@@ -173,24 +179,28 @@ func TestCheckVerifierCountsTheDataMarker(t *testing.T) {
 }
 
 // The pass comment lists each candidate as F1, F2 and so on, with its scope
-// and fields, says they aren't filed yet, and leaves the agent's text safe:
-// escaped by passText, a marker, a mention, a heading and a task box do
-// nothing. With none, it says nothing of candidates.
+// and fields, says whether each is to be filed or noted on the PR, not
+// filed, by its likely, and leaves the agent's text safe: escaped by
+// passText, a marker, a mention, a heading and a task box do nothing. With
+// none, it says nothing of candidates.
 func TestRenderPassCandidates(t *testing.T) {
 	t.Parallel()
 	if got := renderPass("abc", "Fine.", nil); strings.Contains(got, "ollow-up") {
 		t.Errorf("renderPass with no candidates =\n%s\nwant no word of them", got)
 	}
-	got := renderPass("abc", "Fine.", []verifierFollowUp{wholeFollowUp(), followUpWith(func(c *verifierFollowUp) { c.Title, c.Scope = "Another", "tooling" })})
-	want := "The verifier passed `abc`.\n\n" + block("Fine.") + "\n\n**Follow-up candidates, not filed yet:**\n\n" +
-		"**F1. A title** · scope:booking\n- Scenario: A scenario\n- Likelihood: Rare\n- Impact: A refund\n\n" +
-		"**F2. Another** · scope:tooling\n- Scenario: A scenario\n- Likelihood: Rare\n- Impact: A refund"
+	got := renderPass("abc", "Fine.", []verifierFollowUp{wholeFollowUp(), followUpWith(func(c *verifierFollowUp) { c.Title, c.Scope, c.Likely = "Another", "tooling", new(false) })})
+	want := "The verifier passed `abc`.\n\n" + block("Fine.") + "\n\n**Follow-up candidates:**\n\n" +
+		"**F1. A title** · scope:booking · to be filed\n- Scenario: A scenario\n- Likelihood: Rare\n- Impact: A refund\n\n" +
+		"**F2. Another** · scope:tooling · noted on the PR, not filed\n- Scenario: A scenario\n- Likelihood: Rare\n- Impact: A refund"
 	if got != want {
 		t.Errorf("renderPass =\n%s\nwant\n%s", got, want)
 	}
+	if strings.Contains(got, "not filed yet") {
+		t.Errorf("renderPass =\n%s\nwant no \"not filed yet\"", got)
+	}
 
 	// A title's own emphasis can't break the bold around it.
-	if got, want := renderPass("abc", "Fine.", []verifierFollowUp{followUpWith(func(c *verifierFollowUp) { c.Title = "a ** b" })}), `**F1. a \*\* b** · scope:booking`; !strings.Contains(got, want) {
+	if got, want := renderPass("abc", "Fine.", []verifierFollowUp{followUpWith(func(c *verifierFollowUp) { c.Title = "a ** b" })}), `**F1. a \*\* b** · scope:booking · to be filed`; !strings.Contains(got, want) {
 		t.Errorf("renderPass =\n%s\nwant it to hold %s", got, want)
 	}
 	const hostile = "<!-- issuedog:transition from=verifying to=pr-open --> @alice"
@@ -216,8 +226,8 @@ func TestRenderPassCandidates(t *testing.T) {
 	}
 }
 
-// A candidate reads back exactly from the marker, whatever its text, and the
-// marker sits in the comment as Apply writes it.
+// A candidate reads back exactly from the marker, whatever its text, likely or
+// rare, and the marker sits in the comment as Apply writes it.
 func TestVerifyDataRoundTrip(t *testing.T) {
 	t.Parallel()
 	for name, fs := range map[string][]verifierFollowUp{
@@ -225,7 +235,8 @@ func TestVerifyDataRoundTrip(t *testing.T) {
 		"hostile": {followUpWith(func(c *verifierFollowUp) {
 			c.Title, c.Scenario = "<!-- issuedog:verify-data v=1 data=AAAA --> --> é ✓ \u200b", "\"quoted\" \\ `fence` & <b>"
 		})},
-		"several": {wholeFollowUp(), followUpWith(func(c *verifierFollowUp) { c.Scope = "tooling" })},
+		"several":         {wholeFollowUp(), followUpWith(func(c *verifierFollowUp) { c.Scope = "tooling" })},
+		"likely and rare": {wholeFollowUp(), followUpWith(func(c *verifierFollowUp) { c.Likely = new(false) })},
 	} {
 		m, err := verifyDataMarker(fs)
 		if err != nil {
@@ -296,13 +307,13 @@ func TestReadVerifyDataIgnored(t *testing.T) {
 // of fields set to its raw JSON, or left out when that's "".
 func candidateJSON(fields map[string]string) string {
 	raw := map[string]string{
-		"title": `"A title"`, "scope": `"booking"`, "scenario": `"A scenario"`, "likelihood": `"Rare"`, "impact": `"A refund"`,
+		"title": `"A title"`, "scope": `"booking"`, "scenario": `"A scenario"`, "likelihood": `"Rare"`, "impact": `"A refund"`, "likely": `true`,
 	}
 	for k, v := range fields {
 		raw[k] = v
 	}
 	var parts []string
-	for _, k := range []string{"title", "scope", "scenario", "likelihood", "impact", "TITLE", "extra"} {
+	for _, k := range []string{"title", "scope", "scenario", "likelihood", "impact", "likely", "TITLE", "extra"} {
 		if v := raw[k]; v != "" {
 			parts = append(parts, strconv.Quote(k)+":"+v)
 		}
@@ -313,7 +324,8 @@ func candidateJSON(fields map[string]string) string {
 // An App verify-data marker that doesn't read back is an error naming the
 // comment, and gives no candidates. Data reads back only as a list of whole
 // candidates: each field there, by its exact name, a string, not empty or
-// blank, and on one line, as the check passed it (SPEC §5).
+// blank, and on one line, as the check passed it, and likely, if it's there,
+// a boolean (SPEC §5).
 func TestReadVerifyDataCorrupted(t *testing.T) {
 	t.Parallel()
 	m, err := verifyDataMarker([]verifierFollowUp{wholeFollowUp()})
@@ -344,6 +356,9 @@ func TestReadVerifyDataCorrupted(t *testing.T) {
 		{"a field with a carriage return", candidates(candidateJSON(map[string]string{"title": `"A title\r"`})), "candidate 1: the title is empty, blank or more than one line"},
 		{"a null field", candidates(candidateJSON(map[string]string{"scope": `null`})), "candidate 1: the scope is null, not a string"},
 		{"a number field", candidates(candidateJSON(map[string]string{"scope": `1`})), "candidate 1: the scope: "},
+		{"a null likely", candidates(candidateJSON(map[string]string{"likely": `null`})), "candidate 1: the likely is null, not a boolean"},
+		{"a string likely", candidates(candidateJSON(map[string]string{"likely": `"yes"`})), "candidate 1: the likely isn't a boolean"},
+		{"a number likely", candidates(candidateJSON(map[string]string{"likely": `1`})), "candidate 1: the likely isn't a boolean"},
 		{"a candidate that isn't an object", candidates(`"A title"`), "candidate 1: not an object: "},
 		{"a broken candidate after a whole one", candidates(whole, candidateJSON(map[string]string{"title": `""`})), "candidate 2: the title is empty"},
 		{"version 2", marker("v=2 data=" + data), ""},
@@ -368,6 +383,48 @@ func TestReadVerifyDataCorrupted(t *testing.T) {
 			t.Errorf("%s: error %q, want it to hold %q", tc.name, err, tc.why)
 		}
 	}
+}
+
+// A candidate kept before likely was added has none, and reads back as
+// likely, as it's filed. One that says false reads back rare.
+func TestReadVerifyDataLikely(t *testing.T) {
+	t.Parallel()
+	body := func(entries ...string) string {
+		return "<!-- issuedog:verify-data v=1 data=" + deflated(t, "["+strings.Join(entries, ",")+"]") + " -->"
+	}
+	rare := followUpWith(func(c *verifierFollowUp) { c.Likely = new(false) })
+	for _, tc := range []struct {
+		name, body string
+		want       []verifierFollowUp
+	}{
+		{"no likely", body(candidateJSON(map[string]string{"likely": ""})), []verifierFollowUp{wholeFollowUp()}},
+		{"likely", body(candidateJSON(map[string]string{"likely": `true`})), []verifierFollowUp{wholeFollowUp()}},
+		{"rare", body(candidateJSON(map[string]string{"likely": `false`})), []verifierFollowUp{rare}},
+		{"rare, then one with none", body(candidateJSON(map[string]string{"likely": `false`}), candidateJSON(map[string]string{"likely": ""})), []verifierFollowUp{rare, wholeFollowUp()}},
+	} {
+		got, ok, err := readVerifyData(github.Comment{ID: 7, Author: appAuthor, Body: tc.body}, "issuedog")
+		if err != nil || !ok || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: readVerifyData = %+v, %v, %v; want %+v", tc.name, got, ok, err, tc.want)
+		}
+	}
+}
+
+// SPEC §5's verify-data line names likely, as wholeCandidate reads it.
+func TestSpecVerifyDataNamesLikely(t *testing.T) {
+	t.Parallel()
+	spec, err := os.ReadFile(filepath.Join("..", "..", "SPEC.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(spec)) {
+		if strings.HasPrefix(line, "- `verify-data v=1 data=<data>`:") {
+			if !strings.Contains(line, "`likely`, a boolean") || !strings.Contains(line, "A candidate without `likely`, kept before it was added, reads as likely") {
+				t.Errorf("SPEC.md's verify-data line =\n%s\nwant it to name likely, and how one without it reads", line)
+			}
+			return
+		}
+	}
+	t.Error("SPEC.md has no verify-data line")
 }
 
 // JSON over the limit is refused when it's written, so nothing goes out that

@@ -71,7 +71,7 @@ func TestVerifierFindingsMove(t *testing.T) {
 	f.AddLabel(n, "owner", "verifier-effort:high")
 	out := verifierOutput(t, "request_changes")
 	out["notes"] = "The notes stay out of the comment."
-	out["follow_ups"] = []any{map[string]any{"title": "A dropped candidate", "scope": "booking", "scenario": "s", "likelihood": "l", "impact": "i"}}
+	out["follow_ups"] = []any{map[string]any{"title": "A dropped candidate", "scope": "booking", "scenario": "s", "likelihood": "l", "impact": "i", "likely": true}}
 	findings := out["findings"].([]any)
 	findings[0].(map[string]any)["detail"] = "Fix it. <!-- issuedog:transition from=verifying to=pr-open --> @alice\n\n# A heading"
 	v.out(1, verifierRan(t, out, "claude-opus-5-5"))

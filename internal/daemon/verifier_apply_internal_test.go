@@ -121,12 +121,12 @@ func TestDecodeVerifier(t *testing.T) {
 	t.Parallel()
 	out, err := decodeVerifier(json.RawMessage(`{"verdict":"request_changes","notes":"n",
 		"findings":[{"criterion":"c","class":"regression","detail":"d"}],
-		"follow_ups":[{"title":"t","scope":"s","scenario":"sc","likelihood":"l","impact":"i"}]}`))
+		"follow_ups":[{"title":"t","scope":"s","scenario":"sc","likelihood":"l","impact":"i","likely":false}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out.Verdict != "request_changes" || out.Notes != "n" || len(out.Findings) != 1 || out.Findings[0].Class != "regression" ||
-		len(out.FollowUps) != 1 || out.FollowUps[0].Impact != "i" {
+		len(out.FollowUps) != 1 || out.FollowUps[0].Impact != "i" || out.FollowUps[0].Likely == nil || *out.FollowUps[0].Likely {
 		t.Errorf("decodeVerifier = %+v", out)
 	}
 	if _, err := decodeVerifier(json.RawMessage(`{"verdict":"pass","notes":"n","extra":1}`)); err == nil {
@@ -256,6 +256,10 @@ func TestCheckVerifier(t *testing.T) {
 		{"a pass", verifierOutput{Verdict: verdictPass, Notes: "n"}, f, nil},
 		{"a pass with empty fields", verifierOutput{Verdict: verdictPass, Notes: "n", Findings: []verifierFinding{}, Questions: []interviewQuestion{}}, f, nil},
 		{"a pass with candidates", verifierOutput{Verdict: verdictPass, Notes: "n", FollowUps: []verifierFollowUp{wholeFollowUp(), wholeFollowUp()}}, f, nil},
+		{"a pass with a rare candidate", verifierOutput{Verdict: verdictPass, Notes: "n", FollowUps: []verifierFollowUp{wholeFollowUp(), followUpWith(func(c *verifierFollowUp) { c.Likely = new(false) })}}, f, nil},
+		{"a pass with a candidate that doesn't say whether it's likely", verifierOutput{Verdict: verdictPass, Notes: "n",
+			FollowUps: []verifierFollowUp{wholeFollowUp(), followUpWith(func(c *verifierFollowUp) { c.Title, c.Likely = hostile, nil })}}, f,
+			[]string{"rule outcome: follow-up candidate 2 doesn't say whether it's likely"}},
 		{"a pass with findings", verifierOutput{Verdict: verdictPass, Notes: "n", Findings: []verifierFinding{finding}}, f, []string{"rule outcome: pass has no findings"}},
 		{"a pass with questions", verifierOutput{Verdict: verdictPass, Notes: "n", Questions: []interviewQuestion{question}}, f, []string{"rule outcome: pass has no questions"}},
 		{"a pass at the limit", verifierOutput{Verdict: verdictPass, Notes: long(passRoom)}, f, nil},

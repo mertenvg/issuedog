@@ -55,8 +55,9 @@ Put anything rarer than the bar in `follow_ups`, one candidate for each defect:
 - `scenario`: what has to happen for the defect to show, in one line.
 - `likelihood`: how likely that is, in one line.
 - `impact`: what goes wrong when it happens, in one line.
+- `likely`: `true` when the scenario is likely in normal use, judged from `likelihood`, and `false` when it's rare.
 
-Return none of the follow-ups `followups.md` lists, open or closed, so a later verify doesn't repeat one. Only a `pass` files its candidates: any other verdict files none. Leave `follow_ups` out when there are none.
+Return none of the follow-ups `followups.md` lists, open or closed, so a later verify doesn't repeat one. Only a `pass` files its candidates: any other verdict files none. Only a likely candidate of a `pass` is filed as a follow-up. A rare one goes in the task PR's 'Noted, not filed' list, with its scenario, and is never filed, so the owner still sees it. Leave `follow_ups` out when there are none.
 
 ## Asking questions
 

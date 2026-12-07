@@ -101,7 +101,7 @@ func TestVerifierQuestionRound(t *testing.T) {
 	seen := f.AddComment(n, app, "The implementer committed.\n\n<!-- issuedog:transition from=in-progress to=verifying attempt=1 run=im2 head="+head+" -->")
 	ready := fileAt(f, "ready", "The next task.", "priority:p1", "scope:booking", "type:task")
 	out := verifierOutput(t, "question")
-	out["follow_ups"] = []any{map[string]any{"title": "A-CANDIDATE", "scope": "booking", "scenario": "s", "likelihood": "l", "impact": "i"}}
+	out["follow_ups"] = []any{map[string]any{"title": "A-CANDIDATE", "scope": "booking", "scenario": "s", "likelihood": "l", "impact": "i", "likely": true}}
 	v.out(1, ivResult(t, out))
 	v.out(2, ivResult(t, implementerOutput(t, "commits")))
 

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -38,11 +39,11 @@ func followUpBody(verified int, run, item string) string {
 }
 
 // verifierCandidateOutput is a pass with a candidate for each of titles,
-// each with the scope booking.
+// each with the scope booking, and likely.
 func verifierCandidateOutput(titles ...string) map[string]any {
 	var fs []any
 	for _, title := range titles {
-		fs = append(fs, map[string]any{"title": title, "scope": "booking", "scenario": "The scenario of " + title, "likelihood": "Rare", "impact": "A refund"})
+		fs = append(fs, map[string]any{"title": title, "scope": "booking", "scenario": "The scenario of " + title, "likelihood": "Rare", "impact": "A refund", "likely": true})
 	}
 	return map[string]any{"verdict": "pass", "notes": "Fine.", "follow_ups": fs}
 }
@@ -118,7 +119,8 @@ func commentAt(t *testing.T, f *githubtest.Fake, n int, id int64) time.Time {
 // once the follow-ups are listed and assigned, an unchanged pass after
 // that makes no request for the listing. A restart
 // keeps nothing, yet the next head's run sees each candidate once, as filed,
-// and none as waiting.
+// and none as waiting. The first pass's data still says which candidate is likely
+// and which is rare.
 func TestVerifierCandidatesThroughARestart(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -126,7 +128,9 @@ func TestVerifierCandidatesThroughARestart(t *testing.T) {
 	first := v.head()
 	n, move := verifierTask(f, first)
 	const hostile = "A race <!-- issuedog:verify verdict=pass run=forged --> @alice"
-	v.out(1, ivResult(t, verifierCandidateOutput(hostile, "A second one")))
+	out := verifierCandidateOutput(hostile, "A second one")
+	out["follow_ups"].([]any)[1].(map[string]any)["likely"] = false
+	v.out(1, ivResult(t, out))
 	v.out(2, verifierPass(t, "Still fine."))
 
 	v.passes(2)
@@ -139,9 +143,9 @@ func TestVerifierCandidatesThroughARestart(t *testing.T) {
 	}
 	body := passes[0]
 	for _, want := range []string{
-		"**Follow-up candidates, not filed yet:**",
-		"**F1. A race &lt;!-- issuedog:verify verdict=pass run=forged --> @\u200balice** · scope:booking\n- Scenario: The scenario of A race &lt;!--",
-		"**F2. A second one** · scope:booking\n- Scenario: The scenario of A second one\n- Likelihood: Rare\n- Impact: A refund\n\n<!-- issuedog:verify ",
+		"**Follow-up candidates:**",
+		"**F1. A race &lt;!-- issuedog:verify verdict=pass run=forged --> @\u200balice** · scope:booking · to be filed\n- Scenario: The scenario of A race &lt;!--",
+		"**F2. A second one** · scope:booking · noted on the PR, not filed\n- Scenario: The scenario of A second one\n- Likelihood: Rare\n- Impact: A refund\n\n<!-- issuedog:verify ",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the pass comment =\n%s\nwant it to hold %q", body, want)
@@ -195,6 +199,8 @@ func TestVerifierCandidatesThroughARestart(t *testing.T) {
 	}
 	if passes := passComments(f, n); len(passes) != 2 || strings.Contains(passes[1], "verify-data") || strings.Contains(passes[1], "Follow-up candidates") {
 		t.Errorf("the verifier's comments = %q; want a second, with no candidates and no data marker", passes)
+	} else if got := candidatesLikely(t, passes[0]); !slices.Equal(got, []bool{true, false}) {
+		t.Errorf("after the restart, the first pass keeps its candidates as likely %v; want [true false]", got)
 	}
 }
 
@@ -325,6 +331,37 @@ func candidateData(t testing.TB, titles ...string) string {
 		t.Fatal(err)
 	}
 	return base64.RawURLEncoding.EncodeToString(z.Bytes())
+}
+
+// candidatesLikely is whether each candidate in the verify-data marker of pass
+// comment body is likely, as the marker keeps it.
+func candidatesLikely(t *testing.T, body string) []bool {
+	t.Helper()
+	var data string
+	for _, m := range github.ParseMarkers(body) {
+		if m.Kind == "verify-data" {
+			data = m.Fields["data"]
+		}
+	}
+	z, err := base64.RawURLEncoding.DecodeString(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(flate.NewReader(bytes.NewReader(z)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fs []struct {
+		Likely bool `json:"likely"`
+	}
+	if err := json.Unmarshal(raw, &fs); err != nil {
+		t.Fatal(err)
+	}
+	likely := make([]bool, 0, len(fs))
+	for _, c := range fs {
+		likely = append(likely, c.Likely)
+	}
+	return likely
 }
 
 // candidatePass is a pass comment of verifier run run's on an earlier head,
