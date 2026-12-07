@@ -155,7 +155,9 @@ func oneDataMarker(c github.Comment, appSlug, kind, version string) (github.Mark
 // pr-text marker on its move to verifying (readPRText), or nil for a move
 // with none, as one made by hand, and SummaryLink, that move's comment; the
 // verifier's notes, from its pass comment's verify-notes marker
-// (readVerifyNotes), and VerifierLink, that comment; the head the pass
+// (readVerifyNotes), and VerifierLink, that comment; Noted, the pass's
+// rare candidates, from its verify-data marker (readVerifyData,
+// candidateRare), which are noted on the PR and never filed; the head the pass
 // verified, and Main, the SHA its checks ran against, main's, or for a
 // task in a story, its story branch's tip, with Base, that branch, and
 // Story, the story's number, which are empty for a task with no parent;
@@ -172,6 +174,7 @@ type prSource struct {
 	Summary      *implementerSummary
 	SummaryLink  string
 	Notes        string
+	Noted        []verifierFollowUp
 	Head, Main   string
 	Results      []verify.CommandResult
 	VerifierLink string
@@ -204,6 +207,7 @@ const (
 	prNoSummary    = "The implementer's summary isn't on #%d: the task's move to `verifying` keeps no `pr-text` data, as a move made by hand doesn't."
 	prCutSummary   = "The implementer's summary is too long for this description, so it's left out. It's in [its comment](%s)."
 	prCutNotes     = "The verifier's notes are too long for this description, so they're left out. They're in [its comment](%s)."
+	prCutNoted     = "The verifier's notes and its candidates noted, not filed, are too long for this description, so they're left out. They're in [its comment](%s)."
 	prCutDecisions = "The task's decisions are too long for this description, so they're left out. They're under the Decisions heading of #%d's body."
 	prFailed       = "`%s`, a head the daemon didn't push, fails verify, so it isn't verified: its `issuedog/verify` check has the findings."
 	prNoNotes      = "None, as the head didn't pass."
@@ -215,13 +219,16 @@ const (
 // changed, Why and Tests from the implementer's summary, Decisions, a
 // bullet for each decision recorded on the task, or "None.", Results, a table
 // of each of verify.commands and its result, then a row saying rules 2 to
-// 7 passed, then the verifier's notes, and last a line naming the head
+// 7 passed, then the verifier's notes, then, when the pass noted any rare
+// candidate (prSource.Noted), Noted, not filed, a bullet for each with its
+// title and scenario, and last a line naming the head
 // verified and main's SHA, or for a task in a story its story branch and
 // tip, and linking the verifier's comment. A move
 // with no pr-text has a line saying the summary isn't on the issue in place
 // of What changed, Why and Tests. A head that fails verify (prSource.Failed)
 // has a line naming it in place of Results, saying its check has the
-// findings, and no notes, and isn't said to be verified.
+// findings, and no notes or noted candidates, and isn't said to be
+// verified.
 //
 // Each agent field is made safe as a comment's is (block, inline), then its
 // issue references are defused (defuseRefs), so on a squash merge, whose
@@ -231,7 +238,8 @@ const (
 // markers escaped (VerifyTarget.label). A command
 // is the repo's config, but it's text the App didn't write, so it's
 // defused and escaped too, and so are the decisions. A body over maxText,
-// GitHub's limit, has the notes left out, or if that's not enough, the
+// GitHub's limit, has the notes left out, with the noted candidates, or if
+// that's not enough, the
 // summary, or both, each for a line saying so and linking its comment, or
 // else the decisions too, for a line pointing to the task's Decisions
 // heading, so the PR always opens.
@@ -287,10 +295,21 @@ func prBody(src prSource, cutSummary, cutNotes, cutDecisions bool) string {
 	}
 	parts = append(parts, "## Results\n\n"+prResults(src.Results))
 	notes := defuseRefs(block(src.Notes))
-	if cutNotes {
+	switch {
+	case cutNotes && len(src.Noted) > 0:
+		notes = fmt.Sprintf(prCutNoted, src.VerifierLink)
+	case cutNotes:
 		notes = fmt.Sprintf(prCutNotes, src.VerifierLink)
 	}
-	parts = append(parts, "## Verifier notes\n\n"+notes,
+	parts = append(parts, "## Verifier notes\n\n"+notes)
+	if len(src.Noted) > 0 && !cutNotes {
+		var noted []string
+		for _, c := range src.Noted {
+			noted = append(noted, "- **"+defuseRefs(inline(ivWordingStrong(c.Title)))+"**: "+defuseRefs(inline(c.Scenario)))
+		}
+		parts = append(parts, "## Noted, not filed\n\n"+strings.Join(noted, "\n"))
+	}
+	parts = append(parts,
 		fmt.Sprintf("Verified at `%s`, against %s: %s", src.Head, VerifyTarget{Branch: src.Base, SHA: src.Main}.label(), src.VerifierLink))
 	return github.Escape(strings.Join(parts, "\n\n"))
 }

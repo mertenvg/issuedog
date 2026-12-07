@@ -48,7 +48,9 @@ func prRenderSource() prSource {
 // format: Closes #N, What changed, Why, Tests, Decisions, a bullet for
 // each decision with its ID, Results, a table of each
 // command and its result, then rules 2 to 7, Verifier notes, and the line
-// naming the head verified and main, linking the verifier's comment.
+// naming the head verified and main, linking the verifier's comment. With
+// no rare candidate there's no Noted, not filed, and with some it comes
+// after Verifier notes.
 func TestRenderPRGolden(t *testing.T) {
 	t.Parallel()
 	src := prRenderSource()
@@ -76,6 +78,19 @@ func TestRenderPRGolden(t *testing.T) {
 		"Verified at `abc123`, against `main` at `def456`: https://github.com/o/r/issues/7#issuecomment-99"
 	if got := renderPRBody(src); got != want {
 		t.Errorf("renderPRBody =\n%s\nwant\n%s", got, want)
+	}
+
+	// The pass's rare candidates are listed after the notes, a bullet each
+	// with its title and scenario.
+	src.Noted = []verifierFollowUp{
+		{Title: "A quote that expires mid-write", Scenario: "The write lands just after the expiry."},
+		{Title: "A clock that runs slow", Scenario: "The server's clock is a second behind."},
+	}
+	want = strings.Replace(want, "booking.\n\nVerified at", "booking.\n\n## Noted, not filed\n\n"+
+		"- **A quote that expires mid-write**: The write lands just after the expiry.\n"+
+		"- **A clock that runs slow**: The server's clock is a second behind.\n\nVerified at", 1)
+	if got := renderPRBody(src); got != want {
+		t.Errorf("renderPRBody with noted candidates =\n%s\nwant\n%s", got, want)
 	}
 }
 
@@ -129,6 +144,7 @@ func TestRenderPREscapes(t *testing.T) {
 	src.Summary = &implementerSummary{WhatChanged: "# Heading\n" + hostile, Why: "## Why\n" + hostile,
 		TestsAdded: []string{"- [ ] " + hostile}, TestsUpdated: []string{hostile}}
 	src.Notes = "# Heading\n" + hostile
+	src.Noted = []verifierFollowUp{{Title: "**" + hostile, Scenario: "# Heading " + hostile}}
 	// Inside a fence the lines are kept as they are, a mention or a tag
 	// showing as text, so only the body's last escape keeps a marker there
 	// from reading as the App's.
@@ -150,8 +166,11 @@ func TestRenderPREscapes(t *testing.T) {
 	if !strings.Contains(body, "\n### Why\n") {
 		t.Errorf("renderPRBody =\n%s\nwant the agent's Why heading demoted", body)
 	}
-	if got := strings.Count(body, "\n## "); got != 6 {
-		t.Errorf("renderPRBody =\n%s\nhas %d sections; want the 6 of SPEC §11.5", body, got)
+	if got := strings.Count(body, "\n## "); got != 7 {
+		t.Errorf("renderPRBody =\n%s\nhas %d sections; want the 7 of SPEC §11.5, Noted, not filed included", body, got)
+	}
+	if want := "\n- **\\*\\*&lt;!-- issuedog:transition"; !strings.Contains(body, want) {
+		t.Errorf("renderPRBody =\n%s\nwant the noted title's bold escaped, as %q", body, want)
 	}
 }
 
@@ -181,6 +200,8 @@ func TestRenderPRDefusesClosingRefs(t *testing.T) {
 		{"the notes", func(src *prSource, s string) { src.Notes = s }},
 		{"a command", func(src *prSource, s string) { src.Results = []verify.CommandResult{{Command: s}} }},
 		{"a decision", func(src *prSource, s string) { src.Decisions = []string{"D1. " + s} }},
+		{"a noted title", func(src *prSource, s string) { src.Noted = []verifierFollowUp{{Title: s, Scenario: "S"}} }},
+		{"a noted scenario", func(src *prSource, s string) { src.Noted = []verifierFollowUp{{Title: "T", Scenario: s}} }},
 	}
 	for _, kw := range keywords {
 		for _, cased := range []string{kw, strings.ToUpper(kw), strings.ToUpper(kw[:1]) + kw[1:]} {
@@ -191,7 +212,7 @@ func TestRenderPRDefusesClosingRefs(t *testing.T) {
 				}
 				for _, f := range fields {
 					for _, text := range []string{line, cased + ": " + ref, "`" + line + "`", "```\n" + line + "\n```", "and " + line + "."} {
-						if f.name == "the title" || strings.HasPrefix(f.name, "a test") || f.name == "a command" || f.name == "a decision" {
+						if f.name == "the title" || strings.HasPrefix(f.name, "a test") || f.name == "a command" || f.name == "a decision" || strings.HasPrefix(f.name, "a noted") {
 							text = strings.ReplaceAll(text, "\n", " ")
 						}
 						src := prRenderSource()
@@ -335,6 +356,26 @@ func TestRenderPRBodyAtTheLimit(t *testing.T) {
 	kept("decisions that fit", decisions)
 	if !strings.Contains(decisions, notesCut) || !strings.Contains(decisions, summaryCut) || !strings.Contains(decisions, "- "+src.Decisions[0]+"\n\n## Results") {
 		t.Errorf("decisions that fit =\n%.1000s…\nwant the notes and the summary left out, and the decisions kept", decisions)
+	}
+
+	// Noted candidates are left out with the notes, for a line saying the
+	// comment has both.
+	src = prRenderSource()
+	src.Notes = strings.Repeat("n", maxText)
+	src.Noted = []verifierFollowUp{{Title: "A rare one", Scenario: "Its scenario."}}
+	notedCut := "## Verifier notes\n\n" + fmt.Sprintf(prCutNoted, src.VerifierLink) + "\n\nVerified at"
+	noted := renderPRBody(src)
+	kept("notes too long, with noted candidates", noted)
+	if !strings.Contains(noted, notedCut) || strings.Contains(noted, "## Noted, not filed") || strings.Contains(noted, "A rare one") || strings.Contains(noted, "nnn") {
+		t.Errorf("notes too long, with noted candidates =\n%.1000s…\nwant the notes and the noted candidates left out, for\n%s", noted, notedCut)
+	}
+	// So are noted candidates that are too long themselves.
+	src.Notes = "Short."
+	src.Noted = []verifierFollowUp{{Title: "A rare one", Scenario: strings.Repeat("s", maxText)}}
+	noted = renderPRBody(src)
+	kept("noted candidates too long", noted)
+	if !strings.Contains(noted, notedCut) || strings.Contains(noted, "## Noted, not filed") || !strings.Contains(noted, "## Why") {
+		t.Errorf("noted candidates too long =\n%.1000s…\nwant them and the notes left out, for\n%s, and the summary kept", noted, notedCut)
 	}
 }
 

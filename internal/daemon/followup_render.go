@@ -93,12 +93,20 @@ type filedChild struct {
 
 // filedText is the filed record's text (SPEC §5, filed): that the
 // follow-ups of the pass at link are filed, then each of filed, in the
-// pass's order, as "- F1 #812: title". A title is the verifier's text, so
+// pass's order, as "- F1 #812: title", then, when noted is above 0, a line
+// saying that many of the pass's other candidates are rare, so they're
+// noted on the task's PR and not filed. A title is the verifier's text, so
 // it's escaped (inline), and so is the whole text (SPEC §5.1).
-func filedText(link string, filed []filedChild) string {
+func filedText(link string, filed []filedChild, noted int) string {
 	lines := []string{fmt.Sprintf("I've filed the follow-ups of [this pass](%s), each waiting at `intake` for its approval:", link)}
 	for _, f := range filed {
 		lines = append(lines, fmt.Sprintf("- %s #%d: %s", f.Item, f.Number, inline(f.Title)))
+	}
+	switch {
+	case noted == 1:
+		lines = append(lines, "", "The pass's 1 other candidate is rare, so it's noted on this task's PR and not filed.")
+	case noted > 1:
+		lines = append(lines, "", fmt.Sprintf("The pass's %d other candidates are rare, so they're noted on this task's PR and not filed.", noted))
 	}
 	return github.Escape(strings.Join(lines, "\n"))
 }

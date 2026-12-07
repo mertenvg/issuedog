@@ -500,7 +500,7 @@ func renderPass(head, notes string, fs []verifierFollowUp) string {
 	}
 	for i, c := range fs {
 		fate := "to be filed"
-		if c.Likely != nil && !*c.Likely {
+		if candidateRare(c) {
 			fate = "noted on the PR, not filed"
 		}
 		parts = append(parts, fmt.Sprintf("**F%d. %s** · scope:%s · %s\n%s", i+1, inline(ivWordingStrong(c.Title)), inline(c.Scope), fate,

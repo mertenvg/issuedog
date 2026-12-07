@@ -52,10 +52,13 @@ const followUpsErrKind = "followups"
 // unchanged visit costs nothing. Otherwise it reads the pass's candidates
 // back (readVerifyData), which costs no request: a pass with none, as one
 // with no verify-data marker of the App's, files nothing, and needs no
-// record. Then it describes each follow-up before any write
+// record, and nor does one whose every candidate is rare, as a rare one is
+// noted on the task's PR and never filed (likelyCandidates). Then it
+// describes the follow-up of each likely one before any write
 // (followUpsDescribe), lists the ones filed already (followUpsFind), files
 // each one not found, in the pass's order (followUpWrite), and last posts
-// the record, which names each, found or filed (followUpsRecord). In a
+// the record, which names each, found or filed, and says how many of the
+// pass's candidates are noted instead (followUpsRecord). In a
 // story, each follow-up, found or filed, is linked under the story unless
 // it's a sub-issue already (followUpLink), then gets its addendum on the
 // story unless a clean one of the App's names it (followUpAddenda,
@@ -132,9 +135,10 @@ func followUpsErrKey(pass, move int64) string {
 }
 
 // followUpsFile files the follow-ups of run's pass on task s, whose comment
-// is pass, then posts its record (FollowUpsVisit). A failure no later pass
-// gets past is reported under key (followUpsStuckReport), and isn't
-// returned.
+// is pass, then posts its record (FollowUpsVisit). Only a likely candidate
+// is filed: a pass with none, or only rare ones, gets nothing, not even a
+// touch. A failure no later pass gets past is reported under key
+// (followUpsStuckReport), and isn't returned.
 func (st *Step) followUpsFile(ctx context.Context, s *github.Snapshot, run string, pass github.Comment, key string) error {
 	link := waitLink(st.Owner, st.Repo, s.Number, pass.ID)
 	fail := func(err error) error {
@@ -149,7 +153,7 @@ func (st *Step) followUpsFile(ctx context.Context, s *github.Snapshot, run strin
 		return nil
 	}
 	fs, ok, err := readVerifyData(pass, st.AppSlug)
-	if err == nil && (!ok || len(fs) == 0) {
+	if err == nil && (!ok || likelyCandidates(fs) == 0) {
 		return nil
 	}
 	st.touch(s.Number) // the visit writes to it: the record, or the state error
@@ -190,7 +194,7 @@ func (st *Step) followUpsFile(ctx context.Context, s *github.Snapshot, run strin
 		}
 		filed[k] = filedChild{Item: c.Item, Number: f.Number, Title: c.Title}
 	}
-	if err := st.followUpsRecord(ctx, s, run, link, filed); err != nil {
+	if err := st.followUpsRecord(ctx, s, run, link, filed, len(fs)-len(children)); err != nil {
 		return fmt.Errorf("pass comment %d: %w", pass.ID, err)
 	}
 	return nil
@@ -209,16 +213,41 @@ type followUpChild struct {
 	scope        string
 }
 
-// followUpsDescribe describes the follow-up of each of fs, run's pass on
-// task, whose comment is at link, before any is filed, so a candidate that
+// candidateRare reports whether c is rare, not likely in normal use, so
+// it's noted on the task's PR and never filed (SPEC §10.2). One that
+// doesn't say counts as likely, as readVerifyData reads one kept before
+// the field was added.
+func candidateRare(c verifierFollowUp) bool {
+	return c.Likely != nil && !*c.Likely
+}
+
+// likelyCandidates is the number of fs that aren't rare (candidateRare):
+// the ones a pass files.
+func likelyCandidates(fs []verifierFollowUp) int {
+	n := 0
+	for _, c := range fs {
+		if !candidateRare(c) {
+			n++
+		}
+	}
+	return n
+}
+
+// followUpsDescribe describes the follow-up of each likely one of fs, run's
+// pass on task, whose comment is at link, before any is filed, and skips
+// each rare one (candidateRare), which is never filed. So a candidate that
 // can't be written as an issue stops the pass with nothing filed: one whose
 // title is blank once it's on one line (followUpTitle), or whose body is
 // over childMaxBody, as a plan's child's may not be. Each follow-up's
-// origin marker names task, run and its item, as
+// origin marker names task, run and its item, its place among all of fs,
+// rare ones included, as the pass comment numbers them, as
 // origin verify=#<task> run=<run> item=F<k> (SPEC §5).
 func followUpsDescribe(task int, link, run string, fs []verifierFollowUp, issueTypes bool, scopes, notify []string) ([]followUpChild, error) {
 	children := make([]followUpChild, 0, len(fs))
 	for k, c := range fs {
+		if candidateRare(c) {
+			continue
+		}
 		item := "F" + strconv.Itoa(k+1)
 		title := followUpTitle(c)
 		if title == "" {
@@ -416,14 +445,16 @@ func (st *Step) followUpAddendum(ctx context.Context, s *github.Snapshot, link s
 
 // followUpsRecord posts the filed record of run's pass on task s, whose
 // comment is at link (SPEC §5, filed): one App comment listing each of
-// filed, in the pass's order (filedText), then the marker
-// filed run=<run> children=<n>,<n>, which state.FiledRecord reads back.
-func (st *Step) followUpsRecord(ctx context.Context, s *github.Snapshot, run, link string, filed []filedChild) error {
+// filed, in the pass's order, and saying how many other candidates of the
+// pass, noted, are rare, so they're noted on the PR (filedText), then the
+// marker filed run=<run> children=<n>,<n>, which state.FiledRecord reads
+// back.
+func (st *Step) followUpsRecord(ctx context.Context, s *github.Snapshot, run, link string, filed []filedChild, noted int) error {
 	marker, err := github.FormatMarker(github.Marker{Kind: filedKind, Fields: map[string]string{"run": run, "children": filedChildren(filed)}})
 	if err != nil {
 		return fmt.Errorf("record the follow-ups: %w", err)
 	}
-	if err := st.comment(ctx, s, join(filedText(link, filed), marker)); err != nil {
+	if err := st.comment(ctx, s, join(filedText(link, filed, noted), marker)); err != nil {
 		return fmt.Errorf("record the follow-ups: %w", err)
 	}
 	logr.Infof("%s/%s#%d: recorded the follow-ups of run %s's pass: %s", st.Owner, st.Repo, s.Number, run, filedChildren(filed))
