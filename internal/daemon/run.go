@@ -223,14 +223,18 @@ type Lease struct {
 	FallbackModels []string `json:"fallback_models,omitempty"`
 	// Start is the commit the run's clone starts from, and Target any
 	// commit it's to merge, both named when the run started (SPEC §3.4):
-	// for triage, the interviewer and the planner, Start is main's. A
+	// for triage, the interviewer and the planner, Start is main's, but
+	// for the planner's run on a task in a story re-planned at its attempt
+	// cap, which starts from its story branch's tip (storyReplan). A
 	// conflict bug's first attempt starts from the main commit it names,
 	// with its story branch's tip as Target (SPEC §7.5, A conflict).
 	Start  string `json:"start,omitempty"`
 	Target string `json:"target,omitempty"`
 	// StoryTip is the story branch's tip an implementer run on a task in a
 	// story named when it started, as its start, its target, or the tip its
-	// head was judged against, and "" for any other run (SPEC §3.4, §7.5).
+	// head was judged against, or the planner's run on one re-planned at
+	// its attempt cap named as its start, and "" for any other run (SPEC
+	// §3.4, §7.5, §8.2).
 	// The apply drops the result when the branch's tip has moved from it to
 	// one that fails rule 2 (storyTipMoved).
 	StoryTip string `json:"story_tip,omitempty"`

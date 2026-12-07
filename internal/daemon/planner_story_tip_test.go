@@ -1,12 +1,16 @@
 package daemon_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/mertenvg/logr/v2"
+
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
+	"github.com/mertenvg/issuedog/internal/logtest"
 	"github.com/mertenvg/issuedog/internal/state"
 )
 
@@ -112,5 +116,72 @@ func TestPlannerReplanNoStory(t *testing.T) {
 	}
 	if stage := pickStage(f, n); stage != "stage:ready" {
 		t.Errorf("after the planner's run, #%d is at %s, want ready", n, stage)
+	}
+}
+
+// The planner's re-plan of a task in a story has its result dropped,
+// uncounted, when its story branch's tip moves under it to one that fails
+// rule 2, as an implementer run's is (SPEC §8.2's The named target moved):
+// the run named the checked tip as story_tip, and its apply failed, so the
+// lease waits while a person pushes a tip that changes a protected path,
+// which the next pass's sync shows. That pass drops the result, rewriting
+// nothing, and the task waits at planning, not in-progress, with no
+// attempt counted. Once a push fixes the tip, and its check is success,
+// the planner's next run starts from it, and its rewrite lands the task at
+// ready.
+func TestPlannerReplanStoryTipMovedFails(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output (logtest.Capture).
+	f := newFake(t)
+	v := newVerdictRig(t, f, 3)
+	if err := os.WriteFile(v.path("claude", "claude"), []byte(wholeRunClaude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tipStory(t, f)
+	n := planStoryReplanTask(t, f)
+	body := f.State().Issues[n-1].Body
+	tip := v.tipCut(tipBranch)
+	v.out(1, ivResult(t, planReplanOutput(t, "booking")))
+	v.storyRunChecked(tip, "success")
+
+	f.FailWrite(len(f.Writes()) + 1)
+	if err := v.d.Iterate(context.Background()); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("on #%d failed, 1 of 3 times", n)) {
+		t.Fatalf("Iterate = %v; want the run's apply failed once", err)
+	}
+	l := v.lease()
+	if v.runs() != 1 || l.Stage != state.Planning || l.Start != tip || l.StoryTip != tip {
+		t.Fatalf("after the failed apply: %d runs, the kept lease %+v; want one, at planning, with start and story tip %s", v.runs(), l, tip)
+	}
+
+	bad := v.tipPush(tipBranch, map[string]string{".github/workflows/x.yml": "on: push\n"})
+	stop := logtest.Capture(t, logr.I)
+	v.pass()
+	logs := stop()
+	if want := "dropping the result of run " + l.RunID + ", uncounted: the story branch's tip moved to " + bad + ", which fails rule 2"; !strings.Contains(logs, want) ||
+		!strings.Contains(logs, ".github/workflows/x.yml") {
+		t.Errorf("the pass logged\n%s\nwant %q, naming the protected path", logs, want)
+	}
+	if got := f.State().Issues[n-1].Body; got != body {
+		t.Errorf("after the drop, #%d's body is\n%s\nwant it as it was\n%s", n, got, body)
+	}
+	if stage := pickStage(f, n); stage != "stage:planning" || v.runs() != 1 {
+		t.Errorf("after the drop: #%d at %s, with %d runs; want planning, and still one", n, stage, v.runs())
+	}
+	if l := v.lease(); l.RunID != "" || l.Attempt != 0 {
+		t.Errorf("the lease is %+v; want none, and no attempt counted", l)
+	}
+
+	fixed := v.tipPush(tipBranch, map[string]string{".github/workflows/x.yml": ""})
+	v.storyRunChecked(fixed, "success")
+	v.out(2, ivResult(t, planReplanOutput(t, "booking")))
+	v.pass()
+	if v.runs() != 2 {
+		t.Fatalf("claude ran %d times once the tip passes, want twice", v.runs())
+	}
+	if l := v.leaseOf("2"); l.Stage != state.Planning || l.Start != fixed || l.StoryTip != fixed || l.Target != "" {
+		t.Errorf("the planner's next lease names stage %s, start %q, story tip %q, target %q; want planning, start and story tip %s, no target",
+			l.Stage, l.Start, l.StoryTip, l.Target, fixed)
+	}
+	if stage := pickStage(f, n); stage != "stage:ready" {
+		t.Errorf("after the planner's next run, #%d is at %s, want ready", n, stage)
 	}
 }
