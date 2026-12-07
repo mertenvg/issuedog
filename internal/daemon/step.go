@@ -508,12 +508,19 @@ type StepInput struct {
 // reading, nor its 👎. The App's reactions are read only for a comment
 // that passes the rest, and one found with either isn't read again while
 // st lives (reacted); after a restart, its reactions are read once more.
+// One found with neither isn't read again either, until the App reacts to
+// it (Applier.unmarked): only the App adds its own reactions, each through
+// Applier.react, so until then it still has neither.
 func (st *Step) Unread(ctx context.Context, s *github.Snapshot, d Dirt, counts map[int64]bool) ([]github.Comment, error) {
 	is := state.Derive(s, st.AppSlug, d.Has)
 	bound := unreadBound(is)
 	var unread []github.Comment
 	for _, c := range s.Comments {
 		if !counts[c.ID] || !st.unreadMarks(is, bound, c) {
+			continue
+		}
+		if st.unmarked[c.ID] {
+			unread = append(unread, c)
 			continue
 		}
 		mine, err := st.appReactions(ctx, c.ID)
@@ -529,6 +536,10 @@ func (st *Step) Unread(ctx context.Context, s *github.Snapshot, d Dirt, counts m
 			st.reacted[c.ID] = true
 			continue
 		}
+		if st.unmarked == nil {
+			st.unmarked = map[int64]bool{}
+		}
+		st.unmarked[c.ID] = true
 		unread = append(unread, c)
 	}
 	return unread, nil

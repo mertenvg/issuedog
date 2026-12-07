@@ -146,7 +146,7 @@ func TestUnreadCandidates(t *testing.T) {
 // A comment found with the App's 👀 has its reactions read once while the
 // Step lives, however many passes it runs, and isn't listed after a
 // restart either, which reads them once more. A plain one without is read
-// on each pass, to see whether it has one since.
+// once too, as only the App adds its reactions, and it reacted to none (#1319).
 func TestUnreadReadsReactionsOnce(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -163,8 +163,8 @@ func TestUnreadReadsReactionsOnce(t *testing.T) {
 			t.Errorf("pass %d: unread = %v, want %v", pass, got, []int64{plain})
 		}
 	}
-	if eyesN, downN, plainN := reactionReads(f, from, eyes), reactionReads(f, from, down), reactionReads(f, from, plain); eyesN != 1 || downN != 1 || plainN != 3 {
-		t.Errorf("three passes read the reactions of the 👀'd comment %d times, the 👎'd %d, the plain one %d; want 1, 1 and 3", eyesN, downN, plainN)
+	if eyesN, downN, plainN := reactionReads(f, from, eyes), reactionReads(f, from, down), reactionReads(f, from, plain); eyesN != 1 || downN != 1 || plainN != 1 {
+		t.Errorf("three passes read the reactions of the 👀'd comment %d times, the 👎'd %d, the plain one %d; want 1, 1 and 1", eyesN, downN, plainN)
 	}
 	from = len(f.Requests())
 	if got := unreadRun(t, f, unreadStep(t, f)); !slices.Equal(got, []int64{plain}) {
