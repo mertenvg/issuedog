@@ -179,14 +179,22 @@ var verifierCapFields = implementerHandoffFields{
 // last here, so it always says why, and it needs no capHandoffSaysWhy: with
 // no failure, as from a lease an uncounted run wrote before a restart, it
 // points to the log too. failure is the daemon's words alone (publicCause),
-// so it quotes nothing of the run's output.
-func renderVerifierCapHandoff(attempts int, failure string, n int, notify []string) string {
+// so it quotes nothing of the run's output. On a task re-planned before,
+// history, the account of each round and the re-plan, the task's round
+// last (renderReplanHistory), comes after that, so a later cap's hand-off
+// reads this round's account back from it (cappedRounds); with none, it's
+// "".
+func renderVerifierCapHandoff(attempts int, failure, history string, n int, notify []string) string {
 	intro := fmt.Sprintf("The verifier's %d runs on this head failed, so I've stopped running it here. "+
 		"That says nothing about the head, and uses none of this task's attempts.", attempts)
 	if failure == publicCauseLogged {
 		failure = ""
 	}
-	return renderHandoff(intro+publicCauseText("run", failure), verifierCapFields, n, notify)
+	intro += publicCauseText("run", failure)
+	if history != "" {
+		intro += "\n\n" + history
+	}
+	return renderHandoff(intro, verifierCapFields, n, notify)
 }
 
 // capHandoffSaysWhy reports whether body, the attempt cap's hand-off

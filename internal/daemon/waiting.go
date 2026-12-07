@@ -803,9 +803,10 @@ func waitFieldLines(goal, kind, done string) []waitLine {
 // task failing (replanCapMove), whose hand-off always says why, then
 // gives round one's account before its fields, so they're read from its
 // last Goal line on. On a task re-planned before, replanned, the attempt
-// cap's hand-off and the verify cap's get a line after the first saying
-// so, and give each round's account before their fields, so those are
-// read from the last Goal line on too. Or it's the verifier passing a head that
+// cap's hand-off and the verify cap's, and the verifier's when it has the
+// re-plan's heading, get a line after the first saying so, and give each
+// round's account before their fields, so those are read from the last
+// Goal line on too. Or it's the verifier passing a head that
 // changes nothing on main, or for a task in a story, on its story branch,
 // so it gets no PR (nothingHandoffMove), which verifyCapMove leaves out,
 // though both are keyed run=: such a head closes its task now
@@ -872,7 +873,9 @@ func waitHandoffLines(s *github.Snapshot, id int64, replanned bool) []waitLine {
 		finish = "Reopen the PR to send the task back to `pr-open`, or reply `/done` on the issue or react 👍 to the hand-off for a new round, or close the issue."
 	}
 	lines := []waitLine{{Text: "A hand-off waits for you: " + why}}
-	if replanned && slices.ContainsFunc(github.ParseMarkers(body), func(m github.Marker) bool { return capHandoffMove(m) || verifyCapMove(m) }) {
+	if replanned && slices.ContainsFunc(github.ParseMarkers(body), func(m github.Marker) bool {
+		return capHandoffMove(m) || verifyCapMove(m) || verifierCapMove(m) && strings.Contains(body, "\n"+replanHeading+"\n")
+	}) {
 		lines = append(lines, waitLine{Text: "The task was re-planned once before, after its first round's attempts failed, and the hand-off gives each round's account."})
 		if i := strings.LastIndex(body, "\n**Goal:** "); i >= 0 {
 			fields = body[i+1:]

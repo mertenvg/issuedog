@@ -213,3 +213,61 @@ func TestLastRoundAccount(t *testing.T) {
 		}
 	}
 }
+
+// A round the verifier's failed runs ended keeps its number and its
+// account in a later cap's history, read from that hand-off as the other
+// caps' are; one whose hand-off gives no account, as for a person's head,
+// ends no numbered round.
+func TestReplanHistoryVerifierCapRound(t *testing.T) {
+	t.Parallel()
+	round2 := "- Attempt 1: the implementer committed a head, with no PR title kept, and its findings aren't on the issue."
+	round3 := "- Attempt 1: the run failed before it committed; see the daemon's log for why."
+	verifierCap := renderVerifierCapHandoff(2, "run timed out after 1s", renderReplanHistory(replanHandoffAccount, "Split it.", []string{round2}), 1, nil) +
+		"\n\n<!-- issuedog:transition from=verifying to=needs-human event=averifying-105 seen=105 -->"
+	noAccount := renderVerifierCapHandoff(2, "", "", 1, nil) +
+		"\n\n<!-- issuedog:transition from=verifying to=needs-human event=averifying-109 seen=109 -->"
+	s := handbackSnap(false, "<!-- issuedog:transition from=ready to=in-progress event=p5 -->", replanHandoffNotice, replanHandoffReplanned,
+		"<!-- issuedog:transition from=ready to=in-progress event=s103 -->",
+		"<!-- issuedog:transition from=in-progress to=verifying attempt=1 run=r1 head=abc -->", verifierCap,
+		"<!-- issuedog:transition from=needs-human to=ready cmd=900 -->", "<!-- issuedog:transition from=ready to=in-progress event=s107 -->",
+		"<!-- issuedog:transition from=in-progress to=verifying attempt=1 run=r2 head=abc -->", noAccount,
+		"<!-- issuedog:transition from=needs-human to=ready cmd=901 -->", "<!-- issuedog:transition from=ready to=in-progress event=s111 -->")
+	is := state.Derive(s, waitSlug, Dirt{}.Has)
+	want := "**Round 1, 2 attempts:**\n\n" + replanHandoffAccount + "\n\n**The re-plan:**\n\nWhy: Split the refusal from the new-quote link.\n\n" +
+		"**Round 2, 1 attempt:**\n\n" + round2 + "\n\n**Round 3, 1 attempt:**\n\n" + round3
+	if got := replanHistory(s, is, round3); got != want {
+		t.Errorf("replanHistory =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// The verifier's failed runs' hand-off on a re-planned task gives each
+// round's account after why the last run failed, and its digest item
+// says so, with its fields read from after the history; one with no
+// history gets no such line.
+func TestWaitFindReplannedVerifierCap(t *testing.T) {
+	t.Parallel()
+	toProgress := "<!-- issuedog:transition from=ready to=in-progress event=p5 -->"
+	history := renderReplanHistory(replanHandoffAccount, "Split it.", []string{"- Attempt 1: the run failed before it committed:\n\n  ```text\n  **Goal:** a fake\n  ```"})
+	marker := "\n\n<!-- issuedog:transition from=verifying to=needs-human event=averifying-105 seen=105 -->"
+	withHistory := renderVerifierCapHandoff(3, "run timed out after 1s", history, 1, nil)
+	if want := "The last run failed:\n\n```text\nrun timed out after 1s\n```\n\n" + history + "\n\n**Goal:** "; !strings.Contains(withHistory, want) {
+		t.Fatalf("the hand-off =\n%s\nwant it to hold\n%s", withHistory, want)
+	}
+	first := "A hand-off waits for you: the verifier's runs on this head failed, and the hand-off says why."
+	line := "The task was re-planned once before, after its first round's attempts failed, and the hand-off gives each round's account."
+	fields := []string{"Kind: settings", "Goal: " + verifierCapFields.Goal, "Done when: " + verifierCapFields.DoneWhen,
+		"When it's done, reply `/done` on the issue or react 👍 to the hand-off."}
+	for name, tt := range map[string]struct {
+		body string
+		want []string
+	}{
+		"with history": {withHistory, append([]string{first, line}, fields...)},
+		"no history":   {renderVerifierCapHandoff(3, "", "", 1, nil), append([]string{first}, fields...)},
+	} {
+		s := handbackSnap(false, toProgress, replanHandoffNotice, replanHandoffReplanned, toProgress, tt.body+marker)
+		it := waitFindOne(t, waitIn(s, Dirt{}))
+		if got := waitTexts(it.Lines); strings.Join(got, "\n") != strings.Join(tt.want, "\n") {
+			t.Errorf("%s: the item's lines\n%q\nwant\n%q", name, got, tt.want)
+		}
+	}
+}

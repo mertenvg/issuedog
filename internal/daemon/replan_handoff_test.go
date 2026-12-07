@@ -312,3 +312,41 @@ func TestPlannerCapOnTaskMovedByHand(t *testing.T) {
 			n, stage, g.runs(), got, want, key)
 	}
 }
+
+// On a re-planned task, the verifier's runs on round two's head fail
+// loop.max_attempts times: its hand-off gives each round's account after
+// why the last run failed. A /done starts round three, whose head's
+// verifier runs fail too, and that hand-off keeps round two's number and
+// its account, read from the first, before round three's own.
+func TestReplanVerifierCapThenCap(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	v := newVerdictRig(t, f, 2)
+	head := v.head()
+	n := historyTask(f, "verifying")
+	into := "The implementer committed.\n\n<!-- issuedog:transition from=in-progress to=verifying attempt=1 run=%s head=" + head + " -->"
+	f.AddComment(n, app, fmt.Sprintf(into, "r1"))
+	for k := 1; k <= 4; k++ {
+		v.out(k, failOut)
+	}
+	v.passes(3)
+	bullet := "- Attempt 1: the implementer committed a head, with no PR title kept, and its findings aren't on the issue."
+	opening := "The verifier's 2 runs on this head failed, so I've stopped running it here. " +
+		"That says nothing about the head, and uses none of this task's attempts.\n\n" +
+		"The last run failed:\n\n```text\nrun failed with subtype \"error_max_turns\"\n```\n\n"
+	want := opening + historyOf(1, bullet) + "**Goal:** "
+	if body := verifierNewest(f, n); pickStage(f, n) != "stage:needs-human" || !strings.HasPrefix(body, want) {
+		t.Fatalf("#%d is at %s, its newest comment\n%s\nwant needs-human, on the hand-off starting\n%s", n, pickStage(f, n), body, want)
+	}
+	cs := implementerComments(t, f, n)
+	handoffEnds(t, f, n, cs[len(cs)-1].ID, "/done")
+	f.RemoveLabel(n, app, "stage:ready")
+	f.AddLabel(n, app, "stage:verifying")
+	f.AddComment(n, app, "<!-- issuedog:transition from=ready to=in-progress run=rpick2 -->")
+	f.AddComment(n, app, fmt.Sprintf(into, "r2"))
+	v.passes(3)
+	want = opening + historyOf(1, bullet) + "**Round 3, 1 attempt:**\n\n" + bullet + "\n\n**Goal:** "
+	if body := verifierNewest(f, n); pickStage(f, n) != "stage:needs-human" || !strings.HasPrefix(body, want) {
+		t.Fatalf("#%d is at %s, its newest comment\n%s\nwant needs-human, on the hand-off starting\n%s", n, pickStage(f, n), body, want)
+	}
+}

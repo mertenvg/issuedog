@@ -278,30 +278,38 @@ func replanHistory(s *github.Snapshot, is state.Issue, latest string) string {
 
 // cappedRounds are the accounts of task is's rounds since its latest
 // re-plan move (replanMove) that reached their cap, oldest first, from s:
-// each read from its cap's hand-off, the attempt cap's (capHandoffMove)
-// or the verify cap's (verifyCapMove), as the last round the history it
-// gives (lastRoundAccount), or "" when its comment holds none. So a round
+// each read from its cap's hand-off, the attempt cap's (capHandoffMove),
+// the verify cap's (verifyCapMove) or the verifier's failed runs'
+// (verifierCapMove), as the last round the history it gives
+// (lastRoundAccount), or "" when its comment holds none. So a round
 // whose cap's hand-off /done or a 👍 ended keeps its number and its
-// account in each later cap's hand-off. It reads only s and is, so it
-// costs no request.
+// account in each later cap's hand-off. The verifier's hand-off with no
+// round's account, as on a person's head, whose round has no attempt,
+// ends no numbered round. It reads only s and is, so it costs no request.
 func cappedRounds(s *github.Snapshot, is state.Issue) []string {
 	var caps []int64
+	verifier := map[int64]bool{}
 	for i, m := range is.Markers {
 		id, ok := is.MarkerComment(i)
 		switch {
 		case ok && replanMove(m):
 			caps = nil
-		case ok && (capHandoffMove(m) || verifyCapMove(m)) && !slices.Contains(caps, id):
+		case ok && (capHandoffMove(m) || verifyCapMove(m) || verifierCapMove(m)) && !slices.Contains(caps, id):
 			caps = append(caps, id)
+			verifier[id] = verifierCapMove(m)
 		}
 	}
 	bodies := map[int64]string{}
 	for _, c := range s.Comments {
 		bodies[c.ID] = c.Body
 	}
-	rounds := make([]string, len(caps))
-	for i, id := range caps {
-		rounds[i] = lastRoundAccount(ivStripMarkers(bodies[id]))
+	var rounds []string
+	for _, id := range caps {
+		account := lastRoundAccount(ivStripMarkers(bodies[id]))
+		if account == "" && verifier[id] {
+			continue
+		}
+		rounds = append(rounds, account)
 	}
 	return rounds
 }

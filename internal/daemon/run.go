@@ -1628,7 +1628,10 @@ func (r *Runs) atCap(ctx context.Context, st Stage, l Lease) error {
 // verifying → needs-human the same way, keyed and with seen= the same, but
 // its text and fields are the verifier's (renderVerifierCapHandoff): they
 // count the verifier's runs on the head, not the task's round, which none
-// of them is an attempt of.
+// of them is an attempt of. On a task re-planned before, it gives each
+// round's account and the re-plan's after why the last run failed
+// (replanHistory), this round's last, when the round has an attempt to
+// account for: a person's head has none.
 //
 // With l.Stage planning, it's the planner's cap on a task re-planned at
 // its cap: its runs re-planning it failed, so the task moves planning →
@@ -1689,7 +1692,16 @@ func (r *Runs) capHandoff(ctx context.Context, st Stage, l Lease) error {
 	var text, failed string
 	switch notify := r.Daemon.Config.Notify; l.Stage {
 	case state.Verifying:
-		text = renderVerifierCapHandoff(attempts, l.PublicFailure, l.Issue, notify)
+		history := ""
+		if replannedBefore(is) {
+			// The round's failures are the implementer's runs', kept past
+			// the apply of its move here, not the verifier's.
+			failures := r.accountFailures(Lease{Issue: l.Issue, AttemptKey: taskAttemptKey(is)})
+			if account := roundAccount(s, is, taskRoundBound(is), failures, ""); account != "" {
+				history = replanHistory(s, is, account)
+			}
+		}
+		text = renderVerifierCapHandoff(attempts, l.PublicFailure, history, l.Issue, notify)
 		failed = fmt.Sprintf("the %s's %d runs on the task's head failed", st.Agent(), attempts)
 	case state.Planning:
 		round1, _ := replanAccount(s, is)

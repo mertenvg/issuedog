@@ -37,7 +37,7 @@ func TestRenderVerifierCapHandoff(t *testing.T) {
 		{"a cause in the log", publicCauseLogged, "\n\nThe last run failed; see the daemon's log for why."},
 		{"no cause kept", "", "\n\nThe last run failed; see the daemon's log for why."},
 	} {
-		got := renderVerifierCapHandoff(4, tt.failure, 7, []string{"owner"})
+		got := renderVerifierCapHandoff(4, tt.failure, "", 7, []string{"owner"})
 		if want := opening + tt.why + "\n\n" + fields; got != want {
 			t.Errorf("%s: renderVerifierCapHandoff =\n%q\nwant\n%q", tt.name, got, want)
 		}
@@ -74,7 +74,7 @@ func TestVerifierCapMove(t *testing.T) {
 func TestWaitFindVerifierCapHandoff(t *testing.T) {
 	t.Parallel()
 	for _, failure := range []string{"run timed out after 1s", publicCauseLogged, ""} {
-		body := renderVerifierCapHandoff(3, failure, 1, nil) +
+		body := renderVerifierCapHandoff(3, failure, "", 1, nil) +
 			"\n\n<!-- issuedog:transition from=verifying to=needs-human event=averifying-101 seen=101 -->"
 		it := waitFindOne(t, waitIn(handbackSnap(false, handbackToProgress, body), Dirt{}))
 		want := []string{"A hand-off waits for you: the verifier's runs on this head failed, and the hand-off says why.",
