@@ -164,3 +164,40 @@ func TestStoryWordAnswersUnderOlderRound(t *testing.T) {
 		}
 	}
 }
+
+// Round 3's answer, written once round 4's was, reads the reply under it
+// and the one above round 4's answer's bound, and not round 4's reply
+// between them, which round 4's answer reads alone (#1270).
+func TestStoryWordAnswersUnderAndAboveBound(t *testing.T) {
+	t.Parallel()
+	const round4 = "<!-- issuedog:transition from=planned to=planned round=4 run=rq4 asker=verifier questions=1 task=3 -->"
+	s := storyAnswerSnap(storyAnswerPlanned, storyAnswerRound, "", round4, "",
+		"<!-- issuedog:transition from=planned to=planned round=4 cmd=104 seen=104 task=3 -->", "",
+		"<!-- issuedog:transition from=planned to=planned round=3 cmd=102 seen=106 task=2 -->")
+	for _, i := range []int{2, 4, 6} {
+		s.Comments[i].Author = github.Author{Login: "owner"}
+		s.Comments[i].Body = fmt.Sprintf("reply %d", s.Comments[i].ID)
+	}
+	is := state.Derive(s, "issuedog", func(int64) bool { return false })
+	if got, ok := storyBoundBefore(is, github.ParseMarkers(s.Comments[7].Body)[0]); !ok || got != 104 {
+		t.Errorf("storyBoundBefore(round 3's answer) = %d, %v; want 104, true, round 4's answer's seen", got, ok)
+	}
+	tc := trustCache{st: &Step{Trust: ivHoldTestTrust{"owner": true}}, verdicts: map[string]bool{}}
+	for _, c := range []struct {
+		move int
+		want []int64
+	}{{5, []int64{104}}, {7, []int64{102, 106}}} {
+		m := github.ParseMarkers(s.Comments[c.move].Body)[0]
+		answers, err := storyWordAnswers(t.Context(), s, "issuedog", m, Dirt{}, tc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []int64
+		for _, a := range answers {
+			ids = append(ids, a.ID)
+		}
+		if !slices.Equal(ids, c.want) {
+			t.Errorf("storyWordAnswers(%v) = %v; want %v", m.Fields, ids, c.want)
+		}
+	}
+}

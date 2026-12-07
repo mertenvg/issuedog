@@ -462,3 +462,49 @@ func TestStoryAnswerUnderOlderRoundAndAfter(t *testing.T) {
 		t.Errorf("after both replies, #2's labels are %v and #3's %v; want both ready", two, three)
 	}
 }
+
+// With a reply under task 2's round 1, and task 3's round 2 asked and
+// answered by a later reply, one more reply to round 1, posted above the
+// bound before round 1 is answered, answers it with the reply under it:
+// round 1's move names both, with seen the newer, and records both under
+// the Decisions heading, and round 2's reply in neither (#1270).
+func TestStoryAnswerUnderOlderRoundAndAboveBound(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	storyAnswerFiles(f)
+	under := f.AddComment(1, "owner", "Refuse it")
+	task := f.AddIssue("owner", "Log an expired quote", "Log each refusal.")
+	f.SetType(task, "Task")
+	f.SetParent(task, 1)
+	f.AddLabel(task, app, "stage:clarifying")
+	storyAnswerAsk(f, 1, task, 2, 1)
+	after := f.AddComment(1, "owner", "Log it")
+	key, key2 := strconv.FormatInt(under, 10), strconv.FormatInt(after, 10)
+	// Round 2's answer, as a pass before the next reply writes it.
+	f.AddComment(1, app, "`owner` answered round 2, asked for #3, in words, in comment "+key2+
+		".\n\n<!-- issuedog:transition from=planned to=planned round=2 cmd="+key2+" seen="+key2+" task=3 -->")
+	above := f.AddComment(1, "owner", "Refuse it with a 410")
+	d := answerDaemon(t, f)
+
+	iterate(t, d)
+	key3 := strconv.FormatInt(above, 10)
+	if moves := storyAnswerMoves(f, 1, key2); len(moves) != 1 {
+		t.Errorf("the story's moves keyed by the reply after round 2 = %q; want round 2's answer alone", moves)
+	}
+	if moves := storyAnswerMoves(f, 1, key); len(moves) != 1 || !strings.Contains(moves[0], "round=1 cmd="+key+" seen="+key3+" task=2 ") ||
+		!strings.Contains(moves[0], fmt.Sprintf("in comment %d, %d.", under, above)) {
+		t.Errorf("the story's moves keyed by the reply under round 1 = %q; want one answering round 1 for #2 in comments %d and %d, seen=%s", moves, under, above, key3)
+	}
+	body := f.State().Issues[0].Body
+	for _, want := range []string{"Round 1 for #2 → Refuse it: answered in words in comment " + key, "Round 1 for #2 → Refuse it with a 410: answered in words in comment " + key3} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the story's body has no decision %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "Round 1 for #2 → Log it") {
+		t.Errorf("the story's body records round 2's reply for round 1:\n%s", body)
+	}
+	if two := f.State().Issues[1].Labels; !slices.Contains(two, "stage:ready") {
+		t.Errorf("after both replies to round 1, #2's labels are %v; want stage:ready", two)
+	}
+}

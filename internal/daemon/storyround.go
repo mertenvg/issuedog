@@ -283,22 +283,44 @@ func storyRoundSections(ctx context.Context, story *github.Snapshot, task int, a
 // answers a task's round (storyAnsweredMove), keyed by a comment, read:
 // story's comments from that key to its seen, or the key alone with no
 // seen, that are clean, trusted and not commands, as StoryAnswerVisit
-// counted them. They stop before the next round a task asked after the
-// key (storyRoundAfter), as answers under an older round keep the bound
-// above them as their seen (storyAnswers). Trust is tc's. A move keyed by
-// a 👍 reads none.
+// counted them. Those after the next round a task asked after the key
+// (storyRoundAfter) count only above the bound m was written over
+// (storyBoundBefore), as answers under an older round keep the bound
+// above them as their seen, and those above it answer the round too once
+// it's the newest open (storyAnswers, #1270), while those between are the
+// newer rounds'. Trust is tc's. A move keyed by a 👍 reads none.
 func storyWordAnswers(ctx context.Context, story *github.Snapshot, appSlug string, m github.Marker, dirty Dirt, tc trustCache) ([]github.Comment, error) {
 	first, ok := state.Key{Field: "cmd", ID: m.Fields["cmd"]}.Comment()
 	if !ok {
 		return nil, nil
 	}
-	seen := m.Fields[state.FieldSeen]
-	if next := storyRoundAfter(state.Derive(story, appSlug, dirty.Has), first); next > 0 {
-		if n, err := strconv.ParseInt(seen, 10, 64); err == nil && n >= next {
-			seen = strconv.FormatInt(next-1, 10)
+	answers, err := trustedBetween(ctx, story, first, m.Fields[state.FieldSeen], dirty, tc)
+	if err != nil {
+		return nil, err
+	}
+	is := state.Derive(story, appSlug, dirty.Has)
+	if next := storyRoundAfter(is, first); next > 0 {
+		bound, ok := storyBoundBefore(is, m)
+		answers = slices.DeleteFunc(answers, func(c github.Comment) bool { return c.ID > next && (!ok || c.ID <= bound) })
+	}
+	return answers, nil
+}
+
+// storyBoundBefore returns the bound (state.RoundBound) of the latest
+// transition on the story in state is before the first move keyed as m,
+// a story's answer, is, and true, or false with no such move after one.
+func storyBoundBefore(is state.Issue, m github.Marker) (int64, bool) {
+	var bound int64
+	for i, x := range is.Markers {
+		id, _ := is.MarkerComment(i)
+		if x.Kind == "transition" && x.Fields["cmd"] == m.Fields["cmd"] {
+			return bound, bound > 0
+		}
+		if b, ok := state.RoundBound(x, id); ok {
+			bound = b
 		}
 	}
-	return trustedBetween(ctx, story, first, seen, dirty, tc)
+	return 0, false
 }
 
 // storyRoundAfter returns the comment holding the first round a task asked
