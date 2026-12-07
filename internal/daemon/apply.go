@@ -82,6 +82,11 @@ type Applier struct {
 	closingBy    map[string]github.ClosingCloser // how each close was made, by its event's node ID (closingCloser)
 	closingAgain map[int]closingListed           // issues the App closed again, after an untrusted reopen, as it left them (closingCloseAgain)
 	closerErr    closerErrState                  // closer questions that failed, and the pass (closererr.go)
+
+	// unmarked are the comments Step.Unread found with neither the App's
+	// 👀 nor its 👎, so their reactions aren't read again until react adds
+	// one of the App's to them.
+	unmarked map[int64]bool
 }
 
 // Move is one transition to apply.
@@ -410,8 +415,9 @@ func (a *Applier) appReactions(ctx context.Context, commentID int64) (map[string
 }
 
 // react adds the App's reaction, such as "+1", to a comment, with no check:
-// see Ack.
+// see Ack. Step.Unread reads the comment's reactions again (unmarked).
 func (a *Applier) react(ctx context.Context, commentID int64, content string) error {
+	delete(a.unmarked, commentID)
 	if _, _, err := a.Client.Client.Reactions.CreateIssueCommentReaction(ctx, a.Owner, a.Repo, commentID, content); err != nil {
 		return fmt.Errorf("react %s to comment %d in %s/%s: %w", content, commentID, a.Owner, a.Repo, err)
 	}
