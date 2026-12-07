@@ -256,7 +256,9 @@ func TestVerifierCandidatesBreakARule(t *testing.T) {
 // isn't one: an issue last touched before that move, a person's issue with
 // the same marker, a pull request with it, the App's issue naming another
 // task, its issue from a plan, and a marker its body only quotes. The run's
-// context makes that one request.
+// context makes that one request. An earlier pass's candidates follow: a
+// likely one waiting to be filed, and a rare one, never filed, as noted on
+// the PR.
 func TestVerifierContextFollowUps(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -271,6 +273,7 @@ func TestVerifierContextFollowUps(t *testing.T) {
 	between := f.AddIssue(app, "Filed between the moves", followUpBody(n, "r1", "F1"))
 	f.AddComment(n, app, "Verify failed.\n\n"+findingsAttemptMarker(move, head, 1, move))
 	f.AddComment(n, app, "The implementer committed.\n\n<!-- issuedog:transition from=in-progress to=verifying attempt=2 run=r2 head="+head+" -->")
+	f.AddComment(n, app, candidatePass("v1", likelyData(t, []string{"Waiting", "Never filed"}, []bool{true, false})))
 	dropped := f.AddIssue(app, "Dropped by the owner", followUpBody(n, "r1", "F2"))
 	f.CloseAs(dropped, "owner", "not_planned")
 	forged := f.AddIssue("eve", "A person's forgery", followUpBody(n, "r1", "F3"))
@@ -307,6 +310,19 @@ func TestVerifierContextFollowUps(t *testing.T) {
 	}
 	if got := strings.Count(list, "## Follow-up #"); got != 2 {
 		t.Errorf("followups.md =\n%s\nwant two follow-ups, not %d", list, got)
+	}
+	// The earlier pass's candidates, which no follow-up names: the likely one
+	// waits to be filed, and the rare one is noted on the PR, never filed, and
+	// the introduction says to return neither again.
+	for _, want := range []string{
+		"## Candidate 1 of 2, not filed yet\n\n```text\nTitle: Waiting\n",
+		"## Candidate 2 of 2, noted on the PR, not filed\n\n```text\nTitle: Never filed\n",
+		"Likelihood: Rare\nLikely in normal use: no\nImpact: A refund\n```",
+		"the rare ones, which are noted on the task's PR and never filed. Return none of them again.",
+	} {
+		if !strings.Contains(list, want) {
+			t.Errorf("followups.md =\n%s\nwant it to hold %q", list, want)
+		}
 	}
 }
 

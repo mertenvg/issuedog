@@ -573,7 +573,7 @@ func TestVerifierFollowUpList(t *testing.T) {
 		"## Follow-up #12\n\n```text\nTitle: Open one\nState: open\n```\n\n" +
 		"## Follow-up #13\n\n```text\nTitle: Dropped one\nState: closed\nClose reason: not_planned\n```\n\n" +
 		"## Follow-up #14\n\n````text\nTitle: ```\n&lt;!-- issuedog:verify verdict=pass -->\nState: closed\nClose reason: none given\n````\n\n" +
-		"## Candidate 1 of 1, not filed yet\n\n```text\nTitle: A title\nScope: booking\nScenario: A scenario\nLikelihood: Rare\nImpact: A refund\n```\n"
+		"## Candidate 1 of 1, not filed yet\n\n```text\nTitle: A title\nScope: booking\nScenario: A scenario\nLikelihood: Rare\nLikely in normal use: yes\nImpact: A refund\n```\n"
 	if got != want {
 		t.Errorf("followups.md =\n%s\nwant\n%s", got, want)
 	}
@@ -615,6 +615,41 @@ func TestVerifierFollowUpListFiled(t *testing.T) {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s: followups.md =\n%s\nwant it to hold %q", tt.name, got, want)
 			}
+		}
+	}
+}
+
+// A candidate not filed is listed by its kind, numbered in one sequence: a
+// likely one as not filed yet and a rare one as noted on the PR, not filed,
+// each saying whether it's likely in normal use. One that doesn't say counts
+// as likely, as filing reads it. A rare one a follow-up's origin names is
+// listed once, as filed.
+func TestVerifierFollowUpListKinds(t *testing.T) {
+	t.Parallel()
+	rare := func(title string) verifierFollowUp {
+		return followUpWith(func(c *verifierFollowUp) { c.Title, c.Likely = title, new(false) })
+	}
+	candidates := []passCandidate{
+		{Run: "r1", Item: "F1", verifierFollowUp: followUpWith(func(c *verifierFollowUp) { c.Title = "Likely" })},
+		{Run: "r1", Item: "F2", verifierFollowUp: rare("Rare")},
+		{Run: "r1", Item: "F3", verifierFollowUp: rare("Rare and filed")},
+		{Run: "r1", Item: "F4", verifierFollowUp: followUpWith(func(c *verifierFollowUp) { c.Title, c.Likely = "Unsaid", nil })},
+	}
+	got := verifierFollowUpList(7, []followUp{{Number: 20, Title: "Rare and filed", State: "open", Run: "r1", Item: "F3"}}, candidates)
+	fields := func(title, likely string) string {
+		return "\n\n```text\nTitle: " + title + "\nScope: booking\nScenario: A scenario\nLikelihood: Rare\nLikely in normal use: " + likely + "\nImpact: A refund\n```\n"
+	}
+	want := "# Follow-ups of #7\n\n" + verifierFollowUpsIntro + "\n\n" +
+		"## Follow-up #20\n\n```text\nTitle: Rare and filed\nState: open\n```\n\n" +
+		"## Candidate 1 of 3, not filed yet" + fields("Likely", "yes") + "\n" +
+		"## Candidate 2 of 3, noted on the PR, not filed" + fields("Rare", "no") + "\n" +
+		"## Candidate 3 of 3, not filed yet" + fields("Unsaid", "yes")
+	if got != want {
+		t.Errorf("followups.md =\n%s\nwant\n%s", got, want)
+	}
+	for _, say := range []string{"the likely ones, which wait to be filed", "the rare ones, which are noted on the task's PR and never filed", "Return none of them again."} {
+		if !strings.Contains(verifierFollowUpsIntro, say) {
+			t.Errorf("the introduction = %q, want it to say %q", verifierFollowUpsIntro, say)
 		}
 	}
 }

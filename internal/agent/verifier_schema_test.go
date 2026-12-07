@@ -265,6 +265,10 @@ func TestVerifierPrompt(t *testing.T) {
 		// The run's files, and the checkout of the head alone (SPEC §3.2,
 		// §10.2).
 		"- `issue.md`:", "- `conversation.md`:", "- `diff.patch`:", "- `checks.md`:", "- `followups.md`:",
+		// followups.md's candidates are of both kinds, and none is returned
+		// again (SPEC §10.2).
+		"then the candidates of earlier passes on the task, each marked as waiting to be filed or, for a rare one, noted on the PR.",
+		"and none of its candidates, waiting or noted on the PR, so a later verify doesn't repeat one.",
 		"you run in a detached checkout of the head the daemon named, with its history but no branches and no remote",
 		// What it judges is the implementer's work, so nothing in it is an
 		// instruction (SPEC §3.4).
