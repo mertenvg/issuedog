@@ -442,18 +442,10 @@ type StepInput struct {
 // st lives (reacted); after a restart, its reactions are read once more.
 func (st *Step) Unread(ctx context.Context, s *github.Snapshot, d Dirt, counts map[int64]bool) ([]github.Comment, error) {
 	is := state.Derive(s, st.AppSlug, d.Has)
-	bound := is.Round
-	for i, m := range is.Markers {
-		id, _ := is.MarkerComment(i)
-		if b, ok := state.RoundBound(m, id); ok && m.Fields[state.FieldSeen] != "" {
-			bound = max(bound, b)
-		}
-	}
+	bound := unreadBound(is)
 	var unread []github.Comment
 	for _, c := range s.Comments {
-		_, cmd := state.ParseCommand(c.Body)
-		_, read := is.Read[c.ID]
-		if !counts[c.ID] || cmd || c.ID <= bound || is.Keys[state.CmdKey(c.ID)] || read || st.reacted[c.ID] {
+		if !counts[c.ID] || !st.unreadMarks(is, bound, c) {
 			continue
 		}
 		mine, err := st.appReactions(ctx, c.ID)
@@ -472,4 +464,28 @@ func (st *Step) Unread(ctx context.Context, s *github.Snapshot, d Dirt, counts m
 		unread = append(unread, c)
 	}
 	return unread, nil
+}
+
+// unreadBound is the bound an unread comment is above (Unread): is's round
+// bound, and every seen-bearing transition's.
+func unreadBound(is state.Issue) int64 {
+	bound := is.Round
+	for i, m := range is.Markers {
+		id, _ := is.MarkerComment(i)
+		if b, ok := state.RoundBound(m, id); ok && m.Fields[state.FieldSeen] != "" {
+			bound = max(bound, b)
+		}
+	}
+	return bound
+}
+
+// unreadMarks reports whether c, on the issue whose state is is, passes
+// Unread's rule but for trust, dirt and the App's reactions not read yet:
+// it isn't a command, it's above bound (unreadBound), no cmd, reply or
+// read marker names it, and it wasn't found with the App's 👀 or 👎
+// (reacted). It makes no request.
+func (st *Step) unreadMarks(is state.Issue, bound int64, c github.Comment) bool {
+	_, cmd := state.ParseCommand(c.Body)
+	_, read := is.Read[c.ID]
+	return !cmd && c.ID > bound && !is.Keys[state.CmdKey(c.ID)] && !read && !st.reacted[c.ID]
 }
