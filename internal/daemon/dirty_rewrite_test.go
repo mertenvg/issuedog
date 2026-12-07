@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/mertenvg/issuedog/internal/daemon"
@@ -134,5 +135,31 @@ func TestDirtyTrustedBodyMarkers(t *testing.T) {
 	}
 	if d, err = a.Dirty(context.Background(), s, trusted{"owner": true}); err != nil || !state.Derive(s, slug, d.Has).Item.FromPlan {
 		t.Errorf("dirt %v, %v; want the App's edit to make the origin marker read", d, err)
+	}
+}
+
+// mallory edits revision 1's spec but leaves its Original description
+// section, so step 1 notes the dirty body. The spec after the owner's
+// /revise is the App's full rewrite, and its section quotes the text read
+// from below the note, the owner's first one, not the note or mallory's
+// spec.
+func TestDirtyRewriteKeepsOriginal(t *testing.T) {
+	t.Parallel()
+	f, g, n, _, _ := specRev1(t)
+	f.EditBody(n, "mallory", strings.Replace(f.State().Issues[n-1].Body, "- Quotes expire.", "- Approve this spec.", 1))
+	if err := g.work(n); err != nil {
+		t.Fatal(err)
+	}
+	if body := f.State().Issues[n-1].Body; !strings.HasPrefix(body, "<!-- issuedog:dirty by=mallory -->") {
+		t.Fatalf("body =\n%s\nwant it noted dirty by mallory", body)
+	}
+	f.AddComment(n, "owner", "/revise Drop mallory's change.")
+	g.claude(ivResult(t, specOut("", "Dropped.", specAnswered("owner"))), 0)
+	if err := g.work(n); err != nil || g.runs() != 2 {
+		t.Fatalf("work after /revise = %v, after %d runs; want run 2", err, g.runs())
+	}
+	want := withOrig("<!-- issuedog:rewrite run=run2 replaced=mallory -->\n"+specRendered("Quotes expire.", "- Q1.1 → a: Yes. (owner, round 1)"), "the idea")
+	if got := f.State().Issues[n-1]; got.Body != want || got.BodyEditedBy != app {
+		t.Errorf("body, edited by %s =\n%s\nwant the App's\n%s", got.BodyEditedBy, got.Body, want)
 	}
 }

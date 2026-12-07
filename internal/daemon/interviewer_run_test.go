@@ -517,7 +517,7 @@ func (w *wholeRun) run() {
 		t.Errorf("interviewer run 3: conversation.md =\n%s\nwant round 2 labelled, and %s a by in system.md", files["conversation.md"], wholeRunOther)
 	}
 	is := f.State().Issues[n-1]
-	body := specBody("run"+strconv.Itoa(w.skip+3), wholeRunGolden(t, "spec", n))
+	body := withOrig(specBody("run"+strconv.Itoa(w.skip+3), wholeRunGolden(t, "spec", n)), wholeRunBody)
 	if is.Body != body || is.Title != "Quote expiry" || is.BodyEditedBy != app {
 		t.Errorf("the spec: title %q, body edited by %q:\n%s\nwant the title kept, and the App's body, its rewrite marker and spec.md:\n%s", is.Title, is.BodyEditedBy, is.Body, body)
 	}

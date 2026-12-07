@@ -28,6 +28,19 @@ const (
 	taskHoldHumanPlain = "<!-- issuedog:origin plan=#2 rev=1 item=T3 human=1 -->"
 )
 
+// taskHoldOwnerText is the body the owner files a task or a bug with, and
+// taskHoldHumanText the one they file a task a plan adopts as a human task
+// with.
+const (
+	taskHoldOwnerText = "Refuse an expired quote."
+	taskHoldHumanText = "Set the quote lifetime."
+)
+
+// taskHoldHumanDone is a human task's "Done when" on taskHoldHumanCheck's
+// file check, the daemon's sentence on it.
+const taskHoldHumanDone = "The file `deploy/production.env` on `main` contains `QUOTE_TTL=24h`. " +
+	"I check this when you reply `/done` or react 👍 to this issue."
+
 // taskHoldFiled files issue 1 on f as kind, at stage by the App's moves,
 // then epic #2, the parent of every kind but "owner" and "bug", and holds
 // issue 1 for mallory's comment, which the owner's 👍 resolves in a pass
@@ -41,7 +54,9 @@ const (
 //     marker in an App comment, not the body, which the owner wrote;
 //   - "human": a human task the App filed from #2's plan, with
 //     scope:booking and a file check;
-//   - "plain": the same, with a plain-text "Done when".
+//   - "plain": the same, with a plain-text "Done when";
+//   - "adopted-human": the owner's task, adopted as #2's plan's human
+//     task with a file check, its origin marker in an App comment.
 //
 // At needs-human, a task's move there is a hand-off (handbackPosted), and
 // a human task's its first move. It returns the move out of the hold.
@@ -50,10 +65,10 @@ func taskHoldFiled(tb testing.TB, f *githubtest.Fake, kind, stage string) int64 
 	var n int
 	switch kind {
 	case "owner", "bug":
-		n = f.AddIssue("owner", "Quotes", "Refuse an expired quote.")
+		n = f.AddIssue("owner", "Quotes", taskHoldOwnerText)
 		f.AddLabel(n, "owner", "type:"+map[string]string{"owner": "task", "bug": "bug"}[kind])
 	case "adopted":
-		n = f.AddIssue("owner", "Quotes", "Refuse an expired quote.")
+		n = f.AddIssue("owner", "Quotes", taskHoldOwnerText)
 		f.AddLabel(n, "owner", "type:task")
 	case "plan":
 		n = f.AddIssue(app, "Quotes", "Refuse an expired quote.\n\n"+taskHoldPlan)
@@ -61,6 +76,8 @@ func taskHoldFiled(tb testing.TB, f *githubtest.Fake, kind, stage string) int64 
 		n = f.AddIssue(app, "Quotes", "Set the quote lifetime.\n\n"+taskHoldHumanCheck)
 	case "plain":
 		n = f.AddIssue(app, "Quotes", "Set the quote lifetime.\n\n"+taskHoldHumanPlain)
+	case "adopted-human":
+		n = f.AddIssue("owner", "Quotes", taskHoldHumanText)
 	default:
 		tb.Fatalf("no kind %q", kind)
 	}
@@ -70,16 +87,19 @@ func taskHoldFiled(tb testing.TB, f *githubtest.Fake, kind, stage string) int64 
 	if epic := f.AddIssue("owner", "Epic", "The epic."); kind != "owner" && kind != "bug" {
 		f.SetParent(n, epic)
 	}
-	if kind == "plan" || kind == "human" || kind == "plain" {
+	if kind == "plan" || kind == "human" || kind == "plain" || kind == "adopted-human" {
 		f.AddLabel(n, app, "type:task")
 		f.AddLabel(n, app, "scope:booking")
 	}
 	if kind == "adopted" {
 		f.AddComment(n, app, "Adopted as T1.\n\n"+taskHoldPlan)
 	}
+	if kind == "adopted-human" {
+		f.AddComment(n, app, "Adopted as T2.\n\n"+taskHoldHumanCheck)
+	}
 	f.AddLabel(n, app, "stage:"+stage)
 	switch {
-	case kind == "human" || kind == "plain":
+	case kind == "human" || kind == "plain" || kind == "adopted-human":
 		f.AddComment(n, app, "<!-- issuedog:transition from=intake to=needs-human event=p5 -->")
 	case stage == "needs-human":
 		f.AddComment(n, app, "<!-- issuedog:transition from=ready to=in-progress event=s3 -->")
@@ -152,15 +172,16 @@ func TestTaskHoldRewrite(t *testing.T) {
 		kind, stage string
 		parent      string // the header's parent
 		marker      string // the body's last line, the kept origin marker, if any
+		orig        string // the Original description section's text, on a task the owner filed
 		class       state.Class
 	}{
-		{"owner", "ready", "none", "", state.ClassOwnerTask},
-		{"owner", "in-progress", "none", "", state.ClassOwnerTask},
-		{"bug", "verifying", "none", "", state.ClassBug},
-		{"owner", "needs-human", "none", "", state.ClassOwnerTask},
-		{"plan", "ready", "#2", taskHoldPlan, state.ClassTask},
-		{"plan", "needs-human", "#2", taskHoldPlan, state.ClassTask},
-		{"adopted", "verifying", "#2", taskHoldPlan, state.ClassTask},
+		{"owner", "ready", "none", "", taskHoldOwnerText, state.ClassOwnerTask},
+		{"owner", "in-progress", "none", "", taskHoldOwnerText, state.ClassOwnerTask},
+		{"bug", "verifying", "none", "", taskHoldOwnerText, state.ClassBug},
+		{"owner", "needs-human", "none", "", taskHoldOwnerText, state.ClassOwnerTask},
+		{"plan", "ready", "#2", taskHoldPlan, "", state.ClassTask},
+		{"plan", "needs-human", "#2", taskHoldPlan, "", state.ClassTask},
+		{"adopted", "verifying", "#2", taskHoldPlan, taskHoldOwnerText, state.ClassTask},
 	} {
 		t.Run(tt.kind+" at "+tt.stage, func(t *testing.T) {
 			t.Parallel()
@@ -171,6 +192,9 @@ func TestTaskHoldRewrite(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := taskBody(t, "run1", "", tt.parent, "p2")
+			if tt.orig != "" {
+				want = withOrig(want, tt.orig)
+			}
 			if tt.marker != "" {
 				want += "\n\n" + tt.marker
 			}
@@ -324,18 +348,22 @@ func taskHoldHumanFields(why, done string) string {
 // needs-human on human-task-rewritten, its comment ending in the cc line.
 // With a check, Done when is the daemon's sentence on the check, not the
 // agent's text; with plain text, the agent's. It's still a human task with
-// the same check, and the pass after writes nothing.
+// the same check, and the pass after writes nothing. One the owner filed,
+// which a plan adopted, ends with the Original description section quoting
+// the owner's text, then its origin marker.
 func TestTaskHoldHuman(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		kind, marker, why, done string
 		blocked                 bool
 		check                   state.Check
+		orig                    string // the Original description section's text, on a task the owner filed
 	}{
-		{"human", taskHoldHumanCheck, "#3", "The file `deploy/production.env` on `main` contains `QUOTE_TTL=24h`. " +
-			"I check this when you reply `/done` or react 👍 to this issue.", true,
-			state.Check{Kind: state.CheckFile, Value: "deploy/production.env", Contains: "QUOTE_TTL=24h"}},
-		{"plain", taskHoldHumanPlain, "#2", "The production service's settings list QUOTE_TTL=24h.", false, state.Check{}},
+		{"human", taskHoldHumanCheck, "#3", taskHoldHumanDone, true,
+			state.Check{Kind: state.CheckFile, Value: "deploy/production.env", Contains: "QUOTE_TTL=24h"}, ""},
+		{"plain", taskHoldHumanPlain, "#2", "The production service's settings list QUOTE_TTL=24h.", false, state.Check{}, ""},
+		{"adopted-human", taskHoldHumanCheck, "#3", taskHoldHumanDone, true,
+			state.Check{Kind: state.CheckFile, Value: "deploy/production.env", Contains: "QUOTE_TTL=24h"}, taskHoldHumanText},
 	} {
 		t.Run(tt.kind, func(t *testing.T) {
 			t.Parallel()
@@ -353,7 +381,11 @@ func TestTaskHoldHuman(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := "<!-- issuedog:rewrite run=run1 -->\n**Parent:** #2   **Scope:** scope:booking   **Priority:** p2\n\n" +
-				taskHoldHumanFields(tt.why, tt.done) + "\n\ncc @owner\n\n" + tt.marker
+				taskHoldHumanFields(tt.why, tt.done) + "\n\ncc @owner\n\n"
+			if tt.orig != "" {
+				want += ivOriginal("> "+tt.orig) + "\n\n"
+			}
+			want += tt.marker
 			if got := f.State().Issues[0].Body; got != want {
 				t.Errorf("body =\n%s\nwant\n%s", got, want)
 			}
@@ -471,6 +503,7 @@ func TestTaskHoldReplay(t *testing.T) {
 		{"task, a plan's", "plan", "verifying", taskOut},
 		{"task, adopted", "adopted", "ready", taskOut},
 		{"human, with a check", "human", "needs-human", func(t *testing.T) map[string]any { return wholeRunOutput(t, "human") }},
+		{"human, adopted", "adopted-human", "needs-human", func(t *testing.T) map[string]any { return wholeRunOutput(t, "human") }},
 		{"unchanged, from in-progress", "owner", "in-progress", func(*testing.T) map[string]any { return map[string]any{"outcome": "unchanged"} }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

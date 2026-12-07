@@ -137,7 +137,7 @@ func TestTaskWritten(t *testing.T) {
 			if got := writeLines(f, writes); !slices.Equal(got, tt.wantWrites) {
 				t.Errorf("writes %q, want %q", got, tt.wantWrites)
 			}
-			if got, want := f.State().Issues[n-1].Body, taskBody(t, "run1", "", tt.header, tt.pri); got != want {
+			if got, want := f.State().Issues[n-1].Body, withOrig(taskBody(t, "run1", "", tt.header, tt.pri), "the idea"); got != want {
 				t.Errorf("body =\n%s\nwant\n%s", got, want)
 			}
 			if got := ivLabels(f, n); !slices.Equal(got, tt.wantLabels) {
@@ -185,7 +185,7 @@ func TestTaskAfterTyped(t *testing.T) {
 	if got, want := newestComment(f, n), taskMoved("", "run2", typed); got != want || g.runs() != 2 {
 		t.Errorf("after %d runs, the newest comment =\n%s\nwant two runs and\n%s", g.runs(), got, want)
 	}
-	if got, want := f.State().Issues[n-1].Body, taskBody(t, "run2", "", "none", "p2"); got != want {
+	if got, want := f.State().Issues[n-1].Body, withOrig(taskBody(t, "run2", "", "none", "p2"), "the idea"); got != want {
 		t.Errorf("body =\n%s\nwant\n%s", got, want)
 	}
 	if got := ivLabels(f, n); !slices.Equal(got, []string{"scope:booking", "stage:ready", "type:bug"}) {
@@ -263,6 +263,54 @@ func TestTaskContext(t *testing.T) {
 	}
 }
 
+// A task written into a bug the owner filed ends with the Original
+// description section quoting the owner's text, escaped. One written into
+// a task the App filed from a plan has no section, and its origin marker
+// is still the body's last line; one the owner filed and a plan adopted
+// has the section, then its origin marker last.
+func TestTaskOriginal(t *testing.T) {
+	t.Parallel()
+	t.Run("the owner's bug", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		n := f.AddIssue("owner", "Idea", "Ask @bob.\n## Steps\nbook it")
+		f.AddLabel(n, "owner", "type:bug")
+		f.AddLabel(n, app, "stage:clarifying")
+		f.AddComment(n, app, "Moved.\n\n<!-- issuedog:transition from=intake to=clarifying event=5 -->")
+		g := taskRig(t, f)
+		g.claude(ivResult(t, taskOut(t)), 0)
+		if err := g.work(n); err != nil {
+			t.Fatal(err)
+		}
+		want := taskBody(t, "run1", "", "none", "p2") + "\n\n" + ivOriginal("> Ask @\u200bbob.", "> ### Steps", "> book it")
+		if got := f.State().Issues[n-1].Body; got != want || strings.Contains(got, "@bob") {
+			t.Errorf("body =\n%s\nwant\n%s", got, want)
+		}
+	})
+	for _, tt := range []struct{ kind, orig string }{{"plan", ""}, {"adopted", taskHoldOwnerText}} {
+		t.Run(tt.kind, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			taskHoldFiled(t, f, tt.kind, "ready")
+			g := taskHoldRig(t, f, taskOut(t))
+			if err := g.work(1); err != nil {
+				t.Fatal(err)
+			}
+			body := f.State().Issues[0].Body
+			lines := strings.Split(body, "\n")
+			if lines[len(lines)-1] != taskHoldPlan {
+				t.Errorf("body =\n%s\nwant its origin marker last", body)
+			}
+			if has := strings.Contains(body, "## Original description"); has != (tt.orig != "") {
+				t.Errorf("body =\n%s\nwant an Original description section %t", body, tt.orig != "")
+			}
+			if tt.orig != "" && !strings.HasSuffix(body, ivOriginal("> "+tt.orig)+"\n\n"+taskHoldPlan) {
+				t.Errorf("body =\n%s\nwant the section quoting %q just before the origin marker", body, tt.orig)
+			}
+		})
+	}
+}
+
 // On a body mallory made dirty, the task is the App's full rewrite, its
 // marker naming her, so the body is clean again (SPEC §5.1, §11.2), and
 // the move's text first says whose edit the task replaced.
@@ -276,7 +324,7 @@ func TestTaskDirtyBody(t *testing.T) {
 	if err := g.work(n); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := f.State().Issues[n-1].Body, taskBody(t, "run1", "mallory", "none", "p2"); got != want {
+	if got, want := f.State().Issues[n-1].Body, withOrig(taskBody(t, "run1", "mallory", "none", "p2"), "the bug, as mallory sees it"); got != want {
 		t.Errorf("body =\n%s\nwant\n%s", got, want)
 	}
 	want := "This task replaces the whole issue description, with the edit by `mallory` that wasn't approved, " +
@@ -442,7 +490,7 @@ func TestTaskCrashThenFreshDaemon(t *testing.T) {
 			if got := writeLines(f, writes); !slices.Equal(got, tt.after) {
 				t.Errorf("the fresh daemon's writes %q, want %q", got, tt.after)
 			}
-			if got, want := f.State().Issues[n-1].Body, taskBody(t, "run1", "", "none", "p2"); got != want {
+			if got, want := f.State().Issues[n-1].Body, withOrig(taskBody(t, "run1", "", "none", "p2"), "the idea"); got != want {
 				t.Errorf("body =\n%s\nwant run1's, as written before the crash,\n%s", got, want)
 			}
 			if got, want := newestComment(f, n), taskMoved("", "run1", entry); got != want || g.runs() != 1 {
