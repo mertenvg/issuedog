@@ -147,13 +147,19 @@ func (p *planRun) digest() int {
 	return 0
 }
 
-// waiting checks the digest's items, as digestRunItems gives them, and
-// issue n's assignees.
+// waiting checks the digest's items, as digestRunItems gives them, that
+// none has a cc line under it, as each kind that waits here, a round, a
+// plan or a human task, is asked in a comment or body that mentions notify
+// already (SPEC §9.4, "Announcing new items"), and issue n's assignees.
 func (p *planRun) waiting(step string, items []string, assignees ...string) {
 	p.t.Helper()
 	is := p.f.State().Issues
-	if got := digestRunItems(is[p.digest()-1].Body); !slices.Equal(got, items) {
+	body := is[p.digest()-1].Body
+	if got := digestRunItems(body); !slices.Equal(got, items) {
 		p.t.Errorf("%s: the digest's items %q; want %q", step, got, items)
+	}
+	if strings.Contains(body, "cc @") {
+		p.t.Errorf("%s: the digest =\n%s\nwant no cc line", step, body)
 	}
 	if got := is[p.n-1].Assignees; !slices.Equal(got, assignees) {
 		p.t.Errorf("%s: #%d is assigned %q; want %q", step, p.n, got, assignees)
@@ -850,8 +856,13 @@ func TestPlannerWholeRunFails(t *testing.T) {
 		t.Errorf("%d attempts errors, the newest comment =\n%s\nwant one, naming the scope rule, fenced", errs, stopped)
 	}
 	p.labels("attempt 3", "stage:planning", "type:epic")
-	// The error waits in the digest, announced, with you assigned.
-	p.settle("attempt 3", "POST /issues/2/comments", "PATCH /issues/2", "POST /issues/1/assignees")
+	// The error waits in the digest with the cc line under it, and no
+	// comment on the digest, with you assigned.
+	p.settle("attempt 3", "PATCH /issues/2", "POST /issues/1/assignees")
+	if body, cs := f.State().Issues[p.digest()-1].Body, digestComments(f, p.digest()); !slices.Equal(digestRunItems(body), []string{"#1 State error p2 1"}) ||
+		!strings.HasSuffix(body, "\n\ncc @"+wholeRunOwner+"\n\n<!-- issuedog:digest -->") || len(cs) != 0 {
+		t.Errorf("attempt 3: the digest =\n%s\nwith comments %q; want the error, the cc line under it, and no comment", body, cs)
+	}
 	p.restart("attempt 3")
 	f.AddComment(p.n, "eve", wholeRunEve)
 	p.iterate("eve's comment", 3)

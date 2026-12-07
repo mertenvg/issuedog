@@ -19,10 +19,11 @@ import (
 // pr-open by hand with its PR #2 closed and that close handed off.
 
 // prStallItem is the digest's stalled task item on task #1 at rank 1, with
-// lines, linking link.
+// lines, linking link, and the cc line that mentions notify, wholeRunOwner,
+// as nothing the App posts says the task is stalled (SPEC §9.4).
 func prStallItem(link string, lines ...string) string {
 	return "### 1. #1: Refuse an expired quote\n\n**Stalled task**, priority p1, unblocks 1 open issue (itself included)\n\n- " +
-		strings.Join(lines, "\n- ") + "\n- Answer here: " + link
+		strings.Join(lines, "\n- ") + "\n- Answer here: " + link + "\n\ncc @" + wholeRunOwner + "\n\n"
 }
 
 // prStallPRLines are the lines of task #1's item while someone else's
@@ -240,10 +241,11 @@ func TestPRStallClosed(t *testing.T) {
 // A restart forgets the PR step's waits, which it finds again only once
 // the checks run again and the PR step judges the task. Meanwhile the
 // stalled task's item read back from the digest's body stands, so the
-// digest's body isn't edited, nor the task's assignees, on any pass, and
-// the item isn't announced again: the restart's first pass runs the
-// checks, the next the PR step, whose refused open finds the wait again.
-// Once mallory closes her PR, the item ends.
+// digest's body isn't edited, nor the task's assignees, on any pass: the
+// item keeps the cc line its entry had, so nobody is mentioned again, and
+// the digest gets no comment. The restart's first pass runs the checks,
+// the next the PR step, whose refused open finds the wait again. Once
+// mallory closes her PR, the item ends.
 func TestPRStallRestart(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -253,7 +255,9 @@ func TestPRStallRestart(t *testing.T) {
 	v.pass()
 	prStallListed(t, f, "before the restart", item)
 	digest, writes, ran := prMoveDigest(f), len(f.Writes()), v.checksRan()
-	announced := prStallAnnounced(f)
+	if n := prStallDigestComments(f); n != 0 {
+		t.Errorf("before the restart, the digest has %d comments; want none", n)
+	}
 
 	v = v.restart()
 	v.passes(3)
@@ -271,8 +275,8 @@ func TestPRStallRestart(t *testing.T) {
 	if opens != 1 {
 		t.Errorf("after the restart, the PR step tried to open the PR %d times; want once, which finds the wait again", opens)
 	}
-	if got := prMoveDigest(f); got != digest || prStallAnnounced(f) != announced {
-		t.Errorf("after the restart, the digest =\n%s\nannounced %d times; want it as it was\n%s\nannounced %d times", got, prStallAnnounced(f), digest, announced)
+	if got := prMoveDigest(f); got != digest || prStallDigestComments(f) != 0 {
+		t.Errorf("after the restart, the digest =\n%s\nwith %d comments; want it as it was\n%s\nwith none", got, prStallDigestComments(f), digest)
 	}
 	prStallListed(t, f, "after the restart", item)
 
@@ -281,21 +285,14 @@ func TestPRStallRestart(t *testing.T) {
 	prStallEnded(t, f, "once mallory's PR closed")
 }
 
-// prStallAnnounced is how many comments on the digest on f announce new
-// items.
-func prStallAnnounced(f *githubtest.Fake) int {
-	n := 0
+// prStallDigestComments is how many comments the digest on f has.
+func prStallDigestComments(f *githubtest.Fake) int {
 	for _, is := range f.State().Issues {
-		if is.Author != app || !strings.HasSuffix(is.Body, "<!-- issuedog:digest -->") {
-			continue
-		}
-		for _, c := range is.Comments {
-			if strings.Contains(c.Body, "<!-- issuedog:digest-new ") {
-				n++
-			}
+		if is.Author == app && strings.HasSuffix(is.Body, "<!-- issuedog:digest -->") {
+			return len(is.Comments)
 		}
 	}
-	return n
+	return 0
 }
 
 // Someone else's tip on the task's branch, with a crash at each write, then

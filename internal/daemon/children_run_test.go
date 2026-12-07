@@ -207,11 +207,23 @@ func (l *childrenRunLoop) labels(step string, n int, closed bool, want ...string
 }
 
 // digest checks the digest's items, issue d, as digestRunItems gives them,
+// that only a finished story's has the cc line under it, as a plan's own
+// comment mentions notify already (SPEC §9.4, "Announcing new items"),
 // and who is assigned, by issue: an issue assigned leaves out has no one.
 func (l *childrenRunLoop) digest(step string, d int, items []string, assigned ...int) {
 	l.t.Helper()
-	if got := digestRunItems(l.f.State().Issues[d-1].Body); !slices.Equal(got, items) {
+	body := l.f.State().Issues[d-1].Body
+	if got := digestRunItems(body); !slices.Equal(got, items) {
 		l.t.Errorf("%s: the digest's items %q; want %q", step, got, items)
+	}
+	finished := 0
+	for _, it := range items {
+		if strings.Contains(it, " Finished story ") {
+			finished++
+		}
+	}
+	if got := strings.Count(body, "cc @"); got != finished || strings.Count(body, "\n\ncc @"+childrenRunOwner+"\n\n") != finished {
+		l.t.Errorf("%s: the digest has %d cc lines; want %d, one under each finished story\n%s", step, got, finished, body)
 	}
 	want := map[int][]string{}
 	for _, n := range assigned {
@@ -472,26 +484,26 @@ func TestChildrenRun(t *testing.T) {
 	// newest first, sets stage:completed on each, and, as every child S1's
 	// record names has closed, lists S1 as a finished story, keyed done-3,
 	// ranked after every other kind of item of the same score, but first
-	// here, as it blocks S2, announces it once and assigns mertenvg on it
-	// (#278). S1 says so itself too, in a comment that ends in the cc
-	// line (#1103).
+	// here, as it blocks S2, with the cc line under it, as the edit that
+	// adds it is the mention (#1301), and assigns mertenvg on it (#278).
+	// The digest gets no comment. S1 says so itself too, in a comment that
+	// ends in the cc line (#1103).
 	f.CloseBy(5, childrenRunOwner)
 	f.CloseBy(6, childrenRunOwner)
 	l.step("the tasks closed", 3, "POST /issues/6/labels", "DELETE /issues/6/labels/stage:needs-human",
-		"POST /issues/5/labels", "DELETE /issues/5/labels/stage:ready", "POST /issues/3/comments", "POST /issues/2/comments", "PATCH /issues/2", "POST /issues/3/assignees")
+		"POST /issues/5/labels", "DELETE /issues/5/labels/stage:ready", "POST /issues/3/comments", "PATCH /issues/2", "POST /issues/3/assignees")
 	l.labels("the tasks closed", 5, true, "effort:medium", "model:sonnet", "priority:p1", "scope:booking", "stage:completed", "type:task")
 	l.labels("the tasks closed", 6, true, "priority:p1", "scope:infra", "stage:completed", "type:task")
-	news := "New on the digest, waiting on you:\n\n" +
-		"- **Finished story** on #3: S1. Quotes expire after 24 hours. Answer here: https://github.com/o/r/issues/3\n\n" +
-		"cc @" + childrenRunOwner + "\n\n<!-- issuedog:digest-new items=done-3 -->"
-	if added := l.added(2); !slices.Equal(added, []string{news}) {
-		t.Errorf("the tasks closed: the digest's new comments %q; want the announcement\n%s", added, news)
+	if added := l.added(2); len(added) != 0 {
+		t.Errorf("the tasks closed: the digest's new comments %q; want none", added)
 	}
 	finished := "**Finished story**, priority p1, unblocks 2 open issues (itself included)\n\n" +
 		"- Every child of this story is closed, so it waits for story verification, which runs by hand for now. Close it once that passes.\n" +
-		"- Its children: #5, #6.\n"
+		"- Its children: #5, #6.\n" +
+		"- Answer here: https://github.com/o/r/issues/3\n\n" +
+		"cc @" + childrenRunOwner + "\n\n### 2. #4"
 	if body := f.State().Issues[1].Body; !strings.Contains(body, finished) {
-		t.Errorf("the tasks closed: the digest =\n%s\nwant S1's item\n%s", body, finished)
+		t.Errorf("the tasks closed: the digest =\n%s\nwant S1's item, its cc line under it, first\n%s", body, finished)
 	}
 	done := append([]string{"#3 Finished story p1 2"}, plans[1:]...)
 	l.digest("the tasks closed", 2, done, 3, 4)
@@ -509,10 +521,10 @@ func TestChildrenRun(t *testing.T) {
 	l.quiet("S1 closed")
 
 	// 9. A restart writes nothing and starts no run. Each child was filed
-	// once, and the digest announced the finished story once.
+	// once, and the digest has no comment, as its body carried the mention.
 	l.restart("the end")
-	if n, news := len(f.State().Issues), digestComments(f, 2); n != 6 || len(news) != 1 {
-		t.Errorf("the end: %d issues, the digest's comments %q; want the epic, the digest, 2 stories and 2 tasks, and one announcement", n, news)
+	if n, news := len(f.State().Issues), digestComments(f, 2); n != 6 || len(news) != 0 {
+		t.Errorf("the end: %d issues, the digest's comments %q; want the epic, the digest, 2 stories and 2 tasks, and no comment", n, news)
 	}
 	for i := range tasks { // closed, as T1 and T2 are now
 		tasks[i].labels = slices.Concat(slices.DeleteFunc(slices.Clone(tasks[i].labels), func(l string) bool { return strings.HasPrefix(l, "stage:") }), []string{"stage:completed"})

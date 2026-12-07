@@ -228,11 +228,24 @@ func (l *humanRunLoop) state(step string, n int, closed bool, labels ...string) 
 }
 
 // digest checks the digest's items, issue 2, as digestRunItems gives them,
-// and who is assigned, by issue: an issue want leaves out has no one.
+// that only a finished story's has the cc line under it, as a human
+// task's own body mentions notify already (SPEC §9.4, "Announcing new
+// items"), and who is assigned, by issue: an issue want leaves out has no
+// one.
 func (l *humanRunLoop) digest(step string, items []string, assigned ...int) {
 	l.t.Helper()
-	if got := digestRunItems(l.f.State().Issues[1].Body); !slices.Equal(got, items) {
+	body := l.f.State().Issues[1].Body
+	if got := digestRunItems(body); !slices.Equal(got, items) {
 		l.t.Errorf("%s: the digest's items %q; want %q", step, got, items)
+	}
+	finished := 0
+	for _, it := range items {
+		if strings.Contains(it, " Finished story ") {
+			finished++
+		}
+	}
+	if got := strings.Count(body, "cc @"); got != finished || strings.Count(body, "\n\ncc @"+humanRunOwner+"\n\n") != finished {
+		l.t.Errorf("%s: the digest has %d cc lines; want %d, one under each finished story\n%s", step, got, finished, body)
 	}
 	want := map[int][]string{}
 	for _, n := range assigned {
@@ -436,24 +449,23 @@ func TestHumanTaskRun(t *testing.T) {
 
 	// 11. The pass after sets T3's stage:completed, and, as every child of
 	// the story has now closed, lists the story as finished, after its
-	// record's children, announces it once, keyed done-1, and assigns
-	// mertenvg on it (#278). The story says so itself too, in a comment
+	// record's children, with the cc line under it, as the edit that adds
+	// it is the mention (#1301), and assigns mertenvg on it (#278). The
+	// digest gets no comment. The story says so itself too, in a comment
 	// that ends in the cc line (#1103).
 	l.step("T3 completed", 1, "POST /issues/6/labels", "DELETE /issues/6/labels/stage:needs-human",
-		"POST /issues/1/comments", "POST /issues/2/comments", "PATCH /issues/2", "POST /issues/1/assignees")
+		"POST /issues/1/comments", "PATCH /issues/2", "POST /issues/1/assignees")
 	l.state("T3 completed", 6, true, "priority:p2", "scope:docs", "stage:completed", "type:task")
-	news := "New on the digest, waiting on you:\n\n" +
-		"- **Finished story** on #1: Quote lifetime. Answer here: https://github.com/o/r/issues/1\n\n" +
-		"cc @" + humanRunOwner + "\n\n<!-- issuedog:digest-new items=done-1 -->"
-	if added := l.added(2); !slices.Equal(added, []string{news}) {
-		t.Errorf("T3 completed: the digest's new comments %q; want the announcement\n%s", added, news)
+	if added := l.added(2); len(added) != 0 {
+		t.Errorf("T3 completed: the digest's new comments %q; want none", added)
 	}
 	finished := "### 1. #1: Quote lifetime\n\n**Finished story**, priority p2, unblocks 1 open issue (itself included)\n\n" +
 		"- Every child of this story is closed, so it waits for story verification, which runs by hand for now. Close it once that passes.\n" +
 		"- Its children: #4, #5, #6, #3.\n" +
-		"- Answer here: https://github.com/o/r/issues/1\n"
-	if body := f.State().Issues[1].Body; !strings.Contains(body, finished) {
-		t.Errorf("T3 completed: the digest =\n%s\nwant the story's item\n%s", body, finished)
+		"- Answer here: https://github.com/o/r/issues/1\n\n" +
+		"cc @" + humanRunOwner + "\n\n<!-- issuedog:digest -->"
+	if body := f.State().Issues[1].Body; !strings.HasSuffix(body, finished) {
+		t.Errorf("T3 completed: the digest =\n%s\nwant the story's item, its cc line under it, last\n%s", body, finished)
 	}
 	l.digest("T3 completed", []string{"#1 Finished story p2 1"}, story, 4, 5, 6)
 	l.quiet("T3 completed")
@@ -484,8 +496,8 @@ func TestHumanTaskRun(t *testing.T) {
 	if n := len(f.State().Issues); n != 6 {
 		t.Errorf("the end: %d issues; want the story, the digest and the plan's 4 children", n)
 	}
-	if n := len(digestComments(f, 2)); n != 1 {
-		t.Errorf("the end: the digest has %d comments; want the one announcement", n)
+	if n := len(digestComments(f, 2)); n != 0 {
+		t.Errorf("the end: the digest has %d comments; want none, as its body carries the mention", n)
 	}
 }
 

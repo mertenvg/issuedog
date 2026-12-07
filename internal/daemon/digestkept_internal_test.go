@@ -22,7 +22,7 @@ func TestDigestKeptParseRoundTrip(t *testing.T) {
 	items := digestRenderKinds(t)
 	items = append(items, waitItem{Issue: 9, Kind: waitDone, Key: "done-9", Title: digestRenderHostileLinks + " #", Priority: 3, Unblocks: 1,
 		Lines: []waitLine{{Text: "The story waits for story verification."}}, Link: "https://github.com/o/r/issues/9"})
-	body := digestRenderBody(digestRenderPinNote, items)
+	body := digestRenderBody(digestRenderPinNote, items, nil)
 	kept := digestKeptParse(body)
 	var again []waitItem
 	for _, it := range items {
@@ -40,7 +40,7 @@ func TestDigestKeptParseRoundTrip(t *testing.T) {
 	if len(kept) != len(items) {
 		t.Errorf("read back items for %d issues; want %d", len(kept), len(items))
 	}
-	if got := digestRenderBody(digestRenderPinNote, again); got != body {
+	if got := digestRenderBody(digestRenderPinNote, again, nil); got != body {
 		t.Errorf("rendered again:\n%s\nwant the body it was read from:\n%s", got, body)
 	}
 	if got := digestKeptParse(strings.ReplaceAll(body, "\n", "\r\n")); len(got) != len(items) {
@@ -50,6 +50,36 @@ func TestDigestKeptParseRoundTrip(t *testing.T) {
 		if news := k.news(); news != nil {
 			t.Errorf("#%d's kept item announces %q; want nothing, as the body listed it", k.Issue, news)
 		}
+	}
+}
+
+// An item's cc line is read back too (waitKept.Mention): a body with
+// notify set reads back as the items that had one, and renders again as
+// the same bytes, with the cc line under the same items, from notify.
+func TestDigestKeptParseMention(t *testing.T) {
+	t.Parallel()
+	items := append(digestRenderKinds(t), waitItem{Issue: 9, Kind: waitDone, Key: "done-9", Title: "Done", Priority: 3,
+		Lines: []waitLine{{Text: "The story waits for story verification."}}, Link: "https://github.com/o/r/issues/9"})
+	notify := []string{"owner", "other"}
+	body := digestRenderBody(digestRenderPinNote, items, notify)
+	kept := digestKeptParse(body)
+	var again []waitItem
+	for _, it := range items {
+		got := kept[it.Issue]
+		if len(got) != 1 {
+			t.Fatalf("read back %+v for #%d; want one item", got, it.Issue)
+		}
+		if want := digestRenderMentions(it); got[0].Kept.Mention != want {
+			t.Errorf("#%d's kept item has a cc line: %v; want %v", it.Issue, got[0].Kept.Mention, want)
+		}
+		got[0].Unblocks = it.Unblocks
+		again = append(again, got[0])
+	}
+	if got := digestRenderBody(digestRenderPinNote, again, notify); got != body {
+		t.Errorf("rendered again:\n%s\nwant the body it was read from:\n%s", got, body)
+	}
+	if got := digestRenderBody(digestRenderPinNote, again, nil); got != digestRenderBody(digestRenderPinNote, items, nil) {
+		t.Errorf("rendered again with no notify:\n%s\nwant no cc line", got)
 	}
 }
 

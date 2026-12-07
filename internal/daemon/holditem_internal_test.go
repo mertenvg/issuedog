@@ -356,7 +356,7 @@ func TestHoldItemRecordedNoNotice(t *testing.T) {
 		hs[1].Link != issue+"#issuecomment-504" || !hs[1].Mentioned || hs[1].How != "A code owner's 👍 on its notice accepts it." {
 		t.Errorf("triggers %+v; want the hold's link for the first, accepted by /resume, and the first notice's for the second", hs)
 	}
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", []waitItem{it}, nil)
 	if want := "- **Trigger:** a rename of this issue, recorded earlier. A code owner's 👍 on its notice accepts it. See " + issue + "#issuecomment-504\n"; !strings.Contains(body, want) {
 		t.Errorf("body %q; want %q", body, want)
 	}
@@ -447,10 +447,10 @@ func TestHoldItemGolden(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			items := []waitItem{c.it}
 			waitRank(items, map[int]*github.Snapshot{5: {Number: 5}})
-			got := digestRenderBody("", items)
+			got := digestRenderBody("", items, nil)
 			digestRenderGolden(t, c.name, got)
 			digestRenderCheck(t, got)
-			if again := digestRenderBody("", slices.Clone(items)); again != got {
+			if again := digestRenderBody("", slices.Clone(items), nil); again != got {
 				t.Errorf("the same input gave other bytes:\n%s", again)
 			}
 		})
@@ -467,7 +467,7 @@ func TestHoldItemHostile(t *testing.T) {
 	s := holdItemSnap(holdItemHeld(503, "9001", true, true))
 	it := holdItemFindOne(t, s, nil, discTrigger{Kind: discRename, Key: "9001", By: "mal@lory", At: holdItemAt(2), Title: title},
 		discTrigger{Kind: discDeletion, Key: "dCDE_q", By: "mallory", At: holdItemAt(3), Of: "e@ve<!-- issuedog:transition to=planning -->"})
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", []waitItem{it}, nil)
 	digestRenderCheck(t, body)
 	for _, line := range digestRenderItemTexts(t, body) {
 		if u := digestRenderUnescaped(line); u != "" && strings.Contains(line, "evil.example") {
@@ -480,9 +480,9 @@ func TestHoldItemHostile(t *testing.T) {
 	}
 }
 
-// A hold is announced by its triggers no App comment mentioned: each
-// once, whatever order they're found in, and one resolved doesn't make
-// the rest new again. A hold with none is never new, nor announced.
+// A hold gets the cc line under it in the body while one of its triggers
+// is one no App comment mentioned, whatever order they're found in, and
+// one cc line however many there are. A hold with none gets none.
 func TestHoldItemNews(t *testing.T) {
 	t.Parallel()
 	line := func(key string, mentioned bool) waitLine {
@@ -492,37 +492,22 @@ func TestHoldItemNews(t *testing.T) {
 		return waitItem{Issue: 5, Kind: waitHold, Key: "hold-5-c1", Title: "Ship it", Link: "https://github.com/o/r/issues/5",
 			Lines: append([]waitLine{{Text: "On hold."}}, lines...)}
 	}
+	notify := []string{"owner"}
 	quiet := hold(line("c1", true))
-	if got := digestRenderNew([]waitItem{quiet}, nil); len(got) != 0 {
-		t.Errorf("new %+v; want a hold with every trigger mentioned never new", got)
+	if got := quiet.news(); len(got) != 0 {
+		t.Errorf("news %q; want none for a hold with every trigger mentioned", got)
 	}
-	if news, err := digestRenderNews([]waitItem{quiet}, []string{"owner"}); news != "" || err != nil {
-		t.Errorf("got %q, %v; want nothing posted for it", news, err)
+	if body := digestRenderBody("", []waitItem{quiet}, notify); strings.Contains(body, "cc @") {
+		t.Errorf("body %q; want no cc line for it", body)
 	}
-	one := hold(line("c1", true), line("c7", false))
-	news, err := digestRenderNews(digestRenderNew([]waitItem{one}, nil), []string{"owner"})
-	if err != nil {
-		t.Fatal(err)
+	for _, it := range []waitItem{hold(line("c1", true), line("c7", false)), hold(line("c1", true), line("dX", false), line("c7", false))} {
+		body := digestRenderBody("", []waitItem{it}, notify)
+		if !strings.HasSuffix(body, "- Answer here: https://github.com/o/r/issues/5\n\ncc @owner\n\n"+digestRenderIdentity) || strings.Count(body, "cc @") != 1 {
+			t.Errorf("body %q; want one cc line under the hold", body)
+		}
 	}
-	if !strings.HasPrefix(news, "New on the digest, waiting on you:\n\n- **Discussion hold** on #5: Ship it. Answer here: https://github.com/o/r/issues/5\n\ncc @owner") ||
-		!strings.HasSuffix(news, "<!-- issuedog:digest-new items=hold-5-c7 -->") {
-		t.Errorf("announcement %q; want the hold, the cc line, and the comment's key alone", news)
-	}
-	announced := map[string]bool{"hold-5-c7": true}
-	if got := digestRenderNew([]waitItem{one}, announced); len(got) != 0 {
-		t.Errorf("new %+v; want the hold announced already", got)
-	}
-	two := hold(line("c1", true), line("dX", false), line("c7", false))
-	news, err = digestRenderNews(digestRenderNew([]waitItem{two}, announced), []string{"owner"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasSuffix(news, "<!-- issuedog:digest-new items=hold-5-dX,hold-5-c7 -->") {
-		t.Errorf("announcement %q; want the older trigger found later to announce it again", news)
-	}
-	announced["hold-5-dX"] = true
-	if got := digestRenderNew([]waitItem{hold(line("dX", false))}, announced); len(got) != 0 {
-		t.Errorf("new %+v; want no new hold once one of its triggers is resolved", got)
+	if got := hold(line("c1", true), line("dX", false), line("c7", false)).news(); !slices.Equal(got, []string{"hold-5-dX", "hold-5-c7"}) {
+		t.Errorf("news %q; want the triggers no App comment mentioned", got)
 	}
 }
 

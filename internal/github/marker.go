@@ -72,8 +72,8 @@ func FormatMarker(m Marker) (string, error) {
 // reads back and DecodeValue undoes: every byte but a printable ASCII one
 // other than "%", ",", "<" and ">" is percent-encoded as %XX. That keeps
 // every space, "<" and ">", which a value can't hold, and every "," out of
-// it, so a value can also be one of a comma-separated list, as a
-// digest-new marker's keys are. Any other text is left as it is. An empty
+// it, so a value can also be one of a comma-separated list, as a branches
+// error's key's names are. Any other text is left as it is. An empty
 // s is an empty value, which FormatMarker refuses.
 func EncodeValue(s string) string {
 	var b strings.Builder

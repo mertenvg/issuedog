@@ -102,7 +102,8 @@ func humanItemListed(f *githubtest.Fake, n int) []string {
 
 // A human task with an open blocker isn't on the digest. The pass after
 // its blocker closes lists it, the close changing nothing on the task
-// itself, with no announcement, as its body's cc line mentioned notify. A
+// itself, with no cc line under it and no comment on the digest, as its
+// body's cc line mentioned notify. A
 // pass where nothing changed then costs only 304s, the blockers' read
 // among them, and a restart writes nothing. A blocker reopened takes the
 // item off again, and so does the task's own close.
@@ -124,7 +125,7 @@ func TestHumanItemDigest(t *testing.T) {
 	humanItemUnchanged(t, f, d)
 
 	f.CloseBy(blocker, "owner")
-	news := digestRunNews(f, digestN)
+	news := digestEntryMentions(t, f, digestN)
 	iterate(t, d)
 	want := []string{fmt.Sprintf("#%d Human task p2 1", task)}
 	if got := humanItemListed(f, digestN); !slices.Equal(got, want) {
@@ -137,8 +138,8 @@ func TestHumanItemDigest(t *testing.T) {
 			t.Errorf("the digest has no line %q:\n%s", line, body)
 		}
 	}
-	if got := digestRunNews(f, digestN); got != news {
-		t.Errorf("the digest has %d digest-new comments, %d before; want no announcement for a human task", got, news)
+	if got := digestEntryMentions(t, f, digestN); got != news {
+		t.Errorf("the digest has %d cc lines, %d before; want none under a human task", got, news)
 	}
 	iterate(t, d)
 	humanItemUnchanged(t, f, d)

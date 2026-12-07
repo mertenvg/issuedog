@@ -25,9 +25,8 @@ import (
 	"github.com/mertenvg/issuedog/internal/repo"
 )
 
-// The poll records the digests and the App's digest-new comments on any
-// issue. An edited one counts for nothing, nor does one by anyone else. A
-// comment whose marker an edit took out is forgotten. A digest whose marker
+// The poll records the digests. The App's digest-new comments, which it no
+// longer posts (#1301), are passed over with no error. A digest whose marker
 // and title edits changed stays one, but a new daemon finds it no more: the
 // gap listed documents. One of the App's titled as the digest, with no
 // marker, is found, unless it has an origin marker, and so is one of the
@@ -59,10 +58,8 @@ func TestDigestPollRecords(t *testing.T) {
 		}
 	}
 	poll(d)
-	keys := func(n int) []string { return slices.Sorted(maps.Keys(d.digest.announced(n))) }
-	if got := slices.Sorted(maps.Keys(d.digest.issues)); !slices.Equal(got, []int{1, 4, 7}) || !slices.Equal(keys(1), []string{"q-1-1", "rev-1-2"}) ||
-		!slices.Equal(keys(2), []string{"elsewhere"}) {
-		t.Errorf("digests %v, announced on 1 %q and on 2 %q; want issues 1, 4 and 7, q-1-1 and rev-1-2 on 1, and elsewhere on 2", got, keys(1), keys(2))
+	if got := slices.Sorted(maps.Keys(d.digest.issues)); !slices.Equal(got, []int{1, 4, 7}) {
+		t.Errorf("digests %v; want issues 1, 4 and 7", got)
 	}
 	if got := slices.Sorted(maps.Keys(d.stale)); !slices.Equal(got, []int{2, 5, 6, 8}) {
 		t.Errorf("stale = %v; want issues 2, 5, 6 and 8, none of them digests", got)
@@ -71,9 +68,8 @@ func TestDigestPollRecords(t *testing.T) {
 	f.EditBody(1, "mallory", "No marker now.")
 	f.RenameIssue(1, "mallory", "Renamed")
 	poll(d)
-	if !d.digest.has(1) || d.stale[1] || len(keys(1)) != 0 {
-		t.Errorf("digests %v, stale %v, announced on 1 %q; want issue 1 still a digest, not stale, and the comment forgotten",
-			d.digest.issues, d.stale, keys(1))
+	if !d.digest.has(1) || d.stale[1] {
+		t.Errorf("digests %v, stale %v; want issue 1 still a digest, not stale", d.digest.issues, d.stale)
 	}
 	d = newDaemon()
 	poll(d)
@@ -312,7 +308,7 @@ func TestDigestEditNormalised(t *testing.T) {
 	if err := d.poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.digestEdit(context.Background(), 1, digestBody("", nil)); err != nil {
+	if err := d.digestEdit(context.Background(), 1, digestRenderBody("", nil, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if w := f.Writes(); len(w) != 0 {
@@ -339,8 +335,8 @@ func TestDigestRewriteNote(t *testing.T) {
 		pinned int
 		want   string
 	}{
-		{1, "Note.\n\n" + digestBody("", nil)},
-		{2, digestBody("", nil)},
+		{1, "Note.\n\n" + digestRenderBody("", nil, nil)},
+		{2, digestRenderBody("", nil, nil)},
 	} {
 		f := githubtest.New(t, "o/r", "issuedog")
 		f.AddIssue("issuedog[bot]", "issuedog digest", "gone")
@@ -371,12 +367,15 @@ func digestRewriteDaemon(t *testing.T, f *githubtest.Fake, notify ...string) *Da
 	return d
 }
 
-// An announcement is recorded as soon as it's posted: a second rewrite
-// before any poll lists it announces nothing again (#158's verify).
-func TestDigestRewriteRecordsAtOnce(t *testing.T) {
+// A pass with a new item posts no comment on the digest: it edits the body
+// once, with the cc line under the item, and a second, unchanged pass
+// edits nothing, so GitHub notifies once (#1301). A digest-new comment the
+// App posted before is passed over, with no error.
+func TestDigestRewriteMentionsInBody(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestBody("", nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil))
+	f.AddComment(1, "issuedog[bot]", "New on the digest. <!-- issuedog:digest-new items=err-2-labels-0 -->")
 	d := digestRewriteDaemon(t, f, "owner")
 	items := []waitItem{{Issue: 2, Kind: waitError, Key: "err-2-labels-0", Title: "T", Link: "https://github.com/o/r/issues/2"}}
 	for range 2 {
@@ -384,27 +383,32 @@ func TestDigestRewriteRecordsAtOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if w := f.Writes(); len(w) != 2 || w[0].Path != "/issues/1/comments" || w[1].Method != http.MethodPatch {
-		t.Errorf("writes = %+v; want one announcement and one edit", w)
+	if w := f.Writes(); len(w) != 1 || w[0].Method != http.MethodPatch {
+		t.Errorf("writes = %+v; want one body edit and no comment", w)
 	}
-	if got := slices.Collect(maps.Keys(d.digest.announced(1))); !slices.Equal(got, []string{"err-2-labels-0"}) {
-		t.Errorf("announced = %q; want the item", got)
+	body := f.State().Issues[0].Body
+	if want := "- Answer here: https://github.com/o/r/issues/2\n\ncc @owner\n\n"; !strings.Contains(body, want) || body != digestRenderBody("", items, []string{"owner"}) {
+		t.Errorf("body = %q; want the item with %q", body, want)
+	}
+	if strings.Contains(body, "New on the digest, waiting on you") {
+		t.Errorf("body = %q; want no announcement", body)
 	}
 }
 
-// An announcement that can't be rendered, for an item too big for any
-// comment, is logged, and the body is still written, with no error.
-func TestDigestRewriteNewsFails(t *testing.T) {
+// An item too big for the body is cut from it, cc line and all, and the
+// body is still written, with no error.
+func TestDigestRewriteHugeItem(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestBody("", nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil))
 	d := digestRewriteDaemon(t, f, "owner")
 	items := []waitItem{{Issue: 2, Kind: waitError, Key: "err-2-labels-0", Title: strings.Repeat("x", digestRenderLimit), Link: "https://github.com/o/r/issues/2"}}
 	if err := d.digestRewrite(context.Background(), 1, items); err != nil {
 		t.Fatalf("digestRewrite = %v; want no error", err)
 	}
-	if w := f.Writes(); len(w) != 1 || w[0].Method != http.MethodPatch || f.State().Issues[0].Body != digestBody("", items) {
-		t.Errorf("writes = %+v; want the body edit alone", w)
+	body := f.State().Issues[0].Body
+	if w := f.Writes(); len(w) != 1 || w[0].Method != http.MethodPatch || body != d.digestBody("", items) || strings.Contains(body, "cc @") {
+		t.Errorf("writes = %+v, body %q; want the body edit alone, with the item cut", w, body)
 	}
 }
 
@@ -414,7 +418,7 @@ func TestDigestCacheGone(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
 	f.SetPermission("owner", "admin")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestBody("", nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil))
 	n := f.AddIssue("owner", "Mine", "")
 	f.AddLabel(n, "issuedog[bot]", "stage:ready")
 	f.AddComment(n, "issuedog[bot]", "<!-- issuedog:transition from=intake to=ready run=r1 -->")
@@ -432,15 +436,14 @@ func TestDigestCacheGone(t *testing.T) {
 	if err := d.Iterate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := d.digestCache[n]; ok || f.State().Issues[0].Body != digestBody("", nil) {
+	if _, ok := d.digestCache[n]; ok || f.State().Issues[0].Body != digestRenderBody("", nil, nil) {
 		t.Errorf("cache %+v, body %q; want the item gone", d.digestCache, f.State().Issues[0].Body)
 	}
 }
 
 // A transferred digest's writes, which GitHub answers with a 301 that the
 // client follows, and Go turns into a GET that succeeds, are each the
-// digest gone, not a write (#160's verify): the edit, the announcement and
-// the state change.
+// digest gone, not a write (#160's verify): the edit and the state change.
 func TestDigestMovedRedirect(t *testing.T) {
 	t.Parallel()
 	var got []string
@@ -469,15 +472,14 @@ func TestDigestMovedRedirect(t *testing.T) {
 	d := &Daemon{Step: &Step{Applier: &Applier{Client: &github.Client{Client: gc}, Owner: "o", Repo: "r", AppSlug: "issuedog"}}}
 	d.digest.issues = map[int]digestSeen{1: {number: 1, open: true, body: "old"}}
 	for name, write := range map[string]func() error{
-		"edit":     func() error { return d.digestEdit(context.Background(), 1, "new") },
-		"announce": func() error { return d.digestAnnounce(context.Background(), 1, "<!-- issuedog:digest-new items=a -->") },
-		"state":    func() error { return digestGone(d.digestSetState(context.Background(), 1, "open")) },
+		"edit":  func() error { return d.digestEdit(context.Background(), 1, "new") },
+		"state": func() error { return digestGone(d.digestSetState(context.Background(), 1, "open")) },
 	} {
 		if err := write(); !errors.Is(err, errDigestGone) || !errors.Is(err, github.ErrTransferred) {
 			t.Errorf("%s = %v; want the digest gone, transferred", name, err)
 		}
 	}
-	if d.digest.issues[1].body != "old" || len(d.digest.news) != 0 || !d.digest.wrote.IsZero() {
+	if d.digest.issues[1].body != "old" || !d.digest.wrote.IsZero() {
 		t.Errorf("digest state %+v; want nothing recorded as written", d.digest)
 	}
 	if !slices.Contains(got, "GET /repositories/9/issues/1") {
@@ -532,7 +534,7 @@ func (digestTrust404) Trusted(context.Context, string) (bool, error) {
 func TestDigestTrust404NotGone(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestBody("", nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil))
 	f.CloseBy(1, "owner")
 	f.ReopenBy(1, "owner")
 	st := &Step{Applier: &Applier{Client: f.Client(t), Owner: "o", Repo: "r", AppSlug: "issuedog"}, Trust: digestTrust404{}}

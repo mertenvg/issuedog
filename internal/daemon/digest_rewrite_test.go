@@ -8,14 +8,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/daemon"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 )
 
-// The digest's rewrite and its announcements (SPEC §9.4, #160).
+// The digest's rewrite and its mentions (SPEC §9.4, #160, #1301).
 
 // digestNotifyOrigin is newOrigin with notify set to owner, on main.
 func digestNotifyOrigin(t testing.TB) *origin {
@@ -70,6 +69,18 @@ func digestComments(f *githubtest.Fake, n int) []string {
 	return bodies
 }
 
+// digestRewriteMentioned maps the title of each entry in body, a digest's
+// body, as its heading shows it, to whether a cc line follows its link.
+func digestRewriteMentioned(body string) map[string]bool {
+	got := map[string]bool{}
+	for _, e := range strings.Split(body, "\n\n### ")[1:] {
+		heading, _, _ := strings.Cut(e, "\n")
+		_, title, _ := strings.Cut(heading, ": ")
+		got[title] = strings.Contains(e, "\n\ncc @")
+	}
+	return got
+}
+
 // digestPass iterates d and returns the writes it made, as "METHOD /path".
 func digestPass(t *testing.T, f *githubtest.Fake, d *daemon.Daemon) []string {
 	t.Helper()
@@ -78,26 +89,26 @@ func digestPass(t *testing.T, f *githubtest.Fake, d *daemon.Daemon) []string {
 	return digestWrites(f, from)
 }
 
-// A new state error gives one comment that announces it, with the cc line
-// and its key, and a body edit that lists it. Repeating the pass, or a new
-// daemon's first pass, writes nothing.
+// A new state error gives one body edit that lists it, with the cc line
+// after its link, and no comment. Repeating the pass, or a new daemon's
+// first pass, which reads the item and its cc line back from the body,
+// writes nothing.
 func TestDigestRewriteNewError(t *testing.T) {
 	t.Parallel()
 	f, o := digestPinned(t), digestNotifyOrigin(t)
 	n := digestError(f, "Broken [x](https://evil.example)", "77")
 	d := digestDaemon(t, f, o, nil)
-	if got, want := digestPass(t, f, d), []string{"POST /issues/1/comments", "PATCH /issues/1"}; !reflect.DeepEqual(got, want) {
+	if got, want := digestPass(t, f, d), []string{"PATCH /issues/1"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("writes = %q, want %q", got, want)
 	}
-	comments := digestComments(f, 1)
-	key := fmt.Sprintf("err-%d-disagreement-77", n)
-	if len(comments) != 1 || !strings.Contains(comments[0], "\n\ncc @owner\n\n") || !strings.HasSuffix(comments[0], "<!-- issuedog:digest-new items="+key+" -->") {
-		t.Errorf("comments = %q; want one announcement of %s, with the cc line", comments, key)
+	if comments := digestComments(f, 1); len(comments) != 0 {
+		t.Errorf("comments = %q; want none", comments)
 	}
 	body := f.State().Issues[0].Body
-	if !strings.Contains(body, fmt.Sprintf("### 1. #%d: Broken \\[x\\](https://evil.example)\n", n)) || strings.Contains(body, "@owner") ||
-		!strings.HasSuffix(body, "<!-- issuedog:digest -->") || !f.State().Issues[0].Pinned {
-		t.Errorf("body = %q; want the error listed, its title escaped, no mention, and the marker", body)
+	link := fmt.Sprintf("- Answer here: https://github.com/o/r/issues/%d#issuecomment-1002\n\ncc @owner\n\n<!-- issuedog:digest -->", n)
+	if !strings.Contains(body, fmt.Sprintf("### 1. #%d: Broken \\[x\\](https://evil.example)\n", n)) || !strings.HasSuffix(body, link) ||
+		strings.Count(body, "@owner") != 1 || !f.State().Issues[0].Pinned {
+		t.Errorf("body = %q; want the error listed, its title escaped, its link followed by the cc line, the only mention, and the marker", body)
 	}
 	if got := digestPass(t, f, d); len(got) != 0 {
 		t.Errorf("the next pass wrote %q; want nothing", got)
@@ -108,8 +119,8 @@ func TestDigestRewriteNewError(t *testing.T) {
 }
 
 // An answered round gives a body edit and no comment. So does a new round,
-// as the round's own comment mentions the owner already (SPEC §9.4), and it's
-// never announced however many passes it stays new.
+// whose entry has no cc line, as the round's own comment mentions the owner
+// already (SPEC §9.4), however many passes it stays new.
 func TestDigestRewriteRound(t *testing.T) {
 	t.Parallel()
 	f := digestPinned(t)
@@ -118,8 +129,9 @@ func TestDigestRewriteRound(t *testing.T) {
 	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) {
 		t.Fatalf("writes = %q; want the body edit alone", got)
 	}
-	if body := f.State().Issues[0].Body; !strings.Contains(body, "**Question round**") || !strings.Contains(body, "**Question 1:** Where?") {
-		t.Errorf("body = %q; want the round listed", body)
+	if body := f.State().Issues[0].Body; !strings.Contains(body, "**Question round**") || !strings.Contains(body, "**Question 1:** Where?") ||
+		strings.Contains(body, "cc @") {
+		t.Errorf("body = %q; want the round listed, with no cc line", body)
 	}
 	for range 2 {
 		if got := digestPass(t, f, d); len(got) != 0 {
@@ -136,58 +148,66 @@ func TestDigestRewriteRound(t *testing.T) {
 	}
 }
 
-// Two new items in one pass give one comment that announces both (SPEC
-// §9.4: one comment per pass). A round new in the same pass is listed, and
-// not announced, as its own comment mentions the owner (SPEC §9.4).
+// Two new items in one pass give one body edit, with a cc line under each,
+// and no comment: one notification per pass (SPEC §9.4). A round new in the
+// same pass is listed with no cc line, as its own comment mentions the owner
+// (SPEC §9.4).
 func TestDigestRewriteTwoNew(t *testing.T) {
 	t.Parallel()
 	f := digestPinned(t)
-	a, b := digestError(f, "A", "5"), digestError(f, "B", "6")
+	digestError(f, "A", "5")
+	digestError(f, "B", "6")
 	digestRound(f)
-	if got := digestPass(t, f, digestDaemon(t, f, digestNotifyOrigin(t), nil)); !reflect.DeepEqual(got, []string{"POST /issues/1/comments", "PATCH /issues/1"}) {
-		t.Fatalf("writes = %q; want one comment and one edit", got)
+	if got := digestPass(t, f, digestDaemon(t, f, digestNotifyOrigin(t), nil)); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) {
+		t.Fatalf("writes = %q; want one edit", got)
 	}
-	comments := digestComments(f, 1)
-	want := fmt.Sprintf("<!-- issuedog:digest-new items=err-%d-disagreement-5,err-%d-disagreement-6 -->", a, b)
-	if len(comments) != 1 || !strings.HasSuffix(comments[0], want) || strings.Contains(comments[0], "Question round") || strings.Count(comments[0], "@owner") != 1 {
-		t.Errorf("comments = %q; want one, ending %q, with one mention and no round", comments, want)
+	if comments := digestComments(f, 1); len(comments) != 0 {
+		t.Errorf("comments = %q; want none", comments)
 	}
-	if body := f.State().Issues[0].Body; !strings.HasPrefix(body, "3 items wait on you") {
-		t.Errorf("body = %q; want all three listed", body)
+	body := f.State().Issues[0].Body
+	want := map[string]bool{"A": true, "B": true, "Rounds": false}
+	if got := digestRewriteMentioned(body); !strings.HasPrefix(body, "3 items wait on you") || !reflect.DeepEqual(got, want) {
+		t.Errorf("body = %q, entries mentioned %v; want all three listed, mentioned %v", body, got, want)
 	}
 }
 
-// An edited digest-new comment counts for nothing, whoever edited it, so
-// its items are announced again, once. A later item gets a comment of its
-// own, which names it alone.
-func TestDigestRewriteEditedAnnouncement(t *testing.T) {
+// The digest-new comments the App posted on the digest before #1301 are
+// ignored, edited or not: one that names an item doesn't keep its cc line
+// out of the body, and none is posted, edited back or answered. A later
+// item gets its own cc line in the next edit.
+func TestDigestRewriteOldAnnouncementIgnored(t *testing.T) {
 	t.Parallel()
 	f, o := digestPinned(t), digestNotifyOrigin(t)
 	n := digestError(f, "A", "5")
+	old := fmt.Sprintf("New on the digest, waiting on you:\n\n- #%d: A\n\ncc @owner\n\n<!-- issuedog:digest-new items=err-%d-disagreement-5 -->", n, n)
+	f.AddComment(1, app, old)
+	edited := f.AddComment(1, app, old)
+	f.EditComment(edited, "mallory", fmt.Sprintf("Gone quiet. <!-- issuedog:digest-new items=err-%d-disagreement-5,err-9-x-1 -->", n))
+	before := digestComments(f, 1)
 	d := digestDaemon(t, f, o, nil)
-	iterate(t, d)
-	comments, err := f.Client(t).CommentsSince(context.Background(), "o", "r", 1, time.Time{})
-	if err != nil || len(comments) != 1 {
-		t.Fatalf("the digest's comments = %+v, %v; want the announcement", comments, err)
+	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) {
+		t.Fatalf("writes = %q; want the edit alone", got)
 	}
-	f.EditComment(comments[0].GetID(), "mallory", "Gone quiet. <!-- issuedog:digest-new items=err-2-disagreement-5,err-9-x-1 -->")
-	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"POST /issues/1/comments"}) {
-		t.Fatalf("writes after the edit = %q; want a new announcement, and no edit", got)
+	if got, want := digestRewriteMentioned(f.State().Issues[0].Body), map[string]bool{"A": true}; !reflect.DeepEqual(got, want) {
+		t.Errorf("entries mentioned %v; want %v", got, want)
 	}
 	if got := digestPass(t, f, d); len(got) != 0 {
 		t.Errorf("the next pass wrote %q; want nothing", got)
 	}
 	digestErrorOn(f, n, "6")
-	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"POST /issues/1/comments", "PATCH /issues/1"}) {
-		t.Fatalf("writes on the second error = %q; want a comment and an edit", got)
+	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) {
+		t.Fatalf("writes on the second error = %q; want the edit alone", got)
 	}
-	bodies := digestComments(f, 1)
-	if want := fmt.Sprintf("items=err-%d-disagreement-6 -->", n); len(bodies) != 3 || !strings.HasSuffix(bodies[2], want) {
-		t.Errorf("comments = %q; want the last to announce the new error alone", bodies)
+	if body := f.State().Issues[0].Body; !strings.HasPrefix(body, "2 items wait on you") || strings.Count(body, "\n\ncc @owner\n\n") != 2 {
+		t.Errorf("body = %q; want both errors listed, each with its cc line", body)
+	}
+	if got := digestComments(f, 1); !reflect.DeepEqual(got, before) {
+		t.Errorf("comments = %q; want them as they were, %q", got, before)
 	}
 }
 
-// With notify empty, no comment is posted, and the body is edited.
+// With notify empty, the body is edited, with no cc line, and no comment
+// is posted.
 func TestDigestRewriteNoNotify(t *testing.T) {
 	t.Parallel()
 	f := digestPinned(t)
@@ -196,54 +216,46 @@ func TestDigestRewriteNoNotify(t *testing.T) {
 	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) {
 		t.Errorf("writes = %q; want the body edit alone", got)
 	}
+	if body := f.State().Issues[0].Body; !strings.HasPrefix(body, "1 item waits on you") || strings.Contains(body, "@owner") {
+		t.Errorf("body = %q; want the item listed, and no mention", body)
+	}
 	if got := digestPass(t, f, d); len(got) != 0 {
 		t.Errorf("the next pass wrote %q; want nothing", got)
 	}
 }
 
-// A failed comment or body edit is the pass's error, and Work runs anyway.
-// The body is edited after a failed comment, and the next pass posts it.
+// A failed body edit is the pass's error, and Work runs anyway. The body
+// is as it was, and the next pass writes the edit again, so the item's
+// mention comes with the edit that lists it, and no comment is posted.
 func TestDigestRewriteWriteFails(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name      string
-		fail      int
-		err       string
-		next      []string
-		writesNow []string
-	}{
-		{"the comment", 1, "announce new items on the digest, o/r#1: ", []string{"POST /issues/1/comments"},
-			[]string{"POST /issues/1/comments", "PATCH /issues/1"}},
-		{"the edit", 2, "edit the body of the digest, o/r#1: ", []string{"PATCH /issues/1"},
-			[]string{"POST /issues/1/comments", "PATCH /issues/1"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := digestPinned(t)
-			digestError(f, "A", "5")
-			d := digestDaemon(t, f, digestNotifyOrigin(t), nil)
-			worked := 0
-			d.Work = func(context.Context, []daemon.Ready) error { worked++; return nil }
-			f.FailWrite(tc.fail)
-			if err := d.Iterate(context.Background()); err == nil || !strings.Contains(err.Error(), tc.err) || worked != 1 {
-				t.Fatalf("Iterate = %v, Work ran %d times; want %q, and Work run", err, worked, tc.err)
-			}
-			if got := digestWrites(f, 0); !reflect.DeepEqual(got, tc.writesNow) {
-				t.Errorf("writes = %q; want %q", got, tc.writesNow)
-			}
-			f.FailWrite(0)
-			if got := digestPass(t, f, d); !reflect.DeepEqual(got, tc.next) {
-				t.Errorf("the next pass wrote %q; want %q", got, tc.next)
-			}
-			if comments := digestComments(f, 1); len(comments) != 1 || worked != 2 {
-				t.Errorf("comments = %q, Work ran %d times; want one announcement, and Work run each pass", comments, worked)
-			}
-		})
+	f := digestPinned(t)
+	digestError(f, "A", "5")
+	d := digestDaemon(t, f, digestNotifyOrigin(t), nil)
+	worked := 0
+	d.Work = func(context.Context, []daemon.Ready) error { worked++; return nil }
+	f.FailWrite(1)
+	const want = "edit the body of the digest, o/r#1: "
+	if err := d.Iterate(context.Background()); err == nil || !strings.Contains(err.Error(), want) || worked != 1 {
+		t.Fatalf("Iterate = %v, Work ran %d times; want %q, and Work run", err, worked, want)
+	}
+	if got := digestWrites(f, 0); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) || f.State().Issues[0].Body != digestList {
+		t.Errorf("writes = %q, body %q; want the failed edit alone, and the body as it was", got, f.State().Issues[0].Body)
+	}
+	f.FailWrite(0)
+	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) {
+		t.Errorf("the next pass wrote %q; want the edit", got)
+	}
+	if got, want := digestRewriteMentioned(f.State().Issues[0].Body), map[string]bool{"A": true}; !reflect.DeepEqual(got, want) {
+		t.Errorf("entries mentioned %v; want %v", got, want)
+	}
+	if comments := digestComments(f, 1); len(comments) != 0 || worked != 2 {
+		t.Errorf("comments = %q, Work ran %d times; want none, and Work run each pass", comments, worked)
 	}
 }
 
-// Replay passes with one new item: its comment and the body edit, a crash
-// after the comment and before the edit included, which the next pass
-// finds without announcing it again.
+// Replay passes with one new item: the body edit that lists it, with its
+// cc line.
 func TestDigestRewriteReplay(t *testing.T) {
 	t.Parallel()
 	o := digestNotifyOrigin(t)
@@ -254,7 +266,8 @@ func TestDigestRewriteReplay(t *testing.T) {
 	}, func(f *githubtest.Fake) error { return digestDaemon(t, f, o, nil).Iterate(context.Background()) })
 }
 
-// Replay passes for a digest created, pinned and announcing at once.
+// Replay passes for a digest created and pinned at once, listing a new
+// item with its cc line.
 func TestDigestRewriteCreateReplay(t *testing.T) {
 	t.Parallel()
 	o := digestNotifyOrigin(t)
@@ -265,21 +278,26 @@ func TestDigestRewriteCreateReplay(t *testing.T) {
 	}, func(f *githubtest.Fake) error { return digestDaemon(t, f, o, nil).Iterate(context.Background()) })
 }
 
-// A new digest is created with its items listed, and the pin's edit keeps
-// them: no edit follows to put the list in.
+// A new digest is created with its items listed, a new one's cc line
+// included, so the create mentions it, and the pin's edit keeps them: no
+// edit follows to put the list in, and no comment is posted.
 func TestDigestRewriteCreate(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
 	digestError(f, "A", "5")
 	if got, want := digestPass(t, f, digestDaemon(t, f, digestNotifyOrigin(t), nil)),
-		[]string{"POST /issues", "POST /graphql", "PATCH /issues/2", "POST /issues/2/comments"}; !reflect.DeepEqual(got, want) {
+		[]string{"POST /issues", "POST /graphql", "PATCH /issues/2"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("writes = %q; want %q", got, want)
 	}
-	if created := f.Writes()[0].Body; !strings.Contains(created, "1 item waits on you.") {
-		t.Errorf("the create's body = %s; want the item listed", created)
+	// The create's body is its JSON request, so its line breaks are escaped.
+	if created := f.Writes()[0].Body; !strings.Contains(created, "1 item waits on you.") || !strings.Contains(created, `\n\ncc @owner\n\n`) {
+		t.Errorf("the create's body = %s; want the item listed, with its cc line", created)
 	}
-	if body := f.State().Issues[1].Body; !strings.HasPrefix(body, "1 item waits on you.") {
-		t.Errorf("body = %q; want the item listed, with no pin note", body)
+	if body := f.State().Issues[1].Body; !strings.HasPrefix(body, "1 item waits on you.") || !strings.HasSuffix(body, "\n\ncc @owner\n\n<!-- issuedog:digest -->") {
+		t.Errorf("body = %q; want the item listed, with its cc line, and no pin note", body)
+	}
+	if comments := digestComments(f, 2); len(comments) != 0 {
+		t.Errorf("comments = %q; want none", comments)
 	}
 }
 
@@ -335,8 +353,8 @@ func TestDigestRewriteNoTimelineAfterOwnWrites(t *testing.T) {
 	f.CloseBy(1, "owner")
 	iterate(t, d)
 	f.ReopenBy(1, "owner")
-	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"POST /issues/1/comments", "PATCH /issues/1"}) {
-		t.Fatalf("writes after the owner's reopen = %q; want the announcement and the edit", got)
+	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) {
+		t.Fatalf("writes after the owner's reopen = %q; want the edit", got)
 	}
 	timeline := func(from int) int {
 		reads := 0
@@ -350,8 +368,8 @@ func TestDigestRewriteNoTimelineAfterOwnWrites(t *testing.T) {
 	for range 2 {
 		reqs := len(f.Requests())
 		digestErrorOn(f, n, fmt.Sprint(reqs)) // a new item each pass, so the digest is written each pass
-		if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"POST /issues/1/comments", "PATCH /issues/1"}) {
-			t.Errorf("writes = %q; want an announcement and an edit", got)
+		if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) {
+			t.Errorf("writes = %q; want the edit", got)
 		}
 		if got := timeline(reqs); got != 0 {
 			t.Errorf("the pass after the App's writes read the digest's timeline %d times; want none", got)
@@ -362,21 +380,6 @@ func TestDigestRewriteNoTimelineAfterOwnWrites(t *testing.T) {
 	if got := digestRequests(f, reqs); len(got) != 0 {
 		t.Errorf("the pass after the last writes sent %+v about the digest; want none", got)
 	}
-	// A pass that only comments, as when an edit undid an announcement,
-	// needs no read after it either.
-	comments, err := f.Client(t).CommentsSince(context.Background(), "o", "r", 1, time.Time{})
-	if err != nil || len(comments) == 0 {
-		t.Fatalf("the digest's comments = %+v, %v; want the announcements", comments, err)
-	}
-	f.EditComment(comments[0].GetID(), "mallory", "Gone quiet.")
-	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"POST /issues/1/comments"}) {
-		t.Errorf("writes after the edit = %q; want the announcement alone", got)
-	}
-	reqs = len(f.Requests())
-	iterate(t, d)
-	if got := timeline(reqs); got != 0 {
-		t.Errorf("the pass after the App's comment read the digest's timeline %d times; want none", got)
-	}
 	f.CloseBy(1, "mallory")
 	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) || f.State().Issues[0].Closed {
 		t.Errorf("writes on mallory's close = %q; want the reopen", got)
@@ -385,7 +388,7 @@ func TestDigestRewriteNoTimelineAfterOwnWrites(t *testing.T) {
 
 // A digest deleted while the daemon runs fails the write with a 404, and is
 // dropped. The next pass lists every issue again and, finding no digest,
-// creates one, which lists and announces the items.
+// creates one, which lists the items, each with its cc line.
 func TestDigestRewriteDeleted(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
@@ -405,7 +408,7 @@ func TestDigestRewriteDeleted(t *testing.T) {
 	// As on GitHub, which never reuses a number, the new digest gets 3.
 	from, reqs := len(f.Writes()), len(f.Requests())
 	iterate(t, d)
-	if got, want := digestWrites(f, from), []string{"POST /issues", "POST /graphql", "PATCH /issues/3", "POST /issues/3/comments"}; !reflect.DeepEqual(got, want) {
+	if got, want := digestWrites(f, from), []string{"POST /issues", "POST /graphql", "PATCH /issues/3"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("writes after the drop = %q; want %q", got, want)
 	}
 	listed := false
@@ -417,35 +420,33 @@ func TestDigestRewriteDeleted(t *testing.T) {
 	}
 	is := f.State().Issues
 	if len(is) != 2 || is[1].Number != 3 || is[1].Title != "issuedog digest" || !is[1].Pinned ||
-		!strings.HasPrefix(is[1].Body, "2 items wait on you") || len(is[1].Comments) != 1 {
-		t.Fatalf("issues = %+v; want a new pinned digest, 3, listing both errors, with one announcement", is)
+		!strings.HasPrefix(is[1].Body, "2 items wait on you") || len(is[1].Comments) != 0 {
+		t.Fatalf("issues = %+v; want a new pinned digest, 3, listing both errors, with no comment", is)
 	}
-	// The old digest's announcements are on no other number: the new one
-	// announces both.
-	if want := fmt.Sprintf("items=err-%d-disagreement-5,err-%d-disagreement-6 -->", n, n); !strings.HasSuffix(is[1].Comments[0].Body, want) {
-		t.Errorf("the announcement = %q; want it to end %q", is[1].Comments[0].Body, want)
+	// The old digest's mentions went with it: the new one mentions both.
+	if got := strings.Count(is[1].Body, "\n\ncc @owner\n\n"); got != 2 {
+		t.Errorf("the new digest's body = %q, with %d cc lines; want one under each error", is[1].Body, got)
 	}
 	if got := digestPass(t, f, d); len(got) != 0 {
 		t.Errorf("the next pass wrote %q; want nothing", got)
 	}
 }
 
-// A digest a transient 404 dropped, on its comment, its body edit or the
-// read of its timeline, is found again by the full listing, and no second
-// digest is created.
+// A digest a transient 404 dropped, on its body edit or the read of its
+// timeline, is found again by the full listing, and no second digest is
+// created. Its body lists the item with its cc line, and no comment is
+// posted.
 func TestDigestRewriteDroppedFoundAgain(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name   string
-		notify bool
 		before func(t *testing.T, f *githubtest.Fake, d *daemon.Daemon)
 		method string
 		path   string
 		next   []string
 	}{
-		{"the comment", true, nil, http.MethodPost, "/issues/1/comments", []string{"POST /issues/1/comments", "PATCH /issues/1"}},
-		{"the edit", false, nil, http.MethodPatch, "/issues/1", []string{"PATCH /issues/1"}},
-		{"the timeline", false, func(t *testing.T, f *githubtest.Fake, d *daemon.Daemon) {
+		{"the edit", nil, http.MethodPatch, "/issues/1", []string{"PATCH /issues/1"}},
+		{"the timeline", func(t *testing.T, f *githubtest.Fake, d *daemon.Daemon) {
 			iterate(t, d)
 			f.CloseBy(1, "owner")
 			iterate(t, d)
@@ -455,11 +456,7 @@ func TestDigestRewriteDroppedFoundAgain(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := digestPinned(t)
 			digestError(f, "A", "5")
-			o := newOrigin(t)
-			if tc.notify {
-				o = digestNotifyOrigin(t)
-			}
-			d := digestDaemon(t, f, o, nil)
+			d := digestDaemon(t, f, digestNotifyOrigin(t), nil)
 			if tc.before != nil {
 				tc.before(t, f, d)
 			}
@@ -470,22 +467,28 @@ func TestDigestRewriteDroppedFoundAgain(t *testing.T) {
 			if got := digestPass(t, f, d); !reflect.DeepEqual(got, tc.next) || len(f.State().Issues) != 2 {
 				t.Errorf("writes = %q, issues %+v; want %q on digest 1, found again, and nothing created", got, f.State().Issues, tc.next)
 			}
+			got, want := digestRewriteMentioned(f.State().Issues[0].Body), map[string]bool{"A": true}
+			if comments := digestComments(f, 1); !reflect.DeepEqual(got, want) || len(comments) != 0 {
+				t.Errorf("entries mentioned %v, comments %q; want %v, and none", got, comments, want)
+			}
 		})
 	}
 }
 
-// A digest a one-off 404 dropped, after it announced an item, keeps its
-// announcement once it's found again, though the poll never lists that
-// comment again: the item isn't announced twice (#160's verify).
-func TestDigestRewriteRefoundKeepsAnnouncements(t *testing.T) {
+// A digest a one-off 404 dropped, after it listed an item with its cc
+// line, keeps that cc line where it was once it's found again: the edit
+// that adds a round, which gets none, adds no mention, and no comment is
+// posted, so the item isn't mentioned twice (#160's verify). The pass after
+// it writes nothing.
+func TestDigestRewriteRefoundMentionsOnce(t *testing.T) {
 	t.Parallel()
 	f := digestPinned(t)
 	digestError(f, "A", "5")
 	d := digestDaemon(t, f, digestNotifyOrigin(t), nil)
-	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"POST /issues/1/comments", "PATCH /issues/1"}) {
-		t.Fatalf("writes = %q; want the announcement and the edit", got)
+	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) {
+		t.Fatalf("writes = %q; want the edit", got)
 	}
-	digestRound(f) // the body changes, with no announcement
+	digestRound(f) // the body changes, with no new mention
 	f.AnswerOnce(func(r githubtest.Request) bool { return r.Method == http.MethodPatch && r.Path == "/issues/1" }, http.StatusNotFound)
 	if err := d.Iterate(context.Background()); err == nil || !strings.Contains(err.Error(), "the digest is gone") {
 		t.Fatalf("Iterate = %v; want the digest gone", err)
@@ -493,14 +496,15 @@ func TestDigestRewriteRefoundKeepsAnnouncements(t *testing.T) {
 	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) {
 		t.Errorf("writes once found again = %q; want the edit alone", got)
 	}
-	news := 0
-	for _, c := range digestComments(f, 1) {
-		if strings.Contains(c, "<!-- issuedog:digest-new ") {
-			news++
-		}
+	is := f.State().Issues
+	if len(is) != 3 || !strings.HasPrefix(is[0].Body, "2 items wait on you") || len(is[0].Comments) != 0 {
+		t.Errorf("issues %+v; want no new digest, both items listed, and no comment", is)
 	}
-	if is := f.State().Issues; news != 1 || len(is) != 3 || !strings.HasPrefix(is[0].Body, "2 items wait on you") {
-		t.Errorf("%d digest-new comments, issues %+v; want one, no new digest, and both items listed", news, is)
+	if got, want := digestRewriteMentioned(is[0].Body), map[string]bool{"A": true, "Rounds": false}; !reflect.DeepEqual(got, want) {
+		t.Errorf("entries mentioned %v; want %v", got, want)
+	}
+	if got := digestPass(t, f, d); len(got) != 0 {
+		t.Errorf("the next pass wrote %q; want nothing", got)
 	}
 }
 

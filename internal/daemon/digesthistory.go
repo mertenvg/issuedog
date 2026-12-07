@@ -226,7 +226,7 @@ func (d *Daemon) digestHistoryGone(n int, err error) {
 // answers a POST about a transferred issue with a 301, which Go follows
 // with a GET of the comments in the issue's new repo: a post answered from
 // anywhere but this repo's path posted nothing, and is a transfer
-// (digestMoved), as for the digest's own comments (digestAnnounce). A held
+// (digestMoved), as for the digest's own body edits (digestEdit). A held
 // issue has no snapshot, so transferUnlistedCheck never finds it moved.
 func (d *Daemon) digestHistoryReport(ctx context.Context, is *gogithub.Issue) {
 	a, g := d.Step.Applier, &d.digest

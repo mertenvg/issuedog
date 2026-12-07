@@ -39,7 +39,7 @@ const branchesNone = "none"
 
 // branchesKey is the key of a branches error for names, the issue's
 // branches with its prefix (SPEC §5.3): the names, sorted, each
-// percent-encoded as a digest-new marker's keys are (github.EncodeValue),
+// percent-encoded as a marker's field values may be (github.EncodeValue),
 // joined by commas, or "none" for none. With after above 0, it's a new
 // occurrence of that set: then ":", which no branch name can hold, and
 // after, the ID of the newest comment for the set before it changed.

@@ -148,12 +148,14 @@ func droppedPRMergedHoldText(plan int64) string {
 		"Or close it yourself. `/resume` doesn't end this hold.\n\n", plan)
 }
 
-// droppedPRItem is the digest's lines of T2's item, which link plan.
+// droppedPRItem is the digest's lines of T2's item, which link plan, and
+// the cc line that mentions notify, as the hold's comment has none (SPEC
+// §9.4).
 func droppedPRItem(plan int64) string {
 	return fmt.Sprintf("- On hold, not closed, since #1's plan, rev 2, drops T2, while its PR #6 is open ([the plan](https://github.com/o/r/issues/1#issuecomment-%d)).\n"+
 		"- **PR #6**: %s\n"+
 		"- Merge the PR into the story branch, and I close this task as completed; close the PR, and I close the task as not planned; or close the task yourself. `/resume` doesn't end this hold.\n"+
-		"- Answer here: https://github.com/o/r/pull/6", plan, droppedPRTitle)
+		"- Answer here: https://github.com/o/r/pull/6\n\ncc @owner\n\n", plan, droppedPRTitle)
 }
 
 // droppedPRPass is a pass for Replay: two passes of a fresh daemon of o
@@ -199,8 +201,9 @@ func droppedPRQuiet(t *testing.T, f *githubtest.Fake, d *daemon.Daemon, step str
 // its link to the bug. T3's child, #4, with no PR, closes as not planned,
 // and the record stands, naming neither. On the next pass, T2's child has
 // the digest's item, dropped-3, naming the revision and PR #6, saying how
-// it ends, and linking the PR, and notify is assigned to it, not to the
-// PR. A pass after that, with nothing changed, sends only conditional
+// it ends, linking the PR, and ending in the cc line, as the hold's
+// comment has none, with no comment on the digest, and notify is assigned
+// to it, not to the PR. A pass after that, with nothing changed, sends only conditional
 // GETs answered 304, and writes nothing.
 func TestDroppedPRHold(t *testing.T) {
 	t.Parallel()
@@ -243,8 +246,8 @@ func TestDroppedPRHold(t *testing.T) {
 			if !strings.Contains(digest.Body, "**Dropped with an open PR**") || !strings.Contains(digest.Body, droppedPRItem(plan)) {
 				t.Errorf("the digest =\n%s\nwant T2's item, ending\n%s", digest.Body, droppedPRItem(plan))
 			}
-			if !strings.Contains(droppedPRNewest(f, digest.Number), "dropped-3") {
-				t.Errorf("the digest's newest comment is\n%s\nwant it to announce dropped-3", droppedPRNewest(f, digest.Number))
+			if strings.Count(digest.Body, "cc @") != 1 || len(digest.Comments) != 0 {
+				t.Errorf("the digest =\n%s\nwith comments %q; want the one cc line, T2's, and no comment", digest.Body, digestComments(f, digest.Number))
 			}
 			if task, pr := assignees(f, r.t2), assignees(f, 6); !slices.Equal(task, []string{"owner"}) || len(pr) != 0 {
 				t.Errorf("T2's child's assignees = %q, its PR's %q; want owner on the task, and nobody on the PR", task, pr)
