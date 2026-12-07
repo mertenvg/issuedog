@@ -34,8 +34,17 @@ type adoptedIDs struct {
 }
 
 // adoptedOwnText is the body owner wrote for T2's child, which a
-// changed child's rewrite replaces whole.
+// changed child's rewrite replaces whole, keeping it only in the Original
+// description section.
 const adoptedOwnText = "Owner's own words: refuse a quote past its time."
+
+// adoptedOriginal splits body, a changed adopted child's, at its Original
+// description section: the body above it, and the section with what
+// follows it.
+func adoptedOriginal(body string) (above, section string) {
+	above, section, _ = strings.Cut(body, "\n\n## Original description\n\n")
+	return above, section
+}
 
 // adoptedComment is the App's comment that adopts an issue a person filed
 // as item id of issue 1's plan revision 1, with marker's further fields.
@@ -211,8 +220,9 @@ func TestAdoptedPlannerRevision(t *testing.T) {
 
 // The owner's 👍 on the revision applies it to the adopted children as to
 // any other. T2's child, which owner filed, is rewritten whole from
-// revision 2, title and body, with none of owner's text, and its labels
-// set to the item's; its move back to ready carries the origin marker
+// revision 2, title and body, with owner's text kept only in the Original
+// description section before its origin marker, and its labels set to
+// the item's; its move back to ready carries the origin marker
 // naming revision 2, which its body can't give, and says so, so Derive
 // reads revision 2 from it. T3's, which owner filed, is closed as not
 // planned. T4's child is filed, and the record lists T1's, T2's and T4's
@@ -233,8 +243,9 @@ func TestAdoptedChildrenChangedDropped(t *testing.T) {
 	originMarker := "<!-- issuedog:origin plan=#1 rev=2 item=T2 -->"
 	if t2.Title != "Refuse an expired quote at booking, saying when it expired" || t2.BodyEditedBy != app || t2.Author != "owner" ||
 		!strings.HasPrefix(t2.Body, "<!-- issuedog:rewrite run=p2 -->\n**Parent:** #1   **Scope:** scope:booking   **Priority:** p1\n\n## Context\n\n") ||
-		!strings.HasSuffix(t2.Body, "\n\n"+originMarker) || strings.Contains(t2.Body, "Owner's own words") {
-		t.Errorf("T2's child is %q, by %q, last edited by %q, with body\n%s\nwant revision 2's T2, rewritten whole by the App, none of owner's text kept",
+		!strings.HasSuffix(t2.Body, "\n\n"+ivOriginal("> "+adoptedOwnText)+"\n\n"+originMarker) ||
+		strings.Contains(strings.TrimSuffix(t2.Body, ivOriginal("> "+adoptedOwnText)+"\n\n"+originMarker), "Owner's own words") {
+		t.Errorf("T2's child is %q, by %q, last edited by %q, with body\n%s\nwant revision 2's T2, rewritten whole by the App, owner's text kept only in the Original description section",
 			t2.Title, t2.Author, t2.BodyEditedBy, t2.Body)
 	}
 	if want := []string{"priority:p1", "scope:booking", "stage:ready", "type:task"}; !reflect.DeepEqual(t2.Labels, want) {
@@ -285,7 +296,8 @@ func TestAdoptedChildrenChangedDropped(t *testing.T) {
 }
 
 // An adopted child whose body an untrusted user made dirty is rewritten
-// whole, its rewrite marker naming who made it dirty, and a crash just
+// whole, its rewrite marker naming who made it dirty, its text kept only
+// in the Original description section, and a crash just
 // after the rewrite doesn't rewrite it again: the App's rewrite, clean,
 // names revision 2, so the replay goes on to the move. A held adopted
 // child stays held, and its held → held move carries the origin marker
@@ -298,13 +310,15 @@ func TestAdoptedChildChangedDirtyHeld(t *testing.T) {
 		held       bool
 		edit       func(*githubtest.Fake, adoptedIDs)
 		head, gone string
+		quoted     []string
 	}{
 		"dirty": {false, func(f *githubtest.Fake, r adoptedIDs) { f.EditBody(r.t2, "eve", "Eve's words.") },
-			"<!-- issuedog:rewrite run=p2 replaced=eve -->\n", "Eve's words"},
-		"held": {true, nil, "<!-- issuedog:rewrite run=p2 -->\n", adoptedOwnText},
+			"<!-- issuedog:rewrite run=p2 replaced=eve -->\n", "Eve's words", []string{"> Eve's words."}},
+		"held": {true, nil, "<!-- issuedog:rewrite run=p2 -->\n", adoptedOwnText, []string{"> " + adoptedOwnText}},
 		"a marker in owner's body": {false, func(f *githubtest.Fake, r adoptedIDs) {
 			f.EditBody(r.t2, "owner", "Owner's words.\n\n<!-- issuedog:origin plan=#1 rev=2 item=T2 human=1 -->")
-		}, "<!-- issuedog:rewrite run=p2 -->\n", "Owner's words"},
+		}, "<!-- issuedog:rewrite run=p2 -->\n", "Owner's words",
+			[]string{"> Owner's words.", ">", "> &lt;!-- issuedog:origin plan=#1 rev=2 item=T2 human=1 -->"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -312,8 +326,15 @@ func TestAdoptedChildChangedDirtyHeld(t *testing.T) {
 			githubtest.Replay(t, setup, childrenPass(t, revisionPlan))
 			f := run(t, setup, childrenPass(t, revisionPlan))
 			t2 := f.State().Issues[2]
-			if !strings.HasPrefix(t2.Body, tt.head) || strings.Contains(t2.Body, tt.gone) || strings.Contains(t2.Body, "human=1") {
-				t.Errorf("T2's child's body is\n%s\nwant the App's rewrite, starting %q, with no %q", t2.Body, tt.head, tt.gone)
+			above, section := adoptedOriginal(t2.Body)
+			if !strings.HasPrefix(above, tt.head) || strings.Contains(above, tt.gone) || strings.Contains(above, "human=1") {
+				t.Errorf("T2's child's body is\n%s\nwant the App's rewrite, starting %q, with no %q above its Original description section", t2.Body, tt.head, tt.gone)
+			}
+			if want := ivOriginal(tt.quoted...) + "\n\n<!-- issuedog:origin plan=#1 rev=2 item=T2 -->"; "## Original description\n\n"+section != want {
+				t.Errorf("T2's child's body is\n%s\nwant it to end with\n%s", t2.Body, want)
+			}
+			if strings.Contains(t2.Body, "<!-- issuedog:origin plan=#1 rev=2 item=T2 human=1") {
+				t.Errorf("T2's child's body is\n%s\nwant owner's marker escaped", t2.Body)
 			}
 			if updates := slices.DeleteFunc(f.Writes(), func(w githubtest.Write) bool { return w.Method != "PATCH" || w.Path != "/issues/3" }); len(updates) != 1 {
 				t.Errorf("T2's child got %d edits, %+v; want one rewrite", len(updates), updates)

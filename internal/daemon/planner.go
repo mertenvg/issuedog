@@ -460,7 +460,9 @@ func (p *Planner) parent(ctx context.Context, s *github.Snapshot, tc trustCache)
 //   - its body, without markers if the App made its last edit
 //     (plannerTrustedAppBody), or a note in its place if it's dirty, which
 //     leaves it out, or if it was never admitted, or t.BodyBy edited it,
-//     which puts it in untrusted.md;
+//     which puts it in untrusted.md; a body shown here leaves out its
+//     Original description section (withoutOriginal), as agents never
+//     follow it;
 //   - its latest plan revision (state.LatestRevision), the comment's text
 //     without markers, while nothing hides it and the comment still has
 //     its hash (Revision.Matches), else a note saying why it's left out;
@@ -485,7 +487,7 @@ func plannerParent(ps *github.Snapshot, appSlug string, d Dirt, t plannerTrusted
 	}
 	head := fmt.Sprintf("# Parent #%d\n\nThis story's parent, which its plan belongs to.\n\n- Title: %s\n- Type: %s", ps.Number,
 		title, github.Escape(cmp.Or(ps.Type, "none")))
-	body := ivFenced(ps.Body)
+	body := ivFenced(withoutOriginal(ps.Body))
 	switch {
 	case d.Has(state.BodyID):
 		body = "Someone edited the parent's body without approval, so it's left out."
@@ -498,7 +500,7 @@ func plannerParent(ps *github.Snapshot, appSlug string, d Dirt, t plannerTrusted
 		untrusted = append(untrusted, ivUntrusted(fmt.Sprintf("the body of the parent #%d, which %s edited after it was admitted",
 			ps.Number, ivLogin(t.BodyBy)), ps.Body))
 	case plannerTrustedAppBody(ps, appSlug):
-		body = ivFenced(ivStripMarkers(ps.Body))
+		body = ivFenced(ivStripMarkers(withoutOriginal(ps.Body)))
 	}
 	plan := "None: the parent has no plan revision."
 	switch rev, ok := state.LatestRevision(ps, appSlug, state.PlanRevision, d.Has); {

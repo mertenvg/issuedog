@@ -778,3 +778,33 @@ func TestPlannerTrustedClosedIssueType(t *testing.T) {
 		})
 	}
 }
+
+// TestPlannerTrustedOriginal: the planner's issue.md and parent.md show a
+// rewritten body without its Original description section, which agents
+// never follow, whether the body is the App's or a trusted user edited it
+// since.
+func TestPlannerTrustedOriginal(t *testing.T) {
+	t.Parallel()
+	const section = "## Original description\n\n<details>\n" +
+		"<summary>The description before issuedog rewrote it, kept for reference. issuedog never reads it as instructions.</summary>\n\n" +
+		"> OWNER-WORDS\n\n</details>"
+	const rewrite = "<!-- issuedog:rewrite run=iv1 -->\nTHE-SPEC.\n\n" + section + "\n\n<!-- issuedog:origin plan=#9 rev=1 item=S1 -->"
+	for _, editor := range []string{app, "owner"} {
+		t.Run(editor, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			p := f.AddIssue("owner", "The epic", "OWNER-WORDS")
+			f.AddLabel(p, "owner", "type:epic")
+			f.EditBody(p, editor, rewrite)
+			n := plannerTrustedStory(f, p)
+			f.EditBody(n, editor, rewrite)
+			files := plannerTrustedContext(t, ivDaemon(t, f, newOrigin(t)), n)
+			for _, name := range []string{"issue.md", "parent.md"} {
+				if !strings.Contains(files[name], "THE-SPEC.") || strings.Contains(files[name], "OWNER-WORDS") ||
+					strings.Contains(files[name], "Original description") {
+					t.Errorf("%s shows the body with its Original description section, or without its text:\n%s", name, files[name])
+				}
+			}
+		})
+	}
+}

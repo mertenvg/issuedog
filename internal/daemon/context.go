@@ -216,13 +216,15 @@ func contextInputs(inputs []github.Comment, label func(c github.Comment) string)
 // contextIssue is issue.md's start, its body without markers if the App
 // made its last edit, else escaped (plannerTrustedAppBody): a body the App
 // rewrote as a spec is the App's, whoever filed it, and one a trusted user
-// edited isn't (SPEC §5.1). titleNote and bodyNote, if set, stand in for a
-// title or body left out (contextText), saying why and where it is, if
-// anywhere, or for the planner, a title as of its last trusted change
-// (plannerTrustedTitle). It names the parent, so a run knows the issue has
-// one: the interviewer's, for one, knows not to type the issue a story
-// (#135's verify, and its preamble's rule). more are header lines a stage
-// adds after the Author line, such as the planner's priority.
+// edited isn't (SPEC §5.1). Either way, its Original description section is
+// left out (withoutOriginal), as agents never follow it. titleNote and
+// bodyNote, if set, stand in for a title or body left out (contextText),
+// saying why and where it is, if anywhere, or for the planner, a title as
+// of its last trusted change (plannerTrustedTitle). It names the parent,
+// so a run knows the issue has one: the interviewer's, for one, knows not
+// to type the issue a story (#135's verify, and its preamble's rule). more
+// are header lines a stage adds after the Author line, such as the
+// planner's priority.
 func contextIssue(s *github.Snapshot, appSlug, titleNote, bodyNote string, more ...string) string {
 	title := github.Escape(strings.Join(strings.Fields(s.Title), " "))
 	if titleNote != "" {
@@ -237,9 +239,9 @@ func contextIssue(s *github.Snapshot, appSlug, titleNote, bodyNote string, more 
 	for _, l := range more {
 		head += "\n" + l
 	}
-	body := ivFenced(s.Body)
+	body := ivFenced(withoutOriginal(s.Body))
 	if plannerTrustedAppBody(s, appSlug) {
-		body = ivFenced(ivStripMarkers(s.Body))
+		body = ivFenced(ivStripMarkers(withoutOriginal(s.Body)))
 	}
 	if bodyNote != "" {
 		body = bodyNote

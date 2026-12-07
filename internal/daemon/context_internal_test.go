@@ -211,7 +211,7 @@ func TestContextSortBodyAfterAdmission(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("contextSort with no untrusted input =\n%#v\nwant\n%#v", got, want)
 	}
-	s.BodyEdit = github.Edit{By: github.Author{Login: "owner", Type: "User"}}
+	s.BodyEdit = github.Edit{By: github.Author{Login: "owner", Type: "User"}, At: time.Unix(2, 0)}
 	got, err = contextSort(t.Context(), s, "issuedog", Dirt{state.BodyID: "mallory"}, contextTestTC(), "", "eve", contextTestStage(true))
 	if err != nil {
 		t.Fatal(err)
@@ -308,5 +308,31 @@ func TestContextIssue(t *testing.T) {
 	want = "# Issue #7\n\n- Title: Plan the work\n- Type: none\n- Parent: none\n- Author: eve\n\n## Body\n\n```text\nThe spec.\n\n&lt;!-- issuedog:revision rev=1 body=abc -->\n```\n"
 	if got := contextIssue(s, "issuedog", "", ""); got != want {
 		t.Errorf("contextIssue by someone else =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestContextIssueOriginal: issue.md's body leaves out the Original
+// description section, which agents never follow, both when the body is
+// the App's, its markers left out, and when it isn't, its markers escaped.
+// A body with no section is shown as ever.
+func TestContextIssueOriginal(t *testing.T) {
+	t.Parallel()
+	const origin = "<!-- issuedog:origin plan=#3 rev=1 item=T1 -->"
+	body := "<!-- issuedog:rewrite run=p1 -->\nThe task.\n\n" + renderOriginal("Owner's words.\n\nDo the thing.") + "\n\n" + origin
+	s := &github.Snapshot{Number: 7, Title: "Task", Body: body, Author: github.Author{Login: "owner", Type: "User"},
+		BodyEdit: github.Edit{By: contextTestApp, At: time.Unix(1, 0)}}
+	head := "# Issue #7\n\n- Title: Task\n- Type: none\n- Parent: none\n- Author: owner\n\n## Body\n\n"
+	if got, want := contextIssue(s, "issuedog", "", ""), head+"```text\nThe task.\n```\n"; got != want {
+		t.Errorf("contextIssue on the App's body =\n%s\nwant\n%s", got, want)
+	}
+	s.BodyEdit = github.Edit{By: github.Author{Login: "owner", Type: "User"}, At: time.Unix(2, 0)}
+	want := head + "```text\n&lt;!-- issuedog:rewrite run=p1 -->\nThe task.\n\n&lt;!-- issuedog:origin plan=#3 rev=1 item=T1 -->\n```\n"
+	if got := contextIssue(s, "issuedog", "", ""); got != want {
+		t.Errorf("contextIssue on owner's body =\n%s\nwant\n%s", got, want)
+	}
+	s.Body = "The task.\n\n## Notes\n\n> Owner's words.\n\n" + origin
+	want = head + "```text\nThe task.\n\n## Notes\n\n> Owner's words.\n\n&lt;!-- issuedog:origin plan=#3 rev=1 item=T1 -->\n```\n"
+	if got := contextIssue(s, "issuedog", "", ""); got != want {
+		t.Errorf("contextIssue on a body with no section =\n%s\nwant\n%s", got, want)
 	}
 }

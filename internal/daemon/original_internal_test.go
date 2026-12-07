@@ -160,3 +160,19 @@ func TestWithOriginal(t *testing.T) {
 		t.Errorf("an empty section got %q, want the body as it is", got)
 	}
 }
+
+// withoutOriginal leaves out the section, keeping the body above it and
+// its trailing marker lines, and leaves a body with none as it is.
+func TestWithoutOriginal(t *testing.T) {
+	t.Parallel()
+	sec := renderOriginal("text")
+	for _, tc := range []struct{ body, want string }{
+		{"## Context\n\nc\n\n" + sec + "\n\n" + originMarker, "## Context\n\nc\n\n" + originMarker},
+		{"## Context\n\nc\n\n" + sec, "## Context\n\nc"},
+		{"## Context\n\nc\n\n" + originMarker, "## Context\n\nc\n\n" + originMarker},
+	} {
+		if got := withoutOriginal(tc.body); got != tc.want {
+			t.Errorf("%q: got\n%s\nwant\n%s", tc.body, got, tc.want)
+		}
+	}
+}

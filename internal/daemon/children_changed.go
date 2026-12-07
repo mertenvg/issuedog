@@ -86,8 +86,9 @@ func childPlanRun(plan github.Comment, appSlug string) (string, bool) {
 //
 // An adopted child, one a person filed whose origin lives in a clean App
 // comment (#372), is rewritten whole like any other: its body becomes the
-// App's, from the revision, with none of the person's text, which stays
-// in its edit history. Derive still reads no marker from a body a person
+// App's, from the revision, with the person's text kept only in the
+// Original description section at its end, before the origin marker line
+// (childRewrite), and in its edit history. Derive still reads no marker from a body a person
 // filed, so the rewrite's origin marker, naming rev, goes in the move's
 // comment too, which is then the newest clean App comment with one, and
 // the comment says why. So it does for a child the App filed whose clean
@@ -330,8 +331,13 @@ func childStageShown(s *github.Snapshot, stage state.Stage) bool {
 // (SPEC §5.1). The body starts with the rewrite marker, run= naming run,
 // the planner's run that wrote the revision, and on a dirty body
 // replaced=, naming who made it dirty (rewriteLogin), as a spec's does
-// (specWriteBody). A title that's the same already isn't sent. s takes
-// what GitHub answers, with the App as the body's last editor.
+// (specWriteBody). On a child a person filed, body ends with the Original
+// description section (withOriginal), before its origin marker line,
+// holding the text the body it replaces holds or would hold (originalOf),
+// so a later revision's rewrite carries the person's text, or their edit
+// of it, and never the previous rewrite. A title that's the same already
+// isn't sent. s takes what GitHub answers, with the App as the body's last
+// editor.
 func (st *Step) childRewrite(ctx context.Context, s *github.Snapshot, d Dirt, run, title, body string) (Dirt, error) {
 	marker := github.Marker{Kind: state.RewriteKind, Fields: map[string]string{"run": run}}
 	if by, dirty := d[state.BodyID]; dirty {
@@ -341,7 +347,11 @@ func (st *Step) childRewrite(ctx context.Context, s *github.Snapshot, d Dirt, ru
 	if err != nil {
 		return d, fmt.Errorf("its rewrite marker: %w", err)
 	}
-	whole := f + "\n" + body
+	section := ""
+	if orig, ok := originalOf(s, st.AppSlug); ok {
+		section = renderOriginal(orig)
+	}
+	whole := f + "\n" + withOriginal(body, section)
 	req := gogithub.UpdateIssueRequest{Body: &whole}
 	if title != s.Title {
 		req.Title = &title
