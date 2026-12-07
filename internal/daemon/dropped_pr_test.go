@@ -469,6 +469,44 @@ func TestDroppedPRMergedMain(t *testing.T) {
 	}
 }
 
+// A held T2's child whose PR an admin retargeted to main and the owner
+// merged there, with no "Closes" line, while its parent, story #1, reads
+// as no story, as its type was changed, so its story can't be told: the
+// merge isn't judged, and the child isn't taken for a task with no story
+// whose "Closes #3" was edited out. It stays held, with no write and no
+// read of the PR. Once its parent reads as its story again, the next pass
+// closes it as completed for the owner's merge.
+func TestDroppedPRMergedMainUnjudged(t *testing.T) {
+	t.Parallel()
+	o := droppedPROrigin(t)
+	f, _ := droppedPRSettled(t, o)
+	f.EditBody(6, app, "What changed.")
+	f.MergePR(6, "owner")
+	f.SetType(1, "Feature")
+	f.ForgetWrites()
+	d := droppedPRDaemon(t, f, o, false, false)
+	from := len(f.Requests())
+	iterate(t, d)
+	if got := mergedPRReads(f, from, 6); got != 0 {
+		t.Errorf("the pass read PR #6 %d times; want none, as its merge isn't judged", got)
+	}
+	if t2 := f.State().Issues[2]; t2.Closed || pickStage(f, 3) != "stage:held" {
+		t.Fatalf("T2's child is closed %t, as %q, at %s; want it held still", t2.Closed, droppedReason(t, f, 3), pickStage(f, 3))
+	}
+	droppedNoWrite(t, f, 3, "held for a merge whose story can't be told")
+	if got := f.State().Issues[4].BlockedBy; len(got) != 1 {
+		t.Errorf("the bug is blocked by %v; want T2's child still", got)
+	}
+
+	f.SetType(1, "story")
+	iterate(t, d)
+	if t2 := f.State().Issues[2]; !t2.Closed || droppedReason(t, f, 3) != "completed" ||
+		!strings.HasPrefix(droppedPRNewest(f, 3), "PR #6 was retargeted from the story branch to `main`, and `owner` merged it there, ") {
+		t.Errorf("T2's child is closed %t, as %q, its newest comment\n%s\nwant it closed as completed for its merge into main",
+			t2.Closed, droppedReason(t, f, 3), droppedPRNewest(f, 3))
+	}
+}
+
 // /resume on the held T2's child, or on the story above it, ends no hold
 // for its PR: the App 👎s it and replies that it waits for PR #6, and the
 // child stays held.

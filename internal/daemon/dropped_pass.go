@@ -27,6 +27,9 @@ import (
 //     neither is this file's; one whose body doesn't close it, as after
 //     someone edited that line out, closes nothing on GitHub, so it closes
 //     the task here, as not planned, as the drop of a task with no PR does;
+//     a task with a parent in this repo has no "Closes #N" by design, so
+//     it stays held while its story can't be told, as when its parent's
+//     plan doesn't read back;
 //   - a task in a story's PR that merges into its story branch, or into
 //     main once retargeted there, as the poll lists it (Daemon.prs),
 //     closes nothing on GitHub, as it has no "Closes #N", so it's read
@@ -83,7 +86,8 @@ func (d *Daemon) droppedPROpen(is state.Issue) (int, bool, bool) {
 //     there, as one read of it says (droppedMerge), or it names none the
 //     App opened, as an issue above a task has none. A PR listed open
 //     leaves it held, and so does the merged PR of a task with no story
-//     whose body closes the task, as by its "Closes #N"; and
+//     whose body closes the task, as by its "Closes #N", and of a task
+//     with a parent in this repo whose story can't be told; and
 //   - no open issue is below it, as the snapshots held show (droppedBelow).
 //
 // Its close removes every dependency link to and from it first
@@ -150,9 +154,14 @@ func (d *Daemon) droppedPass(ctx context.Context) (map[int]bool, error) {
 // droppedMerge reads p, the PR of task s, held for it, which the poll
 // lists merged, and returns it with its merger judged, and true, once it
 // merged into s's story branch, or into main once retargeted there
-// (prMergeRead), which ends the hold. A task with no story, whose PR's
-// body, as the poll lists it, closes it (prCloses), as by its "Closes #N",
-// leaves it held, false, as GitHub closes it. One whose body doesn't, as
+// (prMergeRead), which ends the hold. A task with a parent in this repo
+// whose merge that doesn't judge, as its parent's plan doesn't read back,
+// its parent's snapshot is missing or its parent reads as no story, stays
+// held, false, with no further read: its PR went into its story branch
+// with no "Closes #N" (SPEC §11.5), so a merge into main with none tells
+// nothing, and a later pass judges it again. A task with no parent in this
+// repo, whose PR's body, as the poll lists it, closes it (prCloses), as by
+// its "Closes #N", leaves it held, false, as GitHub closes it. One whose body doesn't, as
 // after someone edited that line out, is read once more, and returned
 // Unclosed, and true, once it reads as merged into main, as nothing on
 // GitHub closes it then, so the hold ends. Each read is one conditional
@@ -166,6 +175,10 @@ func (d *Daemon) droppedMerge(ctx context.Context, s *github.Snapshot, p listedP
 	}
 	if ok {
 		return &mg, true, nil
+	}
+	if s.Parent != 0 && s.ParentRepo == "" {
+		logr.Debugf("%s/%s#%d: held for PR #%d, whose merge isn't judged while its parent #%d isn't read as its story, so it stays held", a.Owner, a.Repo, n, p.Number, s.Parent)
+		return nil, false, nil
 	}
 	if prCloses(p.Body, a.Owner, a.Repo, n) {
 		logr.Debugf("%s/%s#%d: held for a PR whose merge isn't judged here, so it stays held for its \"Closes #%d\"", a.Owner, a.Repo, n, n)
