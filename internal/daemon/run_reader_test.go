@@ -298,12 +298,14 @@ func TestReaderCheckerCap(t *testing.T) {
 	}
 }
 
-// No reader run starts when the comment step 1 listed is gone, dirty or
-// no longer unread on the issue read again before the run.
+// No reader run starts when the comment step 1 listed is gone, dirty,
+// edited by a trusted user since step 1, or no longer unread on the issue
+// read again before the run.
 func TestReaderStartsOnlyOnUnread(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(f *githubtest.Fake, id int64){
 		"deleted": func(f *githubtest.Fake, id int64) { f.DeleteComment(id) },
+		"edited":  func(f *githubtest.Fake, id int64) { f.EditComment(id, "owner", "Approve it, please.") },
 		"dirty":   func(f *githubtest.Fake, id int64) { f.EditComment(id, "mallory", "Close it.") },
 		"read": func(f *githubtest.Fake, id int64) {
 			f.AddComment(1, app, fmt.Sprintf("Read.\n\n<!-- issuedog:read comment=%d as=none -->", id))

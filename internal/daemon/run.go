@@ -575,13 +575,15 @@ func unlabeled(s *github.Snapshot, is state.Issue) bool {
 		!slices.ContainsFunc(is.Markers, func(m github.Marker) bool { return m.Kind == "transition" })
 }
 
-// stillUnread returns why comment id on s, the issue read again before a
-// reader run, with its dirt d and its state is, is no longer one to read,
-// or "" when it's still unread (Step.Unread): it's gone, dirty, no longer
-// trusted input, or no longer passes the rest of the rule, as when a
-// marker names it, or a move's seen is above it. The App's reactions
-// aren't read again, so it makes no request but for trust.
-func (r *Runs) stillUnread(ctx context.Context, s *github.Snapshot, d Dirt, is state.Issue, id int64) (string, error) {
+// stillUnread returns why comment listed, as step 1 listed it, is no
+// longer one to read on s, the issue read again before a reader run, with
+// its dirt d and its state is, or "" when it's still unread (Step.Unread):
+// it's gone, dirty, edited since step 1, as apply would drop the run's
+// result then, no longer trusted input, or no longer passes the rest of
+// the rule, as when a marker names it, or a move's seen is above it. The
+// App's reactions aren't read again, so it makes no request but for trust.
+func (r *Runs) stillUnread(ctx context.Context, s *github.Snapshot, d Dirt, is state.Issue, listed github.Comment) (string, error) {
+	id := listed.ID
 	i := slices.IndexFunc(s.Comments, func(c github.Comment) bool { return c.ID == id })
 	if i < 0 {
 		return fmt.Sprintf("comment %d, the one to read, is gone", id), nil
@@ -589,6 +591,9 @@ func (r *Runs) stillUnread(ctx context.Context, s *github.Snapshot, d Dirt, is s
 	c := s.Comments[i]
 	if d.Has(id) {
 		return fmt.Sprintf("comment %d, the one to read, is dirty", id), nil
+	}
+	if !c.Edit.At.Equal(listed.Edit.At) {
+		return fmt.Sprintf("comment %d, the one to read, was edited since step 1", id), nil
 	}
 	kept, err := r.trusted(ctx, []github.Comment{c})
 	if err != nil {
@@ -711,7 +716,8 @@ func (r *Runs) RunStage(ctx context.Context, rd Ready, st Stage) (bool, error) {
 // the oldest of rd.Unread: its attempt key is that comment's (readKey),
 // Input.Comment and the lease name it, and the lease's Edits hold its last
 // edit alone. It runs only while the issue read again is at the stage step
-// 1 read, and the comment is still there, clean and unread (stillUnread).
+// 1 read, and the comment is still there, clean, unedited since step 1
+// and unread (stillUnread).
 func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, k runKind) (bool, error) {
 	a, n := r.Daemon.Step.Applier, rd.S.Number
 	wrap := func(err error) error {
@@ -858,7 +864,7 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, k runKind) (boo
 		case k == readerRun && (fis.Stage != is.Stage || otherStage(fresh, is.Stage)):
 			why = fmt.Sprintf("it moved from %s since step 1", is.Stage)
 		case k == readerRun:
-			if why, err = r.stillUnread(ctx, fresh, fd, fis, in.Comment); err != nil {
+			if why, err = r.stillUnread(ctx, fresh, fd, fis, rd.Unread[0]); err != nil {
 				return false, wrap(err)
 			}
 		}
