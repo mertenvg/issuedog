@@ -47,7 +47,7 @@ func resultComment(r Result) (github.Comment, bool) {
 // which carries the read marker, is skipped once a read marker names the
 // comment:
 //   - none: the App's 👀, or when the first line opens with a command's
-//     name (readerOpening), a statement that it read plain words.
+//     name (state.OpensWithCommand), a statement that it read plain words.
 //   - ambiguous: one reply asking which of the candidates was meant.
 //   - command: as the explicit command would be handled (Step.handle). One
 //     that would wait (state.Command.Waits, Step.holdOrderWaits) gets a reply
@@ -95,8 +95,8 @@ func (rd *Reader) Apply(ctx context.Context, a *Applier, r Result) error {
 	}
 	switch out.Verdict {
 	case readerNoneVerdict:
-		name := readerOpening(c.Body)
-		if name != "" {
+		name, opens := state.OpensWithCommand(c.Body)
+		if opens {
 			return reply(map[string]string{"as": state.ReadNone}, fmt.Sprintf("I read this as plain words, not as `/%s`, and applied nothing. "+
 				"To run a command, post it alone on the first line, such as `/%s`.", name, name))
 		}

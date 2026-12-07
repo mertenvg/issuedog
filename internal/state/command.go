@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/mertenvg/issuedog/internal/github"
 )
@@ -21,30 +22,45 @@ type Command struct {
 	// Text is everything after the name, later lines included, trimmed:
 	// /revise's notes.
 	Text string
-	// glued is set when Arg follows the name with no space between.
-	glued bool
 }
 
 var commandRE = regexp.MustCompile(`^/([A-Za-z][A-Za-z0-9_-]*)(.*)$`)
 
 // ParseCommand reads body's first line as a command: a slash, a word, and
-// any argument, else it reports false. A known name glued to more text, as in
-// "/approve.", has a bad argument (see Check); an unknown one, as in
-// "/usr/bin", is plain text.
+// any argument, else it reports false. A word glued to more text, as in
+// "/approve." or "/usr/bin", is plain words, and so is a known command that
+// takes no argument followed by more words, as in "/hold this for now"
+// (SPEC §9.2). An unknown word followed by a space, as in "/frobnicate x",
+// is a command that Check rejects.
 func ParseCommand(body string) (Command, bool) {
 	line, rest, _ := strings.Cut(strings.TrimSpace(body), "\n")
 	m := commandRE.FindStringSubmatch(strings.TrimSpace(line))
-	if m == nil {
+	if m == nil || m[2] != "" && m[2][0] != ' ' && m[2][0] != '\t' {
 		return Command{}, false
 	}
 	name := strings.ToLower(m[1])
-	_, known := commands[name]
-	glued := m[2] != "" && m[2][0] != ' ' && m[2][0] != '\t'
-	if glued && !known {
+	arg := strings.TrimSpace(m[2])
+	if _, known := commands[name]; known && arg != "" && !slices.Contains(takesArg, name) {
 		return Command{}, false
 	}
-	arg := strings.TrimSpace(m[2])
-	return Command{Name: name, Arg: arg, Text: strings.TrimSpace(arg + "\n" + rest), glued: glued}, true
+	return Command{Name: name, Arg: arg, Text: strings.TrimSpace(arg + "\n" + rest)}, true
+}
+
+// OpensWithCommand returns the command name body's first word is, ignoring
+// case and the punctuation around it, as in "/approve, thanks" or
+// "Approve, thanks", and whether it is one. A path such as "/usr/bin" names
+// none.
+func OpensWithCommand(body string) (name string, ok bool) {
+	line, _, _ := strings.Cut(strings.TrimSpace(body), "\n")
+	f := strings.Fields(line)
+	if len(f) == 0 {
+		return "", false
+	}
+	word := strings.ToLower(strings.TrimFunc(f[0], func(r rune) bool { return !unicode.IsLetter(r) }))
+	if _, known := commands[word]; !known {
+		return "", false
+	}
+	return word, true
 }
 
 // Why Check rejects a command.
@@ -126,8 +142,6 @@ func (c Command) Check(stage Stage) error {
 	case !known:
 		return fmt.Errorf("%w `/%s`: the commands are `/approve`, `/revise <text>`, `/hold`, `/resume`, `/priority pN`, "+
 			"`/model [verifier] <name>`, `/effort [verifier] <level>`, `/done`, `/track` and `/ignore`", ErrUnknownCommand, c.Name)
-	case c.glued:
-		return fmt.Errorf("%w: put a space between `/%s` and what follows it", ErrBadArgument, c.Name)
 	case c.Name == "revise" && c.Text == "":
 		return fmt.Errorf("%w: `/revise` needs the notes to send back", ErrBadArgument)
 	case c.Name == "priority" && !priorityRE.MatchString(c.Arg):
@@ -136,8 +150,6 @@ func (c Command) Check(stage Stage) error {
 		return fmt.Errorf("%w: `/model` takes a model name, or `verifier` and a model name", ErrBadArgument)
 	case c.Name == "effort" && !c.setting():
 		return fmt.Errorf("%w: `/effort` takes an effort level, or `verifier` and an effort level", ErrBadArgument)
-	case c.Arg != "" && !slices.Contains(takesArg, c.Name):
-		return fmt.Errorf("%w: `/%s` takes no argument", ErrBadArgument, c.Name)
 	case stages != nil && !slices.Contains(stages, stage):
 		names := make([]string, len(stages))
 		for i, s := range stages {
@@ -155,7 +167,6 @@ func (c Command) Check(stage Stage) error {
 // rejects, value is "".
 func (c Command) Setting() (value string, verifier bool) {
 	switch f := strings.Fields(c.Arg); {
-	case c.glued:
 	case len(f) == 1 && !strings.EqualFold(f[0], "verifier"):
 		return f[0], false
 	case len(f) == 2 && strings.EqualFold(f[0], "verifier"):
