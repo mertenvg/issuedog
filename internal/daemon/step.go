@@ -227,6 +227,13 @@ func (st *Step) counted(ctx context.Context, s *github.Snapshot, d Dirt) (map[in
 // since, or one posted just before the owner set the stage by hand. A command that would move the issue
 // waits while it's held or at the clarifying after a hold (state.Command.Waits), and a /hold or
 // /resume while one posted before it on an ancestor isn't processed (holdOrderWaits).
+// A reading (SPEC §9.2, Plain words) counts too: a revision request waits
+// for it, and is none when it found the comment only a command or
+// ambiguous (requested), which isn't an answer either. A reading of a
+// command in readWaits that no cmd or reply marker names is that command,
+// as posted (readCommand), processed by its marker or 👎, not by an
+// answer's 👍. A read marker uses the comment (usedAt), and a reading's
+// rejection is its reply (replied).
 func (st *Step) handle(ctx context.Context, s *github.Snapshot, d Dirt, c github.Comment) error {
 	is := state.Derive(s, st.AppSlug, d.Has)
 	named := is.Keys[state.CmdKey(c.ID)] // any reply marker included
