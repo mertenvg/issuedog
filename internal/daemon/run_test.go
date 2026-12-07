@@ -184,12 +184,14 @@ func newRig(t *testing.T, f *githubtest.Fake, o *origin, root string) *rig {
 // daemon.New, on g's Applier and clone, with the config cfg and no trust,
 // which Iterate loads from main. Its Runs get daemon.RegisterStages'
 // Stages and Unlabeled stage, as main's stageWork registers them. The
-// whole runs start with it, so they run the wiring main runs (#330).
+// whole runs start with it, so they run the wiring main runs (#330), but
+// for the Reader: their claude outputs are scripted for the stage runs
+// alone, and the reader's are tested on their own (reader_apply_test.go).
 func (g *rig) wireAsMain(cfg *config.Config) {
 	d := daemon.New(g.d.Step.Applier, g.d.Clone, cfg, nil)
 	d.Work = g.r.Work
 	g.d, g.r.Daemon = d, d
-	g.r.Stages, g.r.Unlabeled = daemon.RegisterStages(d)
+	g.r.Stages, g.r.Unlabeled, _ = daemon.RegisterStages(d)
 }
 
 func (g *rig) path(elem ...string) string { return filepath.Join(append([]string{g.root}, elem...)...) }

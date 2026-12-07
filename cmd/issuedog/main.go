@@ -255,9 +255,9 @@ func checkBranchRules(ctx context.Context, client *github.Client, owner, name st
 	return nil
 }
 
-// registerStages returns the Stages to register on d, by stage, and the
-// Unlabeled stage: daemon.RegisterStages, which the whole-run tests in
-// internal/daemon register too. Tests replace it.
+// registerStages returns the Stages to register on d, by stage, the
+// Unlabeled stage and the Reader: daemon.RegisterStages, which the
+// whole-run tests in internal/daemon register too. Tests replace it.
 var registerStages = daemon.RegisterStages
 
 // stageWork is the stage-run harness for d's stage work, with the Stages
@@ -276,13 +276,14 @@ func stageWork(d *daemon.Daemon, cred agent.Cred) (*daemon.Runs, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the usage-limit gate: %w", err)
 	}
-	stages, unlabeled := registerStages(d)
+	stages, unlabeled, reader := registerStages(d)
 	proxy := fmt.Sprintf("http://127.0.0.1:%d", proxyPort)
 	ws := &workspace.Workspace{Bare: d.Clone.Dir(), RunsDir: filepath.Join(workDir, "runs"), ContextDir: runDir, Credential: uid}
 	runs := &daemon.Runs{
 		Daemon:    d,
 		Stages:    stages,
 		Unlabeled: unlabeled,
+		Reader:    reader,
 		Runner:    &agent.Runner{Claude: claudePath, StateDir: stateDir, Credential: uid},
 		Workspace: ws,
 		Gate:      gate,

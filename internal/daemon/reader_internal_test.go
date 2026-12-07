@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/mertenvg/issuedog/internal/state"
@@ -78,5 +79,31 @@ func TestReaderCommandsKnown(t *testing.T) {
 	}
 	if _, known := state.CommandStages("frobnicate"); known {
 		t.Error("CommandStages(frobnicate) is known; want not")
+	}
+}
+
+// The reply to a reading that applies says how to undo or follow up each
+// command, and names the candidates of an ambiguous one as a list.
+func TestReaderApplied(t *testing.T) {
+	t.Parallel()
+	for line, want := range map[string]string{
+		"/priority p1":  "Read as `/priority p1`. Post another `/priority` to change it.",
+		"/model sonnet": "Read as `/model sonnet`. Post another `/model` to change it.",
+		"/effort high":  "Read as `/effort high`. Post another `/effort` to change it.",
+		"/hold":         "Read as `/hold`. Post `/resume` to end the hold.",
+		"/resume":       "Read as `/resume`. Post `/hold` to hold it again.",
+		"/approve":      "Read as `/approve`. The revision is approved and the issue moves on; at the next review stage `/revise <notes>` sends it back.",
+		"/revise":       "Read as `/revise`, with this whole comment as the notes.",
+		"/ignore":       "Read as `/ignore`. Post `/track` to bring this issue into the pipeline.",
+		"/done":         "Read as `/done`.",
+		"/track":        "Read as `/track`.",
+	} {
+		name, _, _ := strings.Cut(strings.TrimPrefix(line, "/"), " ")
+		if got := readerApplied(line, name); got != want {
+			t.Errorf("readerApplied(%q) = %q; want %q", line, got, want)
+		}
+	}
+	if got := readerOr([]string{"a", "b", "c"}); got != "a, b or c" {
+		t.Errorf("readerOr = %q; want a, b or c", got)
 	}
 }
