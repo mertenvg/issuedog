@@ -136,6 +136,7 @@ func TestReviseAndEdits(t *testing.T) {
 			review(func(t testing.TB, f *githubtest.Fake) {
 				f.AddReaction(1001, "owner", "+1")
 				post(t, f, 1003, "owner", "too long <!-- x -->")
+				readNone(f, 1003)
 			}), owners,
 			outcome{comments: []string{sentBack("1003")}, labels: clarifying, acks: []string{"too long <!-- x -->"}},
 			[]string{"too long <!-- x -->"}},
@@ -143,6 +144,7 @@ func TestReviseAndEdits(t *testing.T) {
 			review(func(t testing.TB, f *githubtest.Fake) {
 				post(t, f, 1002, "owner", "too long")
 				post(t, f, 1003, "owner2", "and add X")
+				readNone(f, 1002)
 			}), owners,
 			outcome{comments: []string{sentBack("1002")}, labels: clarifying, acks: []string{"too long", "and add X"}},
 			[]string{"too long", "and add X"}},
@@ -200,6 +202,7 @@ func TestReviseAndEdits(t *testing.T) {
 			review(func(t testing.TB, f *githubtest.Fake) {
 				f.SetParent(1, f.AddIssue("owner", "Epic", "epic"))
 				post(t, f, 1002, "owner", "too long")
+				readNone(f, 1002)
 			}), owners,
 			outcome{comments: []string{final("too long", "I didn't send the spec back for revision", "only an epic, or a story with no parent, goes from `spec-review` "+
 				"to `clarifying` on a revision request, and this is a story issue", "1002")}, labels: atReview, downs: []string{"too long"}}, nil},
@@ -329,6 +332,7 @@ func TestReviseAndEdits(t *testing.T) {
 				h := state.BodyHash("body")
 				post(t, f, 1004, app, "<!-- issuedog:transition from=clarifying to=spec-review rev=1 body="+h+" run=b seen=1002 -->\n"+
 					"<!-- issuedog:revision rev=1 body="+h+" -->")
+				readNone(f, 1003)
 			}), owners,
 			outcome{comments: []string{sentBack("1003")}, labels: clarifying, acks: []string{"also X"}}, []string{"also X"}},
 		// At planning, a plain trusted comment is the planner's answer, so it
@@ -436,6 +440,7 @@ func TestLostReplyAfterStageChange(t *testing.T) {
 		f := review(func(t testing.TB, f *githubtest.Fake) {
 			f.SetParent(1, f.AddIssue("owner", "Epic", "epic"))
 			post(t, f, 1002, "owner", "too long")
+			readNone(f, 1002)
 		})(tb)
 		f.FailWrite(2)
 		if err := visit(t, owners, &in)(f); err == nil {
@@ -523,12 +528,13 @@ func TestCommentDuringPass(t *testing.T) {
 			f := tt.setup(t)
 			before := len(f.State().Issues[0].Comments)
 			var in []string
+			var lateID int64
 			late := func(f *githubtest.Fake) error {
 				a, s, err := applier(t, f)
 				if err != nil {
 					return err
 				}
-				f.AddComment(1, "owner", tt.late)
+				lateID = f.AddComment(1, "owner", tt.late)
 				st := &daemon.Step{Applier: a, Trust: owners, Reactions: daemon.ApproveByReaction(owners),
 					Commands: map[string]daemon.Handler{"approve": daemon.ApproveCommand(), "revise": daemon.ReviseCommand()}}
 				if _, err := st.Run(context.Background(), s); err != nil {
@@ -539,6 +545,7 @@ func TestCommentDuringPass(t *testing.T) {
 			if err := late(f); err != nil {
 				t.Fatal(err)
 			}
+			readNone(f, lateID) // its reading, which a request waits for
 			for range 2 {
 				if err := visit(t, owners, &in)(f); err != nil {
 					t.Fatal(err)
@@ -700,7 +707,10 @@ func TestRevisePlan(t *testing.T) {
 		inputs []string
 	}{
 		{"a plain comment after the latest plan revision sends the plan back, as the notes",
-			revisePlanReview(func(t testing.TB, f *githubtest.Fake) { post(t, f, 1005, "owner", "too long") }),
+			revisePlanReview(func(t testing.TB, f *githubtest.Fake) {
+				post(t, f, 1005, "owner", "too long")
+				readNone(f, 1005)
+			}),
 			outcome{comments: []string{planSentBack("1005")}, labels: planning, acks: []string{"too long"}},
 			[]string{"too long"}},
 		{"so does /revise",
@@ -711,6 +721,7 @@ func TestRevisePlan(t *testing.T) {
 			revisePlanReview(func(t testing.TB, f *githubtest.Fake) {
 				post(t, f, 1005, "owner", "too long")
 				post(t, f, 1006, "owner2", "and add X")
+				readNone(f, 1005)
 			}),
 			outcome{comments: []string{planSentBack("1005")}, labels: planning, acks: []string{"too long", "and add X"}},
 			[]string{"too long", "and add X"}},
@@ -720,18 +731,20 @@ func TestRevisePlan(t *testing.T) {
 					t.Fatalf("reaction ID = %d, want 1005", id)
 				}
 				post(t, f, 1006, "owner", "too long")
+				readNone(f, 1006)
 			}),
 			outcome{comments: []string{planSentBack("1006")}, labels: planning, acks: []string{"too long"}},
 			[]string{"too long"}},
 		{"a comment posted during the planner run, after its seen, is a request",
 			planReviewRun(func(t testing.TB, f *githubtest.Fake) { post(t, f, 1004, "owner", "also X") },
-				func(testing.TB, *githubtest.Fake) {}),
+				func(_ testing.TB, f *githubtest.Fake) { readNone(f, 1004) }),
 			outcome{comments: []string{planSentBack("1004")}, labels: planning, acks: []string{"also X"}},
 			[]string{"also X"}},
 		{"a spec revision after the plan revision is never taken for it",
 			revisePlanReview(func(t testing.TB, f *githubtest.Fake) {
 				post(t, f, 1005, "owner", "too long")
 				post(t, f, 1006, app, "<!-- issuedog:revision rev=2 body="+state.BodyHash("body")+" seen=1005 -->")
+				readNone(f, 1005)
 			}),
 			outcome{comments: []string{planSentBack("1005")}, labels: planning, acks: []string{"too long"}},
 			[]string{"too long"}},
@@ -740,6 +753,7 @@ func TestRevisePlan(t *testing.T) {
 				f.SetType(1, "Story")
 				f.SetParent(1, f.AddIssue("owner", "Epic", "epic"))
 				post(t, f, 1005, "owner", "too long")
+				readNone(f, 1005)
 			}),
 			outcome{comments: []string{planSentBack("1005")}, labels: planning, acks: []string{"too long"}},
 			[]string{"too long"}},
@@ -770,6 +784,7 @@ func TestRevisePlan(t *testing.T) {
 			revisePlanReview(func(t testing.TB, f *githubtest.Fake) {
 				f.SetType(1, "Task")
 				post(t, f, 1005, "owner", "too long")
+				readNone(f, 1005)
 			}),
 			outcome{comments: []string{final("too long", "I didn't send the plan back for revision",
 				"only an epic, or a story, goes from `plan-review` to `planning` on a revision request, and this is a new-owner-task issue", "1005")},

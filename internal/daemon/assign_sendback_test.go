@@ -47,6 +47,7 @@ func assignSendBackLoop(t *testing.T, f *githubtest.Fake, o *origin, root string
 	l.step("the epic's plan listed", 1, "PATCH /issues/2", "POST /issues/1/assignees")
 	assignWant(t, f, "the epic's plan listed", map[int][]string{epic: {planReviewRunOwner}})
 	notes := f.AddComment(epic, planReviewRunOwner, planReviewRunNotes)
+	readNone(f, notes) // its reading, which a request waits for
 	f.ForgetWrites()
 	return l, notes
 }

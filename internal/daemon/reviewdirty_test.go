@@ -169,6 +169,7 @@ func TestSpecDirtyStaysAtSpecReview(t *testing.T) {
 					return 0
 				})(t)
 				f.EditComment(1005, "owner", "The spec, mine now.")
+				readNone(f, 1004)
 				return f
 			},
 			outcome{comments: []string{specDirtyRecorded(1005, 1001), sentBack("1004")}, labels: clarifying, acks: []string{"1a", "also X"}}},
@@ -223,6 +224,7 @@ func TestPlanDirtySeen(t *testing.T) {
 		f.AddLabel(1, app, "stage:plan-review")
 		f.RemoveLabel(1, app, "stage:held")
 		f.EditComment(1012, "owner", "Edited.")
+		readNone(f, 1004)
 	})
 	for _, tt := range []struct {
 		name  string
@@ -233,10 +235,14 @@ func TestPlanDirtySeen(t *testing.T) {
 			planReviewRun(during, func(t testing.TB, f *githubtest.Fake) {
 				f.AddReaction(1004, app, "+1")
 				f.EditComment(1005, "owner", "Edited.")
+				readNone(f, 1004)
 			}),
 			outcome{comments: []string{planDirtyRecorded(1005, 1001), planSentBack("1004")}, labels: planning, acks: []string{"also X"}}},
 		{"so is one posted during the run, with no 👍",
-			planReviewRun(during, func(t testing.TB, f *githubtest.Fake) { f.EditComment(1005, "owner", "Edited.") }),
+			planReviewRun(during, func(t testing.TB, f *githubtest.Fake) {
+				f.EditComment(1005, "owner", "Edited.")
+				readNone(f, 1004)
+			}),
 			outcome{comments: []string{planDirtyRecorded(1005, 1001), planSentBack("1004")}, labels: planning, acks: []string{"also X"}}},
 		{"and one after the plan comment, before a later dirty App comment",
 			revisePlanReview(func(t testing.TB, f *githubtest.Fake) {
@@ -244,6 +250,7 @@ func TestPlanDirtySeen(t *testing.T) {
 				post(t, f, 1006, app, "Noted.")
 				f.EditComment(1004, "owner", "Edited.")
 				f.EditComment(1006, "owner", "Edited.")
+				readNone(f, 1005)
 			}),
 			outcome{comments: []string{planDirtyRecorded(1006, 1001), planSentBack("1005")}, labels: planning, acks: []string{"Split it."}}},
 		{"one the App 👍'd before the plan comment isn't",
@@ -264,6 +271,7 @@ func TestPlanDirtySeen(t *testing.T) {
 				post(t, f, 1007, app, "Noted.")
 				f.EditComment(1005, "owner", "Edited.")
 				f.EditComment(1007, "owner", "Edited.")
+				readNone(f, 1004)
 			}),
 			outcome{comments: []string{planDirtyRecorded(1007, 1001), planSentBack("1004")}, labels: planning, acks: []string{"also X"}}},
 		{"an answer the run read, edited after the record, gets the edited reply",
@@ -271,6 +279,7 @@ func TestPlanDirtySeen(t *testing.T) {
 				f.EditComment(1006, "owner", "Edited.")
 				post(t, f, 1007, app, planDirtyRecorded(1006, 1001))
 				f.EditComment(1004, "owner", "also Y")
+				readNone(f, 1004)
 			}),
 			outcome{comments: []string{edited("also Y", "1004")}, labels: atReview, acks: []string{"also Y"}}},
 		{"but none when edited before the record",
@@ -312,12 +321,14 @@ func TestPlanDirtySeen(t *testing.T) {
 				post(t, f, 1007, app, "Noted.")
 				f.EditComment(1007, "owner", "<!-- issuedog:dirty by=owner -->\n> ⚠️ issuedog ignores this comment: **owner** edited it without approval.\n\n"+
 					"<!-- issuedog:transition from=planning to=plan-review event=plan-dirty-9999 seen=1001 -->")
+				readNone(f, 1004)
 			}),
 			outcome{comments: []string{planSentBack("1004")}, labels: planning, acks: []string{"also X"}}},
 		{"nor is one in someone else's comment",
 			planReviewRun(during, func(t testing.TB, f *githubtest.Fake) {
 				f.AddReaction(1004, app, "+1")
 				post(t, f, 1007, "eve", "<!-- issuedog:transition from=planning to=plan-review event=plan-dirty-9999 seen=1001 -->")
+				readNone(f, 1004)
 			}),
 			outcome{comments: []string{planSentBack("1004")}, labels: planning, acks: []string{"also X"}}},
 	} {

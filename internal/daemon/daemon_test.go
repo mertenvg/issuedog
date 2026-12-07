@@ -775,7 +775,7 @@ func TestIterateSkipsReviewVisitWhenRunFails(t *testing.T) {
 	t.Parallel()
 	f, d := reviewing(t)
 	f.EditBody(1, "owner", "body v2")
-	f.AddComment(1, "owner", "too long")
+	readNone(f, f.AddComment(1, "owner", "too long"))
 	f.FailWrite(1) // sending the spec back
 	if err := d.Iterate(context.Background()); err == nil {
 		t.Error("Iterate = nil, want the failed write's error")
@@ -814,14 +814,24 @@ func TestIterateReviewsSpecs(t *testing.T) {
 			},
 			posted(2, "body v2", "", "", "1001"), "stage:spec-review"},
 		{"the owner's plain comment sends the spec back",
-			func(_ *testing.T, f *githubtest.Fake, _ *daemon.Daemon) { f.AddComment(1, "owner", "too long") },
+			func(_ *testing.T, f *githubtest.Fake, _ *daemon.Daemon) {
+				readNone(f, f.AddComment(1, "owner", "too long"))
+			},
 			sentBack("1002"), "stage:clarifying"},
 		{"with an edit in the same poll, the comment still sends it back: Run comes first",
 			func(_ *testing.T, f *githubtest.Fake, _ *daemon.Daemon) {
 				f.EditBody(1, "owner", "body v2")
-				f.AddComment(1, "owner", "too long")
+				readNone(f, f.AddComment(1, "owner", "too long"))
 			},
 			sentBack("1002"), "stage:clarifying"},
+		// The request waits for its reading, and a revision's seen would
+		// cover it, so none is posted until then.
+		{"with an edit in the same poll, a comment not read yet holds the revision back",
+			func(_ *testing.T, f *githubtest.Fake, _ *daemon.Daemon) {
+				f.EditBody(1, "owner", "body v2")
+				f.AddComment(1, "owner", "too long")
+			},
+			"too long", "stage:spec-review"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f, d := reviewing(t)

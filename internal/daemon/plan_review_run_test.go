@@ -482,6 +482,7 @@ func TestPlanReviewRun(t *testing.T) {
 	// same pass, which waits on mertenvg again, so he stays assigned with
 	// no write (SPEC §9.6, #333).
 	notes := f.AddComment(epic, planReviewRunOwner, planReviewRunNotes)
+	readNone(f, notes) // its reading, which a request waits for
 	l.step("the comment", 2, "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review",
 		discRunReact(notes), "PATCH /issues/5",
 		"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning")
@@ -491,7 +492,7 @@ func TestPlanReviewRun(t *testing.T) {
 	if len(added) != 2 || added[0] != sentBack {
 		t.Fatalf("the comment: added %q; want the move back to planning\n%s\nthen plan revision 2", added, sentBack)
 	}
-	l.reactions("the comment", epic, notes, app+" +1")
+	l.reactions("the comment", epic, notes, app+" +1", app+" eyes")
 	cs := l.comments(epic)
 	back, rev2 := cs[len(cs)-2], cs[len(cs)-1]
 	hash2 := l.planComment("plan revision 2", rev2, epic, 2, 2, back.ID, rev2Out)

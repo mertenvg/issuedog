@@ -178,11 +178,13 @@ func reviewResumeSpecReview(read bool, during func(t testing.TB, f *githubtest.F
 
 // reviewResumeAnswered is the owner's comment "also X" posted during the
 // run, then 👍'd by the App as an answer at clarifying or planning, as the
-// first pass after a restart does before Work resumes the lease. It returns
-// the comment's ID.
+// first pass after a restart does before Work resumes the lease, and read
+// by the Reader, which found no command (readNone). It returns the
+// comment's ID.
 func reviewResumeAnswered(_ testing.TB, f *githubtest.Fake) int64 {
 	id := f.AddComment(1, "owner", "also X")
 	f.AddReaction(id, app, "+1")
+	readNone(f, id)
 	return id
 }
 

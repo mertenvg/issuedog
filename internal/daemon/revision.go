@@ -528,8 +528,8 @@ func ReviseCommand() Handler {
 
 // requested returns the /revise that comment c, trusted input, stands for
 // if it is a revision request (SPEC §7.4), and the review stage it was
-// posted at: a comment that isn't a command and that no marker names,
-// posted at spec-review after the latest spec revision, or at plan-review
+// posted at: a comment that isn't a command, that no marker names, and
+// that no reading found only a command or ambiguous (ReadNoInput), posted at spec-review after the latest spec revision, or at plan-review
 // after the latest plan revision, whatever the stage is now. The stage c
 // was posted at is its round's (postedAt), so a remark left at another
 // stage never counts. After the revision is after its Seen, if it has one,
@@ -542,13 +542,13 @@ func ReviseCommand() Handler {
 // still the one c was posted after: only the App posts one, and only after
 // a pass whose Run succeeded, so had the reply. This reads only the markers
 // in s, and Step reads the App's reactions only to a request, not to every
-// plain comment. At a review stage it handles a request in the pass that
-// finds it, after which a reply or a move names it. Once the stage has
+// plain comment. At a review stage it handles a request in the first pass
+// after its reading (Reader), after which a reply or a move names it. Once the stage has
 // moved on, the requests left are those posted after the latest revision
 // that the App never handled, such as one by a user trusted only since: the
 // leftovers of the last review visit, which the next revision ends.
 func requested(s *github.Snapshot, appSlug string, d Dirt, is state.Issue, c github.Comment) (state.Command, state.Stage, bool) {
-	if _, cmd := state.ParseCommand(c.Body); cmd || is.Keys[state.CmdKey(c.ID)] {
+	if _, cmd := state.ParseCommand(c.Body); cmd || is.Keys[state.CmdKey(c.ID)] || is.ReadNoInput(c.ID) {
 		return state.Command{}, "", false
 	}
 	posted, kind := postedAt(s, appSlug, d, c.ID), state.SpecRevision
@@ -610,6 +610,10 @@ func newestRead(s *github.Snapshot, appSlug string, floor int64) int64 {
 // owner hears of a revision after another trusted user's edit too (#452).
 // A dirty body, or one last edited by a user Trust doesn't trust, gets
 // none, so the mismatch keeps approval blocked; the second is logged here.
+// While the last Run left a revision request waiting for its reading, it
+// posts none, so the revision's seen doesn't swallow the request: once
+// read, the request sends the spec back first, as it would have before
+// readings.
 func (st *Step) ReviewVisit(ctx context.Context, s *github.Snapshot) error {
 	wrap := func(err error) error { return fmt.Errorf("revision of %s/%s#%d: %w", st.Owner, st.Repo, s.Number, err) }
 	d, err := st.Dirty(ctx, s, st.trustOnceTrust())
@@ -617,6 +621,11 @@ func (st *Step) ReviewVisit(ctx context.Context, s *github.Snapshot) error {
 		return wrap(err)
 	}
 	if state.Derive(s, st.AppSlug, d.Has).Stage != state.SpecReview {
+		return nil
+	}
+	if st.readWait[s.Number] {
+		// A revision's seen would cover the request, which goes first.
+		logr.Debugf("%s/%s#%d: no revision yet: a revision request waits for its reading", st.Owner, st.Repo, s.Number)
 		return nil
 	}
 	latest, ok := state.LatestRevision(s, st.AppSlug, state.SpecRevision, d.Has)

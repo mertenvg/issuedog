@@ -117,6 +117,14 @@ func readingOf(m github.Marker) (int64, Reading, bool) {
 	return id, Reading{As: m.Fields["as"], Only: m.Fields["only"] == "true", Rejected: m.Fields["rejected"] == "true", Line: line}, true
 }
 
+// ReadNoInput reports whether the reading of comment id (Read) found it
+// only a command's request, or ambiguous (SPEC §9.2, Plain words), so it's
+// no answer and no revision request.
+func (is Issue) ReadNoInput(id int64) bool {
+	r, ok := is.Read[id]
+	return ok && (r.Only || r.As == ReadAmbiguous)
+}
+
 // Origin is an issue's origin marker (SPEC §16, "Created issues"): the
 // plan item the App filed it from, as origin plan=#N rev=R item=ID, for a
 // follow-up, the verify that found it, as origin verify=#N run=ID

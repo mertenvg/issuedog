@@ -568,6 +568,7 @@ func TestSpecReadersIgnorePlanRevision(t *testing.T) {
 			review(func(t testing.TB, f *githubtest.Fake) {
 				post(t, f, 1002, "owner", "too long")
 				post(t, f, 1003, app, plan)
+				readNone(f, 1002)
 			}),
 			outcome{comments: []string{sentBack("1002")}, labels: clarifying, acks: []string{"too long"}}},
 		{"once the body changes, the next spec revision is numbered from the spec revisions alone",

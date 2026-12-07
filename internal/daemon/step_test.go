@@ -517,3 +517,13 @@ func TestHandlerContract(t *testing.T) {
 		t.Errorf("comment %+v, want the applied /resume 👎'd by a Check that breaks the contract", c)
 	}
 }
+
+// readNone gives each comment the App's 👀, its record of a reading that
+// found no command (SPEC §9.2, Plain words), as the Reader would leave it:
+// a revision request waits for its reading. Each reaction takes an ID, so
+// a setup adds them after its comments.
+func readNone(f *githubtest.Fake, ids ...int64) {
+	for _, id := range ids {
+		f.AddReaction(id, app, "eyes")
+	}
+}

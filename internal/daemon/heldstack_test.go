@@ -70,6 +70,15 @@ func heldStackSay(n int, body string, id *int64) func(testing.TB, *githubtest.Fa
 	return func(_ testing.TB, f *githubtest.Fake) { *id = f.AddComment(n, "owner", body) }
 }
 
+// heldStackSayRead is heldStackSay, then the App's 👀 on the comment: its
+// reading found no command (readNone), as a revision request waits for.
+func heldStackSayRead(n int, body string, id *int64) func(testing.TB, *githubtest.Fake) {
+	return func(t testing.TB, f *githubtest.Fake) {
+		heldStackSay(n, body, id)(t, f)
+		readNone(f, *id)
+	}
+}
+
 // heldStackReadd has the owner remove stage:held from issue n and add it
 // back, a hold by hand on a held issue, keeping the labeled event's ID in
 // *ev.
@@ -242,7 +251,7 @@ func TestHeldStackHoldAndResumeInOnePass(t *testing.T) {
 	t.Parallel()
 	var request, hold, during, resume int64
 	steps := []heldStackStep{
-		{1, heldStackSay(1, "too long", &request)},
+		{1, heldStackSayRead(1, "too long", &request)},
 		{1, func(t testing.TB, f *githubtest.Fake) {
 			heldStackSay(1, "/hold", &hold)(t, f)
 			heldStackSay(1, "use X", &during)(t, f)
@@ -290,12 +299,16 @@ func TestHeldStackHoldsInOnePass(t *testing.T) {
 		return heldStackStep{1, func(t testing.TB, f *githubtest.Fake) {
 			for _, b := range bodies {
 				id := new(int64)
-				heldStackSay(1, b, id)(t, f)
+				if strings.HasPrefix(b, "/") {
+					heldStackSay(1, b, id)(t, f)
+				} else {
+					heldStackSayRead(1, b, id)(t, f)
+				}
 				ids[b] = id
 			}
 		}}
 	}
-	sentBackAt := []heldStackStep{{1, heldStackSay(1, "too long", &request)}}
+	sentBackAt := []heldStackStep{{1, heldStackSayRead(1, "too long", &request)}}
 	for _, tt := range []struct {
 		name   string
 		steps  []heldStackStep
@@ -383,7 +396,7 @@ func TestHeldStackKeepsTheRound(t *testing.T) {
 	t.Parallel()
 	var request, hold, during, resume int64
 	steps := []heldStackStep{
-		{1, heldStackSay(1, "too long", &request)},
+		{1, heldStackSayRead(1, "too long", &request)},
 		{1, heldStackSay(1, "/hold", &hold)},
 		{1, heldStackSay(1, "use X", &during)},
 		{1, heldStackSay(1, "/resume", &resume)},
