@@ -445,7 +445,9 @@ func TestResolveGoneCommentCountered(t *testing.T) {
 }
 
 // Only a candidate trigger's reactions are read: those of a writer's open
-// comment, not the owner's comment nor that of eve, who has no access.
+// comment, not eve's, who has no access. The owner's comment's are read
+// once, by step 1's list of unread plain words (Step.Unread), not as a
+// trigger's.
 func TestResolveReadsOnlyCandidates(t *testing.T) {
 	t.Parallel()
 	f := discFake(t)
@@ -458,16 +460,16 @@ func TestResolveReadsOnlyCandidates(t *testing.T) {
 	if err := resolvePass(t, 1)(f); err != nil {
 		t.Fatal(err)
 	}
-	read := map[int64]bool{}
+	read := map[int64]int{}
 	for _, r := range f.Requests() {
 		for _, id := range []int64{owner, eve, mallory} {
 			if r.Path == fmt.Sprintf("/issues/comments/%d/reactions", id) {
-				read[id] = true
+				read[id]++
 			}
 		}
 	}
-	if !read[mallory] || read[owner] || read[eve] {
-		t.Errorf("read the reactions of %v; want only mallory's comment %d", read, mallory)
+	if read[mallory] == 0 || read[owner] != 1 || read[eve] != 0 {
+		t.Errorf("read the reactions of %v; want mallory's comment %d's, and the owner's %d's once, for the unread list", read, mallory, owner)
 	}
 	if w := f.Writes(); len(w) != 0 {
 		t.Errorf("writes %+v; want none, mallory's comment open", w)

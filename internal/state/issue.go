@@ -40,7 +40,8 @@ type Issue struct {
 	// that holds that marker, or BodyID, so a prefix of Markers keeps its
 	// IDs. It's set by Derive alone: see MarkerComment.
 	MarkerComments []int64
-	// Keys are the cmd, run and event IDs the markers name.
+	// Keys are the cmd, run and event IDs the markers name, but for read
+	// markers, which name none (Read).
 	Keys map[Key]bool
 	// Errors are the state errors posted (SPEC §5.3), by kind and key, each
 	// with the ID of the earliest comment that carries it, or BodyID. An ack
@@ -71,6 +72,49 @@ type Issue struct {
 	// origin marker in its body or else in the newest clean App comment
 	// that has one, or the zero Origin with none (originOf).
 	Origin Origin
+	// Read are the App's readings of trusted plain-words comments, by the
+	// comment each read marker names, the first marker naming one counting
+	// (readingOf, SPEC §5, §9.2). Read markers add nothing to Keys, so an
+	// answer or the notes a reading names keep their meaning.
+	Read map[int64]Reading
+}
+
+// Reading is a read marker (SPEC §5, §9.2): read comment=<id> as=<command
+// name|none|ambiguous>, with only=true when the comment was only the
+// request, rejected=true when the request was rejected, and line=, the
+// command line it was read as, as github.EncodeValue writes it.
+type Reading struct {
+	// As is the command the comment was read as, by name, or ReadNone or
+	// ReadAmbiguous.
+	As string
+	// Only is true when the comment was only the request, from only=true.
+	Only bool
+	// Rejected is true when the request was rejected, from rejected=true.
+	Rejected bool
+	// Line is the command line it was read as, decoded, or "" for none or
+	// one that doesn't decode.
+	Line string
+}
+
+// The as= values of a read marker that name no command.
+const (
+	ReadNone      = "none"
+	ReadAmbiguous = "ambiguous"
+)
+
+// readingOf returns the comment that m, a read marker, names, and its
+// Reading, or false for any other marker, or one whose comment= isn't an
+// ID above 0.
+func readingOf(m github.Marker) (int64, Reading, bool) {
+	id, err := strconv.ParseInt(m.Fields["comment"], 10, 64)
+	if m.Kind != "read" || err != nil || id <= 0 {
+		return 0, Reading{}, false
+	}
+	line, err := github.DecodeValue(m.Fields["line"])
+	if err != nil {
+		line = ""
+	}
+	return id, Reading{As: m.Fields["as"], Only: m.Fields["only"] == "true", Rejected: m.Fields["rejected"] == "true", Line: line}, true
 }
 
 // Origin is an issue's origin marker (SPEC §16, "Created issues"): the
@@ -429,7 +473,7 @@ func createdChildren(field string) ([]int, bool) {
 // Origin).
 func Derive(s *github.Snapshot, appSlug string, dirty func(id int64) bool) Issue {
 	is := Issue{Stage: Intake, Keys: map[Key]bool{}, Errors: map[ErrorKey]int64{}, Acks: map[ErrorKey]bool{},
-		Item: Item{Type: s.Type, HasParent: s.Parent != 0}}
+		Read: map[int64]Reading{}, Item: Item{Type: s.Type, HasParent: s.Parent != 0}}
 	read := func(id int64, author github.Author, body string) {
 		if dirty(id) {
 			return
@@ -455,6 +499,11 @@ func Derive(s *github.Snapshot, appSlug string, dirty func(id int64) bool) Issue
 			if m.Kind == "triage" && id != BodyID {
 				is.Triage = TriageVerdict{Verdict: m.Fields["verdict"], Recommend: m.Fields["recommend"], Comment: id}
 			}
+			if c, r, ok := readingOf(m); ok {
+				if _, named := is.Read[c]; !named {
+					is.Read[c] = r
+				}
+			}
 		}
 	}
 	read(BodyID, s.Author, s.Body)
@@ -471,7 +520,7 @@ func Derive(s *github.Snapshot, appSlug string, dirty func(id int64) bool) Issue
 	is.Item.Human = is.Origin.Human
 	for _, m := range is.Markers {
 		for _, f := range []string{"cmd", "run", "event"} {
-			if id := m.Fields[f]; id != "" {
+			if id := m.Fields[f]; id != "" && m.Kind != "read" { // a reading keys nothing (Read)
 				is.Keys[Key{f, id}] = true
 			}
 		}

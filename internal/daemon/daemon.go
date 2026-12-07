@@ -77,6 +77,7 @@ type Daemon struct {
 	assignLater   map[int][]string   // this pass's unassigns put off until after its stage work, by issue (assignLaterPass)
 	snaps         map[int]*github.Snapshot
 	inputs        map[int][]github.Comment // only for snapshots step 1 succeeded on
+	unread        map[int][]github.Comment // the unread plain-words comments (Step.Unread), as inputs
 	openErrs      map[int]bool             // issues with an open state error after their last step 1
 	stale         map[int]bool             // issues to read again
 	missing       map[int]bool             // stale issues found gone since their last good read
@@ -319,10 +320,13 @@ func (d *Daemon) CurrentModels() config.Models {
 	return d.Config.Models
 }
 
-// Ready is an issue whose step 1 succeeded on S, with its Inputs.
+// Ready is an issue whose step 1 succeeded on S, with its Inputs and its
+// Unread plain-words comments, oldest first, as that Run gave them
+// (StepInput). They're kept for passes step 1 skips the issue in.
 type Ready struct {
 	S      *github.Snapshot
 	Inputs []github.Comment
+	Unread []github.Comment
 }
 
 // Run iterates until ctx is done, sleeping loop.idle_sleep after each
@@ -395,6 +399,7 @@ func (d *Daemon) Run(ctx context.Context) {
 func (d *Daemon) Iterate(ctx context.Context) error {
 	if d.snaps == nil {
 		d.snaps, d.inputs, d.stale = map[int]*github.Snapshot{}, map[int][]github.Comment{}, map[int]bool{}
+		d.unread = map[int][]github.Comment{}
 		d.missing = map[int]bool{}
 	}
 	if d.openErrs == nil { // reread may have made the others
@@ -456,6 +461,7 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 		prev := d.snaps[n] // for a link it no longer shows (epicUnlinkNote)
 		delete(d.snaps, n)
 		delete(d.inputs, n)
+		delete(d.unread, n)
 		if _, held := d.digest.titled[n]; held { // maybe the digest: read once judged (digestHistoryHold)
 			continue
 		}
@@ -540,7 +546,8 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 		// edit; it does nothing at any other stage than spec-review. The
 		// visit's Dirty calls ask trust about each editor once (#174).
 		d.Step.trustOnceBegin()
-		in, err := d.Step.Run(ctx, s)
+		step, err := d.Step.Run(ctx, s)
+		in := step.Inputs
 		if err == nil {
 			err = d.Step.ReviewVisit(ctx, s)
 		}
@@ -608,6 +615,7 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 		if err != nil {
 			errs = append(errs, err)
 			delete(d.inputs, n)
+			delete(d.unread, n)
 			d.stale[n] = true
 			d.step1Gaps[n] = step1Gap{why: "step 1 failed on it"}
 			// So did it on the issues the visit may write to, such as a
@@ -616,6 +624,7 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 			continue
 		}
 		d.inputs[n] = in
+		d.unread[n] = step.Unread
 		d.digestCacheSet(s, in, dirt, holds, ownerHeld, blocked) // for assignment too, so with the digest off as well
 		d.digestRestartKnow(n)
 		d.epicCloseSet(s, dirt)
@@ -628,6 +637,7 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 	}
 	for n := range touched {
 		delete(d.inputs, n)
+		delete(d.unread, n)
 		d.stale[n] = true
 	}
 	// Step 2: a task's PR closed, or reopened, at pr-open or on its
@@ -680,7 +690,7 @@ func (d *Daemon) Iterate(ctx context.Context) error {
 	if d.Work != nil {
 		var ready []Ready
 		for _, n := range slices.Sorted(maps.Keys(d.inputs)) {
-			ready = append(ready, Ready{S: d.snaps[n], Inputs: d.inputs[n]})
+			ready = append(ready, Ready{S: d.snaps[n], Inputs: d.inputs[n], Unread: d.unread[n]})
 		}
 		if err := d.Work(ctx, ready); err != nil {
 			errs = append(errs, fmt.Errorf("stage work: %w", err))
@@ -720,8 +730,10 @@ type step1Gap struct {
 func (d *Daemon) reread(n int, gone bool) {
 	if d.stale == nil {
 		d.snaps, d.inputs, d.stale, d.missing = map[int]*github.Snapshot{}, map[int][]github.Comment{}, map[int]bool{}, map[int]bool{}
+		d.unread = map[int][]github.Comment{}
 	}
 	delete(d.inputs, n)
+	delete(d.unread, n)
 	d.stale[n] = true
 	if gone {
 		d.missing[n] = true
@@ -885,6 +897,7 @@ func (d *Daemon) poll(ctx context.Context) error {
 func (d *Daemon) leave(n int) {
 	delete(d.snaps, n)
 	delete(d.inputs, n)
+	delete(d.unread, n)
 	delete(d.stale, n)
 	delete(d.missing, n) // so a reopened issue starts with no strike
 	delete(d.openErrs, n)

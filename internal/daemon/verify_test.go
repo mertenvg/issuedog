@@ -492,7 +492,7 @@ func TestVerifyMovedDuringChecks(t *testing.T) {
 			f.BeforeRequest(func(r githubtest.Request) bool {
 				return r.Method == http.MethodGet && strings.HasPrefix(r.Path+"/", "/issues/"+strconv.Itoa(n)+"/")
 			}, func() { tt.during(f, n) })
-			if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in}}); err != nil {
+			if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in.Inputs, Unread: in.Unread}}); err != nil {
 				t.Fatal(err)
 			}
 			for _, c := range f.State().Issues[n-1].Comments {

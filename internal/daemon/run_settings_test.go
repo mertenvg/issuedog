@@ -331,7 +331,7 @@ func TestBadLabelsReportOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	from := len(f.Requests())
-	if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in}}); err != nil {
+	if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in.Inputs, Unread: in.Unread}}); err != nil {
 		t.Fatal(err)
 	}
 	if reads := readsOf(f, from, 1); len(reads) != 0 {
@@ -444,7 +444,7 @@ func TestBadLabelsCheckedAgain(t *testing.T) {
 			}
 			change(f, g)
 			writes := len(f.Writes())
-			if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in}}); err != nil {
+			if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in.Inputs, Unread: in.Unread}}); err != nil {
 				t.Fatal(err)
 			}
 			if len(f.Writes()) != writes || g.runs() != 0 {
@@ -471,7 +471,7 @@ func TestBadLabelsSkipToNextIssue(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ready = append(ready, daemon.Ready{S: s, Inputs: in})
+		ready = append(ready, daemon.Ready{S: s, Inputs: in.Inputs, Unread: in.Unread})
 	}
 	if err := g.r.Work(ctx, ready); err != nil {
 		t.Fatal(err)
@@ -517,7 +517,7 @@ func TestBadLabelsPostFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.FailWrite(len(f.Writes()) + 1)
-	if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in}}); err == nil || len(labelErrors(f, 1)) != 0 {
+	if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in.Inputs, Unread: in.Unread}}); err == nil || len(labelErrors(f, 1)) != 0 {
 		t.Fatalf("Work = %v, with label errors %q; want an error and none posted", err, labelErrors(f, 1))
 	}
 	f.FailWrite(0)

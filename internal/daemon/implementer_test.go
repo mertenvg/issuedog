@@ -364,7 +364,7 @@ func TestImplementerRunsAfterOtherStages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ready = append(ready, daemon.Ready{S: s, Inputs: in})
+			ready = append(ready, daemon.Ready{S: s, Inputs: in.Inputs, Unread: in.Unread})
 		}
 		return g.r.Work(ctx, ready)
 	}

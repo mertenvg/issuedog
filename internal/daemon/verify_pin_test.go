@@ -81,7 +81,7 @@ func TestVerifyFindingsSeenFromStepOne(t *testing.T) {
 	f.BeforeRequest(func(r githubtest.Request) bool {
 		return r.Method == http.MethodGet && strings.HasPrefix(r.Path+"/", "/issues/"+strconv.Itoa(n)+"/")
 	}, func() { during = f.AddComment(n, "owner", "Keep the error text short.") })
-	if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in}}); err != nil {
+	if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in.Inputs, Unread: in.Unread}}); err != nil {
 		t.Fatal(err)
 	}
 	cs := implementerComments(t, f, n)

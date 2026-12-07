@@ -169,7 +169,7 @@ func TestVerifyCapDuringChecks(t *testing.T) {
 		plain = f.AddComment(1, "owner", "Keep the error text short.")
 		done = f.AddComment(1, "owner", "/done")
 	})
-	if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in}}); err != nil {
+	if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in.Inputs, Unread: in.Unread}}); err != nil {
 		t.Fatal(err)
 	}
 	cs := implementerComments(t, f, 1)

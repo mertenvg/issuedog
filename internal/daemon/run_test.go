@@ -239,7 +239,7 @@ func (g *rig) work(n int) error {
 	if err != nil {
 		return err
 	}
-	return g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in}})
+	return g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in.Inputs, Unread: in.Unread}})
 }
 
 // leftovers lists what's left of runs: the lease, results and clones.
@@ -459,7 +459,7 @@ func TestRunWithNoMainMakesNoRequest(t *testing.T) {
 			t.Fatal(err)
 		}
 		from := len(f.Requests())
-		if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in}}); err == nil || !strings.Contains(err.Error(), "name the run's start") {
+		if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in.Inputs, Unread: in.Unread}}); err == nil || !strings.Contains(err.Error(), "name the run's start") {
 			t.Errorf("pass %d: work = %v, want the start's error", pass, err)
 		}
 		if made := f.Requests()[from:]; len(made) != 0 {
@@ -806,13 +806,13 @@ func TestRunChecksTrustAtStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	in, err := g.d.Step.Run(ctx, s)
-	if err != nil || len(in) != 3 {
-		t.Fatalf("step 1 = %d inputs, %v; want the 3 answers", len(in), err)
+	if err != nil || len(in.Inputs) != 3 {
+		t.Fatalf("step 1 = %d inputs, %v; want the 3 answers", len(in.Inputs), err)
 	}
 	ct := countTrust{trusted{"owner": true}, map[string]int{}}
 	g.d.Step.Trust = ct
 	g.claude(okOut, 0)
-	if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in}}); err != nil {
+	if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in.Inputs, Unread: in.Unread}}); err != nil {
 		t.Fatal(err)
 	}
 	if g.file("prompt.1") != "1a" || !reflect.DeepEqual(ct.checks, map[string]int{"owner": 1, "x": 1}) {

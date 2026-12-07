@@ -50,6 +50,9 @@ type Step struct {
 	// trigger finds its addendum in its story's snapshot, at no request
 	// (HeldSnap).
 	heldSnap func(n int) *github.Snapshot
+	// reacted are the comments Unread found with the App's 👀 or 👎, so
+	// their reactions aren't read again.
+	reacted map[int64]bool
 }
 
 // HeldSnap is the snapshot the daemon holds of issue n, as of its latest
@@ -73,42 +76,43 @@ func (st *Step) HeldSnap(n int) *github.Snapshot {
 // out of held, as when a discussion hold ends (ResolveByReaction). Dirty
 // is read before CheckLabels, which needs it. Writes are added to s, and each
 // is checked first, so a pass that crashed part way can run again (SPEC
-// §5.2). It returns s's Inputs, which are only right after a Run that
+// §5.2). Last, it lists the unread plain-words comments (Unread). It
+// returns s's Inputs and those, which are only right after a Run that
 // succeeds, so a caller skips stage work for an issue whose Run failed.
 // When CheckLabels holds labels back, Run stops there, and its error wraps
 // ErrLabelsHeld.
 // After a Run that succeeds, the loop calls ReviewVisit, then IntakeVisit,
 // then FlagVisit, then AnswerVisit, then ChildrenVisit, then
 // FollowUpsVisit.
-func (st *Step) Run(ctx context.Context, s *github.Snapshot) ([]github.Comment, error) {
+func (st *Step) Run(ctx context.Context, s *github.Snapshot) (StepInput, error) {
 	wrap := func(err error) error { return fmt.Errorf("step 1 on %s/%s#%d: %w", st.Owner, st.Repo, s.Number, err) }
 	d, err := st.Dirty(ctx, s, st.trustOnceTrust())
 	if err != nil {
-		return nil, wrap(err)
+		return StepInput{}, wrap(err)
 	}
 	if err := st.discCheckLabels(ctx, s, st.Trust, d); err != nil {
-		return nil, wrap(err)
+		return StepInput{}, wrap(err)
 	}
 	if err := st.MarkDirty(ctx, s, d); err != nil {
-		return nil, wrap(err)
+		return StepInput{}, wrap(err)
 	}
 	if err := st.originRepost(ctx, s, d); err != nil {
-		return nil, wrap(err)
+		return StepInput{}, wrap(err)
 	}
 	if err := st.adoptedRepost(ctx, s, d); err != nil {
-		return nil, wrap(err)
+		return StepInput{}, wrap(err)
 	}
 	if err := st.typeCheck(ctx, s, d); err != nil {
-		return nil, wrap(err)
+		return StepInput{}, wrap(err)
 	}
 	// Triggers first, so a command can't move an issue a discussion holds
 	// (SPEC §6.4).
 	if _, err := st.discussion(ctx, s, d); err != nil {
-		return nil, wrap(err)
+		return StepInput{}, wrap(err)
 	}
 	counts, err := st.counted(ctx, s, d)
 	if err != nil {
-		return nil, wrap(err)
+		return StepInput{}, wrap(err)
 	}
 	// Replies are added to s.Comments, so range over the comments read.
 	read := slices.Clone(s.Comments)
@@ -153,23 +157,27 @@ func (st *Step) Run(ctx context.Context, s *github.Snapshot) ([]github.Comment, 
 		}
 	}
 	if err := sweeps(); err != nil {
-		return nil, wrap(err)
+		return StepInput{}, wrap(err)
 	}
 	if st.Reactions != nil {
 		held := state.Derive(s, st.AppSlug, d.Has).Stage == state.Held
 		if err := st.Reactions(ctx, st.Applier, s, d); err != nil {
-			return nil, wrap(err)
+			return StepInput{}, wrap(err)
 		}
 		// A reaction trigger that took the issue out of held is a move out
 		// of held too, so the comments are handled again, as the next pass
 		// would, so it has nothing left to write.
 		if held && state.Derive(s, st.AppSlug, d.Has).Stage != state.Held {
 			if err := sweeps(); err != nil {
-				return nil, wrap(err)
+				return StepInput{}, wrap(err)
 			}
 		}
 	}
-	return state.Derive(s, st.AppSlug, d.Has).Inputs(s, func(c github.Comment) bool { return counts[c.ID] }), nil
+	unread, err := st.Unread(ctx, s, d, counts)
+	if err != nil {
+		return StepInput{}, wrap(err)
+	}
+	return StepInput{Inputs: state.Derive(s, st.AppSlug, d.Has).Inputs(s, func(c github.Comment) bool { return counts[c.ID] }), Unread: unread}, nil
 }
 
 // counted returns which of s's comments count as trusted input (SPEC §6.2,
@@ -413,4 +421,55 @@ func replied(is state.Issue, id int64) string {
 		}
 	}
 	return ""
+}
+
+// StepInput is what a Run of step 1 that succeeds gives the stage work on
+// its issue.
+type StepInput struct {
+	// Inputs are the issue's input to its next stage run (state.Issue.Inputs).
+	Inputs []github.Comment
+	// Unread are its plain-words comments not read yet (Unread).
+	Unread []github.Comment
+}
+
+// Unread returns s's unread plain-words candidates, oldest first (SPEC
+// §9.2, Plain words): the comments counts accepts as trusted input that
+// aren't commands, posted above the round bound and above every
+// transition's seen, so that no run read them, that no cmd, reply or read
+// marker names, and that have neither the App's 👀, its record of a
+// reading, nor its 👎. The App's reactions are read only for a comment
+// that passes the rest, and one found with either isn't read again while
+// st lives (reacted); after a restart, its reactions are read once more.
+func (st *Step) Unread(ctx context.Context, s *github.Snapshot, d Dirt, counts map[int64]bool) ([]github.Comment, error) {
+	is := state.Derive(s, st.AppSlug, d.Has)
+	bound := is.Round
+	for i, m := range is.Markers {
+		id, _ := is.MarkerComment(i)
+		if b, ok := state.RoundBound(m, id); ok && m.Fields[state.FieldSeen] != "" {
+			bound = max(bound, b)
+		}
+	}
+	var unread []github.Comment
+	for _, c := range s.Comments {
+		_, cmd := state.ParseCommand(c.Body)
+		_, read := is.Read[c.ID]
+		if !counts[c.ID] || cmd || c.ID <= bound || is.Keys[state.CmdKey(c.ID)] || read || st.reacted[c.ID] {
+			continue
+		}
+		mine, err := st.appReactions(ctx, c.ID)
+		if err != nil {
+			return nil, fmt.Errorf("read the App's reactions to comment %d: %w", c.ID, err)
+		}
+		_, eyes := mine["eyes"]
+		_, down := mine["-1"]
+		if eyes || down {
+			if st.reacted == nil {
+				st.reacted = map[int64]bool{}
+			}
+			st.reacted[c.ID] = true
+			continue
+		}
+		unread = append(unread, c)
+	}
+	return unread, nil
 }
