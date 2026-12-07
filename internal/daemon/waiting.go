@@ -25,6 +25,8 @@ import (
 //     items it had.
 //   - waitRank orders every issue's items, once per pass: it counts each
 //     item's open descendants from the parents in all the snapshots held.
+//     That's the announcements' order, and waitBodyOrder gives the body's,
+//     priority first.
 //
 // Assignment (§9.6, #191) takes the same items, from the same cache, and
 // assigns for any kind (assign.go), a hold among them (#192), but a pull
@@ -1427,10 +1429,12 @@ func waitQuestions(body, heading string, n int, missing string) []waitLine {
 
 // waitRank sets each item's Unblocks, 1 plus the open issues below its
 // issue and the open issues it blocks, and sorts items in place by SPEC
-// §9.4's order: the most unblocked first, then by kind (waitKind), then by
-// priority, p0 first, then the oldest issue, and last by issue number, the
-// comment linked and the key, so the order is total and the same input
-// always gives the same order.
+// §9.4's rank (waitRankCmp), which gives the announcements' order: the
+// most unblocked first, then by kind (waitKind), then by priority, p0
+// first, then the oldest issue, and last by issue number, the comment
+// linked and the key, so the order is total and the same input always
+// gives the same order. The body's order, priority first, is
+// waitBodyOrder's, from the items as waitRank leaves them.
 // Descendants are counted from the parents in snaps, every issue the
 // daemon holds, by number. The poll drops a closed issue's snapshot, so
 // the snapshots hold only open issues, and the walk never reaches a closed
@@ -1491,14 +1495,35 @@ func waitRank(items []waitItem, snaps map[int]*github.Snapshot) {
 			items[i].Unblocks += k.Blocking
 		}
 	}
-	// SPEC §9.4's order of two items on their own.
-	q3a := func(a, b waitItem) int {
-		return cmp.Or(cmp.Compare(b.Unblocks, a.Unblocks), cmp.Compare(a.Kind.rank(), b.Kind.rank()), cmp.Compare(a.Priority, b.Priority),
-			a.Created.Compare(b.Created), cmp.Compare(a.Issue, b.Issue), cmp.Compare(a.Comment, b.Comment), cmp.Compare(a.Key, b.Key))
-	}
+	waitGroupSort(items, waitRankCmp)
+}
+
+// waitRankCmp is SPEC §9.4's rank of two items on their own, the
+// announcements' order: the most unblocked first, then by kind, then by
+// priority, then the oldest issue, then by issue number, comment and key.
+func waitRankCmp(a, b waitItem) int {
+	return cmp.Or(cmp.Compare(b.Unblocks, a.Unblocks), cmp.Compare(a.Kind.rank(), b.Kind.rank()), cmp.Compare(a.Priority, b.Priority),
+		a.Created.Compare(b.Created), cmp.Compare(a.Issue, b.Issue), cmp.Compare(a.Comment, b.Comment), cmp.Compare(a.Key, b.Key))
+}
+
+// waitBodyCmp is the body's order of two items on their own (SPEC §9.4,
+// The order): by priority, p0 first, then by the rank's tie-breaks in
+// order: the most unblocked, kind, the oldest issue, then issue number,
+// comment and key.
+func waitBodyCmp(a, b waitItem) int {
+	return cmp.Or(cmp.Compare(a.Priority, b.Priority), cmp.Compare(b.Unblocks, a.Unblocks), cmp.Compare(a.Kind.rank(), b.Kind.rank()),
+		a.Created.Compare(b.Created), cmp.Compare(a.Issue, b.Issue), cmp.Compare(a.Comment, b.Comment), cmp.Compare(a.Key, b.Key))
+}
+
+// waitGroupSort sorts items in place by by, an order of two items on their
+// own, with each plan's approvals, the ones with the same non-zero Plan,
+// together (SPEC §9.4, Plan order): the group sits where its best member
+// under by would on its own, and within it, members go by Index, then by
+// by, so the order is total when by is.
+func waitGroupSort(items []waitItem, by func(a, b waitItem) int) {
 	best := map[int]waitItem{} // each group's best member, by Plan
 	for _, it := range items {
-		if b, ok := best[it.Plan]; it.Plan != 0 && (!ok || q3a(it, b) < 0) {
+		if b, ok := best[it.Plan]; it.Plan != 0 && (!ok || by(it, b) < 0) {
 			best[it.Plan] = it
 		}
 	}
@@ -1510,6 +1535,17 @@ func waitRank(items []waitItem, snaps map[int]*github.Snapshot) {
 		return it
 	}
 	slices.SortFunc(items, func(a, b waitItem) int {
-		return cmp.Or(q3a(place(a), place(b)), cmp.Compare(a.Plan, b.Plan), cmp.Compare(a.Index, b.Index), q3a(a, b))
+		return cmp.Or(by(place(a), place(b)), cmp.Compare(a.Plan, b.Plan), cmp.Compare(a.Index, b.Index), by(a, b))
 	})
+}
+
+// waitBodyOrder returns items, which waitRank has ranked, in the digest
+// body's order (SPEC §9.4, The order): by waitBodyCmp, priority first,
+// with each plan's approvals together where the group's highest-priority
+// member would be. It sorts a clone, and leaves items, the announcements'
+// order, as it is.
+func waitBodyOrder(items []waitItem) []waitItem {
+	out := slices.Clone(items)
+	waitGroupSort(out, waitBodyCmp)
+	return out
 }

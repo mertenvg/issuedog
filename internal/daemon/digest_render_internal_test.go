@@ -215,7 +215,7 @@ func TestDigestRenderTitleEnd(t *testing.T) {
 		{Issue: 3, Kind: waitError, Key: "err-3-labels-0", Title: `C \#`, Link: "https://github.com/o/r/issues/3"},
 	}
 	body := digestRenderBody("", items)
-	for _, want := range []string{"3 items wait on you, the ones that unblock the most first.\n", "\n### 1. #1: Do \\[x\\] this in C \\#\n", "\n### 2. #2\n",
+	for _, want := range []string{"3 items wait on you, the highest priority first.\n", "\n### 1. #1: Do \\[x\\] this in C \\#\n", "\n### 2. #2\n",
 		// The title's own backslash shows, and its # is escaped once more.
 		"\n### 3. #3: C \\\\\\#\n"} {
 		if !strings.Contains(body, want) {
