@@ -58,8 +58,8 @@ func mergedHandoffMove(m github.Marker) bool {
 // retargeted there, Main, as one read of it gave it, and who merged it:
 // the App, a trusted user, or, with neither, anyone else, someone GitHub
 // doesn't name included. Unclosed is the PR of a held task with no story
-// merged into main by a body that doesn't close it (droppedMerge), whose
-// merger isn't judged.
+// merged into main that GitHub didn't close the task for (droppedMerge),
+// whose merger isn't judged.
 type prMerge struct {
 	PR                           github.PullRequest
 	App, Trusted, Main, Unclosed bool
