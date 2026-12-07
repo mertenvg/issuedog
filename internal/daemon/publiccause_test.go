@@ -323,7 +323,7 @@ func TestPublicCauseTyped(t *testing.T) {
 				t.Fatal(err)
 			}
 			from := len(f.Requests())
-			if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in}}); err != nil || len(f.Requests()) != from {
+			if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in.Inputs, Unread: in.Unread}}); err != nil || len(f.Requests()) != from {
 				t.Errorf("the unchanged stage work = %v, with requests %+v; want none", err, f.Requests()[from:])
 			}
 		})

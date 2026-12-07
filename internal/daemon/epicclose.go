@@ -179,6 +179,7 @@ func (d *Daemon) epicCloseOne(ctx context.Context, n int) error {
 	delete(d.epicCloseDue, n)
 	delete(d.epicCloseHeld, n)
 	delete(d.inputs, n)
+	delete(d.unread, n)
 	d.stale[n] = true
 	s, err := st.Client.Snapshot(ctx, st.Owner, st.Repo, n)
 	if err != nil {

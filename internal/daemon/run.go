@@ -103,6 +103,9 @@ type Input struct {
 	// Inputs are what step 1's Run returned, less those whose author is no
 	// longer trusted.
 	Inputs []github.Comment
+	// Unread are the unread plain-words comments step 1's Run listed
+	// (Step.Unread), oldest first.
+	Unread []github.Comment
 	// Attempt is the run's number, from 1, since the stage last moved or
 	// got new input, or for a task at in-progress, in its round, which the
 	// verify loop's own moves don't end (attemptBound).
@@ -639,7 +642,7 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 	if isUnlabeled && !unlabeled(rd.S, is) {
 		return false, nil
 	}
-	in := Input{S: rd.S, Inputs: rd.Inputs, Dirt: d, Issue: is}
+	in := Input{S: rd.S, Inputs: rd.Inputs, Unread: rd.Unread, Dirt: d, Issue: is}
 	errKey := attemptKey(is, rd.Inputs)
 	// The attempts the round has used: its failed runs, and for a task's,
 	// the attempts its verify loop's moves record, whichever is more, as

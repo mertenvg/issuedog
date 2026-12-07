@@ -418,6 +418,13 @@ func (a *Applier) react(ctx context.Context, commentID int64, content string) er
 	return nil
 }
 
+// markRead adds the App's 👀 to a comment, with no check: its record that
+// it read the comment's plain words (SPEC §9.2, Plain words), which
+// Step.Unread lists no more.
+func (a *Applier) markRead(ctx context.Context, commentID int64) error {
+	return a.react(ctx, commentID, "eyes")
+}
+
 // StateError reports whether err is a state error (SPEC §5.3) from
 // Transition: a move the table lacks, or an issue of unknown type.
 func StateError(err error) bool {

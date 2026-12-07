@@ -32,7 +32,7 @@ func (g *rig) ready(ns ...int) []daemon.Ready {
 		if err != nil {
 			g.t.Fatal(err)
 		}
-		ready = append(ready, daemon.Ready{S: s, Inputs: in})
+		ready = append(ready, daemon.Ready{S: s, Inputs: in.Inputs, Unread: in.Unread})
 	}
 	return ready
 }

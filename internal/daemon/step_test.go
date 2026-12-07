@@ -63,7 +63,7 @@ func (sp *stepper) pass(t *testing.T) func(*githubtest.Fake) error {
 				return nil
 			}}
 		in, err := st.Run(context.Background(), s)
-		sp.inputs = append(sp.inputs, in)
+		sp.inputs = append(sp.inputs, in.Inputs)
 		return err
 	}
 }

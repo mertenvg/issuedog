@@ -133,6 +133,7 @@ func (d *Daemon) digestHistoryHold(ctx context.Context, is *gogithub.Issue) {
 	n := is.GetNumber()
 	delete(d.snaps, n)
 	delete(d.inputs, n)
+	delete(d.unread, n)
 	delete(d.digestCache, n)
 	delete(d.digestKept, n) // and any read back from the digest's body (digestkept.go)
 	if is.GetState() == "open" {

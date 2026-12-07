@@ -29,7 +29,7 @@ func visit(t *testing.T, tr trusted, in *[]string) func(*githubtest.Fake) error 
 			return err
 		}
 		*in = nil
-		for _, c := range got {
+		for _, c := range got.Inputs {
 			*in = append(*in, c.Body)
 		}
 		return st.ReviewVisit(context.Background(), s)
@@ -837,7 +837,7 @@ func TestRevisePlanAcrossAHold(t *testing.T) {
 		cmds["approve"], cmds["revise"] = daemon.ApproveCommand(), daemon.ReviseCommand()
 		got, err := (&daemon.Step{Applier: a, Trust: owners, Reactions: daemon.ApproveByReaction(owners), Commands: cmds}).Run(context.Background(), s)
 		in = nil
-		for _, c := range got {
+		for _, c := range got.Inputs {
 			in = append(in, c.Body)
 		}
 		return err

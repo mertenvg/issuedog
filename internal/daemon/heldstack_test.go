@@ -32,7 +32,7 @@ func heldStackPass(t testing.TB, n int, in *[]string) func(*githubtest.Fake) err
 		}
 		if in != nil {
 			*in = nil
-			for _, c := range got {
+			for _, c := range got.Inputs {
 				*in = append(*in, c.Body)
 			}
 		}

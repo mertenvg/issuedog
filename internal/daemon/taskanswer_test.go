@@ -51,16 +51,17 @@ func TestTaskAnswerMovesToReady(t *testing.T) {
 	d := newDaemon(t, f, newOrigin(t), nil)
 	from := len(f.Requests())
 	iterate(t, d)
-	// Step 1 reads each answer's reactions once, to 👍 it, and the move
-	// reads them no more.
+	// Step 1 reads each answer's reactions once to 👍 it, and once more to
+	// list it as unread plain words (Step.Unread), as the move comes after,
+	// and the move reads them no more.
 	reads := 0
 	for _, r := range f.Requests()[from:] {
 		if r.Method == http.MethodGet && r.Path == fmt.Sprintf("/issues/comments/%d/reactions", first) {
 			reads++
 		}
 	}
-	if reads != 1 {
-		t.Errorf("the pass read the first answer's reactions %d times, want once", reads)
+	if reads != 2 {
+		t.Errorf("the pass read the first answer's reactions %d times, want twice", reads)
 	}
 
 	is := f.State().Issues[n-1]

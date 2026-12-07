@@ -481,7 +481,7 @@ func TestCommitterTaskWithParent(t *testing.T) {
 				f.SetParent(1, story)
 			}
 			from := len(f.Requests())
-			if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in}}); err != nil {
+			if err := g.r.Work(ctx, []daemon.Ready{{S: s, Inputs: in.Inputs, Unread: in.Unread}}); err != nil {
 				t.Fatal(err)
 			}
 			if name == "no commits" {
