@@ -131,8 +131,10 @@ func (rd *Reader) Apply(ctx context.Context, a *Applier, r Result) error {
 	if err != nil {
 		return wrap(err)
 	}
-	if _, acked := mine["+1"]; acked {
-		return nil // applied: the 👍 comes last (Handler)
+	if _, acked := mine["+1"]; acked && read {
+		// Applied: the 👍 comes last (Handler), after the reply. One with
+		// no reply is an answer's 👍 at clarifying or planning (Step.handle).
+		return nil
 	}
 	wait := cmd.Waits(is)
 	if !wait {

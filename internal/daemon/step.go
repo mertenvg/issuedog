@@ -53,6 +53,9 @@ type Step struct {
 	// reacted are the comments Unread found with the App's 👀 or 👎, so
 	// their reactions aren't read again.
 	reacted map[int64]bool
+	// readWait are the issues whose last Run left a revision request
+	// waiting for its reading, so ReviewVisit posts no revision above it.
+	readWait map[int]bool
 }
 
 // HeldSnap is the snapshot the daemon holds of issue n, as of its latest
@@ -86,6 +89,7 @@ func (st *Step) HeldSnap(n int) *github.Snapshot {
 // FollowUpsVisit.
 func (st *Step) Run(ctx context.Context, s *github.Snapshot) (StepInput, error) {
 	wrap := func(err error) error { return fmt.Errorf("step 1 on %s/%s#%d: %w", st.Owner, st.Repo, s.Number, err) }
+	delete(st.readWait, s.Number)
 	d, err := st.Dirty(ctx, s, st.trustOnceTrust())
 	if err != nil {
 		return StepInput{}, wrap(err)
@@ -223,17 +227,33 @@ func (st *Step) counted(ctx context.Context, s *github.Snapshot, d Dirt) (map[in
 // since, or one posted just before the owner set the stage by hand. A command that would move the issue
 // waits while it's held or at the clarifying after a hold (state.Command.Waits), and a /hold or
 // /resume while one posted before it on an ancestor isn't processed (holdOrderWaits).
+// A reading (SPEC §9.2, Plain words) counts too: a revision request waits
+// for it, and is none when it found the comment only a command or
+// ambiguous (requested), which isn't an answer either. A reading of a
+// command in readWaits that no cmd or reply marker names is that command,
+// as posted (readCommand), processed by its marker or 👎, not by an
+// answer's 👍. A read marker uses the comment (usedAt), and a reading's
+// rejection is its reply (replied).
 func (st *Step) handle(ctx context.Context, s *github.Snapshot, d Dirt, c github.Comment) error {
 	is := state.Derive(s, st.AppSlug, d.Has)
 	named := is.Keys[state.CmdKey(c.ID)] // any reply marker included
 	cmd, isCmd := state.ParseCommand(c.Body)
+	reading, hasReading := is.Read[c.ID]
+	// A reading of a command that may wait, which no cmd or reply marker
+	// names, is handled as that command, unless the App 👎'd it.
+	readCmd, byReading := state.Command{}, false
+	if !isCmd && !named {
+		readCmd, byReading = readCommand(reading, c.Body, is.Stage)
+	}
 	request, late := false, false // a revision request, and one at a stage since moved on
-	if r, posted, ok := requested(s, st.AppSlug, d, is, c); ok {
+	if r, posted, ok := requested(s, st.AppSlug, d, is, c); ok && !byReading {
 		cmd, isCmd, request, late = r, true, true, is.Stage != posted
 	}
-	answer := !isCmd && !named && roundStage(is.Stage) && c.ID > is.Round
+	// A reading that found the comment only a command, or ambiguous, makes
+	// it no answer (state.Issue.ReadNoInput).
+	answer := (!isCmd || byReading) && !named && roundStage(is.Stage) && c.ID > is.Round && !is.ReadNoInput(c.ID)
 	reason := replied(is, c.ID)
-	if !isCmd && !answer && !named && c.Edit.At.IsZero() {
+	if !isCmd && !byReading && !answer && !named && c.Edit.At.IsZero() {
 		return nil
 	}
 	mine, err := st.appReactions(ctx, c.ID)
@@ -241,8 +261,14 @@ func (st *Step) handle(ctx context.Context, s *github.Snapshot, d Dirt, c github
 		return fmt.Errorf("read the App's reactions to comment %d: %w", c.ID, err)
 	}
 	up, acked := mine["+1"]
+	_, eyes := mine["eyes"]
+	at, used, usedByRead, posted := st.usedAt(s, d, c.ID, isCmd)
 	if down, downed := mine["-1"]; downed {
 		if reason == "rejected" {
+			if !named && usedByRead && editedSince(c, at) {
+				// A reading's rejection, edited since: one edited reply.
+				return st.reply(ctx, s, c, "edited", editedText)
+			}
 			return nil
 		}
 		return st.reword(ctx, s, d, c, cmd, isCmd, is.Stage, editedSince(c, down.CreatedAt))
@@ -253,17 +279,25 @@ func (st *Step) handle(ctx context.Context, s *github.Snapshot, d Dirt, c github
 	if reason == "rejected" { // not the App's own writes, which 👎 first
 		return st.react(ctx, c.ID, "-1")
 	}
-	if named && !acked {
+	if named && !acked && (reason != "edited" || !usedByRead) { // not a reading's edit
 		if err := st.react(ctx, c.ID, "+1"); err != nil {
 			return fmt.Errorf("finish: %w", err)
 		}
 		acked = true
 	}
-	at, used, posted := st.usedAt(s, d, c.ID, isCmd)
 	var recorded time.Time // when the record of the hidden move that read c was posted
 	read := false
 	if acked && request && !late {
 		recorded, read = reviewDirtyRead(s, st.AppSlug, d, c, up.CreatedAt)
+	}
+	if request && !late && !read && !hasReading && !eyes {
+		// A revision request waits for its reading (Reader), which may find
+		// it only a command, or ambiguous, and so no request (requested).
+		if st.readWait == nil {
+			st.readWait = map[int]bool{}
+		}
+		st.readWait[s.Number] = true
+		return nil
 	}
 	switch {
 	case reason == "edited":
@@ -279,23 +313,33 @@ func (st *Step) handle(ctx context.Context, s *github.Snapshot, d Dirt, c github
 		// is no use of the answer, so an edit between it and the record,
 		// which the run may have read, gets no reply.
 		return nil
-	case used && acked && editedSince(c, at):
+	case used && (acked || usedByRead) && editedSince(c, at):
+		// A reading that replied used the comment, 👍'd or not (SPEC §9.2).
 		return st.reply(ctx, s, c, "edited", editedText)
 	case acked && !named && (isCmd || !roundStage(posted)) && editedSince(c, up.CreatedAt):
 		return st.reply(ctx, s, c, "edited", editedText)
-	case acked && (!request || late):
+	case acked && !byReading && (!request || late):
 		// The 👍 processed it, but for a request at the stage it was posted
 		// at. No marker names that one, so the App 👍'd it as an answer at
 		// clarifying or planning, before the run's move came to the review
 		// stage with a seen below it. That 👍 wasn't its use (roundStage),
 		// and no run read it, so it goes on to be handled as a request, or
-		// it would be neither (#318).
+		// it would be neither (#318). An answer's 👍 doesn't process a
+		// reading's command either.
 		return nil
-	case answer:
-		return st.react(ctx, c.ID, "+1")
-	case !isCmd:
+	case answer && !acked:
+		if err := st.react(ctx, c.ID, "+1"); err != nil || !byReading {
+			return err
+		}
+	case !isCmd && !byReading:
 		return nil
-	case cmd.Waits(is):
+	}
+	if byReading {
+		// As the command posted, by its line, so its checks are the
+		// explicit one's, not a revision request's (requestAt).
+		cmd, c.Body = readCmd, reading.Line
+	}
+	if cmd.Waits(is) {
 		// A command that would move the issue waits while it's held, or at
 		// the clarifying after a hold (SPEC §6.4): it's checked
 		// once the issue is at another stage, on a later pass, or in this
@@ -313,6 +357,22 @@ func (st *Step) handle(ctx context.Context, s *github.Snapshot, d Dirt, c github
 		return nil
 	}
 	return st.command(ctx, s, d, c, cmd, is.Stage)
+}
+
+// readWaits are the commands a reading may leave waiting, as their posted
+// form would wait (Reader.Apply): those that would move the issue
+// (state.Command.Waits), and /hold and /resume (holdOrderWaits).
+var readWaits = []string{"approve", "revise", "done", "track", "ignore", "hold", "resume"}
+
+// readCommand returns the command r, the reading of a comment whose body
+// is body, names by its line, when that's one of readWaits, with the whole
+// body as /revise's notes (readerCommand). Else it reports false.
+func readCommand(r state.Reading, body string, stage state.Stage) (state.Command, bool) {
+	if !slices.Contains(readWaits, r.As) {
+		return state.Command{}, false
+	}
+	cmd, err := readerCommand(readerOutput{Verdict: readerCommandVerdict, Command: r.Line}, body, stage)
+	return cmd, err == nil && cmd.Name == r.As
 }
 
 // roundStage reports whether a plain trusted comment posted in the round
@@ -388,36 +448,44 @@ func editedSince(c github.Comment, t time.Time) bool {
 	return !c.Edit.At.Before(t) // never edited is the zero time, before any
 }
 
-// usedAt returns when the App first used comment id, and the stage of the
-// round id is in (state.RoundBound), at which a plain comment was an
-// answer if it's a round stage (roundStage).
-// A marker uses id if it names id in cmd or, unless id is a command, if it's
+// usedAt returns when the App first used comment id, whether a read marker
+// did (byRead), and the stage of the round id is in (state.RoundBound), at
+// which a plain comment was an answer if it's a round stage (roundStage).
+// A marker uses id if it names id in cmd, or it's a read marker naming id,
+// a reading that replied (SPEC §9.2), or, unless id is a command, if it's
 // a transition whose seen covers id: one with no seen read no answers. A
 // move into, within or out of held carries the bound from before the hold
 // (state.HeldStack.Seen), so its seen covers only what an earlier marker's
 // did. Like state.Derive, it skips dirty comments.
-func (st *Step) usedAt(s *github.Snapshot, d Dirt, id int64, isCmd bool) (at time.Time, used bool, posted state.Stage) {
+func (st *Step) usedAt(s *github.Snapshot, d Dirt, id int64, isCmd bool) (at time.Time, used, byRead bool, posted state.Stage) {
 	posted = postedAt(s, st.AppSlug, d, id)
+	key := state.CmdKey(id).ID
 	for _, c := range s.Comments {
 		if d.Has(c.ID) {
 			continue
 		}
 		for _, m := range github.TrustedMarkers(c.Author, c.Body, st.AppSlug) {
 			b, bounds := state.RoundBound(m, c.ID)
-			if !used && (m.Fields["cmd"] == state.CmdKey(id).ID || (!isCmd && bounds && m.Fields[state.FieldSeen] != "" && b >= id)) {
-				at, used = c.CreatedAt, true
+			reading := m.Kind == "read" && m.Fields["comment"] == key
+			if !used && (m.Fields["cmd"] == key || reading || (!isCmd && bounds && m.Fields[state.FieldSeen] != "" && b >= id)) {
+				at, used, byRead = c.CreatedAt, true, reading
 			}
 		}
 	}
-	return at, used, posted
+	return at, used, byRead, posted
 }
 
 // replied returns the reason of the first reply marker naming comment id,
-// or "".
+// or "rejected" for a read marker naming it with rejected=true, whose
+// reply says why its command wasn't applied, or "".
 func replied(is state.Issue, id int64) string {
+	key := state.CmdKey(id).ID
 	for _, m := range is.Markers {
-		if m.Kind == "reply" && m.Fields["cmd"] == state.CmdKey(id).ID {
+		switch {
+		case m.Kind == "reply" && m.Fields["cmd"] == key:
 			return m.Fields["reason"]
+		case m.Kind == "read" && m.Fields["comment"] == key && m.Fields["rejected"] == "true":
+			return "rejected"
 		}
 	}
 	return ""

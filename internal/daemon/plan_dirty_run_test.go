@@ -89,6 +89,7 @@ func TestPlanDirtyRun(t *testing.T) {
 			l.quiet("the /approve")
 
 			back := f.AddComment(1, planReviewRunOwner, tt.back)
+			readNone(f, back) // its reading, which a plain comment waits for
 			l.step("sent back", 2, "POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review",
 				discRunReact(back), "PATCH /issues/2",
 				"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning")

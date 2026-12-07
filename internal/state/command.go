@@ -172,7 +172,8 @@ func (c Command) setting() bool {
 
 // Inputs are s's input to the next stage run, oldest first: comments that
 // counts accepts as trusted input, posted above is.Round, that aren't
-// commands, and that no cmd or reply marker names. At clarifying, those are
+// commands, that no cmd or reply marker names, and that no reading found
+// only a command or ambiguous (ReadNoInput). At clarifying, those are
 // this round's answers (SPEC §9.2), after the revision
 // request that sent the spec back, if one did, as the notes (SPEC §7.4). At
 // planning, they are comments posted after the approval, or after the
@@ -189,7 +190,7 @@ func (is Issue) Inputs(s *github.Snapshot, counts func(github.Comment) bool) []g
 	notes := is.Notes()
 	var in []github.Comment
 	for _, c := range s.Comments {
-		if _, cmd := ParseCommand(c.Body); counts(c) && (c.ID == notes || c.ID > is.Round && !cmd && !is.Keys[CmdKey(c.ID)]) {
+		if _, cmd := ParseCommand(c.Body); counts(c) && (c.ID == notes || c.ID > is.Round && !cmd && !is.Keys[CmdKey(c.ID)] && !is.ReadNoInput(c.ID)) {
 			in = append(in, c)
 		}
 	}

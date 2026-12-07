@@ -9,8 +9,9 @@ import (
 
 // A read marker records the App's reading of a plain-words comment in
 // Read, with its command, only, rejected and the decoded line, the first
-// marker naming a comment counting. It adds nothing to Keys, so the
-// comment it names is still this round's input.
+// marker naming a comment counting. It adds nothing to Keys, but a
+// reading that found a comment only a command, or ambiguous, takes it
+// out of the round's input (ReadNoInput).
 func TestDeriveRead(t *testing.T) {
 	line := "/revise add tests, short ones"
 	s := snap("", []github.Author{appBot, owner, appBot, owner, mallory, appBot},
@@ -39,7 +40,39 @@ func TestDeriveRead(t *testing.T) {
 	for _, c := range is.Inputs(s, func(c github.Comment) bool { return c.Author == owner }) {
 		in = append(in, c.ID)
 	}
-	if want := []int64{2, 4}; !reflect.DeepEqual(in, want) {
-		t.Errorf("Inputs = %v, want %v: a reading doesn't take a comment out of the round", in, want)
+	if in != nil {
+		t.Errorf("Inputs = %v, want none: 2 is only the request, and 4 ambiguous", in)
+	}
+}
+
+// A reading that found a comment only a command, or ambiguous, takes it out
+// of the round's input, but not the notes of the request that sent the
+// spec back. One that found more than the command, or none, keeps it.
+func TestInputsReading(t *testing.T) {
+	enc := github.EncodeValue
+	s := snap("", []github.Author{owner, appBot, appBot, owner, owner, owner, owner},
+		"Too long.",
+		"<!-- issuedog:transition from=spec-review to=clarifying cmd=1 seen=1 -->",
+		"<!-- issuedog:read comment=1 as=revise only=true line="+enc("/revise")+" -->"+
+			"<!-- issuedog:read comment=4 as=model line="+enc("/model sonnet")+" -->"+
+			"<!-- issuedog:read comment=5 as=model only=true line="+enc("/model sonnet")+" -->"+
+			"<!-- issuedog:read comment=6 as=ambiguous -->"+
+			"<!-- issuedog:read comment=7 as=none -->",
+		"Use sonnet, and keep it short.",
+		"Make it sonnet.",
+		"Hold it, or resume it.",
+		"Thanks.")
+	is := Derive(s, slug, clean)
+	var in []int64
+	for _, c := range is.Inputs(s, func(c github.Comment) bool { return c.Author == owner }) {
+		in = append(in, c.ID)
+	}
+	if want := []int64{1, 4, 7}; !reflect.DeepEqual(in, want) {
+		t.Errorf("Inputs = %v, want %v: the notes, the comment that says more, and the plain one", in, want)
+	}
+	for id, want := range map[int64]bool{1: true, 4: false, 5: true, 6: true, 7: false, 2: false} {
+		if got := is.ReadNoInput(id); got != want {
+			t.Errorf("ReadNoInput(%d) = %v, want %v", id, got, want)
+		}
 	}
 }

@@ -198,6 +198,7 @@ func TestPlanDirtySendsBack(t *testing.T) {
 				f.EditComment(1003, "owner", "Edited.")
 				post(t, f, 1004, app, planDirtyRecorded(1003, 1001))
 				post(t, f, 1005, "owner", "Split it.")
+				readNone(f, 1005)
 			}),
 			outcome{comments: []string{planSentBack("1005")}, labels: planning, acks: []string{"Split it."}}},
 		{"/revise after the record",
@@ -211,6 +212,7 @@ func TestPlanDirtySendsBack(t *testing.T) {
 			planReview(func(t testing.TB, f *githubtest.Fake) {
 				post(t, f, 1004, "owner", "Split it.")
 				f.EditComment(1003, "owner", "Edited.")
+				readNone(f, 1004)
 			}),
 			outcome{comments: []string{planDirtyRecorded(1003, 1001), planSentBack("1004")}, labels: planning, acks: []string{"Split it."}}},
 	} {
@@ -286,7 +288,10 @@ func TestPlanDirtyResume(t *testing.T) {
 						"so it may hide a newer plan revision. "+replanHint, "1010")}}
 			}},
 		{"and a comment sends the plan back",
-			planResumeDirty(func(t testing.TB, f *githubtest.Fake) { post(t, f, 1010, "owner", "Split T1.") }),
+			planResumeDirty(func(t testing.TB, f *githubtest.Fake) {
+				post(t, f, 1010, "owner", "Split T1.")
+				readNone(f, 1010)
+			}),
 			func(t testing.TB, f *githubtest.Fake) issueWant {
 				return issueWant{[]string{"stage:planning", "type:epic"}, []string{planResumeDirtyOn(t, f, 1008, 1007, 1003), planSentBack("1010")}}
 			}},
