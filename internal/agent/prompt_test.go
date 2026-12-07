@@ -51,7 +51,7 @@ func shippedPrompt(t *testing.T, name string) []byte {
 }
 
 func TestPromptOverride(t *testing.T) {
-	for _, name := range []string{"interviewer", "planner", "implementer", "verifier"} {
+	for _, name := range []string{"interviewer", "planner", "implementer", "verifier", "reader"} {
 		want := []byte("# Our " + name + "\n\nAsk about the API first.\n")
 		r := &fakeMain{files: map[string][]byte{".issuedog/prompts/" + name + ".md": want}}
 		got, override, err := Prompt(context.Background(), r, name)
@@ -65,7 +65,7 @@ func TestPromptOverride(t *testing.T) {
 }
 
 func TestPromptMissingUsesDefault(t *testing.T) {
-	for _, name := range []string{"interviewer", "planner", "triage", "implementer", "verifier"} {
+	for _, name := range []string{"interviewer", "planner", "triage", "implementer", "verifier", "reader"} {
 		r := &fakeMain{}
 		got, override, err := Prompt(context.Background(), r, name)
 		if err != nil {
@@ -146,7 +146,7 @@ func TestPromptSizeLimit(t *testing.T) {
 }
 
 func TestStageSchema(t *testing.T) {
-	for _, name := range []string{"interviewer", "planner", "triage", "implementer", "verifier"} {
+	for _, name := range []string{"interviewer", "planner", "triage", "implementer", "verifier", "reader"} {
 		raw, err := StageSchema(name)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -225,7 +225,7 @@ func TestShippedPromptsAndSchemasPair(t *testing.T) {
 		return n
 	}
 	prompts, schemas := names("prompts/*.md"), names("schemas/*.json")
-	if want := []string{"implementer", "interviewer", "planner", "triage", "verifier"}; !slices.Equal(prompts, want) || !slices.Equal(schemas, want) {
+	if want := []string{"implementer", "interviewer", "planner", "reader", "triage", "verifier"}; !slices.Equal(prompts, want) || !slices.Equal(schemas, want) {
 		t.Errorf("prompts %q, schemas %q; want %q for both", prompts, schemas, want)
 	}
 	for _, name := range prompts {
@@ -346,7 +346,7 @@ var unsupported = []string{
 // object lists its properties, all of them known. The planner's schema
 // needs conditionals, so TestPlannerSchemaShape checks it instead.
 func TestSchemasStayFlat(t *testing.T) {
-	for _, name := range []string{"interviewer", "triage"} {
+	for _, name := range []string{"interviewer", "triage", "reader"} {
 		raw, err := StageSchema(name)
 		if err != nil {
 			t.Fatal(err)

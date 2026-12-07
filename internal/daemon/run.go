@@ -2273,10 +2273,11 @@ func (r *Runs) newID() string {
 }
 
 // pick is a PerStage's value for agent name. The triage agent has the
-// interviewer's (SPEC §6.2), so config needn't change.
+// interviewer's (SPEC §6.2), and so does the reader (SPEC §13), so config
+// needn't change.
 func pick[T any](p config.PerStage[T], name string) (T, bool) {
 	switch name {
-	case "interviewer", "triage":
+	case "interviewer", "triage", "reader":
 		return p.Interviewer, true
 	case "planner":
 		return p.Planner, true

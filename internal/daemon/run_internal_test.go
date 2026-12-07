@@ -282,18 +282,32 @@ func TestWorkSweepsOnlyOnTheFirstPass(t *testing.T) {
 	}
 }
 
-// pick finds each agent's setting, the interviewer's for triage, and none
-// for an unknown agent.
+// pick finds each agent's setting, the interviewer's for triage and the
+// reader, and none for an unknown agent.
 func TestPick(t *testing.T) {
 	t.Parallel()
 	p := config.PerStage[int]{Interviewer: 1, Planner: 2, Implementer: 3, Verifier: 4}
-	for name, want := range map[string]int{"interviewer": 1, "planner": 2, "implementer": 3, "verifier": 4, "triage": 1} {
+	for name, want := range map[string]int{"interviewer": 1, "planner": 2, "implementer": 3, "verifier": 4, "triage": 1, "reader": 1} {
 		if got, ok := pick(p, name); got != want || !ok {
 			t.Errorf("pick(%s) = %d, %t; want %d", name, got, ok, want)
 		}
 	}
 	if got, ok := pick(p, "librarian"); got != 0 || ok {
 		t.Errorf("pick(librarian) = %d, %t; want none", got, ok)
+	}
+}
+
+// The reader runs with the interviewer's timeout and max turns from the
+// config, as config has no keys of its own for it (SPEC §13).
+func TestPickReaderTimeoutAndTurns(t *testing.T) {
+	t.Parallel()
+	stages := config.Defaults().Stages
+	stages.Timeouts.Interviewer, stages.MaxTurns.Interviewer = 7*time.Minute, 12
+	if got, ok := pick(stages.Timeouts, "reader"); got != 7*time.Minute || !ok {
+		t.Errorf("pick(timeouts, reader) = %v, %t; want the interviewer's 7m", got, ok)
+	}
+	if got, ok := pick(stages.MaxTurns, "reader"); got != 12 || !ok {
+		t.Errorf("pick(max_turns, reader) = %v, %t; want the interviewer's 12", got, ok)
 	}
 }
 
