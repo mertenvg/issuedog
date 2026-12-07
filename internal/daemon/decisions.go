@@ -442,21 +442,16 @@ var decisionNumRE = regexp.MustCompile(`^D[1-9][0-9]*\. `)
 // decisionsSection splits body's lines around its Decisions section: the
 // one "## Decisions" heading at a line's start outside a fence, the first
 // if there were more. head is the lines before it, lines its "- " bullets
-// up to the next "## " heading, a trailing block of marker-only lines, or
-// the end, and tail the text from there. Without a heading, head is the
-// lines before that trailing block, and tail the block.
+// up to the next "## " heading, the Original description section
+// (splitOriginal), a trailing block of marker-only lines, or the end, and
+// tail the text from there. Without a heading, head is the lines before
+// the Original description section, or else before that trailing block,
+// and tail the rest.
 func decisionsSection(body string) (head, lines []string, tail string, found bool) {
 	all := strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(body), "\n")
-	end := len(all) // where the trailing block of marker-only lines starts
-	for i := len(all) - 1; i >= 0; i-- {
-		t := strings.TrimSpace(all[i])
-		if t == "" {
-			continue
-		}
-		if !strings.HasPrefix(t, "<!-- issuedog:") || !strings.HasSuffix(t, "-->") {
-			break
-		}
-		end = i
+	end := trailingMarkers(all) // where the trailing block of marker-only lines starts
+	if o := originalAt(all, end); o >= 0 {
+		end = o // the Original description section starts the tail
 	}
 	at, fence := -1, ""
 	var next int // the section's end
@@ -531,7 +526,8 @@ func trimBlank(lines []string) []string {
 // its bullets first, as written and in order, but for any equal to a
 // derived line, then each derived line once, each numbered "- D<n>. ".
 // A body with no section gets one after its last section, before its
-// trailing marker lines. With no derived line, body is left as it is.
+// Original description section and its trailing marker lines. With no
+// derived line, body is left as it is.
 func decisionsBody(body string, derived []string) (string, bool) {
 	if len(derived) == 0 {
 		return body, false
@@ -543,9 +539,11 @@ func decisionsBody(body string, derived []string) (string, bool) {
 // sectionBody is body with its Decisions section (decisionsSection) made
 // of lines, each numbered "- D<n>. " in order, the one writer of the
 // section, for decisionsBody and recordedBody: the section keeps only its
-// bullets, so a lone "None." goes. A body with no section gets one after
-// its last section, before its trailing marker lines. A body with any
-// \r\n line ending, as a human's edit may leave, comes back with \r\n
+// bullets, so a lone "None." goes. A section ends at the Original
+// description section (renderOriginal), which a write keeps as it is, and
+// a body with no section gets one after its last section, before its
+// Original description section and its trailing marker lines. A body with
+// any \r\n line ending, as a human's edit may leave, comes back with \r\n
 // ending every line, the section's too, so its endings aren't mixed
 // (#951), and one that ends in a line ending still does.
 func sectionBody(body string, lines []string) string {

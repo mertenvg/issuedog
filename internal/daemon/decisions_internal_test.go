@@ -211,3 +211,33 @@ func TestDecisionsBodyCRLF(t *testing.T) {
 		t.Errorf("a second write got %q (changed %v), want it unchanged", again, changed)
 	}
 }
+
+// A Decisions section ends where the Original description section starts,
+// which a write keeps, and a body without one gets it above that section
+// and its trailing marker lines.
+func TestDecisionsBodyOriginal(t *testing.T) {
+	t.Parallel()
+	orig := renderOriginal("## Decisions\n\n- D1. not mine")
+	marker := "<!-- issuedog:origin plan=#1 rev=1 item=T1 -->"
+	for _, tc := range []struct{ name, body, want string }{
+		{"section above", "## A\n\na\n\n## Decisions\n\n- D1. q\n\n" + orig + "\n\n" + marker,
+			"## A\n\na\n\n## Decisions\n\n- D1. q\n- D2. x\n\n" + orig + "\n\n" + marker},
+		{"no section", "## A\n\na\n\n" + orig + "\n\n" + marker,
+			"## A\n\na\n\n## Decisions\n\n- D1. x\n\n" + orig + "\n\n" + marker},
+	} {
+		head, lines, tail, _ := decisionsSection(tc.body)
+		if want := orig + "\n\n" + marker; tail != want || strings.Contains(strings.Join(head, "\n"), originalHeading) {
+			t.Errorf("%s: got head %q, tail %q, want the tail from the original section", tc.name, head, tail)
+		}
+		if strings.Contains(strings.Join(lines, "\n"), "not mine") {
+			t.Errorf("%s: got lines %q from the original section", tc.name, lines)
+		}
+		got, changed := decisionsBody(tc.body, []string{"x"})
+		if got != tc.want || !changed {
+			t.Errorf("%s: got\n%s\nwant\n%s", tc.name, got, tc.want)
+		}
+		if _, text, ok := splitOriginal(got); !ok || text != "### Decisions\n\n- D1. not mine" {
+			t.Errorf("%s: the original section reads back as (%q, %v)", tc.name, text, ok)
+		}
+	}
+}
