@@ -1,0 +1,6 @@
+{
+  "verdict": "command",
+  "command": "/priority p1",
+  "more": true,
+  "reason": "It asks to raise the priority, and answers the open question too."
+}

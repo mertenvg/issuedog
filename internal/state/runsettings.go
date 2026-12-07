@@ -23,6 +23,9 @@ const (
 	// Triage classifies issues with no stage label (SPEC §6.2). It has the
 	// interviewer's settings, so config has no keys of its own for it.
 	Triage Agent = "triage"
+	// Reader reads a trusted comment in plain words for a command (SPEC
+	// §12). It has the interviewer's settings too.
+	Reader Agent = "reader"
 )
 
 // Settings are a run's model, effort and fallback models, as agent.Stage
@@ -105,10 +108,10 @@ func RunSettings(a Agent, labels []string, cfg *config.Config, attempt int) (Set
 }
 
 // forAgent returns a's value in p, or false for an unknown agent. Triage
-// has the interviewer's.
+// and the reader have the interviewer's.
 func forAgent[T any](p config.PerStage[T], a Agent) (T, bool) {
 	switch a {
-	case Interviewer, Triage:
+	case Interviewer, Triage, Reader:
 		return p.Interviewer, true
 	case Planner:
 		return p.Planner, true

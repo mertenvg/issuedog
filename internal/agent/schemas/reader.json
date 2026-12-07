@@ -1,0 +1,37 @@
+{
+  "title": "reader",
+  "description": "Whether a trusted comment in plain words asks for one of issuedog's commands.",
+  "type": "object",
+  "required": ["verdict", "reason"],
+  "additionalProperties": false,
+  "properties": {
+    "verdict": {
+      "description": "command: the comment asks for one command. ambiguous: two readings are both plausible and need different commands. none: anything else.",
+      "enum": ["command", "ambiguous", "none"]
+    },
+    "command": {
+      "description": "With command only: the command in one line, starting with its slash, such as /priority p1. /revise takes no argument.",
+      "type": "string",
+      "pattern": "^/[a-z]+( [^\\r\\n]+)?$"
+    },
+    "more": {
+      "description": "With command only: true when the comment says more than the request, such as an answer, review notes or discussion.",
+      "type": "boolean"
+    },
+    "candidates": {
+      "description": "With ambiguous only: the command names the comment could mean, such as approve and revise.",
+      "type": "array",
+      "minItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z]+$"
+      }
+    },
+    "reason": {
+      "description": "Why, in one line.",
+      "type": "string",
+      "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$"
+    }
+  }
+}

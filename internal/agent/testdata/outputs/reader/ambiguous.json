@@ -1,0 +1,5 @@
+{
+  "verdict": "ambiguous",
+  "candidates": ["approve", "revise"],
+  "reason": "It approves part of the story but asks to change other parts."
+}
