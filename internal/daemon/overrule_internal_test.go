@@ -37,7 +37,8 @@ func TestOverruleOf(t *testing.T) {
 		{"Overruled: D10", false, nil},
 		{"I'm overrulingD2", false, nil},
 		{"D2 is wrong", false, nil},
-		{"/hold Overrule D2", false, nil},
+		{"/revise Overrule D2", false, nil},
+		{"/hold Overrule D2", false, []int{2}},
 		{"Overrule D2", true, nil},
 	} {
 		c := github.Comment{Body: tc.body, Author: github.Author{Login: "owner"}}

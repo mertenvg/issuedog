@@ -129,19 +129,18 @@ func TestStep(t *testing.T) {
 		downs    []string // the comments the App has 👎'd after it
 		inputs   []string
 	}{
-		{name: "each rejection gets one reply and a 👎, the quote escaped",
+		{name: "each rejection gets one reply and a 👎, the quote escaped, and a name glued to text is plain words",
 			setup: at(state.SpecReview, func(t testing.TB, f *githubtest.Fake) {
 				post(t, f, 1002, "owner", "/frob <!-- issuedog:transition to=planning -->")
 				post(t, f, 1003, "owner", "/priority p9\nit's urgent") // only the first line is quoted
-				post(t, f, 1004, "owner", "/approve.")
+				post(t, f, 1004, "owner", "/approve.")                 // plain words: no reply, no 👎
 				post(t, f, 1005, "owner", "/approve")
 			}),
 			comments: []string{
 				rejected("/frob &lt;!-- issuedog:transition to=planning -->", unknownFrob, "1002"),
 				rejected("/priority p9", "bad argument: `/priority` takes p0, p1, p2 or p3", "1003"),
-				rejected("/approve.", "bad argument: put a space between `/approve` and what follows it", "1004"),
 				rejected("/approve", "the spec changed", "1005")},
-			downs: []string{"/frob <!-- issuedog:transition to=planning -->", "/priority p9\nit's urgent", "/approve.", "/approve"}},
+			downs: []string{"/frob <!-- issuedog:transition to=planning -->", "/priority p9\nit's urgent", "/approve"}},
 		{name: "label events come before commands, and /done with no handler waits",
 			setup: at(state.Ready, func(t testing.TB, f *githubtest.Fake) {
 				labelEvent(t, f.AddLabel(1, "owner", "stage:needs-human"), 9002)

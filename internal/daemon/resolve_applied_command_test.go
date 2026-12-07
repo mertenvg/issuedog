@@ -11,35 +11,28 @@ import (
 
 // A command on the issue or an ancestor counts toward a hold only once
 // the App applied it.
-// A rejected /resume ends nothing (SPEC §9.2), nor does a rejected /hold
-// hold anything, and an owner hold ends only by a /resume that applies
-// (SPEC §6.4).
+// A rejected /resume ends nothing (SPEC §9.2), nor does a command name
+// followed by prose, which is plain words, and an owner hold ends only by
+// a /resume that applies (SPEC §6.4).
 
-// A /resume counters no comment, even one rejected, as for a bad
-// argument: mallory's comment stays open, and the issue held.
-func TestResolveRejectedResumeCountersNothing(t *testing.T) {
+// "/resume now" is plain words, not a /resume (SPEC §9.2): it counters
+// mallory's comment as a trusted reply does, so the issue leaves its hold
+// for clarifying, and nothing is rejected.
+func TestResolveResumeWithProseIsAReply(t *testing.T) {
 	t.Parallel()
 	f := run(t, resolveHeldWith(func(_ testing.TB, f *githubtest.Fake) { f.AddComment(1, "owner", "/resume now") }), resolvePass(t, 1))
-	if l, body := f.State().Issues[0].Labels, newestComment(f, 1); !slices.Equal(l, []string{"stage:held"}) || !strings.Contains(body, "reason=rejected") {
-		t.Errorf("labels %q, newest comment %q; want the issue held, the /resume rejected", l, body)
+	if l, body := f.State().Issues[0].Labels, newestComment(f, 1); !slices.Equal(l, []string{"stage:clarifying"}) || strings.Contains(body, "reason=rejected") {
+		t.Errorf("labels %q, newest comment %q; want clarifying, the comment a reply", l, body)
 	}
 }
 
-// A /hold rejected for a bad argument holds nothing: once the discussion
-// is resolved, the issue goes to clarifying.
-func TestResolveRejectedHoldHoldsNothing(t *testing.T) {
+// "/hold now" is plain words too, so it holds nothing: it counters
+// mallory's comment, and the issue goes to clarifying.
+func TestResolveHoldWithProseHoldsNothing(t *testing.T) {
 	t.Parallel()
-	f := resolveHeldWith(func(_ testing.TB, f *githubtest.Fake) {})(t)
-	f.AddComment(1, "owner", "/hold now")
-	if err := resolvePass(t, 1)(f); err != nil {
-		t.Fatal(err)
-	}
-	f.AddReaction(1002, "owner", "+1")
-	if err := resolvePass(t, 1)(f); err != nil {
-		t.Fatal(err)
-	}
-	if l := f.State().Issues[0].Labels; !slices.Equal(l, []string{"stage:clarifying"}) {
-		t.Errorf("labels %q, newest comment %q; want clarifying, the rejected /hold no hold", l, newestComment(f, 1))
+	f := run(t, resolveHeldWith(func(_ testing.TB, f *githubtest.Fake) { f.AddComment(1, "owner", "/hold now") }), resolvePass(t, 1))
+	if l, body := f.State().Issues[0].Labels, newestComment(f, 1); !slices.Equal(l, []string{"stage:clarifying"}) || strings.Contains(body, "reason=rejected") {
+		t.Errorf("labels %q, newest comment %q; want clarifying, the comment no hold", l, body)
 	}
 }
 

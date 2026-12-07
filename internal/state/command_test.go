@@ -3,6 +3,7 @@ package state
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mertenvg/issuedog/internal/github"
@@ -66,8 +67,15 @@ func TestParseCommand(t *testing.T) {
 		{"/revise make it shorter\nand clearer", Command{Name: "revise", Arg: "make it shorter", Text: "make it shorter\nand clearer"}, true},
 		{"/priority p1", Command{Name: "priority", Arg: "p1", Text: "p1"}, true},
 		{"/frob it", Command{Name: "frob", Arg: "it", Text: "it"}, true},
-		{"/approve.", Command{Name: "approve", Arg: ".", Text: ".", glued: true}, true},
+		{"/approve.", Command{}, false},
+		{"/approve, /revise should be included", Command{}, false},
+		{"/hold this for now", Command{}, false},
+		{"/done!", Command{}, false},
+		{"/track it\n/hold", Command{}, false},
+		{"/priority p9", Command{Name: "priority", Arg: "p9", Text: "p9"}, true},
+		{"/effort verifier", Command{Name: "effort", Arg: "verifier", Text: "verifier"}, true},
 		{"/frob.", Command{}, false},
+		{"/model.opus", Command{}, false},
 		{"approve", Command{}, false},
 		{"/usr/bin is missing", Command{}, false},
 		{"1a 2c\n/hold", Command{}, false},
@@ -90,21 +98,20 @@ func TestCommandCheck(t *testing.T) {
 		{"/approve", Ready, ErrWrongStage},
 		{"/revise\nshorter", PlanReview, nil},
 		{"/revise", SpecReview, ErrBadArgument},
-		{"/revise.notes", SpecReview, ErrBadArgument},
 		{"/priority p3", Held, nil},
 		{"/priority p9", Ready, ErrBadArgument},
-		{"/hold now", Ready, ErrBadArgument},
 		{"/done", NeedsHuman, nil},
 		{"/done", Ready, ErrWrongStage},
 		{"/frob", Ready, ErrUnknownCommand},
+		{"/frobnicate", Ready, ErrUnknownCommand},
+		{"/model", Ready, ErrBadArgument},
+		{"/effort verifier", Ready, ErrBadArgument},
 		{"/track", Intake, nil},
 		{"/TRACK", Intake, nil},
 		{"/track", Clarifying, ErrWrongStage},
 		{"/track", Held, ErrWrongStage},
-		{"/track it", Intake, ErrBadArgument},
 		{"/ignore", Intake, nil},
 		{"/ignore", Clarifying, ErrWrongStage},
-		{"/ignore.", Intake, ErrBadArgument},
 	} {
 		c, ok := ParseCommand(tc.body)
 		if !ok {
@@ -138,7 +145,6 @@ func TestCommandSetting(t *testing.T) {
 		{"/model opus sonnet", "", false, ErrBadArgument},
 		{"/effort verifier max now", "", false, ErrBadArgument},
 		{"/effort", "", false, ErrBadArgument},
-		{"/model.opus", "", false, ErrBadArgument},
 	} {
 		c, ok := ParseCommand(tc.body)
 		if !ok {
@@ -265,5 +271,50 @@ func TestCommandStages(t *testing.T) {
 	}
 	if _, known := CommandStages("frobnicate"); known {
 		t.Error("CommandStages(frobnicate) is known; want not")
+	}
+}
+
+// OpensWithCommand names the command a first word is, slash, case and
+// punctuation aside, so the reader can say it read plain words.
+func TestOpensWithCommand(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		body, name string
+		ok         bool
+	}{
+		{"/approve, /revise should be included", "approve", true},
+		{"/approve.", "approve", true},
+		{"  Hold this for now\n/approve", "hold", true},
+		{"/usr/bin is missing", "", false},
+		{"Looks good", "", false},
+		{"", "", false},
+	} {
+		if name, ok := OpensWithCommand(tc.body); name != tc.name || ok != tc.ok {
+			t.Errorf("OpensWithCommand(%q) = %q, %t; want %q, %t", tc.body, name, ok, tc.name, tc.ok)
+		}
+	}
+}
+
+// A command that takes an argument keeps its bad-argument reason, and an
+// unknown one its list of the commands.
+func TestCommandCheckReasons(t *testing.T) {
+	t.Parallel()
+	for body, want := range map[string]string{
+		"/priority p9":     "bad argument: `/priority` takes p0, p1, p2 or p3",
+		"/revise":          "bad argument: `/revise` needs the notes to send back",
+		"/model":           "bad argument: `/model` takes a model name, or `verifier` and a model name",
+		"/effort verifier": "bad argument: `/effort` takes an effort level, or `verifier` and an effort level",
+	} {
+		c, ok := ParseCommand(body)
+		if !ok {
+			t.Fatalf("%q isn't a command", body)
+		}
+		if err := c.Check(SpecReview); err == nil || err.Error() != want {
+			t.Errorf("%q: Check = %v; want %q", body, err, want)
+		}
+	}
+	c, _ := ParseCommand("/frobnicate")
+	if err := c.Check(Ready); !errors.Is(err, ErrUnknownCommand) || !strings.Contains(err.Error(), "`/track` and `/ignore`") {
+		t.Errorf("/frobnicate: Check = %v; want the unknown-command reason listing the commands", err)
 	}
 }

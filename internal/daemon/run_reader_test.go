@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -328,5 +329,57 @@ func TestReaderStartsOnlyOnUnread(t *testing.T) {
 				t.Errorf("%d runs, lease %+v; want no run", g.runs(), g.lease())
 			}
 		})
+	}
+}
+
+// A command's name followed by prose, as in "/approve, /revise should be
+// included", is plain words (SPEC §9.2): at spec-review it gets no
+// rejection, step 1 lists it as unread, and the reader reads it. A command
+// with a bad argument, as /priority p9 is, is rejected as before, and never
+// read.
+func TestReaderReadsACommandNameWithProse(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	n := f.AddIssue("owner", "Issue", "the spec")
+	f.AddLabel(n, app, "stage:spec-review")
+	f.AddComment(n, app, revision(1, "the spec"))
+	prose := f.AddComment(n, "owner", "/approve, /revise should be included")
+	bad := f.AddComment(n, "owner", "/priority p9")
+	g := newRig(t, f, newOrigin(t), t.TempDir())
+	g.stage.pending = func(daemon.Input) bool { return false }
+	rs := g.reader()
+	g.claude(okOut, 0)
+	var unread [][]int64
+	g.d.Work = func(ctx context.Context, ready []daemon.Ready) error {
+		for _, rd := range ready {
+			if rd.S.Number == n {
+				var ids []int64
+				for _, c := range rd.Unread {
+					ids = append(ids, c.ID)
+				}
+				unread = append(unread, ids)
+			}
+		}
+		return g.r.Work(ctx, ready)
+	}
+	g.pass()
+	g.pass()
+	if len(unread) == 0 || !slices.Equal(unread[0], []int64{prose}) || !slices.Equal(rs.read, []int64{prose}) || g.runs() != 1 {
+		t.Errorf("unread %v, read %v, %d runs; want comment %d unread, then read once, alone", unread, rs.read, g.runs(), prose)
+	}
+	for _, c := range f.State().Issues[n-1].Comments {
+		switch {
+		case c.Body == "/approve, /revise should be included" && slices.Contains(c.Reactions, app+" -1"):
+			t.Errorf("comment %d has the App's 👎; want none", prose)
+		case c.Body == "/priority p9" && !slices.Contains(c.Reactions, app+" -1"):
+			t.Errorf("comment %d has no 👎 from the App; want it rejected", bad)
+		case strings.Contains(c.Body, fmt.Sprintf("reason=rejected cmd=%d ", prose)):
+			t.Errorf("comment %d was rejected: %q", prose, c.Body)
+		}
+	}
+	if !slices.ContainsFunc(f.State().Issues[n-1].Comments, func(c githubtest.CommentState) bool {
+		return strings.Contains(c.Body, "`/priority` takes p0, p1, p2 or p3") && strings.Contains(c.Body, fmt.Sprintf("reason=rejected cmd=%d ", bad))
+	}) {
+		t.Errorf("no rejection of comment %d; want its bad-argument reply", bad)
 	}
 }

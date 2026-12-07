@@ -56,7 +56,7 @@ func TestDecisionsOverrule(t *testing.T) {
 			false, "\n- D4. Overruled D2 (owner, " + day + "): Overrule D2: keep SQLite."},
 		{"untrusted", [][2]string{{"stranger", "Overrule D2: keep SQLite."}}, false, ""},
 		{"a bot", [][2]string{{"helper[bot]", "Overrule D2: keep SQLite."}}, false, ""},
-		{"a command", [][2]string{{"owner", "/hold Overrule D2: keep SQLite."}}, false, ""},
+		{"a command", [][2]string{{"owner", "/revise Overrule D2: keep SQLite."}}, false, ""},
 		{"not listed", [][2]string{{"owner", "Overrule D9: keep SQLite."}}, false, ""},
 		{"no word", [][2]string{{"owner", "D2: keep SQLite."}}, false, ""},
 		{"dirty", [][2]string{{"owner", "Overrule D2: keep SQLite."}}, true, ""},
