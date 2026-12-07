@@ -1887,11 +1887,11 @@ func TestRegisterStagesChecked(t *testing.T) {
 	// The real stages, the planner at planning among them, pass; the
 	// interviewer added at intake is what fails.
 	planner := false
-	registerStages = func(d *daemon.Daemon) (map[state.Stage]daemon.Stage, daemon.Stage) {
-		stages, unlabeled := old(d)
+	registerStages = func(d *daemon.Daemon) (map[state.Stage]daemon.Stage, daemon.Stage, daemon.Stage) {
+		stages, unlabeled, reader := old(d)
 		_, planner = stages[state.Planning].(*daemon.Planner)
 		stages[state.Intake] = &daemon.Interviewer{Daemon: d}
-		return stages, unlabeled
+		return stages, unlabeled, reader
 	}
 	// Startup that passes the check would run the loop until canceled, so
 	// it gets 10s, then a cancel, and fails rather than hangs.
