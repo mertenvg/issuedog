@@ -106,6 +106,9 @@ type Input struct {
 	// Unread are the unread plain-words comments step 1's Run listed
 	// (Step.Unread), oldest first.
 	Unread []github.Comment
+	// Comment is the unread comment a reader run reads, the oldest of
+	// Unread, or 0 for any other run.
+	Comment int64
 	// Attempt is the run's number, from 1, since the stage last moved or
 	// got new input, or for a task at in-progress, in its round, which the
 	// verify loop's own moves don't end (attemptBound).
@@ -166,6 +169,9 @@ type Result struct {
 	// Start is the commit the run's clone started from (Lease.Start): for a
 	// verifier run, the head it judged.
 	Start string
+	// Comment is the comment a reader run read (Lease.Comment), or 0 for
+	// any other run.
+	Comment int64
 
 	moveKey string            // see moveKey
 	fields  map[string]string // the run's model, effort and ran (runFields)
@@ -251,6 +257,11 @@ type Lease struct {
 	// the run's files are removed, so a crash or a failed removal may leave
 	// them, and with no count the lease, for resume to remove.
 	Failed bool `json:"failed,omitempty"`
+	// Comment is the comment a reader run reads, the oldest unread one on
+	// its issue when it started (Input.Comment), or 0 for any other run. A
+	// lease that names one is the reader's (leaseStage), and its Edits hold
+	// that comment's last edit alone.
+	Comment int64 `json:"comment,omitempty"`
 }
 
 // settings are the run settings l records.
@@ -300,6 +311,10 @@ type Runs struct {
 	// Its lease records the stage intake, which state.Derive gives such an
 	// issue, so Stages has no Stage at intake while it's set.
 	Unlabeled Stage
+	// Reader, if set, reads an open issue's oldest unread plain-words
+	// comment (Ready.Unread), before any other stage work (SPEC §8.1). Its
+	// runs are keyed by that comment (readKey), and its lease names it.
+	Reader    Stage
 	Runner    *agent.Runner // its StateDir holds the lease and the results
 	Workspace *workspace.Workspace
 	Gate      *agent.Gate
@@ -373,7 +388,10 @@ func (p checksPassed) holds(head, target string) bool {
 // closed issues (pruneClosed). On its first pass it then removes what a crash
 // left (sweep). Then it finishes a lease a run left, after a
 // restart or a failed apply (resume). Then, unless a usage limit closed
-// the gate, it runs the first issue, by priority then number, whose stage
+// the gate, it runs Reader, if set, on the first issue, by priority then
+// number, with an unread plain-words comment (Ready.Unread) it has work
+// for, one reader run a pass. If none ran, it
+// runs the first issue, by priority then number, whose stage
 // has a Stage with work pending, other than a Committer. If none ran, it
 // runs Unlabeled, if set, on the newest issue, by number, with no stage
 // label and no transition marker that it has work for. If none ran either,
@@ -441,6 +459,24 @@ func (r *Runs) Work(ctx context.Context, ready []Ready) (err error) {
 		return nil
 	}
 	ready = slices.Clone(ready)
+	if r.Reader != nil {
+		byNumber := slices.Clone(ready)
+		slices.SortStableFunc(byNumber, func(a, b Ready) int {
+			return cmp.Or(cmp.Compare(priority(a.S), priority(b.S)), cmp.Compare(a.S.Number, b.S.Number))
+		})
+		for _, rd := range byNumber {
+			if len(rd.Unread) == 0 || rd.S.Number == skip {
+				continue
+			}
+			ran, err := r.runStage(ctx, rd, r.Reader, readerRun)
+			switch {
+			case err != nil:
+				return fmt.Errorf("the reader: %w", err)
+			case ran:
+				return nil
+			}
+		}
+	}
 	slices.SortStableFunc(ready, func(a, b Ready) int { return cmp.Compare(priority(a.S), priority(b.S)) })
 	ran, err := r.work(ctx, ready, skip, false)
 	switch {
@@ -456,7 +492,7 @@ func (r *Runs) Work(ctx context.Context, ready []Ready) (err error) {
 			if stageOf(rd.S) != "" || leftOutStage(rd.S) || rd.S.Number == skip {
 				continue
 			}
-			ran, err := r.runStage(ctx, rd, r.Unlabeled, true)
+			ran, err := r.runStage(ctx, rd, r.Unlabeled, unlabeledRun)
 			switch {
 			case err != nil:
 				return fmt.Errorf("unlabeled work: %w", err)
@@ -539,6 +575,34 @@ func unlabeled(s *github.Snapshot, is state.Issue) bool {
 		!slices.ContainsFunc(is.Markers, func(m github.Marker) bool { return m.Kind == "transition" })
 }
 
+// stillUnread returns why comment id on s, the issue read again before a
+// reader run, with its dirt d and its state is, is no longer one to read,
+// or "" when it's still unread (Step.Unread): it's gone, dirty, no longer
+// trusted input, or no longer passes the rest of the rule, as when a
+// marker names it, or a move's seen is above it. The App's reactions
+// aren't read again, so it makes no request but for trust.
+func (r *Runs) stillUnread(ctx context.Context, s *github.Snapshot, d Dirt, is state.Issue, id int64) (string, error) {
+	i := slices.IndexFunc(s.Comments, func(c github.Comment) bool { return c.ID == id })
+	if i < 0 {
+		return fmt.Sprintf("comment %d, the one to read, is gone", id), nil
+	}
+	c := s.Comments[i]
+	if d.Has(id) {
+		return fmt.Sprintf("comment %d, the one to read, is dirty", id), nil
+	}
+	kept, err := r.trusted(ctx, []github.Comment{c})
+	if err != nil {
+		return "", err
+	}
+	if len(kept) == 0 || c.Author.Type == "Bot" {
+		return fmt.Sprintf("comment %d, the one to read, is no longer trusted input", id), nil
+	}
+	if !r.Daemon.Step.unreadMarks(is, unreadBound(is), c) {
+		return fmt.Sprintf("comment %d, the one to read, is no longer unread", id), nil
+	}
+	return "", nil
+}
+
 // leftOutStage reports whether s has a stage label left out of its Labels
 // (Snapshot.LeftOut).
 func leftOutStage(s *github.Snapshot) bool {
@@ -550,15 +614,33 @@ func leftOutStage(s *github.Snapshot) bool {
 	return false
 }
 
-// leaseStage returns the Stage l's run is of, and whether that's the
-// Unlabeled stage, whose leases record intake.
-func (r *Runs) leaseStage(l Lease) (st Stage, isUnlabeled, ok bool) {
-	if l.Stage == state.Intake && r.Unlabeled != nil {
-		return r.Unlabeled, true, true
+// runKind is the kind of a stage run: a Stage's at its issue's stage, the
+// Unlabeled stage's, or the Reader's.
+type runKind int
+
+const (
+	stageRun runKind = iota
+	unlabeledRun
+	readerRun
+)
+
+// leaseStage returns the Stage l's run is of, and its kind: a lease that
+// names a comment is the Reader's, and one at intake the Unlabeled
+// stage's, if set.
+func (r *Runs) leaseStage(l Lease) (st Stage, kind runKind, ok bool) {
+	switch {
+	case l.Comment != 0:
+		return r.Reader, readerRun, r.Reader != nil
+	case l.Stage == state.Intake && r.Unlabeled != nil:
+		return r.Unlabeled, unlabeledRun, true
 	}
 	st, ok = r.Stages[l.Stage]
-	return st, false, ok
+	return st, stageRun, ok
 }
+
+// readKey is the attempt key of a reader run on comment id: its attempts
+// count per comment (SPEC §8.3).
+func readKey(id int64) string { return "read-" + strconv.FormatInt(id, 10) }
 
 // CheckRegistered is the startup check of the registered Stages (#130's
 // verify): it returns an error if Stages has a Stage at intake while
@@ -620,13 +702,17 @@ func (r *Runs) CheckRegistered() error {
 // standing on it or on its story, starts no run either, uncounted, and
 // that's logged once (branchesWait).
 func (r *Runs) RunStage(ctx context.Context, rd Ready, st Stage) (bool, error) {
-	return r.runStage(ctx, rd, st, false)
+	return r.runStage(ctx, rd, st, stageRun)
 }
 
-// runStage is RunStage, or with isUnlabeled, the same for the Unlabeled
-// stage st: it runs only on an issue that's unlabeled as step 1 read it,
-// and as it's read again before the run, and its lease records intake.
-func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled bool) (bool, error) {
+// runStage is RunStage for a run of kind k. The Unlabeled stage st runs
+// only on an issue that's unlabeled as step 1 read it, and as it's read
+// again before the run, and its lease records intake. The Reader st reads
+// the oldest of rd.Unread: its attempt key is that comment's (readKey),
+// Input.Comment and the lease name it, and the lease's Edits hold its last
+// edit alone. It runs only while the issue read again is at the stage step
+// 1 read, and the comment is still there, clean and unread (stillUnread).
+func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, k runKind) (bool, error) {
 	a, n := r.Daemon.Step.Applier, rd.S.Number
 	wrap := func(err error) error {
 		if err == nil {
@@ -639,11 +725,18 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 		return false, wrap(err)
 	}
 	is := state.Derive(rd.S, a.AppSlug, d.Has)
-	if isUnlabeled && !unlabeled(rd.S, is) {
+	switch {
+	case k == unlabeledRun && !unlabeled(rd.S, is):
+		return false, nil
+	case k == readerRun && len(rd.Unread) == 0:
 		return false, nil
 	}
 	in := Input{S: rd.S, Inputs: rd.Inputs, Unread: rd.Unread, Dirt: d, Issue: is}
 	errKey := attemptKey(is, rd.Inputs)
+	if k == readerRun {
+		in.Comment = rd.Unread[0].ID
+		errKey = readKey(in.Comment)
+	}
 	// The attempts the round has used: its failed runs, and for a task's,
 	// the attempts its verify loop's moves record, whichever is more, as
 	// failed runs since the latest of those count on from it (SPEC §8.3).
@@ -666,7 +759,7 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 		// the verifier's failed runs are counted here, and verifyTask gets
 		// this far only with a pass of the checks kept, so a restart runs
 		// them again before this hand-off.
-		last := Lease{Issue: n, Stage: is.Stage, AttemptKey: errKey, Attempt: used, PublicFailure: r.failures[countKey(n, errKey)]}
+		last := Lease{Issue: n, Stage: is.Stage, AttemptKey: errKey, Attempt: used, PublicFailure: r.failures[countKey(n, errKey)], Comment: in.Comment}
 		for _, c := range rd.S.Comments {
 			last.Seen = max(last.Seen, c.ID)
 		}
@@ -740,7 +833,7 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 		return false, nil
 	case err != nil:
 		return false, wrap(err)
-	case fresh.Closed || !isUnlabeled && stageOf(fresh) != is.Stage:
+	case fresh.Closed || k == stageRun && stageOf(fresh) != is.Stage:
 		r.Daemon.reread(n, false)
 		return false, nil
 	}
@@ -751,14 +844,26 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 		r.Daemon.reread(n, false)
 		return false, wrap(err)
 	}
-	if isUnlabeled {
-		// A stage label or a transition since step 1 makes it pipeline work.
+	if k != stageRun {
 		fd, err := a.Dirty(ctx, fresh, r.Daemon.Step.Trust)
 		if err != nil {
 			return false, wrap(err)
 		}
-		if !unlabeled(fresh, state.Derive(fresh, a.AppSlug, fd.Has)) {
-			logr.Debugf("%s/%s#%d: no %s run: it has a stage label or a transition since step 1", a.Owner, a.Repo, n, st.Agent())
+		fis := state.Derive(fresh, a.AppSlug, fd.Has)
+		why := ""
+		switch {
+		case k == unlabeledRun && !unlabeled(fresh, fis):
+			// A stage label or a transition since step 1 makes it pipeline work.
+			why = "it has a stage label or a transition since step 1"
+		case k == readerRun && (fis.Stage != is.Stage || otherStage(fresh, is.Stage)):
+			why = fmt.Sprintf("it moved from %s since step 1", is.Stage)
+		case k == readerRun:
+			if why, err = r.stillUnread(ctx, fresh, fd, fis, in.Comment); err != nil {
+				return false, wrap(err)
+			}
+		}
+		if why != "" {
+			logr.Debugf("%s/%s#%d: no %s run: %s", a.Owner, a.Repo, n, st.Agent(), why)
 			r.Daemon.reread(n, false)
 			return false, nil
 		}
@@ -781,12 +886,19 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 	}
 	l := Lease{Issue: n, Stage: is.Stage, RunID: in.RunID, Clone: r.Workspace.Dir(in.RunID),
 		Started: r.now(), Polled: r.Daemon.polled, Edits: map[int64]time.Time{}, BodyEdit: rd.S.BodyEdit.At, AttemptKey: errKey, Attempt: in.Attempt,
-		Model: set.Model, Effort: set.Effort, FallbackModels: set.FallbackModels, Start: commits.Start, Target: commits.Target, StoryTip: commits.StoryTip}
+		Model: set.Model, Effort: set.Effort, FallbackModels: set.FallbackModels, Start: commits.Start, Target: commits.Target, StoryTip: commits.StoryTip,
+		Comment: in.Comment}
 	for _, c := range rd.S.Comments {
 		l.Seen = max(l.Seen, c.ID)
 	}
-	for _, c := range in.Inputs {
-		l.Edits[c.ID] = c.Edit.At
+	if k == readerRun {
+		// The run reads the comment as step 1 listed it, so an edit since
+		// step 1 drops its result too.
+		l.Edits[in.Comment] = rd.Unread[0].Edit.At
+	} else {
+		for _, c := range in.Inputs {
+			l.Edits[c.ID] = c.Edit.At
+		}
 	}
 	defer r.Daemon.reread(n, false)
 	if err := r.writeLease(l); err != nil {
@@ -1069,11 +1181,13 @@ func (e *step1Wait) Unwrap() error { return e.err }
 //     one back to the stage it ran at: a move to the same stage, such as
 //     a changed child's when its parent's newly approved revision rewrote
 //     it (SPEC §6.4), or a hold that ended back there, so the stage runs
-//     again on what's there now.
+//     again on what's there now. Not for a Reader's run, whose reading
+//     is of its one comment.
 //   - when it has new trusted input since the run's seen (newInput), which
 //     the stage runs again with, in its read or in read, if set: step 1's
 //     snapshot of the issue in this pass, after the run, which may list
 //     an answer step 1 👍'd that the apply's own read doesn't list yet.
+//     Not for a Reader's run either: a later comment is read on its own.
 //   - when the run named its story branch's tip, l.StoryTip, and the
 //     branch's tip has moved to one that fails rule 2 (storyTipMoved): the
 //     task waits where it is until a tip passes (SPEC §3.4, §8.2).
@@ -1136,9 +1250,9 @@ func (r *Runs) apply(ctx context.Context, l Lease, st Stage, raw []byte, out jso
 			return drop("a discussion trigger, %s by %s at %s, holds the issue (the run's poll began at %s)",
 				found[len(found)-1].Key, found[len(found)-1].By, found[len(found)-1].At.Format(time.RFC3339), l.Polled.Format(time.RFC3339))
 		}
-		_, isUnlabeled, _ := r.leaseStage(l)
+		_, kind, _ := r.leaseStage(l)
 		switch {
-		case isUnlabeled && !unlabeled(s, is):
+		case kind == unlabeledRun && !unlabeled(s, is):
 			return drop("the issue has a stage label or a transition since the run started")
 		case is.Stage != l.Stage:
 			return drop("the issue moved from %s to %s during the run", l.Stage, is.Stage)
@@ -1159,15 +1273,19 @@ func (r *Runs) apply(ctx context.Context, l Lease, st Stage, raw []byte, out jso
 		if e := s.BodyEdit; e.At.After(l.BodyEdit) && !state.IsApp(e.By, a.AppSlug) {
 			return drop("%s edited the issue's body since the run read it, so the stage runs again", login(e.By))
 		}
-		if id := runMovedSince(s, a.AppSlug, d.Has, l.Seen); id != 0 {
-			return drop("comment %d moved the issue since the run started, so the stage runs again", id)
-		}
-		id, err := r.newInput(ctx, s, d, is.Stage, decisionCount(s, is, a.AppSlug, d.Has), l.Seen, read)
-		if err != nil {
-			return fmt.Errorf("apply run %s: %w", l.RunID, err)
-		}
-		if id != 0 {
-			return drop("comment %d is new trusted input since the run started, so the stage runs again with it", id)
+		// A reading is of its one comment, so a move back to the stage it
+		// read at, or a later comment, which is read on its own, keeps it.
+		if kind != readerRun {
+			if id := runMovedSince(s, a.AppSlug, d.Has, l.Seen); id != 0 {
+				return drop("comment %d moved the issue since the run started, so the stage runs again", id)
+			}
+			id, err := r.newInput(ctx, s, d, is.Stage, decisionCount(s, is, a.AppSlug, d.Has), l.Seen, read)
+			if err != nil {
+				return fmt.Errorf("apply run %s: %w", l.RunID, err)
+			}
+			if id != 0 {
+				return drop("comment %d is new trusted input since the run started, so the stage runs again with it", id)
+			}
 		}
 		why, err := r.storyTipMoved(ctx, l, s)
 		if err != nil {
@@ -1182,7 +1300,8 @@ func (r *Runs) apply(ctx context.Context, l Lease, st Stage, raw []byte, out jso
 		return fmt.Errorf("apply run %s: %w", l.RunID, err)
 	}
 	key := moveKey(l.AttemptKey, is.Item)
-	res := Result{RunID: l.RunID, Seen: l.Seen, S: s, Dirt: d, Output: out, Head: head, Attempt: l.Attempt, Start: l.Start, moveKey: key, fields: runFields(l, raw)}
+	res := Result{RunID: l.RunID, Seen: l.Seen, S: s, Dirt: d, Output: out, Head: head, Attempt: l.Attempt, Start: l.Start, Comment: l.Comment,
+		moveKey: key, fields: runFields(l, raw)}
 	if c, ok := st.(Checker); ok && !moved {
 		var read *checkReadError
 		switch err := c.Check(ctx, res); {
@@ -1659,7 +1778,8 @@ func (r *Runs) count(l Lease) int {
 // issue that has it, has moved on, by a marker or a stage label not yet
 // recorded, or is closed or gone gets none. For the Unlabeled stage, whose
 // round of input never changes, the text names the ways into the pipeline
-// instead of new input. For every stage, it then quotes l.PublicFailure, if
+// instead of new input. For the Reader's, it names the comment
+// it couldn't read. For every stage, it then quotes l.PublicFailure, if
 // set: why the last attempt failed (SPEC §5.3), fenced and escaped,
 // as it may quote the agent's output (SPEC §5.1), or, for
 // publicCauseLogged, says the daemon's log has it (publicCauseText).
@@ -1691,11 +1811,17 @@ func (r *Runs) reportCap(ctx context.Context, s *github.Snapshot, st Stage, l Le
 	}
 	text := fmt.Sprintf("The %s run failed %d times in a row, so I've stopped running it here. "+
 		"New input, or a move to another stage, lets it run again.", st.Agent(), r.limit())
-	if _, isUnlabeled, _ := r.leaseStage(l); isUnlabeled {
+	switch _, kind, _ := r.leaseStage(l); kind {
+	case unlabeledRun:
 		// No input counts at intake, so nothing runs it again: only a way
 		// into the pipeline (SPEC §6.2) moves the issue on.
 		text = fmt.Sprintf("The %s run failed %d times in a row, so I've stopped running it here, and a comment won't start it again. "+
 			"A code owner can bring this issue into the pipeline with a stage label, the `approved` label or `/track`.", st.Agent(), r.limit())
+	case readerRun:
+		// Its attempts are the comment's, so only a move whose seen is
+		// above the comment, which then isn't unread, ends them.
+		text = fmt.Sprintf("The %s run failed %d times in a row reading comment %d, so I've stopped reading it. "+
+			"A command, such as `/approve`, still works here.", st.Agent(), r.limit(), l.Comment)
 	}
 	if quote := l.PublicFailure; quote != "" {
 		if quote == publicCauseLogged {
