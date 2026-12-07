@@ -22,7 +22,8 @@ import (
 // whose Plan is the parent. A closed child, or one no snapshot holds, is
 // neither counted nor walked through, so an item that depends only on it
 // isn't counted. A story with no parent in this repo, or whose parent no
-// snapshot holds or has no approved plan, counts 0, and so does one whose
+// snapshot holds, is closed, as storyOf guards too, or has no approved
+// plan, counts 0, and so does one whose
 // parent's plan data doesn't read back, which is logged at debug, as the
 // pick goes on without it. It reads the parent's dirty content as the
 // pick does (Runs.pickCandidate), and each child's, kept from step 1
@@ -33,7 +34,7 @@ func (d *Daemon) storyBlocks(ctx context.Context, story *github.Snapshot) (int, 
 		return 0, nil
 	}
 	parent := d.snaps[story.Parent]
-	if parent == nil {
+	if parent == nil || parent.Closed {
 		return 0, nil
 	}
 	a := d.Step.Applier

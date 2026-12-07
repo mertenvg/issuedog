@@ -24,7 +24,7 @@ func storyBlocksChild(n int, id string) *github.Snapshot {
 // children, each once, as the plan's graph has them: in epic 60's plan, S2
 // and S3 depend on S1, S4 on S3, and S5 on nothing. A closed child, or one
 // no snapshot holds, is neither counted nor walked through. A story with
-// no parent counts 0, and so does one whose parent's plan data doesn't
+// no parent, or whose parent's snapshot is closed, counts 0, and so does one whose parent's plan data doesn't
 // read back, which is logged at debug. It makes no request. It reads logr,
 // so it isn't parallel.
 func TestStoryBlocks(t *testing.T) {
@@ -53,6 +53,8 @@ func TestStoryBlocks(t *testing.T) {
 	all := []*github.Snapshot{epic, children["S1"], children["S2"], children["S3"], children["S4"], children["S5"]}
 	closedS3 := storyBlocksChild(63, "S3")
 	closedS3.Closed = true
+	closedEpic := planSnap(t, 60, "epic", plan)
+	closedEpic.Closed = true
 	from := len(f.Requests())
 	for _, tc := range []struct {
 		name  string
@@ -67,6 +69,7 @@ func TestStoryBlocks(t *testing.T) {
 		{"S1 with no snapshot of S3", newDaemon(epic, children["S1"], children["S2"], children["S4"], children["S5"]), children["S1"], 1},
 		{"S1 with S3 closed", newDaemon(epic, children["S1"], children["S2"], closedS3, children["S4"], children["S5"]), children["S1"], 1},
 		{"a story with no parent", newDaemon(all...), &github.Snapshot{Number: 70, Type: "story"}, 0},
+		{"S1 under an epic whose snapshot is closed", newDaemon(closedEpic, children["S1"], children["S2"], children["S3"], children["S4"], children["S5"]), children["S1"], 0},
 		{"a story whose parent no snapshot holds", newDaemon(children["S1"], children["S2"]), children["S1"], 0},
 		{"a story of no item", newDaemon(all...), &github.Snapshot{Number: 71, Type: "story", Parent: 60, Body: "No origin."}, 0},
 	} {
