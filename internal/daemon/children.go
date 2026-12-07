@@ -85,9 +85,12 @@ import (
 // from an earlier plan, but was cut short before the record, and that
 // plan's comment was made dirty, so the planner wrote the plan again
 // (reviewDirtyRestore). It's closed as a dropped item's child is, before
-// the record, so the parent holds no item twice (staleClose, #1212). Of
-// two issues for one item, the one a record names wins (childRule), so a
-// later revision finds the new child, not the stale one.
+// the record, so the parent holds no item twice (staleClose, #1212). So
+// that one filed but never linked, which nothing updated since, is found
+// too, the issues are listed from before the plan was written again
+// (childrenStaleSince, #1262). Of two issues for one item, the one a
+// record names wins (childRule), so a later revision finds the new child,
+// not the stale one.
 //
 // Each child it may write to is reported to Touched first, or, for one it
 // files, once it has its number, so it skips the rest of the pass and is
@@ -191,7 +194,13 @@ func (st *Step) ChildrenVisit(ctx context.Context, s *github.Snapshot) error {
 	if !revised {
 		rule.Before = since
 	}
-	found, stale, err := st.childrenFind(ctx, s, since, rule)
+	// One filed but never linked is listed only from before the plan was
+	// written again, as nothing may have updated it since (#1262).
+	listed := since
+	if !revised {
+		listed = childrenStaleSince(s, st.AppSlug, d.Has, since)
+	}
+	found, stale, err := st.childrenFind(ctx, s, listed, rule)
 	if err != nil {
 		return wrap(err)
 	}
@@ -278,7 +287,8 @@ type childFound struct {
 // childrenFind reads the children of parent s filed already: its
 // sub-issues, which hold every linked child, open or closed, then the
 // repo's issues updated since the plan's first approval, at since
-// (childrenSince), which also hold one filed but not yet linked when a
+// (childrenSince), or for a first plan written again, earlier
+// (childrenStaleSince), which also hold one filed but not yet linked when a
 // pass stopped, and one someone unlinked by hand. Both lists are
 // consistent, unlike search, which lags behind writes (SPEC §5.2,
 // "Finding a child, without search"). It returns them by item, and the
@@ -334,6 +344,37 @@ func childrenSince(s *github.Snapshot, appSlug string, dirty func(int64) bool, m
 			return m.Kind == "transition" && state.Stage(m.Fields["to"]) == state.Planned && err == nil && r > 0
 		}) {
 			since = c.CreatedAt
+		}
+	}
+	return since
+}
+
+// childrenStaleSince is when a first plan's children are listed from
+// (childrenFind): since, its first approval (childrenSince), or earlier,
+// once a clean comment of the App's before since moved parent s back to
+// planning because the plan comment was made dirty before its children
+// were all created (reviewDirtyRestore, TriggerPlanDirty). Then it's when
+// the latest clean move of the App's before the earliest such record was
+// posted, or the body, should there be none: the move into planning that
+// the dirty plan's move was from. So every issue a pass filed from that
+// plan is listed, even one filed but never linked, which nothing may have
+// updated since, and it's closed as stale (staleClose, #1262). With no
+// such record, the listing is as before, so only a plan written again
+// lists more.
+func childrenStaleSince(s *github.Snapshot, appSlug string, dirty func(int64) bool, since time.Time) time.Time {
+	from := s.CreatedAt
+	for _, c := range s.Comments {
+		if dirty(c.ID) || !c.CreatedAt.Before(since) {
+			continue
+		}
+		ms := github.TrustedMarkers(c.Author, c.Body, appSlug)
+		if slices.ContainsFunc(ms, func(m github.Marker) bool {
+			return m.Kind == "transition" && state.Stage(m.Fields["to"]) == state.Planning && strings.HasPrefix(m.Fields["event"], planDirtyKeyPrefix)
+		}) {
+			return from
+		}
+		if slices.ContainsFunc(ms, func(m github.Marker) bool { return m.Kind == "transition" }) {
+			from = c.CreatedAt
 		}
 	}
 	return since
