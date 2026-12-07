@@ -216,6 +216,32 @@ func TestAdoptedChildChangedAgain(t *testing.T) {
 	}
 }
 
+// A revision that changes the adopted T2 rewrites its child's body with
+// the Original description section at the bottom, before the origin
+// marker line, quoting the text owner filed it with; a later revision
+// that changes it again keeps that section as it is, and quotes nothing of
+// revision 2's rewrite.
+func TestAdoptedChildOriginal(t *testing.T) {
+	t.Parallel()
+	section := ivOriginal("> " + adoptedOwnText)
+	f := adoptedAgainSetup(t)(t)
+	body := f.State().Issues[2].Body
+	if !strings.HasPrefix(body, "<!-- issuedog:rewrite run=p2 -->\n") ||
+		!strings.HasSuffix(body, "\n\n"+section+"\n\n<!-- issuedog:origin plan=#1 rev=2 item=T2 -->") ||
+		strings.Count(body, "## Original description") != 1 {
+		t.Errorf("after revision 2, T2's child's body is\n%s\nwant it to end with\n%s\nthen its origin marker", body, section)
+	}
+	if err := childrenPass(t, revisionPlan)(f); err != nil {
+		t.Fatal(err)
+	}
+	body = f.State().Issues[2].Body
+	if !strings.HasPrefix(body, "<!-- issuedog:rewrite run=p3 -->\n") ||
+		!strings.HasSuffix(body, "\n\n"+section+"\n\n<!-- issuedog:origin plan=#1 rev=3 item=T2 -->") ||
+		strings.Count(body, "## Original description") != 1 || strings.Contains(body, "> **Parent:**") {
+		t.Errorf("after revision 3, T2's child's body is\n%s\nwant it to end with\n%s\nthen its origin marker, quoting nothing of revision 2's", body, section)
+	}
+}
+
 // adoptedChildStep is a pass that reads issue n and runs step 1 on it, as
 // Iterate's visit does. t is the test's, for the client.
 func adoptedChildStep(t *testing.T, n int) func(*githubtest.Fake) error {

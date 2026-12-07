@@ -211,3 +211,13 @@ func withOriginal(text, section string) string {
 	head := strings.Join(trimBlank(all[:end]), "\n")
 	return joinBlocks(joinBlocks(head, section), strings.Join(all[end:], "\n"))
 }
+
+// withoutOriginal is body without its Original description section
+// (splitOriginal), or body as it is when it has none. Agents never follow
+// the section, so their contexts leave it out.
+func withoutOriginal(body string) string {
+	if rest, _, ok := splitOriginal(body); ok {
+		return rest
+	}
+	return body
+}

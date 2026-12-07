@@ -205,8 +205,9 @@ func changedMoveText(item string, plan int64, tail string) string {
 // the item's, so the priority set by hand and the model revision 1 gave
 // go. The task goes back to ready from in-progress, and the human task to
 // needs-human, each with a comment naming the revision and linking the
-// plan, keyed by the approval. The kept child, closed, and the bug filed
-// by hand get no write, nor does the parent but for its approval. A crash
+// plan, keyed by the approval. Neither, filed by the App, gets an Original
+// description section. The kept child, closed, and the bug filed by hand
+// get no write, nor does the parent but for its approval. A crash
 // at any write, before or after it applies, writes nothing twice.
 func TestChildrenChanged(t *testing.T) {
 	t.Parallel()
@@ -243,6 +244,11 @@ func TestChildrenChanged(t *testing.T) {
 	if got, want := t3.Comments[len(t3.Comments)-1].Body, changedMoveText("T3", plan, "It goes back to `stage:needs-human`.")+
 		fmt.Sprintf("\n\n<!-- issuedog:transition from=needs-human to=needs-human event=p%d -->", p); got != want {
 		t.Errorf("T3's child's newest comment is\n%q\nwant\n%q", got, want)
+	}
+	for _, c := range []githubtest.IssueState{t2, t3} {
+		if strings.Contains(c.Body, "## Original description") {
+			t.Errorf("#%d's body is\n%s\nwant no Original description section, as the App filed it", c.Number, c.Body)
+		}
 	}
 
 	for _, w := range f.Writes() {
@@ -354,7 +360,8 @@ func TestChildrenChangedHumanBlocksKeptPlanned(t *testing.T) {
 // A changed child whose body someone made dirty is rewritten whole, so the
 // body is clean again: its rewrite marker names who made it dirty, and
 // its markers, the origin naming revision 2 among them, are read again.
-// Its origin had been reposted by the App (#291), which is how it's still
+// The App filed it, so eve's text isn't kept in an Original description
+// section. Its origin had been reposted by the App (#291), which is how it's still
 // the plan's child.
 func TestChildrenChangedDirty(t *testing.T) {
 	t.Parallel()
@@ -384,6 +391,9 @@ func TestChildrenChangedDirty(t *testing.T) {
 	s, d := dirt(f)
 	if !strings.HasPrefix(s.Body, "<!-- issuedog:rewrite run=p2 replaced=eve -->\n") {
 		t.Errorf("T2's child's body is\n%s\nwant the App's rewrite, naming eve's edit it replaced", s.Body)
+	}
+	if strings.Contains(s.Body, "## Original description") || strings.Contains(s.Body, "rewritten by eve") {
+		t.Errorf("T2's child's body is\n%s\nwant no Original description section, and none of eve's text", s.Body)
 	}
 	if o := state.Derive(s, slug, d.Has).Origin; d.Has(state.BodyID) || o.Rev != 2 || o.Comment != state.BodyID {
 		t.Errorf("T2's child is dirty %t, with origin %+v; want a clean body, whose origin names revision 2", d.Has(state.BodyID), o)
