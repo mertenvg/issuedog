@@ -247,3 +247,23 @@ func TestInputsAtPlanning(t *testing.T) {
 		}
 	}
 }
+
+// CommandStages gives each known command's stages, nil for any stage, as a
+// copy, and an unknown name as unknown.
+func TestCommandStages(t *testing.T) {
+	t.Parallel()
+	got, known := CommandStages("approve")
+	if !known || !slices.Equal(got, []Stage{SpecReview, PlanReview}) {
+		t.Errorf("CommandStages(approve) = %v, %t; want spec-review and plan-review", got, known)
+	}
+	got[0] = Ready
+	if again, _ := CommandStages("approve"); again[0] != SpecReview {
+		t.Error("CommandStages returned the map's own slice")
+	}
+	if got, known := CommandStages("hold"); !known || got != nil {
+		t.Errorf("CommandStages(hold) = %v, %t; want nil, known", got, known)
+	}
+	if _, known := CommandStages("frobnicate"); known {
+		t.Error("CommandStages(frobnicate) is known; want not")
+	}
+}

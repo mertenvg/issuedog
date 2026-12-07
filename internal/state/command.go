@@ -64,6 +64,14 @@ var commands = map[string][]Stage{
 	"track": {Intake}, "ignore": {Intake},
 }
 
+// CommandStages returns the stages the command name applies at, nil for
+// any stage, and whether name is one of the known commands, as the
+// reader's list of them gives them (SPEC §9.2).
+func CommandStages(name string) ([]Stage, bool) {
+	stages, known := commands[name]
+	return slices.Clone(stages), known
+}
+
 // waits are the commands that would move the issue (SPEC §6.4). Posted while
 // the issue is held, they wait (Waits). /resume isn't one: it applies at
 // once, and so do /hold, which moves only an issue that isn't held, and the
