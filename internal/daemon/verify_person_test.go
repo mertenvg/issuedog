@@ -528,6 +528,24 @@ func TestPersonHeadPassWaitsForItsFollowUps(t *testing.T) {
 	v.quietPass("waiting for its follow-ups")
 }
 
+// A person's head's pass whose only candidate is rare has no record to
+// wait for, as the PR step's wouldn't, and the PR's body it writes lists
+// the candidate under Noted, not filed, as the PR step's does (SPEC
+// §11.5).
+func TestPersonHeadNotesRareCandidates(t *testing.T) {
+	t.Parallel()
+	f, v, head := personRig(t)
+	tip, _ := v.personPush(head, "person.txt")
+	pass := f.AddComment(1, app, "The verifier passed `"+tip+"`.\n\nFine.\n\n<!-- issuedog:verify verdict=pass run=rp head="+tip+" -->\n"+
+		verifyNotesLine(t, "Fine.")+"\n<!-- issuedog:verify-data v=1 data="+likelyData(t, []string{"A rare one"}, []bool{false})+" -->")
+	v.passes(3)
+	want := strings.Replace(v.personPassedBody(tip, v.mainSHA(), pass), "## Verifier notes\n\nFine.\n\n", "## Verifier notes\n\nFine.\n\n"+prNoted("A rare one"), 1)
+	if pickStage(f, 1) != "stage:pr-open" || !strings.HasPrefix(f.State().PRs[0].Body, want) || len(filingFollowUps(f)) != 0 {
+		t.Errorf("the task at %s, the PR's body\n%q\nthe follow-ups %+v; want pr-open, the body starting\n%q\nand none filed",
+			pickStage(f, 1), f.State().PRs[0].Body, filingFollowUps(f), want)
+	}
+}
+
 // A task closed, or set to another stage by hand, while the checks of its
 // person's head run gets no write when they fail: the issue is read again
 // first (SPEC §10.1).

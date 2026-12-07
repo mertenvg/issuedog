@@ -446,6 +446,83 @@ func TestPROpenWaitsForTheFiledRecord(t *testing.T) {
 	}
 }
 
+// likelyOutput is verifierCandidateOutput with the candidate of titles[i]
+// likely when likely[i] is.
+func likelyOutput(titles []string, likely []bool) map[string]any {
+	out := verifierCandidateOutput(titles...)
+	for i, c := range out["follow_ups"].([]any) {
+		c.(map[string]any)["likely"] = likely[i]
+	}
+	return out
+}
+
+// prNoted is the PR body's Noted, not filed section, with a bullet for each
+// of titles, as verifierCandidateOutput gives their scenarios.
+func prNoted(titles ...string) string {
+	var bullets []string
+	for _, title := range titles {
+		bullets = append(bullets, "- **"+title+"**: The scenario of "+title)
+	}
+	return "## Noted, not filed\n\n" + strings.Join(bullets, "\n") + "\n\n"
+}
+
+// A pass whose every candidate is rare files nothing and has no filed
+// record to wait for, so it moves on at once, as one with no candidates
+// does: the first PR step after the run opens the PR, whose body lists the
+// candidate under Noted, not filed, after the verifier notes (SPEC §10.2,
+// §11.5).
+func TestPROpenAllRare(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	v := newVerdictRig(t, f, 3)
+	head := v.head()
+	n, _ := verifierTask(f, head)
+	v.out(1, ivResult(t, likelyOutput([]string{"A quote that expires mid-booking"}, []bool{false})))
+	v.passes(2)
+	if len(passComments(f, n)) != 1 || len(f.State().PRs) != 0 {
+		t.Fatalf("after the run: verdicts %q, PRs %+v; want one, and no PR yet", passComments(f, n), f.State().PRs)
+	}
+	v.pass()
+	if got := filingComments(f, "filed"); len(got) != 0 || len(filingFollowUps(f)) != 0 {
+		t.Errorf("the records = %q, the follow-ups %+v; want none of either", got, filingFollowUps(f))
+	}
+	prs := f.State().PRs
+	if len(prs) != 1 || prs[0].HeadSHA != head {
+		t.Fatalf("the PRs = %+v; want one, at %s, with no record to wait for", prs, head)
+	}
+	if want := "## Verifier notes\n\nFine.\n\n" + prNoted("A quote that expires mid-booking") + "Verified at"; !strings.Contains(prs[0].Body, want) {
+		t.Errorf("the PR's body =\n%s\nwant it to hold\n%s", prs[0].Body, want)
+	}
+}
+
+// A pass with a likely and a rare candidate files only the likely one, and
+// waits for its record, then its PR lists only the rare one under Noted,
+// not filed.
+func TestPROpenMixedCandidates(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	v := newVerdictRig(t, f, 3)
+	head := v.head()
+	n, _ := verifierTask(f, head)
+	v.out(1, ivResult(t, likelyOutput([]string{"A likely one", "A rare one"}, []bool{true, false})))
+	v.passes(2)
+	if len(passComments(f, n)) != 1 {
+		t.Fatalf("after the run: verdicts %q; want one", passComments(f, n))
+	}
+	v.pass()
+	if got := filingFollowUps(f); len(got) != 1 || got[0].Title != "A likely one" || len(f.State().PRs) != 0 {
+		t.Fatalf("after the filing: follow-ups %+v, PRs %+v; want the likely one alone, and no PR yet", got, f.State().PRs)
+	}
+	v.pass()
+	prs := f.State().PRs
+	if len(prs) != 1 || prs[0].HeadSHA != head {
+		t.Fatalf("the PRs = %+v; want one, at %s, once the record stands", prs, head)
+	}
+	if want := "## Verifier notes\n\nFine.\n\n" + prNoted("A rare one") + "Verified at"; !strings.Contains(prs[0].Body, want) {
+		t.Errorf("the PR's body =\n%s\nwant it to hold\n%s", prs[0].Body, want)
+	}
+}
+
 // A pass whose filing hit the followups state error never gets its filed
 // record, whether its candidates don't read back, which step 1 reports
 // once itself, or GitHub refused to file one, whose error stands here: the

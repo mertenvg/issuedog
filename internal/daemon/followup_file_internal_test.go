@@ -96,3 +96,20 @@ func TestFollowUpsErrKey(t *testing.T) {
 		t.Errorf("followUpsErrKey = %q, want 1002-1001", got)
 	}
 }
+
+// The filed record says how many of the pass's other candidates are rare,
+// so noted on the PR and not filed, and says nothing of them with none.
+func TestFiledTextNoted(t *testing.T) {
+	t.Parallel()
+	filed := []filedChild{{Item: "F1", Number: 2, Title: "One"}}
+	head := "I've filed the follow-ups of [this pass](L), each waiting at `intake` for its approval:\n- F1 #2: One"
+	for noted, want := range map[int]string{
+		0: head,
+		1: head + "\n\nThe pass's 1 other candidate is rare, so it's noted on this task's PR and not filed.",
+		2: head + "\n\nThe pass's 2 other candidates are rare, so they're noted on this task's PR and not filed.",
+	} {
+		if got := filedText("L", filed, noted); got != want {
+			t.Errorf("filedText with %d noted = %q, want %q", noted, got, want)
+		}
+	}
+}

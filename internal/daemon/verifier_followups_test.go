@@ -333,6 +333,21 @@ func candidateData(t testing.TB, titles ...string) string {
 	return base64.RawURLEncoding.EncodeToString(z.Bytes())
 }
 
+// likelyData is candidateData with each candidate's likely set from likely,
+// the candidate of titles[i] likely when likely[i] is.
+func likelyData(t testing.TB, titles []string, likely []bool) string {
+	t.Helper()
+	fs := verifierCandidateOutput(titles...)["follow_ups"].([]any)
+	for i, c := range fs {
+		c.(map[string]any)["likely"] = likely[i]
+	}
+	raw, err := json.Marshal(fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filingData(t, string(raw))
+}
+
 // candidatesLikely is whether each candidate in the verify-data marker of pass
 // comment body is likely, as the marker keeps it.
 func candidatesLikely(t *testing.T, body string) []bool {

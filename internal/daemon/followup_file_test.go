@@ -304,6 +304,9 @@ func TestFollowUpsNothingToFile(t *testing.T) {
 		{"a pass whose data is an empty list", func(t testing.TB, f *githubtest.Fake) {
 			filingPassOf(f, "v1", filingData(t, `[]`))
 		}, false},
+		{"a pass whose every candidate is rare", func(t testing.TB, f *githubtest.Fake) {
+			filingPassOf(f, "v1", likelyData(t, []string{"One", "Two"}, []bool{false, false}))
+		}, false},
 		{"a pass comment an untrusted user edited", func(t testing.TB, f *githubtest.Fake) {
 			id := filingPassOf(f, "v1", candidateData(t, "One"))
 			f.EditComment(id, "eve", candidatePass("v1", candidateData(t, "One", "Eve's own")))
@@ -570,6 +573,72 @@ func TestFollowUpsTouchedTask(t *testing.T) {
 	iterate(t, d)
 	if len(worked) != 2 || slices.Contains(worked[0], 1) || !slices.Contains(worked[1], 1) {
 		t.Errorf("Work got %v; want no task #1 on the filing's pass, and task #1 on the next", worked)
+	}
+}
+
+// Only a likely candidate is filed: of F1 likely, F2 rare and F3 likely,
+// two follow-ups are filed, whose origins name F1 and F3, their places in
+// the pass, and the record names both and says the other candidate is
+// noted on the PR, not filed. A crash at any write replays to the same
+// state.
+func TestFollowUpsRareNoted(t *testing.T) {
+	t.Parallel()
+	var pass int64
+	setup := filingTask(func(t testing.TB, f *githubtest.Fake) {
+		pass = filingPassOf(f, "v1", likelyData(t, []string{"One", "Two", "Three"}, []bool{true, false, true}))
+	})
+	githubtest.Replay(t, setup, filingPass(t, false))
+
+	f := run(t, setup, filingPass(t, false))
+	st := f.State()
+	if len(st.Issues) != 3 {
+		t.Fatalf("%d issues; want the task and the two likely candidates' follow-ups", len(st.Issues))
+	}
+	for i, want := range []struct{ title, item string }{{"One", "F1"}, {"Three", "F3"}} {
+		got := st.Issues[i+1]
+		if got.Title != want.title || got.Body != filingBody(pass, "v1", want.item, "The scenario of "+want.title, "owner") {
+			t.Errorf("follow-up %d = %+v; want %s's, as item %s", i+1, got, want.title, want.item)
+		}
+	}
+	want := "I've filed the follow-ups of [this pass](" + filingLink(pass) + "), each waiting at `intake` for its approval:\n" +
+		"- F1 #2: One\n- F3 #3: Three\n\nThe pass's 1 other candidate is rare, so it's noted on this task's PR and not filed." +
+		"\n\n<!-- issuedog:filed run=v1 children=2,3 -->"
+	if got := filingComments(f, "filed"); !slices.Equal(got, []string{want}) {
+		t.Errorf("the records =\n%q\nwant\n%q", got, []string{want})
+	}
+}
+
+// A pass whose every candidate is rare files nothing and posts no record,
+// and doesn't touch the task: Work gets it on that pass, and the next pass
+// writes nothing either.
+func TestFollowUpsAllRare(t *testing.T) {
+	t.Parallel()
+	f := filingTask(func(t testing.TB, f *githubtest.Fake) {
+		filingPassOf(f, "v1", likelyData(t, []string{"One", "Two"}, []bool{false, false}))
+	})(t)
+	o := newOrigin(t)
+	o.commit(config.Path, "types: labels\nnotify: [owner]\nscopes: [booking]\n")
+	d := newDaemon(t, f, o, nil)
+	var worked [][]int
+	d.Work = func(_ context.Context, ready []daemon.Ready) error {
+		var ns []int
+		for _, r := range ready {
+			ns = append(ns, r.S.Number)
+		}
+		worked = append(worked, ns)
+		return nil
+	}
+	iterate(t, d)
+	writes := len(f.Writes())
+	iterate(t, d)
+	if got := f.Writes()[writes:]; len(got) != 0 {
+		t.Errorf("the next pass wrote %+v; want nothing", got)
+	}
+	if got := filingComments(f, "filed"); len(got) != 0 || len(filingFollowUps(f)) != 0 {
+		t.Errorf("the records = %q, the follow-ups %+v; want none of either", got, filingFollowUps(f))
+	}
+	if len(worked) != 2 || !slices.Contains(worked[0], 1) {
+		t.Errorf("Work got %v; want task #1 on the first pass, as nothing touched it", worked)
 	}
 }
 

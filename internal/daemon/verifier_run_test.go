@@ -384,18 +384,20 @@ func TestVerifierWholeRun(t *testing.T) {
 		t.Errorf("the verifier's commit %s is in the bare repo: %t, and the task's head is %s; want no, and %s", commit, has, got, head)
 	}
 
-	// The next pass files the candidate (followup_run_test.go), the one
-	// after reads the follow-up and the task again, lists the follow-up on
-	// the digest and assigns notify to it (SPEC §9.4, §9.6), and opens the
-	// task's PR, checks its head and moves it to pr-open, and the one after
-	// that reads those writes, and picks the next task, whose run asks a
-	// question.
-	v.passes(3)
-	if got := filingFollowUps(f); len(got) != 1 || got[0].Title != "A quote that expires between the check and the write is still booked" {
-		t.Errorf("the follow-ups = %+v; want the candidate's", got)
+	// The candidate is rare, so it's noted on the PR and never filed: the
+	// next pass opens the task's PR at once, with the candidate under
+	// Noted, not filed, checks its head and moves it to pr-open, and the
+	// one after reads those writes, and picks the next task, whose run
+	// asks a question.
+	v.passes(2)
+	if got := filingFollowUps(f); len(got) != 0 {
+		t.Errorf("the follow-ups = %+v; want none, as the one candidate is rare", got)
 	}
 	if prs := f.State().PRs; len(prs) != 1 || prs[0].HeadSHA != head || prs[0].State != "open" || pickStage(f, n) != "stage:pr-open" {
 		t.Errorf("the PRs = %+v, the task at %s; want one, open at %s, and the task at pr-open", prs, pickStage(f, n), head)
+	} else if want := "## Noted, not filed\n\n- **A quote that expires between the check and the write is still booked**: " +
+		"A customer books in the same millisecond the quote expires, and the check runs just before it does.\n\nVerified at"; !strings.Contains(prs[0].Body, want) {
+		t.Errorf("the PR's body =\n%s\nwant it to hold\n%s", prs[0].Body, want)
 	}
 	if pickStage(f, ready) != "stage:clarifying" || v.runs() != 3 {
 		t.Errorf("the next task is at %s, after %d runs; want it picked, as the task at pr-open released the worker, and its run's question at clarifying",

@@ -299,8 +299,10 @@ func (r *Runs) prWant(ctx context.Context, s *github.Snapshot, is state.Issue, d
 // pass of the verifier's on head in a comment; the move keyed by the
 // pass's run is written already, and the task is back at verifying since,
 // as by a stage set by hand, which is warned of once (prWarnOnce); or the
-// pass has candidates, and no clean filed record of its run stands, or
-// its candidates don't read back (SPEC §10.2). The PR step reads it, and
+// pass has a likely candidate (likelyCandidates), and no clean filed
+// record of its run stands, or its candidates don't read back (SPEC
+// §10.2). A pass with no candidates, or only rare ones, which are never
+// filed, moves on at once. The PR step reads it, and
 // so does a person's head's pass (personPass). It reads only s and is, so
 // it costs no request.
 func (r *Runs) prPassReady(s *github.Snapshot, is state.Issue, head string) (string, github.Comment, bool) {
@@ -326,8 +328,8 @@ func (r *Runs) prPassReady(s *github.Snapshot, is state.Issue, head string) (str
 		logr.Debugf("%s/%s#%d: the candidates of pass comment %d don't read back, so it gets no PR: %v", a.Owner, a.Repo, n, pass.ID, err)
 		return "", github.Comment{}, false
 	}
-	if _, filed := state.FiledRecord(is, run); len(fs) > 0 && !filed {
-		logr.Debugf("%s/%s#%d: the follow-ups of pass comment %d have no filed record, so it waits at %s for them", a.Owner, a.Repo, n, pass.ID, state.Verifying)
+	if _, filed := state.FiledRecord(is, run); likelyCandidates(fs) > 0 && !filed {
+		logr.Debugf("%s/%s#%d: the likely follow-ups of pass comment %d have no filed record, so it waits at %s for them", a.Owner, a.Repo, n, pass.ID, state.Verifying)
 		return "", github.Comment{}, false
 	}
 	return run, pass, true
@@ -519,13 +521,14 @@ func (r *Runs) prPush(ctx context.Context, n int, head string, want prWant) erro
 
 // prText is the PR's title and body (SPEC §11.5) for task s, whose state
 // is is, from the pr-text marker on its latest move to verifying
-// (prSummary), the verify-notes marker on pass, its pass comment on head,
-// and what the checks of head against t, main's commit or its story
-// branch's tip, gave (Runs.passed). For a task in a story, the body names
-// the task and its story, s's parent, and t's branch and tip. Text that
-// doesn't read back is left out, and logged with warnf: the move's gives
-// the fallback title and body, and the pass's no notes, so the PR still
-// opens.
+// (prSummary), the verify-notes and verify-data markers on pass, its pass
+// comment on head, the latter for its rare candidates (candidateRare), and
+// what the checks of head against t, main's commit or its story branch's
+// tip, gave (Runs.passed). For a task in a story, the body names the task
+// and its story, s's parent, and t's branch and tip. Text that doesn't
+// read back is left out, and logged with warnf: the move's gives the
+// fallback title and body, and the pass's no notes or no noted candidates,
+// so the PR still opens.
 func (r *Runs) prText(ctx context.Context, s *github.Snapshot, is state.Issue, dirty func(int64) bool, pass github.Comment, head string, t VerifyTarget, warnf func(string, ...any) string) (string, string) {
 	a, n := r.Daemon.Step.Applier, s.Number
 	src := r.Daemon.prSummary(ctx, s, is, dirty, warnf)
@@ -538,6 +541,15 @@ func (r *Runs) prText(ctx context.Context, s *github.Snapshot, is state.Issue, d
 		warnf("%s/%s#%d: its PR's verifier notes don't read back, so it has none: %v", a.Owner, a.Repo, n, err)
 	}
 	src.Notes = notes
+	fs, _, err := readVerifyData(pass, a.AppSlug)
+	if err != nil {
+		warnf("%s/%s#%d: its PR's noted candidates don't read back, so it has none: %v", a.Owner, a.Repo, n, err)
+	}
+	for _, c := range fs {
+		if candidateRare(c) {
+			src.Noted = append(src.Noted, c)
+		}
+	}
 	var types []string
 	if r.Daemon.Config != nil {
 		types = r.Daemon.Config.PR.TitleTypes
