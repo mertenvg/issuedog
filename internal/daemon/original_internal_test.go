@@ -161,6 +161,25 @@ func TestWithOriginal(t *testing.T) {
 	}
 }
 
+// A body with \r\n line endings gets the section with \r\n endings too,
+// and one with \n endings gets a section with \r\n ones as \n, so no
+// written body mixes them (#951).
+func TestWithOriginalLineEndings(t *testing.T) {
+	t.Parallel()
+	sec := renderOriginal("text\n\nmore")
+	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+	for _, tc := range []struct{ name, body, section, want string }{
+		{"crlf body", crlf("## Context\n\nc\n\n" + originMarker), sec, crlf("## Context\n\nc\n\n" + sec + "\n\n" + originMarker)},
+		{"crlf body, no marker", crlf("## Context\n\nc\n"), sec, crlf("## Context\n\nc\n\n" + sec)},
+		{"crlf body and section", crlf("## Context\n\nc"), crlf(sec), crlf("## Context\n\nc\n\n" + sec)},
+		{"lf body, crlf section", "## Context\n\nc\n\n" + originMarker, crlf(sec), "## Context\n\nc\n\n" + sec + "\n\n" + originMarker},
+	} {
+		if got := withOriginal(tc.body, tc.section); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 // withoutOriginal leaves out the section, keeping the body above it and
 // its trailing marker lines, and leaves a body with none as it is.
 func TestWithoutOriginal(t *testing.T) {

@@ -201,15 +201,23 @@ func nonBlank(text string) int {
 // withOriginal is text with section, an Original description section
 // (renderOriginal), inserted before its trailing block of marker-only
 // lines after a blank line, or appended after one, so an origin marker
-// stays the last line. An empty section leaves text as it is.
+// stays the last line. An empty section leaves text as it is. A text with
+// any \r\n line ending, as a human's edit may leave, comes back with \r\n
+// ending every line, the section's too, and any other text with \n ending
+// every line of the section, so its endings aren't mixed (#951).
 func withOriginal(text, section string) string {
 	if section == "" {
 		return text
 	}
-	all := strings.Split(text, "\n")
+	crlf := strings.Contains(text, "\r\n")
+	all := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	end := trailingMarkers(all)
 	head := strings.Join(trimBlank(all[:end]), "\n")
-	return joinBlocks(joinBlocks(head, section), strings.Join(all[end:], "\n"))
+	out := joinBlocks(joinBlocks(head, strings.ReplaceAll(section, "\r\n", "\n")), strings.Join(all[end:], "\n"))
+	if crlf {
+		out = strings.ReplaceAll(out, "\n", "\r\n")
+	}
+	return out
 }
 
 // withoutOriginal is body without its Original description section
