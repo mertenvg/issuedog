@@ -88,8 +88,9 @@ func (*Implementer) Pending(in Input) bool {
 //     sent it back to ready was an answer's and no implementer run has
 //     moved it since (implementerAnswers), or for a round on its story,
 //     the story's answers, or its decision for a 👍, labelled with the round
-//     and the story, then in.Inputs, or with
-//     neither, "none: first run".
+//     and the story, then in.Inputs, then in.LastFailure, why the round's
+//     last attempt, a failed run, failed, under a heading naming it
+//     (failureLabel), or with none of these, "none: first run".
 //   - system.md: the preamble (implementerPreamble), naming the task's
 //     story, if any (Daemon.taskStory), with its rounds, in.Target, on
 //     in.Branch, when the run has one, and in.Dropped when the task's head
@@ -164,6 +165,9 @@ func (im *Implementer) Context(ctx context.Context, in Input) (map[string][]byte
 	overruled, err := overrulesFor(ctx, d, s, in.Issue, in.Dirt, tc, nil, nil)
 	if err != nil {
 		return nil, wrap(err)
+	}
+	if in.LastFailure != "" {
+		input = append(input, ivSection(failureLabel(in.Attempt-1), in.LastFailure))
 	}
 	if sec := contextOverrules(overruled); sec != "" {
 		input = append(input, sec)
@@ -271,6 +275,12 @@ func findingsLabel(attempt int) string {
 		return "the findings of verify"
 	}
 	return "the findings of verify attempt " + strconv.Itoa(attempt)
+}
+
+// failureLabel is the heading of input.md's section on why the round's
+// last attempt, attempt, a failed run, failed (Input.LastFailure).
+func failureLabel(attempt int) string {
+	return "why implementer attempt " + strconv.Itoa(attempt) + " failed"
 }
 
 // implementerScope is issue.md's scope for s: its first scope:<name>

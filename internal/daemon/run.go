@@ -140,6 +140,13 @@ type Input struct {
 	Head    string
 	Against VerifyTarget
 	Checks  []verify.CommandResult
+	// LastFailure is why the round's last attempt failed, set with RunID,
+	// when it's a failed run whose cause a public comment may quote
+	// (Lease.PublicFailure), or "" when there's none, such as on a first
+	// attempt, after findings, or for a cause only the log has
+	// (retryFailure). The implementer's input.md gives it, so its retry
+	// learns why (SPEC §12).
+	LastFailure string
 }
 
 // Result is a valid run result, for a Stage to apply.
@@ -644,9 +651,10 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 	// The attempts the round has used: its failed runs, and for a task's,
 	// the attempts its verify loop's moves record, whichever is more, as
 	// failed runs since the latest of those count on from it (SPEC §8.3).
-	used := r.attempts[countKey(n, errKey)]
+	used, verified := r.attempts[countKey(n, errKey)], 0
 	if _, commits := st.(Committer); commits && is.Stage == state.InProgress {
-		used = max(used, roundAttempts(is, attemptBound(is, rd.Inputs)))
+		verified = roundAttempts(is, attemptBound(is, rd.Inputs))
+		used = max(used, verified)
 	}
 	if used >= r.limit() && !is.Reported(kindAttempts, errKey) {
 		// The cap was reached, but posting its state error failed: post it,
@@ -771,7 +779,7 @@ func (r *Runs) runStage(ctx context.Context, rd Ready, st Stage, isUnlabeled boo
 		return false, wrap(r.reportLabels(ctx, rd.S, fresh, is.Stage, st, badLabels))
 	}
 	in.RunID, in.Attempt, in.Target, in.Dropped, in.Branch, in.Conflict = r.newID(), attempt, commits.Target, commits.Dropped, commits.Branch, commits.Conflict
-	in.ContextDir = r.Workspace.Context(in.RunID)
+	in.ContextDir, in.LastFailure = r.Workspace.Context(in.RunID), r.retryFailure(countKey(n, errKey), verified)
 	if _, after := st.(AfterChecks); after {
 		// start refused a head with no pass, so passed holds this one's.
 		in.Head, in.Against, in.Checks = commits.Start, commits.Against, r.passed[n].Results
@@ -1650,6 +1658,20 @@ func (r *Runs) count(l Lease) int {
 	}
 	r.attempts[key] = max(r.attempts[key], l.Attempt)
 	return r.attempts[key]
+}
+
+// retryFailure is why the last of the failed runs counted by key failed
+// (Lease.PublicFailure), for the next attempt's input (Input.LastFailure),
+// when it's the round's last attempt: one after verified, the attempt of
+// the round's latest verify loop move (roundAttempts), whose findings
+// input.md gives instead. It's "" when there's none, or when the cause is
+// one only the daemon's log has (publicCauseLogged), which the run can't
+// read.
+func (r *Runs) retryFailure(key string, verified int) string {
+	if r.attempts[key] <= verified || r.failures[key] == publicCauseLogged {
+		return ""
+	}
+	return r.failures[key]
 }
 
 // reportCap posts the state error for l's stage failing loop.max_attempts
