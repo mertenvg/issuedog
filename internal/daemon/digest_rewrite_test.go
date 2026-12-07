@@ -543,6 +543,44 @@ func TestDigestRewriteRanked(t *testing.T) {
 	}
 }
 
+// The body lists items priority first (SPEC §9.4, The order): p0, then p1,
+// then the p2 issue that unblocks the most, and says so. The announcement
+// on the same pass keeps the rank's order, the most unblocked first.
+func TestDigestRewritePriorityFirst(t *testing.T) {
+	t.Parallel()
+	f := digestPinned(t)
+	low := digestError(f, "Low", "5")
+	child := f.AddIssue("owner", "Child", "")
+	f.SetParent(child, low)
+	top := digestError(f, "Top", "6")
+	f.AddLabel(top, app, "priority:p0")
+	mid := digestError(f, "Mid", "7")
+	f.AddLabel(mid, app, "priority:p1")
+	if got := digestPass(t, f, digestDaemon(t, f, digestNotifyOrigin(t), nil)); !reflect.DeepEqual(got, []string{"POST /issues/1/comments", "PATCH /issues/1"}) {
+		t.Fatalf("writes = %q; want one comment and one edit", got)
+	}
+	body := f.State().Issues[0].Body
+	want := []string{
+		"3 items wait on you, the highest priority first.\n",
+		fmt.Sprintf("\n### 1. #%d: Top\n\n**State error**, priority p0, unblocks 1 open issue (itself included)", top),
+		fmt.Sprintf("\n### 2. #%d: Mid\n\n**State error**, priority p1, unblocks 1 open issue (itself included)", mid),
+		fmt.Sprintf("\n### 3. #%d: Low\n\n**State error**, priority p2, unblocks 2 open issues (itself included)", low),
+	}
+	for _, w := range want {
+		if !strings.Contains(body, w) {
+			t.Errorf("body = %q; want it to hold %q", body, w)
+		}
+	}
+	if strings.Contains(body, "unblock the most first") {
+		t.Errorf("body = %q; want the old intro gone", body)
+	}
+	comments := digestComments(f, 1)
+	keys := fmt.Sprintf("<!-- issuedog:digest-new items=err-%d-disagreement-5,err-%d-disagreement-6,err-%d-disagreement-7 -->", low, top, mid)
+	if len(comments) != 1 || !strings.HasSuffix(comments[0], keys) || !strings.Contains(comments[0], fmt.Sprintf("waiting on you:\n\n- **State error** on #%d: Low.", low)) {
+		t.Errorf("comments = %q; want one announcement, #%d first, ending %q", comments, low, keys)
+	}
+}
+
 // A failed check of the pin stops nothing (#226): the digest isn't pinned
 // on a read that failed, nor its note dropped, but the note names the
 // failure, and Work runs. An unchanged pass doesn't check again; the next

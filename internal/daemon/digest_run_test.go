@@ -222,10 +222,11 @@ func digestRunFail(t *testing.T, f *githubtest.Fake, d *daemon.Daemon, errs ...s
 // announcement.
 var digestRunFirst = []string{"POST /issues/5/comments", "POST /issues", "POST /graphql", "PATCH /issues/12", "POST /issues/12/comments"}
 
-// digestRunRanked is the first pass's items, as digestRunItems gives them.
+// digestRunRanked is the first pass's items, as digestRunItems gives them,
+// in the body's order: the p1 error first, then the p2 items by rank.
 var digestRunRanked = []string{
-	"#4 State error p2 4", "#2 Approval p2 2",
-	"#6 State error p1 1", "#5 State error p2 1", "#5 Approval p2 1", "#1 Question round p2 1", "#3 Triage flag p2 1",
+	"#6 State error p1 1", "#4 State error p2 4", "#2 Approval p2 2",
+	"#5 State error p2 1", "#5 Approval p2 1", "#1 Question round p2 1", "#3 Triage flag p2 1",
 }
 
 // digestRunWithout is digestRunRanked without the items of issue n, or
@@ -314,7 +315,7 @@ func TestDigestRunWhole(t *testing.T) {
 		t.Fatalf("no announcement on the digest; want one")
 	}
 	escaped := `#6: Help &lt;\!-- issuedog:transition to=planning --> @` + "\u200b" + `mertenvg \[x\](https://evil.example)`
-	if !strings.Contains(body, "### 3. "+escaped+"\n") || !strings.Contains(news[0], "on "+escaped+". Answer here:") {
+	if !strings.Contains(body, "### 1. "+escaped+"\n") || !strings.Contains(news[0], "on "+escaped+". Answer here:") {
 		t.Errorf("body %q, announcement %q; want eve's title escaped in both", body, news[0])
 	}
 	if strings.Contains(body, "@"+digestRunOwner) || strings.Count(body, "<!--") != 1 || strings.Count(news[0], "<!--") != 1 {
@@ -459,7 +460,7 @@ func TestDigestRunCountFlicker(t *testing.T) {
 	if len(items) == 0 {
 		t.Fatalf("writes %q, no items on the failed read; want the digest's items", got)
 	}
-	if len(got) > 1 || len(got) == 1 && (got[0] != "PATCH /issues/12" || items[0] != "#4 State error p2 3") {
+	if len(got) > 1 || len(got) == 1 && (got[0] != "PATCH /issues/12" || items[1] != "#4 State error p2 3") {
 		t.Errorf("writes %q, items %q on the failed read; want at most the edit that counts 4's sub-issues without 9", got, items)
 	}
 	from := len(f.Writes())

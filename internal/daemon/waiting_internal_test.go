@@ -714,6 +714,44 @@ func TestWaitRankGolden(t *testing.T) {
 	}
 }
 
+// The body's order (SPEC §9.4, The order) is priority first, whatever
+// the scores, then the rank's tie-breaks in turn: score, kind, created,
+// issue, comment and key. Any order of the same items gives the same, and
+// the ranked items, the announcements' order, are left as they are.
+func TestWaitBodyOrderGolden(t *testing.T) {
+	t.Parallel()
+	ranked := waitRankItems()
+	waitRank(ranked, waitRankSnaps())
+	before := waitRankText(ranked)
+	items := waitBodyOrder(ranked)
+	waitGolden(t, "body-rank", waitRankText(items))
+	if got := waitRankText(ranked); got != before {
+		t.Errorf("waitBodyOrder changed its input to\n%s\nwant\n%s", got, before)
+	}
+	// The p0 and p1 items come first, though q-10-2 and flag-20-1, at p3,
+	// unblock the most, and the p3 items come last.
+	var keys []string
+	for _, it := range items {
+		keys = append(keys, it.Key)
+	}
+	if want := []string{"err-13-type-1", "flag-30-1", "err-34-labels-0"}; !slices.Equal(keys[:3], want) {
+		t.Errorf("body order starts %q; want %q", keys[:3], want)
+	}
+	if want := []string{"q-10-2", "flag-20-1", "rev-32-1"}; !slices.Equal(keys[len(keys)-3:], want) {
+		t.Errorf("body order ends %q; want %q", keys[len(keys)-3:], want)
+	}
+	for i := 1; i < len(items); i++ {
+		if a, b := items[i-1], items[i]; a.Priority == b.Priority && waitRankCmp(a, b) > 0 {
+			t.Errorf("%s before %s at p%d; want the rank's tie-breaks within a priority", a.Key, b.Key, a.Priority)
+		}
+	}
+	reversed := slices.Clone(ranked)
+	slices.Reverse(reversed)
+	if got, want := waitRankText(waitBodyOrder(reversed)), waitRankText(items); got != want {
+		t.Errorf("reversed input orders\n%s\nwant\n%s", got, want)
+	}
+}
+
 // Items found on real snapshots rank by their issues' tree: a parent's
 // question beats its child's error, which beats nothing.
 func TestWaitFindThenRank(t *testing.T) {
@@ -1130,6 +1168,42 @@ func TestWaitRankPlanTie(t *testing.T) {
 	}
 	if want := []string{"plan-92-1/40", "plan-9-1/40", "plan-91-1/50", "plan-9-1/50"}; !slices.Equal(got, want) {
 		t.Errorf("ranked %q, want %q", got, want)
+	}
+}
+
+// In the body's order, a plan's approvals stay together, in item order,
+// where the group's highest-priority member would be on its own: plan
+// #40's S1 and S2 where S2, at p1, would be, and plan #70's S1, S2 and S3
+// where S2, its one p2 member, would be, though S3 unblocks the most.
+func TestWaitBodyOrderPlan(t *testing.T) {
+	t.Parallel()
+	ranked := waitPlanRankItems()
+	waitRank(ranked, waitPlanRankSnaps())
+	items := waitBodyOrder(ranked)
+	for _, tc := range []struct {
+		best  string
+		group []string
+	}{
+		{"plan-41-1", []string{"plan-42-1", "plan-41-1"}},
+		{"plan-72-1", []string{"plan-71-1", "plan-72-1", "plan-73-1"}},
+	} {
+		alone := slices.DeleteFunc(slices.Clone(ranked), func(it waitItem) bool { return it.Key != tc.best && slices.Contains(tc.group, it.Key) })
+		alone = waitBodyOrder(alone)
+		where := slices.IndexFunc(alone, func(it waitItem) bool { return it.Key == tc.best })
+		var got []string
+		if first := slices.IndexFunc(items, func(it waitItem) bool { return it.Key == tc.group[0] }); first == where && where >= 0 && first+len(tc.group) <= len(items) {
+			for _, it := range items[first : first+len(tc.group)] {
+				got = append(got, it.Key)
+			}
+		}
+		if !slices.Equal(got, tc.group) {
+			t.Errorf("%s alone at %d; body order\n%s\nwant %q there", tc.best, where, waitPlanRankText(items), tc.group)
+		}
+	}
+	reversed := slices.Clone(ranked)
+	slices.Reverse(reversed)
+	if got, want := waitPlanRankText(waitBodyOrder(reversed)), waitPlanRankText(items); got != want {
+		t.Errorf("reversed input orders\n%s\nwant\n%s", got, want)
 	}
 }
 

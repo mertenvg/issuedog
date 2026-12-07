@@ -1,4 +1,4 @@
-3 items wait on you, the ones that unblock the most first.
+3 items wait on you, the highest priority first.
 
 ### 1. #8: Issue 8 @​eve &lt;b>
 

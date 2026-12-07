@@ -172,16 +172,17 @@ func TestFollowUpDigestEditedAddendum(t *testing.T) {
 }
 
 // A follow-up ranks after an approval and before a question round (SPEC
-// §9.4, The order), whatever their priorities: each unblocks only itself.
+// §9.4, The order) of the same priority, as the body lists them: each
+// unblocks only itself.
 func TestFollowUpDigestRank(t *testing.T) {
 	t.Parallel()
 	f := approvalFiled(func(t testing.TB, f *githubtest.Fake) {
-		f.AddLabel(digestRound(f), app, "priority:p0")
+		f.AddLabel(digestRound(f), app, "priority:p3")
 		fileAt(f, "spec-review", "The spec.", "priority:p3")
 	})(t)
 	iterate(t, followUpDigestDaemon(t, f, digestNotifyOrigin(t)))
 	digestN := doneDigest(t, f)
-	want := []string{"#3 Approval p3 1", "#1 Follow-up p3 1", "#2 Question round p0 1"}
+	want := []string{"#3 Approval p3 1", "#1 Follow-up p3 1", "#2 Question round p3 1"}
 	if got := digestRunItems(f.State().Issues[digestN-1].Body); !slices.Equal(got, want) {
 		t.Errorf("the digest lists %q; want %q", got, want)
 	}

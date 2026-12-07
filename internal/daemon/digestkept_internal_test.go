@@ -64,7 +64,7 @@ func TestDigestKeptParsePassesOver(t *testing.T) {
 	}
 	const link = "- Answer here: https://github.com/o/r/issues/"
 	body := strings.Join([]string{
-		"3 items wait on you, the ones that unblock the most first.",
+		"3 items wait on you, the highest priority first.",
 		item(1, "**State error**, priority p2, unblocks 1 open issue (itself included)", "- An error.\n"+link+"1"),
 		item(2, "**Something else**, priority p2", link+"2"),
 		item(3, "**State error**, priority p7", link+"3"),
