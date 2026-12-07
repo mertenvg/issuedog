@@ -30,7 +30,9 @@ import (
 // (thumbTaken). With neither, it writes nothing. With two rounds open
 // (storyRoundsOpen), a reply in words answers the newer, and the next
 // reply, after that answer's seen, the older, while a reply posted under
-// the older before the newer was asked answers the older (#1238).
+// the older before the newer was asked answers the older (#1238), with
+// any reply above the latest bound once the older is the newest open
+// (#1270).
 //
 // It records the decision under the story's Decisions heading
 // (RecordDecisions): a line for each answer in words (answerLine), or for
@@ -151,10 +153,11 @@ func (st *Step) StoryAnswerVisit(ctx context.Context, s *github.Snapshot) error 
 // newest first, with a clean comment that has any under it: after its
 // comment and before the next round a task asked (storyRoundAfter), as
 // a reply posted before a newer round answers the round it's under
-// (#1238); or for the newest, with none under it, those above is's latest
-// bound, as a reply after a newer round's answer answers it. Answers
-// under an older round are below the latest bound, so their move keeps
-// that bound as its seen, and the bound never goes back.
+// (#1238); and for the newest, those above is's latest bound too, as a
+// reply after a newer round's answer answers it, so a reply under it and
+// one above the bound answer it in one move, and neither is left unread
+// (#1270). Answers under an older round are below the latest bound, so
+// their move keeps that bound as its seen, and the bound never goes back.
 func storyAnswers(s *github.Snapshot, appSlug string, dirty func(int64) bool, is state.Issue, open []github.Marker, counts map[int64]bool) (github.Marker, []github.Comment) {
 	answers := func(in func(id int64) bool) []github.Comment {
 		var out []github.Comment
@@ -171,13 +174,11 @@ func storyAnswers(s *github.Snapshot, appSlug string, dirty func(int64) bool, is
 			continue
 		}
 		next := storyRoundAfter(is, comment)
-		if in := answers(func(id int64) bool { return id > comment && (next == 0 || id < next) }); len(in) > 0 {
+		newest := i == len(open)-1
+		if in := answers(func(id int64) bool {
+			return id > comment && (next == 0 || id < next) || newest && id > max(comment, is.Round)
+		}); len(in) > 0 {
 			return m, in
-		}
-		if i == len(open)-1 {
-			if in := answers(func(id int64) bool { return id > max(comment, is.Round) }); len(in) > 0 {
-				return m, in
-			}
 		}
 	}
 	return github.Marker{}, nil
