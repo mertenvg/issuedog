@@ -287,7 +287,9 @@ func ivFactRounds(s *github.Snapshot, appSlug string, dirty func(int64) bool) []
 //     written already, so an edit made since stands. It is the App's full
 //     rewrite, so a body that was dirty is clean from then on (#169,
 //     SPEC §5.1). A task's scope:* label is set, then the task is written
-//     into the body (taskWriteBody) the same way.
+//     into the body (taskWriteBody) the same way. On an issue a person
+//     filed, the body ends with the Original description section, carried
+//     over from the body it replaces (rewriteBody).
 //  3. The move, keyed by the run, with seen= and the run's model= and
 //     effort= (Result.Move):
 //     - A question round's is clarifying → clarifying on more-questions.
@@ -308,7 +310,9 @@ func ivFactRounds(s *github.Snapshot, appSlug string, dirty func(int64) bool) []
 //     message (the answers to the revision notes, or what changed), and
 //     the decisions added without asking (renderSpecNote), then the
 //     revision, and last the cc line.
-//     The body is clean after step 2, so it is a normal revision.
+//     The body is clean after step 2, so it is a normal revision. On an
+//     issue a person filed, the body it hashes ends with the Original
+//     description section, carried over from the body the spec replaced.
 //     - A task's is clarifying → ready on task-written (SPEC §7.2), or on
 //     task-rewritten at the clarifying after a hold, with no revision: a
 //     task gets none. Before it, unless the move is written already, the
@@ -316,7 +320,9 @@ func ivFactRounds(s *github.Snapshot, appSlug string, dirty func(int64) bool) []
 //     task into the body (taskWriteBody), the App's full rewrite, as a
 //     spec's. A task with an origin, from a plan or a follow-up, keeps its
 //     origin marker whole as the body's last line (ivOriginMarker), as
-//     only a plan revision changes it (SPEC §6.4). Its text is the line
+//     only a plan revision changes it (SPEC §6.4). A task a person filed
+//     ends with the Original description section, carried over from the
+//     body it replaces, as a spec's body does. Its text is the line
 //     naming whose edit the task replaced, if the body was dirty
 //     (rewriteReplacedText), then ivTaskWritten.
 //     - At the clarifying after a hold, a human task's is clarifying →
@@ -325,7 +331,8 @@ func ivFactRounds(s *github.Snapshot, appSlug string, dirty func(int64) bool) []
 //     into the body (humanWriteBody, ivHumanBody), the App's full rewrite,
 //     with its header, its §9.3 fields, its "Done when" the daemon's
 //     sentence on the check its origin marker keeps, if it has one, the cc
-//     line, and its origin marker whole, human=1 and the check included.
+//     line, and its origin marker whole, human=1 and the check included,
+//     after the Original description section when a person filed it.
 //     Its text is the line naming whose edit it replaced, if the body was
 //     dirty, then ivHumanWritten and the cc line, as it waits on the owner.
 //     - At the clarifying after a discussion hold (#189), an unchanged
@@ -525,9 +532,11 @@ func (iv *Interviewer) Apply(ctx context.Context, a *Applier, r Result) error {
 // again. That is the case after a crash just after the edit, when its
 // marker names this run: its replaced= is returned, so the move's text is
 // the same. When an earlier run wrote it, the body was clean from then on
-// (Applier.Dirty), so this run replaced nothing. s takes the body GitHub
-// returns, which the revision's hash is taken from, and the App as its
-// last editor.
+// (Applier.Dirty), so this run replaced nothing. On an issue a person
+// filed, the body ends with the Original description section, carried
+// over from the body it replaces (rewriteBody), and the check compares
+// with the section included. s takes the body GitHub returns, which the
+// revision's hash is taken from, and the App as its last editor.
 func specWriteBody(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt, run, spec string) (string, error) {
 	return rewriteBody(ctx, a, s, d, run, spec, "spec", false)
 }
@@ -535,8 +544,9 @@ func specWriteBody(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt, 
 // taskWriteBody makes task, the rendered task (renderTask), s's whole
 // body, with s's title left as it is (SPEC §11.2), as specWriteBody does
 // for a spec: the App's full rewrite, with the rewrite marker, so a dirty
-// body is clean from then on, and the same check before it, so a replay
-// writes nothing twice. A body whose rewrite marker names run, as the App's
+// body is clean from then on, ending with the Original description section
+// on an issue a person filed, before any origin marker line, and the same
+// check before it, so a replay writes nothing twice. A body whose rewrite marker names run, as the App's
 // last edit, isn't edited again either, though it isn't task: this run
 // wrote it before a crash, and its header's parent or priority changed
 // since, so it stays as the run wrote it. It returns who made the body it
@@ -547,7 +557,8 @@ func taskWriteBody(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt, 
 
 // humanWriteBody makes body, the rendered human task (ivHumanBody), s's
 // whole body, as taskWriteBody does for a task: the App's full rewrite,
-// and a body whose rewrite marker names run, as the App's last edit, isn't
+// ending with the Original description section on an issue a person filed,
+// before its origin marker line, and a body whose rewrite marker names run, as the App's last edit, isn't
 // edited again, though the issues it blocks may have changed since. It
 // returns who made the body it replaced dirty, if anyone did, from d.
 func humanWriteBody(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt, run, body string) (string, error) {
@@ -642,14 +653,24 @@ func ivWithMarker(text, marker string) string {
 	return text + "\n\n" + marker
 }
 
-// rewriteBody is specWriteBody and taskWriteBody: it makes text, the
-// rendered what, "spec" or "task", s's whole body, the App's full rewrite
-// (SPEC §5.1), and returns who made the body it replaced dirty, if anyone
-// did, from d. A body whose last edit is the App's rewrite isn't edited
-// again when it's text already, or, with byRun, when its marker names run.
-// Either way, the marker's replaced= is returned when it names run, and
-// else nothing.
+// rewriteBody is specWriteBody, taskWriteBody and humanWriteBody: it makes
+// text, the rendered what, "spec", "task" or "human task", s's whole body,
+// the App's full rewrite (SPEC §5.1), and returns who made the body it
+// replaced dirty, if anyone did, from d. On an issue a person filed, text
+// ends with the Original description section (withOriginal), before any
+// trailing origin marker line, holding the text the body it replaces holds
+// or would hold (originalOf), so a second rewrite carries the first
+// original, or a person's edit of it, and never the previous rewrite. A
+// body whose last edit is the App's rewrite isn't edited again when it's
+// text, with the section, already, or, with byRun, when its marker names
+// run. Either way, the marker's replaced= is returned when it names run,
+// and else nothing.
 func rewriteBody(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt, run, text, what string, byRun bool) (string, error) {
+	section := ""
+	if orig, ok := originalOf(s, a.AppSlug); ok {
+		section = renderOriginal(orig)
+	}
+	text = withOriginal(text, section)
 	if m, rest, ok := state.ParseRewrite(s.Body); ok && state.IsApp(s.BodyEdit.By, a.AppSlug) {
 		if specSameText(rest, text) || byRun && m.Fields["run"] == run {
 			logr.Debugf("%s/%s#%d: the body has the %s already", a.Owner, a.Repo, s.Number, what)

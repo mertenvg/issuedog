@@ -95,7 +95,7 @@ func TestTaskWholeRun(t *testing.T) {
 	// The answer: the task, at ready.
 	answer := f.AddComment(n, wholeRunOwner, "1a")
 	g.pass()
-	if got, want := f.State().Issues[n-1].Body, taskBody(t, "run2", "", "none", "p2"); got != want {
+	if got, want := f.State().Issues[n-1].Body, withOrig(taskBody(t, "run2", "", "none", "p2"), "Booking takes a quote after it expired."); got != want {
 		t.Errorf("body =\n%s\nwant\n%s", got, want)
 	}
 	moved := w.newest("the task", fmt.Sprintf("%s\n\n<!-- issuedog:transition from=clarifying to=ready run=run2 seen=%d -->", taskMovedText, answer))
