@@ -209,3 +209,55 @@ func TestChildrenErrorOpen(t *testing.T) {
 		}
 	}
 }
+
+// A first plan's children are listed from its first approval, unless a
+// clean App record moved the parent back to planning as its plan comment
+// was made dirty before its children were all created: then they're
+// listed from the latest clean move before the earliest such record, the
+// move into planning the dirty plan's move was from, so a stale child
+// filed but never linked, which nothing updated since, is found (#1262).
+// With no such record, or one that's dirty or a person's, or one after
+// since, the listing is from since.
+func TestChildrenStaleSince(t *testing.T) {
+	t.Parallel()
+	const record = "app: from=planning to=planning event=plan-dirty-102 seen=101"
+	again := func(after ...string) *github.Snapshot {
+		s := planTestIssue(7, "epic", false, append([]string{planTestApproval, "app: plan", record, "app: plan"}, after...)...)
+		s.Comments[1], s.Comments[3] = childrenCrashPlan(t, 102, 1), childrenCrashPlan(t, 104, 1)
+		return childrenCrashTimed(s)
+	}
+	twice := planTestIssue(7, "epic", false, planTestApproval, "app: plan", record, "app: plan",
+		"app: from=planning to=planning event=plan-dirty-104 seen=103", "app: plan")
+	twice.Comments[1], twice.Comments[3], twice.Comments[5] = childrenCrashPlan(t, 102, 1), childrenCrashPlan(t, 104, 1), childrenCrashPlan(t, 106, 1)
+	childrenCrashTimed(twice)
+	byOwner := again()
+	byOwner.Comments[2].Author = github.Author{Login: "owner", Type: "User"}
+	noBefore := again()
+	noBefore.Comments = noBefore.Comments[1:]
+	dirtyPlan := func(id int64) bool { return id == 102 }
+	for _, tc := range []struct {
+		name    string
+		s       *github.Snapshot
+		dirty   func(int64) bool
+		sinceID int64 // the comment the first approval is
+		wantID  int64 // the comment the children are listed from, or 0 for the body
+	}{
+		{"written again", again(), dirtyPlan, 104, 101},
+		{"written again twice", twice, func(id int64) bool { return id == 102 || id == 104 }, 106, 101},
+		{"no record", childrenCrashRevised(t), dirtyPlan, 104, 104},
+		{"the record dirty", again(), func(id int64) bool { return id == 102 || id == 103 }, 104, 104},
+		{"the record a person's", byOwner, dirtyPlan, 104, 104},
+		{"the record after since", again(), func(int64) bool { return false }, 102, 102},
+		{"no move before the record", noBefore, dirtyPlan, 104, 0},
+	} {
+		since := childrenCrashComment(t, tc.s, tc.sinceID).CreatedAt
+		got := childrenStaleSince(tc.s, "issuedog", tc.dirty, since)
+		want := tc.s.CreatedAt
+		if tc.wantID != 0 {
+			want = childrenCrashComment(t, tc.s, tc.wantID).CreatedAt
+		}
+		if !got.Equal(want) {
+			t.Errorf("%s: listed from %s, want %s, comment %d's", tc.name, got, want, tc.wantID)
+		}
+	}
+}
