@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"regexp"
 	"strconv"
 
 	"github.com/mertenvg/issuedog/internal/github"
@@ -20,8 +21,6 @@ const (
 	ownerPRReview
 	ownerHandoff
 	ownerHold
-	// ownerOverrule is an owner's overrule of a decision: nothing produces
-	// it yet.
 	ownerOverrule
 	ownerStateError
 	ownerOther
@@ -102,7 +101,9 @@ func ownerCountOf(needs []ownerNeed) ownerCount {
 //     nothing;
 //   - a move into plan-review, keyed plan-<rev> or plan-c<comment id>, a
 //     triage flag, keyed flag-<comment id>, and a follow-up's approval from
-//     intake to ready, keyed followup-<cmd>, are other needs.
+//     intake to ready, keyed followup-<cmd>, are other needs;
+//   - then each record of an overrule under the body's Decisions heading
+//     (ownerOverrules) is an overrule, keyed overrule-<its line>.
 //
 // A move out of held, into any stage but held, counts nothing, nor does a
 // move with by=, a stage set by hand. Of needs with the same key, the first
@@ -145,7 +146,34 @@ func ownerNeedsOf(s *github.Snapshot, appSlug string, dirty func(int64) bool) []
 			}
 		}
 	}
+	for _, l := range ownerOverrules(s, appSlug, dirty) {
+		add(ownerOverrule, "overrule-"+l)
+	}
 	return needs
+}
+
+// ownerOverruleRE is an overrule's record as renderDecision writes it,
+// without its bullet and number: "Overruled D3 (<login>, <date>): ...".
+var ownerOverruleRE = regexp.MustCompile(`^Overruled D[1-9][0-9]* \(.+, [0-9]{4}-[0-9]{2}-[0-9]{2}\): `)
+
+// ownerOverrules are the records of overrules in s's body's Decisions
+// section, in order, each its line as DecisionsVisit writes it, without
+// its bullet and number, so a line renumbered keeps its text. The body
+// write is an overrule's only record (SPEC §11.1), so they're read only
+// from a body that's clean and the App's text (appBodyText): one someone
+// else edited or wrote records none.
+func ownerOverrules(s *github.Snapshot, appSlug string, dirty func(int64) bool) []string {
+	if dirty(state.BodyID) || !appBodyText(s, appSlug) {
+		return nil
+	}
+	_, lines, _, _ := decisionsSection(s.Body)
+	var out []string
+	for _, l := range lines {
+		if t := decisionText(l); ownerOverruleRE.MatchString(t) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // ownerMove returns the need that transition m on is, in comment c, records,

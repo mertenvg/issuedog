@@ -601,7 +601,7 @@ func (st *Step) DecisionsVisit(ctx context.Context, s *github.Snapshot) error {
 	case d.Has(state.BodyID):
 		return skip("its body is dirty")
 	}
-	if e := s.BodyEdit; e.At.IsZero() && !state.IsApp(s.Author, st.AppSlug) || !e.At.IsZero() && !state.IsApp(e.By, st.AppSlug) {
+	if !appBodyText(s, st.AppSlug) {
 		return skip("its body isn't the App's text")
 	}
 	trust := st.trustOnceTrust()
@@ -629,6 +629,15 @@ func (st *Step) DecisionsVisit(ctx context.Context, s *github.Snapshot) error {
 	s.Body, s.BodyEdit = got.GetBody(), github.Edit{By: github.Author{Login: st.AppSlug + "[bot]", Type: "Bot"}, At: got.GetUpdatedAt().Time}
 	st.touch(s.Number)
 	return nil
+}
+
+// appBodyText reports whether s's body is the App's text: its last edit is
+// the App's, or with none, the App wrote it.
+func appBodyText(s *github.Snapshot, appSlug string) bool {
+	if e := s.BodyEdit; !e.At.IsZero() {
+		return state.IsApp(e.By, appSlug)
+	}
+	return state.IsApp(s.Author, appSlug)
 }
 
 // decisionCount is how many decisions s's Decisions section lists with its
