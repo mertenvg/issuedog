@@ -321,16 +321,19 @@ func TestVerifyStoryTipMoves(t *testing.T) {
 // the task, nothing is written on it, and its passes make no request but
 // 304s. The rig picks nothing (pickOff), so the bug the failing tip files
 // stays at ready, though the task steps aside for it: that pick is
-// story_failure_test.go's.
+// story_failure_test.go's. The failing tip's bug, filed on the first pass,
+// is read on the second, which edits the digest as the owner counts'
+// marker gains the bug's entry, so a third pass reads that edit back
+// before the quiet ones.
 func TestVerifyStoryTipUnchecked(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name, stage string
 		files       map[string]string
-		ran         int
+		ran, passes int
 	}{
-		{"a held story's tip", "held", map[string]string{"story.txt": "the story's change\n"}, 0},
-		{"a failing tip", "planned", map[string]string{"broken.txt": "the story broke it\n"}, 1},
+		{"a held story's tip", "held", map[string]string{"story.txt": "the story's change\n"}, 0, 2},
+		{"a failing tip", "planned", map[string]string{"broken.txt": "the story broke it\n"}, 1, 3},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -341,10 +344,10 @@ func TestVerifyStoryTipUnchecked(t *testing.T) {
 			head := v.storyHead(tip, map[string]string{"quote.txt": "expired\n"})
 			storyVerifyTask(t, f, head, tt.stage)
 			comments := len(f.State().Issues[0].Comments)
-			v.passes(2)
+			v.passes(tt.passes)
 			if v.checksRan() != tt.ran || pickStage(f, 1) != "stage:verifying" || len(f.State().Issues[0].Comments) != comments || v.runs() != 0 {
-				t.Fatalf("after two passes, the commands ran %d times, the task at %s with %d comments, claude %d times; want %d, verifying, %d, and never",
-					v.checksRan(), pickStage(f, 1), len(f.State().Issues[0].Comments), v.runs(), tt.ran, comments)
+				t.Fatalf("after %d passes, the commands ran %d times, the task at %s with %d comments, claude %d times; want %d, verifying, %d, and never",
+					tt.passes, v.checksRan(), pickStage(f, 1), len(f.State().Issues[0].Comments), v.runs(), tt.ran, comments)
 			}
 			v.quietPass("waiting for the tip")
 			v.quietPass("again")

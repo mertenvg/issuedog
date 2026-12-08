@@ -291,7 +291,7 @@ func TestFollowUpDigestReplay(t *testing.T) {
 		{"listed", followUpDigestReplayFake(nil, func(*githubtest.Fake) {}),
 			[]string{"PATCH /issues/1", "POST /issues/2/assignees"}, []string{"owner"}},
 		{"approved", followUpDigestReplayFake([]string{"owner"}, func(f *githubtest.Fake) { f.AddIssueReaction(2, "owner", "+1") }),
-			[]string{"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:intake", "DELETE /issues/2/assignees"}, nil},
+			[]string{"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:intake", "PATCH /issues/1", "DELETE /issues/2/assignees"}, nil},
 		{"closed", followUpDigestReplayFake([]string{"owner"}, func(f *githubtest.Fake) { f.CloseAs(2, "owner", "not_planned") }),
 			[]string{"DELETE /issues/2/assignees", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:intake"}, nil},
 	} {

@@ -89,7 +89,7 @@ func TestDigestHistoryFailsAtStart(t *testing.T) {
 		t.Errorf("writes = %q; want the edit that puts the marker back, and no digest created", got)
 	}
 	is := f.State().Issues
-	if len(is) != 2 || is[0].Body != want || is[1].Body != digestTaskEdited {
+	if len(is) != 2 || digestNoCounts(is[0].Body) != want || is[1].Body != digestTaskEdited {
 		t.Errorf("issues = %+v; want the one digest, its body put back as %q, and the task as the owner left it", is, want)
 	}
 	if !reflect.DeepEqual(visits, []int{task}) {
@@ -173,7 +173,7 @@ func TestDigestHistoryRenamed(t *testing.T) {
 	f.RenameIssue(1, "owner", "Renamed")
 	iterate(t, d)
 	is := f.State().Issues
-	if len(is) != 2 || is[1].Title != "issuedog digest" || is[1].Body != digestList || !is[1].Pinned {
+	if len(is) != 2 || is[1].Title != "issuedog digest" || digestNoCounts(is[1].Body) != digestList || !is[1].Pinned {
 		t.Fatalf("issues = %+v; want a new, pinned digest that lists nothing", is)
 	}
 	if !slices.Contains(visits, 1) || digestHistoryErrors(f, 1, "gone") != 1 {

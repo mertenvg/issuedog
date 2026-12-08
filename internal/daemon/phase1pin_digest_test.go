@@ -39,14 +39,21 @@ func phase1PinReady(f *githubtest.Fake, title string, labels ...string) int {
 // phase1PinMentioned checks that the digest, issue digest, lists want, as
 // digestRunItems gives them, which is the state error kind keyed key
 // alone, that it has no comment, and that its body mentions mertenvg once,
-// in the cc line under the error's entry.
+// in the cc line under the error's entry. The owner counts' marker, on its
+// own line before the identity marker, is left out, as it isn't what the
+// body shows.
 func phase1PinMentioned(t *testing.T, f *githubtest.Fake, digest int, kind, key string, want ...string) {
 	t.Helper()
-	body := f.State().Issues[digest-1].Body
+	body := digestNoCounts(f.State().Issues[digest-1].Body)
 	if got := digestRunItems(body); !slices.Equal(got, want) || !strings.Contains(body, "\n- State error `"+kind+"`, keyed `"+key+"`.\n") {
 		t.Errorf("items = %q, body %q; want %q, the %s error keyed %s", got, body, want, kind, key)
 	}
-	digestRunMentioned(t, f, digest, "the error listed", want)
+	if got, ok := digestRunMentions(body, digestRunOwner); !ok || !slices.Equal(got, want) {
+		t.Errorf("the error listed: entries with the cc line %q, alone %t, in body %q; want %q, and no other mention", got, ok, body, want)
+	}
+	if c := digestComments(f, digest); len(c) != 0 {
+		t.Errorf("the error listed: the digest's comments = %q; want none", c)
+	}
 }
 
 // phase1PinAck 👍s, as mertenvg, the state error kind with key on issue n,
@@ -117,6 +124,10 @@ func TestPhase1PinDigestTransition(t *testing.T) {
 	digestRunStep(t, f, d, "the first pass", "POST /issues", "POST /graphql", fmt.Sprintf("PATCH /issues/%d", digest))
 	f.AddComment(parent, digestRunOwner, "/hold")
 	iterate(t, d)
+	// The pass after the /hold's reads the child held, so the owner counts'
+	// marker gains the child's hold (the parent's came on the /hold's own
+	// pass, which read its command): the digest is edited.
+	digestRunStep(t, f, d, "the pass after the /hold", fmt.Sprintf("PATCH /issues/%d", digest))
 	digestRunStep(t, f, d, "an extra pass after the /hold")
 	if got := ivLabels(f, child); !slices.Equal(got, []string{"stage:held", "type:task"}) {
 		t.Fatalf("the child's labels %v after the /hold; want stage:held", got)

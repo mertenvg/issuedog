@@ -128,7 +128,7 @@ func TestDigestPinGraphQL404Replay(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got := digestWrites(f, 0); !reflect.DeepEqual(got, tc.writes) || !strings.HasPrefix(f.State().Issues[0].Body, tc.note) || f.State().Issues[0].Pinned ||
-				!strings.HasSuffix(f.State().Issues[0].Body, "\n\ncc @owner\n\n<!-- issuedog:digest -->") {
+				!strings.HasSuffix(digestNoCounts(f.State().Issues[0].Body), "\n\ncc @owner\n\n<!-- issuedog:digest -->") {
 				t.Fatalf("writes %q, body %q; want %q, under the note, the item with its cc line, and no pin", got, f.State().Issues[0].Body, tc.writes)
 			}
 			githubtest.Replay(t, setup, pass)

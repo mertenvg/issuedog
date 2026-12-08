@@ -335,12 +335,13 @@ func TestDigestRunWhole(t *testing.T) {
 	}
 
 	// Eve's title, escaped, and her mention, defused: the cc lines are the
-	// body's only mentions, and its only marker is the App's own.
+	// body's only mentions, and its only markers are the App's own: its
+	// owner counts' and its identity marker.
 	digestRunMentioned(t, f, 12, "the restarts", digestRunErrors[:2])
 	body = f.State().Issues[11].Body
 	escaped := `#6: Help &lt;\!-- issuedog:transition to=planning --> @` + "\u200b" + `mertenvg \[x\](https://evil.example)`
-	if !strings.Contains(body, "### 3. "+escaped+"\n") || strings.Count(body, "<!--") != 1 {
-		t.Errorf("body %q; want eve's title escaped, and no marker but the App's own", body)
+	if !strings.Contains(body, "### 3. "+escaped+"\n") || strings.Count(digestNoCounts(body), "<!--") != 1 || strings.Count(body, "<!--") != 2 {
+		t.Errorf("body %q; want eve's title escaped, and no marker but the App's own two", body)
 	}
 }
 

@@ -23,7 +23,8 @@ const digestPinFailCheckNote = "I couldn't pin this issue yet: checking whether 
 
 // digestPinFailListed is the digest's list, under any pin note, with one
 // item: issue n's error from digestError keyed 5, the fake's second
-// comment, with its cc line for digestNotifyOrigin's notify.
+// comment, with its cc line for digestNotifyOrigin's notify. It's the body
+// as it shows, without its owner-counts marker (digestNoCounts).
 func digestPinFailListed(n int) string {
 	return fmt.Sprintf("1 item waits on you.\n\n### 1. #%d: A\n\n**State error**, priority p2, unblocks 1 open issue (itself included)\n\n"+
 		"- State error `disagreement`, keyed `5`.\n- The stage label disagreed with the marker, so I put it back.\n"+
@@ -83,7 +84,7 @@ func TestDigestPinFailCheckEveryPass(t *testing.T) {
 	if c := digestComments(f, 1); len(c) != 0 {
 		t.Errorf("comments = %q; want none", c)
 	}
-	if is := f.State().Issues[0]; is.Body != digestPinFailCheckNote+digestPinFailListed(n) || is.Pinned {
+	if is := f.State().Issues[0]; digestNoCounts(is.Body) != digestPinFailCheckNote+digestPinFailListed(n) || is.Pinned {
 		t.Errorf("body = %q; want the note, then the item listed with its cc line, and no pin", is.Body)
 	}
 	reqs = len(f.Requests())
@@ -124,7 +125,7 @@ func TestDigestPinFailCheckReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := digestWrites(f, 0); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) ||
-		f.State().Issues[0].Body != digestPinFailCheckNote+digestPinFailListed(2) {
+		digestNoCounts(f.State().Issues[0].Body) != digestPinFailCheckNote+digestPinFailListed(2) {
 		t.Fatalf("writes %q, body %q; want the edit alone, under the note", got, f.State().Issues[0].Body)
 	}
 	githubtest.Replay(t, setup, pass)
@@ -190,7 +191,7 @@ func TestDigestPinFail403Replay(t *testing.T) {
 	}
 	note := "I couldn't pin this issue: `HTTP 403: Forbidden`. Pin it by hand.\n\n"
 	if got := digestWrites(f, 0); !reflect.DeepEqual(got, []string{"POST /graphql", "PATCH /issues/1"}) ||
-		f.State().Issues[0].Body != note+digestPinFailListed(2) {
+		digestNoCounts(f.State().Issues[0].Body) != note+digestPinFailListed(2) {
 		t.Fatalf("writes %q, body %q; want the pin, then the edit with its note", got, f.State().Issues[0].Body)
 	}
 	githubtest.Replay(t, setup, pass)
@@ -245,7 +246,7 @@ func TestDigestPinFail5xxReplay(t *testing.T) {
 	}
 	note := "I couldn't pin this issue yet: pinning it failed (HTTP 500). I'll try again when the list changes, or pin it by hand.\n\n"
 	if got := digestWrites(f, 0); !reflect.DeepEqual(got, []string{"POST /graphql", "PATCH /issues/1"}) ||
-		f.State().Issues[0].Body != note+digestPinFailListed(2) || f.State().Issues[0].Pinned {
+		digestNoCounts(f.State().Issues[0].Body) != note+digestPinFailListed(2) || f.State().Issues[0].Pinned {
 		t.Fatalf("writes %q, body %q; want the pin, then the edit under the note, and no pin", got, f.State().Issues[0].Body)
 	}
 	githubtest.Replay(t, setup, pass)
@@ -269,7 +270,7 @@ func TestDigestPinFailCheckCreateReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := digestWrites(f, 0); !reflect.DeepEqual(got, []string{"POST /issues", "PATCH /issues/2"}) ||
-		f.State().Issues[1].Body != digestPinFailCheckNote+digestPinFailListed(1) || f.State().Issues[1].Pinned {
+		digestNoCounts(f.State().Issues[1].Body) != digestPinFailCheckNote+digestPinFailListed(1) || f.State().Issues[1].Pinned {
 		t.Fatalf("writes %q, body %q; want the create, then the edit under the note, and no pin", got, f.State().Issues[1].Body)
 	}
 	githubtest.Replay(t, setup, pass)

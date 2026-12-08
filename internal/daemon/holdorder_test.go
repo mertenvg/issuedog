@@ -157,7 +157,7 @@ func TestHoldOrderRun(t *testing.T) {
 
 			hold := f.AddComment(a, "owner", "/hold")
 			resume := f.AddComment(j, "owner", "/resume")
-			l.step("A's /hold", slices.Concat(holdOrderMoves(a, "ready"), []string{discRunReact(hold)})...)
+			l.step("A's /hold", slices.Concat(holdOrderMoves(a, "ready"), []string{discRunReact(hold), "PATCH /issues/1"})...)
 			l.step("J's /resume", slices.Concat(holdOrderMoves(k, "held"), holdOrderMoves(j, "held"), []string{discRunReact(resume)})...)
 			for n, want := range map[int]string{a: "stage:held", j: "stage:ready", k: "stage:ready"} {
 				if got := ivLabels(f, n); !slices.Equal(got, []string{want, "type:task"}) {
@@ -188,6 +188,7 @@ func TestHoldOrderRunRejectedAbove(t *testing.T) {
 	f := discRunRaceFamily(false)(t)
 	a, j, k := discRunRaceIssues(false)
 	l := newDiscRunLoop(t, f)
+	l.counted("the first pass")
 	l.quiet("all at ready")
 	resume := f.AddComment(a, "owner", "/resume")
 	hold := f.AddComment(j, "owner", "/hold")
@@ -196,7 +197,10 @@ func TestHoldOrderRunRejectedAbove(t *testing.T) {
 	if body := newestComment(f, a); !strings.Contains(body, fmt.Sprintf("reason=rejected cmd=%d ", resume)) {
 		t.Errorf("#%d: newest comment %q; want A's /resume rejected", a, body)
 	}
-	l.step("J's /hold", slices.Concat(holdOrderMoves(k, "ready"), holdOrderMoves(j, "ready"), []string{discRunReact(hold)})...)
+	l.step("J's /hold", slices.Concat(holdOrderMoves(k, "ready"), holdOrderMoves(j, "ready"), []string{discRunReact(hold), "PATCH /issues/1"})...)
+	// What J's /hold touched is counted as held on the next pass, which
+	// reads it again.
+	l.counted("the pass after J's /hold")
 	l.quiet("J and K held")
 }
 
@@ -226,6 +230,8 @@ func holdOrderRejectedAboveBuild(t *testing.T, l *discRunLoop, before, cmd strin
 	t.Helper()
 	a, j, _ := discRunRaceIssues(false)
 	switch before {
+	case "":
+		l.counted("the first pass")
 	case "J's /hold":
 		discRunRaceHeld(t, l, false)
 	case "mallory":
@@ -282,8 +288,12 @@ func TestHoldOrderRunRejectedAboveReplay(t *testing.T) {
 			for _, n := range tc.moved {
 				want = append(want, holdOrderMoves(n, tc.from)...)
 			}
-			l.step("the restart's pass, which handles J's command, then posts the reply again",
-				append(want, discRunReact(onJ), fmt.Sprintf("POST /issues/%d/comments", a))...)
+			want = append(want, discRunReact(onJ), fmt.Sprintf("POST /issues/%d/comments", a))
+			if tc.cmd == "/hold" {
+				// The digest's edit for the hold J's /hold counts.
+				want = append(want, "PATCH /issues/1")
+			}
+			l.step("the restart's pass, which handles J's command, then posts the reply again", want...)
 			if body := newestComment(f, a); !strings.Contains(body, "I didn't apply this command: "+tc.reason+".") {
 				t.Errorf("#%d: newest comment %q; want the clean run's reason, %q", a, body, tc.reason)
 			}
@@ -391,7 +401,7 @@ func holdOrderRunTrustedSince(t *testing.T, aLow bool) {
 	l.o.commit(".github/CODEOWNERS", "* @owner @eve\n")
 	resume := f.AddComment(j, "owner", "/resume")
 	l.step("J's /resume waits")
-	l.step("eve's /hold", slices.Concat(holdOrderMoves(a, "ready"), []string{discRunReact(eve)})...)
+	l.step("eve's /hold", slices.Concat(holdOrderMoves(a, "ready"), []string{discRunReact(eve), "PATCH /issues/1"})...)
 	l.step("J's /resume", slices.Concat(holdOrderMoves(k, "held"), holdOrderMoves(j, "held"), []string{discRunReact(resume)})...)
 	for n, want := range map[int]string{a: "stage:held", j: "stage:ready", k: "stage:ready"} {
 		if got := ivLabels(f, n); !slices.Equal(got, []string{want, "type:task"}) {
@@ -515,7 +525,7 @@ func TestHoldOrderRunNotDigest(t *testing.T) {
 
 	hold := f.AddComment(a, "owner", "/hold")
 	resume := f.AddComment(j, "owner", "/resume")
-	l.step("A's /hold", slices.Concat(holdOrderMoves(a, "ready"), []string{discRunReact(hold)})...)
+	l.step("A's /hold", slices.Concat(holdOrderMoves(a, "ready"), []string{discRunReact(hold), "PATCH /issues/1"})...)
 	l.step("J's /resume", slices.Concat(holdOrderMoves(k, "held"), holdOrderMoves(j, "held"), []string{discRunReact(resume)})...)
 	for n, want := range map[int]string{a: "stage:held", j: "stage:ready", k: "stage:ready"} {
 		if got := ivLabels(f, n); !slices.Equal(got, []string{want, "type:task"}) {

@@ -635,8 +635,16 @@ func TestPRMergeReviewWaitsForTip(t *testing.T) {
 	if is := f.State().Issues[bug-1]; !slices.Contains(is.Labels, "type:bug") || is.Parent != 2 {
 		t.Fatalf("#%d = %+v; want the bug the broken tip filed under the story", bug, is)
 	}
-	f.ReviewPR(pr, wholeRunOwner, github.ReviewChangesRequested, "Rename it.", nil)
+	// The next pass's step 1 is the first to read the bug, whose owner
+	// counts' entry it adds to the digest's marker: that pass edits the
+	// digest, #3, and nothing else, before the review.
 	writes := len(f.Writes())
+	v.pass()
+	if got := digestWrites(f, writes); !slices.Equal(got, []string{"PATCH /issues/3"}) {
+		t.Fatalf("the pass reading the bug back wrote %q; want only the digest's edit for its owner counts", got)
+	}
+	f.ReviewPR(pr, wholeRunOwner, github.ReviewChangesRequested, "Rename it.", nil)
+	writes = len(f.Writes())
 	v.pass()
 	if pickStage(f, 1) != "stage:pr-open" || len(f.Writes()) != writes {
 		t.Fatalf("the review's pass left the task at %s, and wrote %+v; want pr-open, and nothing", pickStage(f, 1), f.Writes()[writes:])

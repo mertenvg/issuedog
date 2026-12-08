@@ -227,9 +227,14 @@ func TestReplanRun(t *testing.T) {
 	l.step("S1's plan", 2, "PATCH /issues/2", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:planning")
 	l.step("S2's plan", 3, slices.Concat(childWrites(3, 6), []string{recordWrite(3), "PATCH /issues/3",
 		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:planning"})...)
-	l.step("S3's plan", 4, slices.Concat(childWrites(4, 7, 8, 9), blockWrites(8, 8), []string{recordWrite(4), "PATCH /issues/4",
+	// Each pass's step 1 reads the tasks the pass before filed, so the
+	// owner counts' marker gains their entries and the digest is edited:
+	// S3's plan for S1's #6, S3's tasks, whose edit lists #9 too, for S2's
+	// #7 to #9, and the pass after for S3's #10.
+	l.step("S3's plan", 4, slices.Concat(childWrites(4, 7, 8, 9), blockWrites(8, 8), []string{recordWrite(4), "PATCH /issues/4", "PATCH /issues/2",
 		"POST /issues/5/comments", "POST /issues/5/labels", "DELETE /issues/5/labels/stage:planning"})...)
 	l.step("S3's tasks", 4, slices.Concat(childWrites(5, 10), []string{recordWrite(5), "PATCH /issues/5", "PATCH /issues/2", "POST /issues/9/assignees"})...)
+	l.step("S3's tasks read", 4, "PATCH /issues/2")
 	for n, subs := range map[int][]int{1: {3, 4, 5}, 3: {6}, 4: {7, 8, 9}, 5: {10}} {
 		if is := f.State().Issues[n-1]; !slices.Contains(is.Labels, "stage:planned") || !slices.Equal(is.SubIssues, subs) || len(records(is)) != 1 {
 			t.Fatalf("the setup: #%d is labelled %v, with sub-issues %v and records %q; want it planned, with %v and one record", n, is.Labels, is.SubIssues, records(is), subs)

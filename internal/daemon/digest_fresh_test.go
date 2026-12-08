@@ -101,10 +101,11 @@ func digestFreshNoReads(t *testing.T, f *githubtest.Fake, step string, from int)
 // leaves the digest as it was. The listing's pass ranks #3 first, as it
 // blocks two open issues, and writes the digest once, reading no issue and
 // no dependency listing. #4's close moves no updated_at of #3's either, so
-// the next listing's pass takes #3's count down to one. Once the polls
-// and a listing have caught up with that write, a listing's pass with
-// nothing changed makes no request but conditional GETs answered 304, and
-// writes nothing.
+// the pass after it edits the digest only to drop #4's entry from the owner
+// counts' marker, and the next listing's pass takes #3's count down to one.
+// Once the polls and a listing have caught up with that write, a listing's
+// pass with nothing changed makes no request but conditional GETs answered
+// 304, and writes nothing.
 func TestDigestFreshListedBlocking(t *testing.T) {
 	t.Parallel()
 	o := digestNotifyOrigin(t)
@@ -134,7 +135,17 @@ func TestDigestFreshListedBlocking(t *testing.T) {
 	f.Advance(transferUnlistedWait)
 	step("the listing's pass", []string{"PATCH /issues/1"}, fmt.Sprintf("#%d State error p2 3", digestFreshNewer), older)
 	f.Close(digestFreshBlockedA)
-	step("the pass after #4's close", nil, fmt.Sprintf("#%d State error p2 3", digestFreshNewer), older)
+	// #4 leaves the pipeline, so its entry, with nothing counted and no
+	// story to sum it, goes from the owner counts' marker: the digest is
+	// edited for that alone, and what it shows is as it was.
+	shown := digestNoCounts(f.State().Issues[0].Body)
+	step("the pass after #4's close", []string{"PATCH /issues/1"}, fmt.Sprintf("#%d State error p2 3", digestFreshNewer), older)
+	if got := digestNoCounts(f.State().Issues[0].Body); got != shown {
+		t.Errorf("the pass after #4's close: the digest shows %q; want it as it was, %q", got, shown)
+	}
+	if _, ok := ownerMarker(t, f.State().Issues[0].Body)[digestFreshBlockedA]; ok {
+		t.Errorf("the pass after #4's close: #%d's entry is still in the owner counts' marker; want it gone", digestFreshBlockedA)
+	}
 	f.Advance(transferUnlistedWait)
 	step("the next listing's pass", []string{"PATCH /issues/1"}, fmt.Sprintf("#%d State error p2 2", digestFreshNewer), older)
 	step("the pass after", nil, fmt.Sprintf("#%d State error p2 2", digestFreshNewer), older)

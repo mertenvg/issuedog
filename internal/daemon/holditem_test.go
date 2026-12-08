@@ -118,7 +118,7 @@ func TestHoldItemListedAndAssigned(t *testing.T) {
 	if l := f.State().Issues[1].Labels; !slices.Equal(l, []string{"stage:ready"}) {
 		t.Fatalf("labels %q; want the owner's ready to stand", l)
 	}
-	if body := f.State().Issues[0].Body; body != digestList {
+	if body := f.State().Issues[0].Body; digestNoCounts(body) != digestList {
 		t.Errorf("digest body %q; want nothing listed once the trigger is resolved", body)
 	}
 	if got := assignees(f, 2); len(got) != 0 {
@@ -140,7 +140,7 @@ func TestHoldItemMentionsUnmentioned(t *testing.T) {
 	f, o := holdItemOwnerHeld(t), digestNotifyOrigin(t)
 	d := holdItemDaemon(t, f, o)
 	iterate(t, d)
-	if body := f.State().Issues[0].Body; body != digestList || len(assignees(f, 2)) != 0 {
+	if body := f.State().Issues[0].Body; digestNoCounts(body) != digestList || len(assignees(f, 2)) != 0 {
 		t.Errorf("digest body %q, #2's assignees %q; want nothing listed or assigned for an owner hold alone", body, assignees(f, 2))
 	}
 	c := f.AddComment(2, "mallory", "Wait.")
@@ -179,7 +179,7 @@ func TestHoldItemMentionsUnmentioned(t *testing.T) {
 // §9.4).
 func holdItemMentioned(t *testing.T, f *githubtest.Fake, step string) {
 	t.Helper()
-	body := f.State().Issues[0].Body
+	body := digestNoCounts(f.State().Issues[0].Body)
 	if !strings.HasSuffix(body, "- Answer here: https://github.com/o/r/issues/2\n\ncc @owner\n\n<!-- issuedog:digest -->") || strings.Count(body, "cc @") != 1 {
 		t.Errorf("%s: digest body %q; want #2's entry to end in the one cc line", step, body)
 	}

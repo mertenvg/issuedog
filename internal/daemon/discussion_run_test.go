@@ -216,8 +216,17 @@ func (l *discRunLoop) ctx(n int) map[string]string {
 	return files
 }
 
-// digest is the digest's body, issue 1's.
-func (l *discRunLoop) digest() string { return l.f.State().Issues[0].Body }
+// digest is the digest's body, issue 1's, without its owner-counts marker,
+// which changes with any issue's counts: what it shows the owner.
+func (l *discRunLoop) digest() string { return digestNoCounts(l.f.State().Issues[0].Body) }
+
+// counted runs one Iterate, whose only write must be the digest's edit for
+// the owner counts it reads: its owner-counts marker changes with any
+// issue's counts, as on the first pass, which caches every issue's.
+func (l *discRunLoop) counted(name string) {
+	l.t.Helper()
+	l.step(name+", the owner counts", "PATCH /issues/1")
+}
 
 // mentioned checks that the digest has no comment, and a cc line only if
 // cc: then one, under issue n's entry, the last, after its link (SPEC
@@ -286,7 +295,7 @@ func discRunHeld(t *testing.T, l *discRunLoop) int64 {
 	f := l.f
 	rev := discRunFind(t, f, 2, "issuedog:revision rev=1")
 	hold := f.AddComment(2, "owner", "/hold")
-	l.step("the owner's /hold", "POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:spec-review", discRunReact(hold))
+	l.step("the owner's /hold", "POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:spec-review", discRunReact(hold), "PATCH /issues/1")
 	want := moved("On hold by `/hold`, from `spec-review`.", fmt.Sprintf("from=spec-review to=held at=spec-review reason=owner cmd=%d seen=%d", hold, rev))
 	if got := l.added(2); !slices.Equal(got, []string{want}) || !slices.Equal(ivLabels(f, 2), []string{"stage:held", "type:epic"}) {
 		t.Fatalf("#2: new comments %q, labels %q; want the owner hold", got, ivLabels(f, 2))
@@ -449,7 +458,7 @@ func TestDiscRunWhole(t *testing.T) {
 	// The /approve that waited applies at spec-review, and owner is
 	// unassigned at planning.
 	l.step("the /approve that waited", "POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:spec-review", discRunReact(approve),
-		"DELETE /issues/2/assignees")
+		"PATCH /issues/1", "DELETE /issues/2/assignees")
 	if got, want := l.added(2), []string{moved("Revision 1 of the spec is approved, by owner's `/approve`.",
 		fmt.Sprintf("from=spec-review to=planning rev=1 body=%s cmd=%d seen=%d", h, approve, approve))}; !slices.Equal(got, want) {
 		t.Errorf("#2's new comments %q; want %q", got, want)
@@ -666,7 +675,7 @@ func TestDiscRunParentResume(t *testing.T) {
 	hold := f.AddComment(2, "owner", "/hold")
 	l.step("the epic's /hold", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:ready",
 		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:ready",
-		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(hold))
+		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(hold), "PATCH /issues/1")
 	for _, n := range []int{3, 4} {
 		want := moved("On hold by `/hold` on #2, from `ready`.", fmt.Sprintf("from=ready to=held at=ready reason=owner cmd=%d seen=%d", hold, entries[n]))
 		if got := l.added(n); !slices.Equal(got, []string{want}) {
@@ -871,7 +880,7 @@ func TestDiscRunCounterAndResume(t *testing.T) {
 	discRunNoReaction(t, f, 2, "/approve")
 	h := state.BodyHash(discRunBody)
 	l.step("the second pass", "POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:spec-review", discRunReact(approve),
-		"DELETE /issues/2/assignees")
+		"PATCH /issues/1", "DELETE /issues/2/assignees")
 	if got, want := l.added(2), []string{moved("Revision 1 of the spec is approved, by owner's `/approve`.",
 		fmt.Sprintf("from=spec-review to=planning rev=1 body=%s cmd=%d seen=%d", h, approve, approve))}; !slices.Equal(got, want) {
 		t.Errorf("#2's new comments %q; want %q", got, want)
@@ -980,10 +989,11 @@ func TestDiscRunMergeThenReopen(t *testing.T) {
 	t.Parallel()
 	f := discRunTasks(t)
 	l := newDiscRunLoop(t, f)
+	l.counted("the first pass")
 	l.quiet("the first passes")
 	entry := discRunFind(t, f, 2, "to=pr-open")
 	f.CloseByPullRequest(2, "mallory", githubtest.ClosingPR{Merged: true})
-	l.step("mallory's merge", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:pr-open")
+	l.step("mallory's merge", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:pr-open", "PATCH /issues/1")
 	if is := f.State().Issues[1]; !is.Closed || !slices.Equal(ivLabels(f, 2), []string{"stage:completed", "type:task"}) || len(l.added(2)) != 0 {
 		t.Errorf("#2 = %+v; want it closed at stage:completed, with no comment", is)
 	}
@@ -995,7 +1005,7 @@ func TestDiscRunMergeThenReopen(t *testing.T) {
 		}
 	}
 	reopen := f.ReopenBy(2, "owner")
-	l.step("the owner's reopen", "POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:completed")
+	l.step("the owner's reopen", "POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:completed", "PATCH /issues/1")
 	if got, want := l.added(2), []string{closingHeld("`owner`", reopen, "pr-open", entry)}; !slices.Equal(got, want) {
 		t.Errorf("#2's new comments %q; want %q", got, want)
 	}
@@ -1021,6 +1031,7 @@ func TestDiscRunForbiddenCloser(t *testing.T) {
 	t.Parallel()
 	f := discRunTasks(t)
 	l := newDiscRunLoop(t, f)
+	l.counted("the first pass")
 	l.quiet("the first passes")
 	const bot = "github-project-automation[bot]"
 	event := f.CloseByProject(3, bot)
@@ -1053,12 +1064,18 @@ func TestDiscRunGraphQLDown(t *testing.T) {
 	t.Parallel()
 	f := discRunTasks(t)
 	l := newDiscRunLoop(t, f)
+	l.counted("the first pass")
 	l.quiet("the first passes")
 	entry := discRunFind(t, f, 3, "to=ready")
 	event := f.CloseBy(3, "mallory")
 	for i := range 3 {
 		f.FailGraphQL("boom")
-		l.fail(fmt.Sprintf("pass %d without GraphQL", i+1), []string{"boom"})
+		// The first drops #3's counts from the digest's marker, as #3 left.
+		var want []string
+		if i == 0 {
+			want = []string{"PATCH /issues/1"}
+		}
+		l.fail(fmt.Sprintf("pass %d without GraphQL", i+1), []string{"boom"}, want...)
 		if is := f.State().Issues[2]; !is.Closed || !slices.Equal(ivLabels(f, 3), []string{"stage:ready", "type:task"}) {
 			t.Fatalf("#3 = %+v; want it closed, unjudged", is)
 		}
@@ -1315,6 +1332,7 @@ func TestDiscRunParentDeletion(t *testing.T) {
 			f := discRunFamily(t)
 			note := f.AddComment(2, "owner", "Plan note.")
 			l := newDiscRunLoop(t, f, discRunUnchanged)
+			l.counted("the first pass")
 			l.quiet("the first passes")
 			entries := map[int]int64{2: discRunFind(t, f, 2, "issuedog:transition"), 3: discRunFind(t, f, 3, "issuedog:transition")}
 			m := f.AddComment(3, "mallory", "Wait.")
@@ -1400,7 +1418,7 @@ func TestDiscRunHiddenHold(t *testing.T) {
 			hold := f.AddComment(2, "owner", "/hold")
 			l.step("#2's /hold", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:ready",
 				"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:ready",
-				"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(hold))
+				"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(hold), "PATCH /issues/1")
 			own := f.AddComment(3, "owner", "/hold")
 			l.step("#3's own /hold", discRunReact(own))
 			var key string // the edit's or the deletion's
@@ -1606,7 +1624,7 @@ func TestDiscRunReplay(t *testing.T) {
 			f.AddComment(2, "owner", "/hold")
 			l.step("the epic's /hold", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:ready",
 				"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:ready",
-				"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(discRunFind(t, f, 2, "/hold")))
+				"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(discRunFind(t, f, 2, "/hold")), "PATCH /issues/1")
 			own3, own4 := f.AddComment(3, "owner", "/hold"), f.AddComment(4, "owner", "/hold")
 			f.AddComment(3, "mallory", "Wait.")
 			l.step("the tasks' /holds and mallory's comment", discRunReact(own3), discRunReact(own4), "PATCH /issues/1", "POST /issues/3/assignees")
@@ -1650,7 +1668,7 @@ func discRunRaceHeld(t *testing.T, l *discRunLoop, aLow bool) int64 {
 	_, j, k := discRunRaceIssues(aLow)
 	own := l.f.AddComment(j, "owner", "/hold")
 	l.step("J's /hold", fmt.Sprintf("POST /issues/%d/comments", k), fmt.Sprintf("POST /issues/%d/labels", k), fmt.Sprintf("DELETE /issues/%d/labels/stage:ready", k),
-		fmt.Sprintf("POST /issues/%d/comments", j), fmt.Sprintf("POST /issues/%d/labels", j), fmt.Sprintf("DELETE /issues/%d/labels/stage:ready", j), discRunReact(own))
+		fmt.Sprintf("POST /issues/%d/comments", j), fmt.Sprintf("POST /issues/%d/labels", j), fmt.Sprintf("DELETE /issues/%d/labels/stage:ready", j), discRunReact(own), "PATCH /issues/1")
 	return own
 }
 
@@ -1693,7 +1711,7 @@ func TestDiscRunHoldResumeRace(t *testing.T) {
 				// A's /hold touches J and K (Applier.Touched), so they wait
 				// for the next pass, which handles J's /resume, and touches
 				// K, which then waits for the pass after.
-				l.step("the race, A's pass first", slices.Concat(moves(a, "ready"), []string{discRunReact(hold)})...)
+				l.step("the race, A's pass first", slices.Concat(moves(a, "ready"), []string{discRunReact(hold), "PATCH /issues/1"})...)
 				l.step("J's /resume, after A's /hold", post(k), post(j), discRunReact(resume), post(j))
 				if got := l.added(j); len(got) != 2 || got[1] != heldRecord ||
 					!strings.HasPrefix(got[0], "This `/resume` ended the holds on this issue from before it, but it stays on hold by a `/hold` posted after it, "+
@@ -1713,12 +1731,15 @@ func TestDiscRunHoldResumeRace(t *testing.T) {
 				}
 			} else {
 				l.step("the race, J's pass first", slices.Concat(moves(k, "held"), moves(j, "held"), []string{discRunReact(resume)},
-					moves(j, "ready"), moves(k, "ready"), moves(a, "ready"), []string{discRunReact(hold)})...)
+					moves(j, "ready"), moves(k, "ready"), moves(a, "ready"), []string{discRunReact(hold), "PATCH /issues/1"})...)
 				for _, n := range []int{j, k} {
 					if got := l.added(n); len(got) != 2 || !strings.Contains(got[1], fmt.Sprintf("reason=owner cmd=%d ", hold)) {
 						t.Errorf("#%d's new comments %q; want J's /resume's move, then A's /hold's", n, got)
 					}
 				}
+				// J and K, which A's /hold touched, are counted as held on the
+				// next pass, which reads them again.
+				l.counted("the pass after the race")
 			}
 			for _, n := range []int{a, j, k} {
 				if got := ivLabels(f, n); !slices.Equal(got, []string{"stage:held", "type:task"}) {

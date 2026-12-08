@@ -136,7 +136,7 @@ func TestDigestHistoryGoneCandidate(t *testing.T) {
 	if w := digestWrites(f, from); !slices.Contains(w, "PATCH /issues/1") || slices.Contains(w, "POST /issues") {
 		t.Errorf("writes = %q; want the edit that puts the marker back, and no digest created", w)
 	}
-	if is := f.State().Issues; len(is) != 2 || is[0].Body != want || is[1].Body != digestTaskEdited {
+	if is := f.State().Issues; len(is) != 2 || digestNoCounts(is[0].Body) != want || is[1].Body != digestTaskEdited {
 		t.Errorf("issues = %+v; want the one digest, its body put back as %q, and the task as the owner left it", is, want)
 	}
 	if got := daemon.DigestHistoryDigests(d); !reflect.DeepEqual(visits, []int{task}) || !reflect.DeepEqual(got, []int{1}) {
@@ -253,7 +253,7 @@ func TestDigestHistoryHeldItems(t *testing.T) {
 	f.EditBody(task, "owner", digestTaskEdited)
 	f.RenameIssue(task, "owner", "issuedog digest")
 	f.FailGraphQL(digestHistoryFailure)
-	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) || f.State().Issues[0].Body != digestList {
+	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) || digestNoCounts(f.State().Issues[0].Body) != digestList {
 		t.Errorf("writes %q, body %q; want the body edit alone, to list nothing", got, f.State().Issues[0].Body)
 	}
 	digestPass(t, f, d)

@@ -106,7 +106,7 @@ func TestDigestRewriteNewError(t *testing.T) {
 	}
 	body := f.State().Issues[0].Body
 	link := fmt.Sprintf("- Answer here: https://github.com/o/r/issues/%d#issuecomment-1002\n\ncc @owner\n\n<!-- issuedog:digest -->", n)
-	if !strings.Contains(body, fmt.Sprintf("### 1. #%d: Broken \\[x\\](https://evil.example)\n", n)) || !strings.HasSuffix(body, link) ||
+	if !strings.Contains(body, fmt.Sprintf("### 1. #%d: Broken \\[x\\](https://evil.example)\n", n)) || !strings.HasSuffix(digestNoCounts(body), link) ||
 		strings.Count(body, "@owner") != 1 || !f.State().Issues[0].Pinned {
 		t.Errorf("body = %q; want the error listed, its title escaped, its link followed by the cc line, the only mention, and the marker", body)
 	}
@@ -143,7 +143,7 @@ func TestDigestRewriteRound(t *testing.T) {
 	if got := digestPass(t, f, d); !slices.Contains(got, "PATCH /issues/1") || slices.Contains(got, "POST /issues/1/comments") {
 		t.Errorf("writes on the answer = %q; want the body edit, and no comment", got)
 	}
-	if body := f.State().Issues[0].Body; body != digestList || len(f.State().Issues[0].Comments) != 0 {
+	if body := f.State().Issues[0].Body; digestNoCounts(body) != digestList || len(f.State().Issues[0].Comments) != 0 {
 		t.Errorf("body %q, comments %+v; want nothing listed, and no comment", body, f.State().Issues[0].Comments)
 	}
 }
@@ -293,7 +293,7 @@ func TestDigestRewriteCreate(t *testing.T) {
 	if created := f.Writes()[0].Body; !strings.Contains(created, "1 item waits on you.") || !strings.Contains(created, `\n\ncc @owner\n\n`) {
 		t.Errorf("the create's body = %s; want the item listed, with its cc line", created)
 	}
-	if body := f.State().Issues[1].Body; !strings.HasPrefix(body, "1 item waits on you.") || !strings.HasSuffix(body, "\n\ncc @owner\n\n<!-- issuedog:digest -->") {
+	if body := f.State().Issues[1].Body; !strings.HasPrefix(body, "1 item waits on you.") || !strings.HasSuffix(digestNoCounts(body), "\n\ncc @owner\n\n<!-- issuedog:digest -->") {
 		t.Errorf("body = %q; want the item listed, with its cc line, and no pin note", body)
 	}
 	if comments := digestComments(f, 2); len(comments) != 0 {
@@ -586,7 +586,7 @@ func TestDigestRewritePinCheckFails(t *testing.T) {
 		"- React 👍 to the error comment to acknowledge it.\n- Answer here: https://github.com/o/r/issues/%d#issuecomment-1002\n\n"+
 		"<!-- issuedog:digest -->", n, n)
 	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"POST /graphql", "PATCH /issues/1"}) || !f.State().Issues[0].Pinned ||
-		f.State().Issues[0].Body != want {
+		digestNoCounts(f.State().Issues[0].Body) != want {
 		t.Errorf("writes %q, issue %+v; want it pinned once the list changed, and the body %q, without the note", got, f.State().Issues[0], want)
 	}
 }
@@ -630,13 +630,23 @@ func TestDigestRewriteDirtyError(t *testing.T) {
 	var visits []int
 	d := digestDaemon(t, f, newOrigin(t), &visits)
 	var passes [][]int
+	var writes [][]string
 	for range 4 {
 		visits = nil
+		from := len(f.Writes())
 		iterate(t, d)
 		passes = append(passes, visits)
+		writes = append(writes, digestWrites(f, from))
 	}
-	if w := digestWrites(f, 0); slices.Contains(w, "PATCH /issues/1") || len(passes[3]) != 0 {
-		t.Errorf("writes %q, visits by pass %v; want the digest never edited, and no visit once settled", w, passes)
+	// The first pass's one digest edit is the owner counts' marker, which
+	// gains #n's entry, with nothing counted: the dirty error isn't one.
+	want := [][]string{{fmt.Sprintf("PATCH /issues/comments/%d", id), "PATCH /issues/1"}, nil, nil, nil}
+	if !reflect.DeepEqual(writes, want) || len(passes[3]) != 0 {
+		t.Errorf("writes by pass %q, visits by pass %v; want %q, the digest edited once, and no visit once settled", writes, passes, want)
+	}
+	body := f.State().Issues[0].Body
+	if e, ok := ownerMarker(t, body)[n]; digestNoCounts(body) != digestList || !ok || len(e["c"].(map[string]any)) != 0 {
+		t.Errorf("body = %q, marker %v; want nothing listed, and #%d's entry with nothing counted", body, ownerMarker(t, body), n)
 	}
 }
 

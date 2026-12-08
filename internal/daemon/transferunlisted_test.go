@@ -537,10 +537,12 @@ func transferUnlistedRestorePass(t *testing.T, o *origin) func(*githubtest.Fake)
 }
 
 // The listing's pass that brings back a wrongly dropped issue rewrites
-// the digest with its item again, as the drop's pass rewrote it without:
-// those two writes are the passes' only ones, and both are safe to run
-// again after a crash, as a restart's first pass, which reads the issue
-// as any other, rewrites the digest with its item, or finds it so.
+// the digest with its item again, as the drop's pass rewrote it without.
+// Before them, the first pass rewrites it too, as its owner counts'
+// marker gains issue 3, filed after the body was written: those three
+// writes are the passes' only ones, and all are safe to run again after a
+// crash, as a restart's first pass, which reads the issue as any other,
+// rewrites the digest with its item, or finds it so.
 func TestTransferUnlistedRestoreReplay(t *testing.T) {
 	t.Parallel()
 	o := digestNotifyOrigin(t)
@@ -552,8 +554,8 @@ func TestTransferUnlistedRestoreReplay(t *testing.T) {
 	if err := transferUnlistedRestorePass(t, o)(f); err != nil {
 		t.Fatal(err)
 	}
-	if got := digestWrites(f, 0); !slices.Equal(got, []string{"PATCH /issues/1", "PATCH /issues/1"}) {
-		t.Fatalf("the passes wrote %q; want the digest's two rewrites, without 2's item and with it", got)
+	if got := digestWrites(f, 0); !slices.Equal(got, []string{"PATCH /issues/1", "PATCH /issues/1", "PATCH /issues/1"}) {
+		t.Fatalf("the passes wrote %q; want the digest's three rewrites, with 3's owner counts, without 2's item and with it", got)
 	}
 	if items := digestRunItems(f.State().Issues[0].Body); !slices.Equal(items, want) {
 		t.Errorf("the digest's items once 2 is back = %q; want %q", items, want)
@@ -900,7 +902,9 @@ func transferUnlistedTitledPass(t *testing.T, o *origin, visits *[]int, after fu
 // digest: that pass neither reads nor visits it, and the next one reads
 // its history, judges it, an App task that lost its origin, no digest,
 // and only then reads it and runs step 1 on it. The daemon holds no other
-// issue, so the listing is made for the one let go alone.
+// issue, so the listing is made for the one let go alone. That visit
+// caches 1's owner counts, so the digest's body gains their marker, and
+// shows nothing else new.
 func TestTransferUnlistedTitled(t *testing.T) {
 	t.Parallel()
 	f := transferUnlistedTitledFake(t)
@@ -931,8 +935,8 @@ func TestTransferUnlistedTitled(t *testing.T) {
 	if err := transferUnlistedTitledPass(t, newOrigin(t), &visits, after)(f); err != nil {
 		t.Fatal(err)
 	}
-	if is := f.State().Issues; len(is) != 2 || is[0].Title != "issuedog digest" || is[1].Body != digestList {
-		t.Errorf("issues = %+v; want the task and the one digest, as they were", is)
+	if is := f.State().Issues; len(is) != 2 || is[0].Title != "issuedog digest" || digestNoCounts(is[1].Body) != digestList {
+		t.Errorf("issues = %+v; want the task and the one digest, as they were, but for the owner counts' marker 1's visit adds", is)
 	}
 }
 

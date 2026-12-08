@@ -65,15 +65,19 @@ func digestRestartMentioned(t *testing.T, l *discRunLoop, step string, ns ...int
 func digestRestartHeld(t *testing.T, l *discRunLoop) int64 {
 	t.Helper()
 	f := l.f
+	l.counted("the first pass")
 	l.quiet("the family")
 	hold := f.AddComment(2, "owner", "/hold")
 	from := len(f.Requests())
 	l.step("the epic's /hold", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:ready",
 		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:ready",
-		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(hold))
+		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(hold), "PATCH /issues/1")
 	if got := digestRestartGets(f, from); got[3] != 1 || got[4] != 1 {
 		t.Errorf("the /hold's pass read the tasks %v times; want #3 and #4 once each, by the /hold's walk alone", got)
 	}
+	// The tasks, which the /hold touched, are counted as held on the next
+	// pass, which reads them again.
+	l.counted("the pass after the /hold")
 	l.quiet("the family held")
 	own3, own4 := f.AddComment(3, "owner", "/hold"), f.AddComment(4, "owner", "/hold")
 	l.step("the tasks' own /holds", discRunReact(own3), discRunReact(own4))
@@ -267,12 +271,13 @@ func TestDigestRestartTouchedHolds(t *testing.T) {
 	t.Parallel()
 	f := discRunFamily(t)
 	l := newDiscRunLoop(t, f)
+	l.counted("the first pass")
 	l.quiet("the family")
 	hold, own := f.AddComment(2, "owner", "/hold"), f.AddComment(3, "owner", "/hold")
 	l.start()
 	l.step("both /holds on a restart's first pass", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:ready",
 		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:ready",
-		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(hold), discRunReact(own))
+		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(hold), discRunReact(own), "PATCH /issues/1")
 	if got := digestRestartTransitions(f, 3, "to=held"); len(got) != 1 || !strings.Contains(got[0], fmt.Sprintf("cmd=%d ", hold)) {
 		t.Errorf("#3's hold markers %q; want the epic's /hold's alone", got)
 	}
@@ -296,11 +301,12 @@ func TestDigestRestartTouchedResumeThenHold(t *testing.T) {
 	t.Parallel()
 	f := discRunFamily(t)
 	l := newDiscRunLoop(t, f)
+	l.counted("the first pass")
 	l.quiet("the family")
 	hold := f.AddComment(2, "owner", "/hold")
 	l.step("the epic's /hold", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:ready",
 		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:ready",
-		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(hold))
+		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(hold), "PATCH /issues/1")
 	m := f.AddComment(4, "mallory", "Wait.")
 	l.step("mallory's comment on #4", "PATCH /issues/1", "POST /issues/4/assignees")
 	if body := l.digest(); !strings.Contains(body, fmt.Sprintf("`mallory` posted comment %d", m)) || !strings.Contains(body, "It's on an owner hold too") {
@@ -357,7 +363,7 @@ func TestDigestRestartTouchedFailedThenTouched(t *testing.T) {
 	f.FailWrite(0)
 	hold := f.AddComment(2, "owner", "/hold")
 	l.step("the epic's /hold, and #3 read again", "POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned",
-		discRunReact(hold), discRunReact(own))
+		discRunReact(hold), discRunReact(own), "PATCH /issues/1")
 	if body := l.digest(); !strings.Contains(body, fmt.Sprintf("`mallory` posted comment %d", m)) {
 		t.Errorf("digest %q; want #3's hold listed still", body)
 	}
@@ -378,11 +384,15 @@ func TestDigestRestartTouchedLabelsHeld(t *testing.T) {
 	t.Parallel()
 	f := discRunFamily(t)
 	l := newDiscRunLoop(t, f)
+	l.counted("the first pass")
 	l.quiet("the family")
 	hold := f.AddComment(2, "owner", "/hold")
 	l.step("the epic's /hold", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:ready",
 		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:ready",
-		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(hold))
+		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(hold), "PATCH /issues/1")
+	// The tasks, which the /hold touched, are counted as held on the next
+	// pass, which reads them again.
+	l.counted("the pass after the /hold")
 	l.quiet("the family held")
 	f.LagEvents(5 * time.Second)
 	f.AddLabel(3, "owner", "priority:p1")
@@ -424,6 +434,7 @@ func TestDigestRestartTouchedReadFails(t *testing.T) {
 	t.Parallel()
 	f := discRunFamily(t)
 	l := newDiscRunLoop(t, f)
+	l.counted("the first pass")
 	l.quiet("the family")
 	hold, own := f.AddComment(2, "owner", "/hold"), f.AddComment(3, "owner", "/hold")
 	l.start()
@@ -434,12 +445,12 @@ func TestDigestRestartTouchedReadFails(t *testing.T) {
 	from := len(f.Requests())
 	l.step("both /holds on a restart's first pass, #3's read again failing", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:ready",
 		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:ready",
-		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", react)
+		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", react, "PATCH /issues/1")
 	// #3: the pass's read, the /hold's, and the read again, which failed.
 	if got := digestRestartGets(f, from); got[3] != 3 {
 		t.Errorf("the restart's first pass read the issues %v times; want #3 three times", got)
 	}
-	l.step("the restart's second pass", discRunReact(own))
+	l.step("the restart's second pass", discRunReact(own), "PATCH /issues/1")
 	if got := digestRestartTransitions(f, 3, "to=held"); len(got) != 1 || !strings.Contains(got[0], fmt.Sprintf("cmd=%d ", hold)) {
 		t.Errorf("#3's hold markers %q; want the epic's /hold's alone", got)
 	}
@@ -461,6 +472,7 @@ func TestDigestRestartTouchedGoneReread(t *testing.T) {
 	t.Parallel()
 	f := discRunFamily(t)
 	l := newDiscRunLoop(t, f)
+	l.counted("the first pass")
 	l.quiet("the family")
 	hold := f.AddComment(2, "owner", "/hold")
 	l.start()
@@ -469,7 +481,7 @@ func TestDigestRestartTouchedGoneReread(t *testing.T) {
 	from := len(f.Requests())
 	l.step("the epic's /hold on a restart's first pass, #4 deleted before its read again", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:ready",
 		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:ready",
-		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", react)
+		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", react, "PATCH /issues/1")
 	// #4: the pass's read, the /hold's, and the read again, which found it gone.
 	if got := digestRestartGets(f, from); got[4] != 3 {
 		t.Errorf("the restart's first pass read the issues %v times; want #4 three times", got)
@@ -499,6 +511,7 @@ func TestDigestRestartTouchedFailedRereadNotGone(t *testing.T) {
 	t.Parallel()
 	f := discRunFamily(t)
 	l := newDiscRunLoop(t, f)
+	l.counted("the first pass")
 	l.quiet("the family")
 	hold := f.AddComment(2, "owner", "/hold")
 	l.start()
@@ -509,7 +522,7 @@ func TestDigestRestartTouchedFailedRereadNotGone(t *testing.T) {
 	from := len(f.Requests())
 	l.step("the epic's /hold on a restart's first pass, #4's read again failing", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:ready",
 		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:ready",
-		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", react)
+		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", react, "PATCH /issues/1")
 	// #4: the pass's read, the /hold's, and the read again, which failed.
 	if got := digestRestartGets(f, from); got[4] != 3 {
 		t.Errorf("the restart's first pass read the issues %v times; want #4 three times", got)
@@ -545,6 +558,7 @@ func TestDigestRestartTouchedClosedAgain(t *testing.T) {
 	t.Parallel()
 	f := discRunFamily(t)
 	l := newDiscRunLoop(t, f)
+	l.counted("the first pass")
 	l.quiet("the family")
 	f.CloseBy(4, "owner")
 	l.step("owner's close of #4", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:ready")
@@ -561,7 +575,7 @@ func TestDigestRestartTouchedClosedAgain(t *testing.T) {
 	}
 	from = len(f.Requests())
 	l.step("the restart's second pass", "POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned",
-		discRunReact(hold), discRunReact(own))
+		discRunReact(hold), discRunReact(own), "PATCH /issues/1")
 	// #3: the pass's read, the /hold's, and the read again at its turn.
 	if got := digestRestartGets(f, from); got[3] != 3 {
 		t.Errorf("the restart's second pass read the issues %v times; want #3 three times", got)

@@ -675,7 +675,9 @@ func tipFailureRefusedTip(t *testing.T) (*verdictRig, string, string) {
 // bug of the story is open, whose head isn't the tip: a restart's first
 // pass comments the tip's failure on that bug, from the check's summary,
 // marked failure tip=<SHA>, as the pass on the tip would have, and files
-// no bug. Another restart's passes write nothing more.
+// no bug. That pass edits the digest first, as the older bug, which the
+// digest's owner counts' marker didn't hold, gains its entry. Another
+// restart's passes write nothing more.
 func TestTipFailureRefiledComment(t *testing.T) {
 	t.Parallel()
 	v, cut, tip := tipFailureRefusedTip(t)
@@ -686,7 +688,7 @@ func TestTipFailureRefiledComment(t *testing.T) {
 	v = v.restart()
 	from := len(f.Writes())
 	v.pass()
-	if got, want := writesOf(f)[from:], []string{"POST /issues/" + strconv.Itoa(older) + "/comments"}; !slices.Equal(got, want) {
+	if got, want := writesOf(f)[from:], []string{"PATCH /issues/2", "POST /issues/" + strconv.Itoa(older) + "/comments"}; !slices.Equal(got, want) {
 		t.Errorf("the restart's pass wrote %q; want %q", got, want)
 	}
 	comments := f.State().Issues[older-1].Comments
@@ -711,8 +713,9 @@ func TestTipFailureRefiledComment(t *testing.T) {
 // bug of the story is open, which the restart's first pass writes to
 // before step 4, as its assignment, which fails, so it's read again next
 // pass: that pass files nothing and doesn't judge the tip, as the bug's
-// snapshot is out of date. The next pass reads the bug again and comments
-// the tip's failure on it, and files no second bug.
+// snapshot is out of date, though it edits the digest, whose owner counts'
+// marker gains the bug's entry. The next pass reads the bug again and
+// comments the tip's failure on it, and files no second bug.
 func TestTipFailureRefiledWrittenBug(t *testing.T) {
 	t.Parallel()
 	v, _, tip := tipFailureRefusedTip(t)
@@ -728,8 +731,10 @@ func TestTipFailureRefiledWrittenBug(t *testing.T) {
 	if err := v.d.Iterate(context.Background()); err == nil || !strings.Contains(err.Error(), "assignees") {
 		t.Errorf("the restart's first pass returned %v; want its assignment's error", err)
 	}
-	if got := writesOf(f)[from:]; len(got) != 0 {
-		t.Errorf("the restart's first pass wrote %q; want nothing but the failed unassign", got)
+	// Its one write that lands is the digest's edit, as the older bug, which
+	// the digest's owner counts' marker didn't hold, gains its entry.
+	if got, want := writesOf(f)[from:], []string{"PATCH /issues/2"}; !slices.Equal(got, want) {
+		t.Errorf("the restart's first pass wrote %q; want %q, and nothing but the failed unassign", got, want)
 	}
 	from = len(f.Writes())
 	v.pass()

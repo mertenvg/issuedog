@@ -56,7 +56,7 @@ func TestHoldItemGoneAfterThumbsUp(t *testing.T) {
 			if l := f.State().Issues[1].Labels; !slices.Equal(l, []string{tc.label}) {
 				t.Errorf("#2: labels %q, newest comment %q; want %s", l, newestComment(f, 2), tc.label)
 			}
-			if body := f.State().Issues[0].Body; body != digestList {
+			if body := f.State().Issues[0].Body; digestNoCounts(body) != digestList {
 				t.Errorf("digest body %q; want nothing listed once the 👍 resolved the trigger", body)
 			}
 			if got := assignees(f, 2); len(got) != 0 {

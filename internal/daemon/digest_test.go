@@ -144,7 +144,9 @@ func TestDigestNeverTriaged(t *testing.T) {
 // logged, and neither is in the pipeline: step 1 never visits them, nor
 // creates another. Their marker is read even once an edit made the body
 // dirty: the other's, which is left alone, as the digest's would be
-// written again. The user's issue with the marker is visited as any other.
+// written again. The user's issue with the marker is visited as any other,
+// so the first pass edits the digest, #1, alone, for the owner counts'
+// marker its visit adds, and the second writes nothing.
 func TestDigestLowestWinsAndStaysOut(t *testing.T) {
 	// Not parallel: it reads the process-wide logr output (logtest.CaptureTo).
 	var logs bytes.Buffer
@@ -158,10 +160,14 @@ func TestDigestLowestWinsAndStaysOut(t *testing.T) {
 	var visits []int
 	d := digestDaemon(t, f, newOrigin(t), &visits)
 	iterate(t, d)
+	if got := digestWrites(f, 0); !slices.Equal(got, []string{"PATCH /issues/1"}) || digestNoCounts(f.State().Issues[0].Body) != digestList || len(f.State().Issues) != 3 {
+		t.Errorf("writes %q, issues %+v; want the digest's edit for the owner counts' marker alone, and no new digest", got, f.State().Issues)
+	}
+	from := len(f.Writes())
 	iterate(t, d)
 	logr.Wait()
-	if w := f.Writes(); len(w) != 0 || len(f.State().Issues) != 3 {
-		t.Errorf("writes %+v, issues %+v; want none, and no new digest", w, f.State().Issues)
+	if got := digestWrites(f, from); len(got) != 0 || len(f.State().Issues) != 3 {
+		t.Errorf("the second pass wrote %q, issues %+v; want none, and no new digest", got, f.State().Issues)
 	}
 	if !slices.Equal(visits, []int{3}) {
 		t.Errorf("step 1 visited %v; want only the user's issue 3", visits)

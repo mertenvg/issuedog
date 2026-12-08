@@ -860,7 +860,7 @@ func TestPlannerWholeRunFails(t *testing.T) {
 	// comment on the digest, with you assigned.
 	p.settle("attempt 3", "PATCH /issues/2", "POST /issues/1/assignees")
 	if body, cs := f.State().Issues[p.digest()-1].Body, digestComments(f, p.digest()); !slices.Equal(digestRunItems(body), []string{"#1 State error p2 1"}) ||
-		!strings.HasSuffix(body, "\n\ncc @"+wholeRunOwner+"\n\n<!-- issuedog:digest -->") || len(cs) != 0 {
+		!strings.HasSuffix(digestNoCounts(body), "\n\ncc @"+wholeRunOwner+"\n\n<!-- issuedog:digest -->") || len(cs) != 0 {
 		t.Errorf("attempt 3: the digest =\n%s\nwith comments %q; want the error, the cc line under it, and no comment", body, cs)
 	}
 	p.restart("attempt 3")

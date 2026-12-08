@@ -76,7 +76,7 @@ func TestDigestMarkerUntrusted(t *testing.T) {
 			}
 			digestMarkerTrustSettle(t, l)
 			is := f.State().Issues
-			if len(is) != 3 || !is[2].Pinned || !strings.HasSuffix(is[2].Body, "\n\n"+digestMarkerTrustMarker) || !strings.Contains(is[2].Body, "### 1. #1: Part\n\n**Discussion hold**") {
+			if len(is) != 3 || !is[2].Pinned || !strings.HasSuffix(digestNoCounts(is[2].Body), "\n\n"+digestMarkerTrustMarker) || !strings.Contains(is[2].Body, "### 1. #1: Part\n\n**Discussion hold**") {
 				t.Fatalf("issues %+v; want #3 still the digest, alone, listing A's hold", is)
 			}
 			if got := is[0].Labels; !slices.Equal(got, []string{"stage:held", "type:task"}) || strings.Contains(is[0].Body, "waits on you") || strings.Contains(is[0].Body, "Nothing is waiting") {

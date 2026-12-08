@@ -114,6 +114,9 @@ func TestAssignReappliedRoundAnswered(t *testing.T) {
 	}
 	assignWant(t, f, "round 2's post", map[int][]string{1: {planReviewRunOwner}})
 	answer = f.AddComment(1, planReviewRunOwner, assignRoundAnswer)
-	l.step("the re-apply", 2, discRunReact(answer), "DELETE /issues/1/assignees")
+	// The re-apply's step 1 is the first to read round 2, so the owner
+	// counts' marker counts it, and the digest, #2, is edited for that,
+	// though round 2, answered, lists no item.
+	l.step("the re-apply", 2, discRunReact(answer), "PATCH /issues/2", "DELETE /issues/1/assignees")
 	assignWant(t, f, "the re-apply", nil)
 }

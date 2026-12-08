@@ -124,7 +124,7 @@ func TestPRItemThroughMergeAndClose(t *testing.T) {
 			d := prItemDaemon(t, f, o)
 			iterate(t, d)
 			digest := f.State().Issues[2]
-			if !strings.Contains(digest.Body, "1 item waits on you.\n\n"+prItemBody+"\n\n<!-- issuedog:digest -->") {
+			if !strings.Contains(digestNoCounts(digest.Body), "1 item waits on you.\n\n"+prItemBody+"\n\n<!-- issuedog:digest -->") {
 				t.Errorf("the digest =\n%s\nwant it to list\n%s", digest.Body, prItemBody)
 			}
 			if len(digest.Comments) != 0 {

@@ -357,7 +357,10 @@ func TestConflictRunTipMoved(t *testing.T) {
 	tip, main := v.conflictRunReady(nil)
 	v.out(1, ivResult(t, implementerOutput(t, "commits")))
 	v.conflictRunMerge(1, map[string]string{"f.txt": "both\n"})
-	f.FailWrite(len(f.Writes()) + 4) // the pick writes three: the apply's first write is refused
+	// The pass first edits the digest, as its step 1 is the first to read the
+	// conflict bug, adding its owner counts to the marker, and the pick
+	// writes three: the apply's first write is refused.
+	f.FailWrite(len(f.Writes()) + 5)
 	writes := len(f.Writes())
 	if err := v.d.Iterate(t.Context()); err == nil || !strings.Contains(err.Error(), "on #3 failed, 1 of 3 times") {
 		t.Fatalf("Iterate = %v; want the run's apply failed once", err)
