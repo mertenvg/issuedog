@@ -707,6 +707,49 @@ func TestTipFailureRefiledComment(t *testing.T) {
 	}
 }
 
+// A failing tip with only its check as a record, while an older failure's
+// bug of the story is open, which the restart's first pass writes to
+// before step 4, as its assignment, which fails, so it's read again next
+// pass: that pass files nothing and doesn't judge the tip, as the bug's
+// snapshot is out of date. The next pass reads the bug again and comments
+// the tip's failure on it, and files no second bug.
+func TestTipFailureRefiledWrittenBug(t *testing.T) {
+	t.Parallel()
+	v, _, tip := tipFailureRefusedTip(t)
+	f := v.f
+	older := f.AddIssue(app, "Fix story #1's branch", "Rule 1 failed.\n\n"+tipFailureOrigin(strings.Repeat("e", 40), false), "type:bug", "priority:p1")
+	f.SetParent(older, 1)
+	f.AddLabel(older, app, "stage:needs-human")
+	f.SetAssignees(older, "someone")
+	path := "/issues/" + strconv.Itoa(older)
+	f.AnswerOnce(func(r githubtest.Request) bool { return r.Method == http.MethodDelete && r.Path == path+"/assignees" }, http.StatusInternalServerError)
+	v = v.restart()
+	from := len(f.Writes())
+	if err := v.d.Iterate(context.Background()); err == nil || !strings.Contains(err.Error(), "assignees") {
+		t.Errorf("the restart's first pass returned %v; want its assignment's error", err)
+	}
+	if got := writesOf(f)[from:]; len(got) != 0 {
+		t.Errorf("the restart's first pass wrote %q; want nothing but the failed unassign", got)
+	}
+	from = len(f.Writes())
+	v.pass()
+	if got, want := writesOf(f)[from:], []string{"DELETE " + path + "/assignees", "POST " + path + "/comments"}; !slices.Equal(got, want) {
+		t.Errorf("the next pass wrote %q; want %q", got, want)
+	}
+	comments := f.State().Issues[older-1].Comments
+	if len(comments) != 1 || !strings.HasSuffix(comments[0].Body, "<!-- issuedog:failure tip="+tip+" -->") {
+		t.Errorf("#%d's comments = %+v; want one, marked for the tip", older, comments)
+	}
+	if n := len(f.State().Issues); n != older {
+		t.Errorf("the fake has %d issues; want no bug filed after #%d", n, older)
+	}
+	from = len(f.Writes())
+	v.tipSettle()
+	if got := writesOf(f)[from:]; len(got) != 0 {
+		t.Errorf("the passes after wrote %q; want nothing", got)
+	}
+}
+
 // A failing tip with only its check as a record, whose issue, filed for
 // it, is closed: a restart's first pass finds the closed issue, reuses it,
 // and files and writes nothing.

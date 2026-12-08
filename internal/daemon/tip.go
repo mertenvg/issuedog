@@ -78,8 +78,12 @@ const (
 // that no open issue below the story holds (failureHeld), as when a
 // conflict bug whose own head the tip is took it before its close, is
 // filed from the check's summary first (tipRefile), once: a failure to
-// file backs the tip off, as one of tipJudge's does. A tip pushed by a
-// person is checked as any other is. Then the tip is checked (tipJudge),
+// file backs the tip off, as one of tipJudge's does. One the summary
+// doesn't say fails rule 2 waits, unjudged, for the next pass while an
+// open failure's bug of the story was written to this pass
+// (failureOpenBugStale): that pass reads the bug again, and comments the
+// failure on it if it's still open, so no second bug is filed. A tip
+// pushed by a person is checked as any other is. Then the tip is checked (tipJudge),
 // and its check posted. A failure there backs the tip off (tipFail), and
 // is returned on this pass alone, which Work returns once the rest of
 // step 4 has run.
@@ -142,6 +146,11 @@ func (r *Runs) tipCheck(ctx context.Context, ready []Ready, skip int) (bool, err
 		}
 		if c, ok := tipChecked(runs, a.Client.AppID(), branch); ok {
 			if c.Conclusion == checkFailure && !d.failureHeld(n, tip) {
+				if !tipCheckRule2(c.Summary) && d.failureOpenBugStale(n, tip) {
+					logr.Debugf("%s/%s#%d: its branch %s's failing tip %s is filed from its check on a later pass, as an open failure's bug of the story was written to this pass, and is read again then",
+						a.Owner, a.Repo, n, branch, tip)
+					continue
+				}
 				if err := r.tipRefile(ctx, s, branch, tip, c.Summary); err != nil {
 					d.tipFail(branch, tip, a.Client.Now())
 					return true, fmt.Errorf("the tip of #%d's branch %s: file its failure from its check: %w", n, branch, err)
