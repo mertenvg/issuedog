@@ -160,7 +160,7 @@ func TestDigestKeptRanked(t *testing.T) {
 		t.Errorf("the restart's first pass wrote %q; want %q", got, want)
 	}
 	kept := digestKeptBody(f)
-	if got, want := digestRunItems(kept), []string{"#2 Approval p2 2", "#6 State error p1 1", "#5 State error p2 1", "#5 Approval p2 1", "#1 Question round p2 1", "#3 Triage flag p2 1"}; !slices.Equal(got, want) {
+	if got, want := digestRunItems(kept), []string{"#6 State error p1 1", "#2 Approval p2 2", "#5 State error p2 1", "#5 Approval p2 1", "#1 Question round p2 1", "#3 Triage flag p2 1"}; !slices.Equal(got, want) {
 		t.Errorf("digest's items %q; want %q", got, want)
 	}
 	if got := assignees(f, 6); !slices.Equal(got, []string{digestRunOwner}) {

@@ -450,7 +450,7 @@ func TestWaitDoneDigestGolden(t *testing.T) {
 	if !digestRenderMentions(done) {
 		t.Error("digestRenderMentions = false for a finished story; want the digest's mention")
 	}
-	if cc := digestRenderBody("", items, []string{"owner"}); !strings.HasSuffix(cc, "/issues/50\n\ncc @owner\n\n"+digestRenderIdentity) || strings.Count(cc, "cc @") != 1 {
+	if cc := digestRenderBody("", items, []string{"owner"}); !strings.Contains(cc, "/issues/50\n\ncc @owner\n\n### 2. #4") || strings.Count(cc, "cc @") != 1 {
 		t.Errorf("the body with notify set:\n%s\nwant the cc line under the finished story alone", cc)
 	}
 	if digestRenderKindName(waitDone) != "Finished story" {

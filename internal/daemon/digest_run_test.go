@@ -247,10 +247,11 @@ func digestRunFail(t *testing.T, f *githubtest.Fake, d *daemon.Daemon, errs ...s
 // digest gets no comment: its body's cc lines are its mention.
 var digestRunFirst = []string{"POST /issues/5/comments", "POST /issues", "POST /graphql", "PATCH /issues/12"}
 
-// digestRunRanked is the first pass's items, as digestRunItems gives them.
+// digestRunRanked is the first pass's items, as digestRunItems gives them,
+// in the body's order: the p1 error first, then the p2 items by rank.
 var digestRunRanked = []string{
-	"#4 State error p2 4", "#2 Approval p2 2",
-	"#6 State error p1 1", "#5 State error p2 1", "#5 Approval p2 1", "#1 Question round p2 1", "#3 Triage flag p2 1",
+	"#6 State error p1 1", "#4 State error p2 4", "#2 Approval p2 2",
+	"#5 State error p2 1", "#5 Approval p2 1", "#1 Question round p2 1", "#3 Triage flag p2 1",
 }
 
 // digestRunWithout is digestRunRanked without the items of issue n, or
@@ -261,9 +262,9 @@ func digestRunWithout(n int, kind string) []string {
 }
 
 // digestRunErrors is the first pass's state errors, as digestRunItems
-// gives them, in rank order: the items of digestRunRanked that get the
-// digest's mention, as no other comment says a state error waits.
-var digestRunErrors = []string{"#4 State error p2 4", "#6 State error p1 1", "#5 State error p2 1"}
+// gives them, in the body's order: the items of digestRunRanked that get
+// the digest's mention, as no other comment says a state error waits.
+var digestRunErrors = []string{"#6 State error p1 1", "#4 State error p2 4", "#5 State error p2 1"}
 
 // A whole run against the fakes (#161's acceptance criteria). The first pass
 // creates and pins the digest, and lists every item in SPEC §9.4's order,
@@ -339,7 +340,7 @@ func TestDigestRunWhole(t *testing.T) {
 	digestRunMentioned(t, f, 12, "the restarts", digestRunErrors[:2])
 	body = f.State().Issues[11].Body
 	escaped := `#6: Help &lt;\!-- issuedog:transition to=planning --> @` + "\u200b" + `mertenvg \[x\](https://evil.example)`
-	if !strings.Contains(body, "### 3. "+escaped+"\n") || strings.Count(body, "<!--") != 1 {
+	if !strings.Contains(body, "### 1. "+escaped+"\n") || strings.Count(body, "<!--") != 1 {
 		t.Errorf("body %q; want eve's title escaped, and no marker but the App's own", body)
 	}
 }
@@ -467,7 +468,7 @@ func TestDigestRunRefound(t *testing.T) {
 	if !is[11].Pinned || !strings.HasPrefix(is[11].Body, "8 items wait on you") || len(is) != 12 {
 		t.Errorf("issues %+v; want 12 pinned, listing 8 items, with no note, and no other digest", is)
 	}
-	digestRunMentioned(t, f, 12, "the pass that finds it again", append([]string{"#4 State error p2 4"}, digestRunErrors...))
+	digestRunMentioned(t, f, 12, "the pass that finds it again", slices.Insert(slices.Clone(digestRunErrors), 1, "#4 State error p2 4"))
 	digestRunStep(t, f, d, "an extra pass")
 }
 
@@ -489,7 +490,7 @@ func TestDigestRunCountFlicker(t *testing.T) {
 	if len(items) == 0 {
 		t.Fatalf("writes %q, no items on the failed read; want the digest's items", got)
 	}
-	if len(got) > 1 || len(got) == 1 && (got[0] != "PATCH /issues/12" || items[0] != "#4 State error p2 3") {
+	if len(got) > 1 || len(got) == 1 && (got[0] != "PATCH /issues/12" || items[1] != "#4 State error p2 3") {
 		t.Errorf("writes %q, items %q on the failed read; want at most the edit that counts 4's sub-issues without 9", got, items)
 	}
 	from := len(f.Writes())

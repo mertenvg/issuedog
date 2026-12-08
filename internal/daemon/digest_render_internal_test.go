@@ -212,7 +212,7 @@ func TestDigestRenderTitleEnd(t *testing.T) {
 		{Issue: 3, Kind: waitError, Key: "err-3-labels-0", Title: `C \#`, Link: "https://github.com/o/r/issues/3"},
 	}
 	body := digestRenderBody("", items, nil)
-	for _, want := range []string{"3 items wait on you, the ones that unblock the most first.\n", "\n### 1. #1: Do \\[x\\] this in C \\#\n", "\n### 2. #2\n",
+	for _, want := range []string{"3 items wait on you, the highest priority first.\n", "\n### 1. #1: Do \\[x\\] this in C \\#\n", "\n### 2. #2\n",
 		// The title's own backslash shows, and its # is escaped once more.
 		"\n### 3. #3: C \\\\\\#\n"} {
 		if !strings.Contains(body, want) {
@@ -529,8 +529,12 @@ func TestDigestRenderBodyMentions(t *testing.T) {
 	if len(kept) != len(items) {
 		t.Fatalf("read back %d items, want %d", len(kept), len(items))
 	}
+	unblocks := map[string]int{}
+	for _, it := range items {
+		unblocks[it.Link] = it.Unblocks
+	}
 	for i := range kept {
-		kept[i].Unblocks = items[i].Unblocks // from the snapshots, as digestKeptRanked does
+		kept[i].Unblocks = unblocks[kept[i].Link] // from the snapshots, as digestKeptRanked does
 	}
 	if again := digestRenderBody("", kept, notify); again != got {
 		t.Errorf("the items read back gave other bytes:\n%s\n\nwant\n%s", again, got)

@@ -13,8 +13,9 @@ import (
 // Rendering the digest (SPEC §9.4, "The body" and "Announcing new
 // items"). It's pure, with no I/O:
 //   - digestRenderBody is the digest's body: the pin note if there is one,
-//     then every item in the order given, then the identity marker last.
-//     The digest's pass (#160) ranks the items with waitRank first.
+//     then every item in the body's order (waitBodyOrder), priority first,
+//     then the identity marker last. The digest's pass (#160) ranks the
+//     items with waitRank first.
 //
 // It's the same bytes for the same input: it holds no times,
 // relative or not.
@@ -65,12 +66,14 @@ func digestRenderSize(s string) int {
 
 // digestRenderBody renders the digest's body (SPEC §9.4, "The body"): note,
 // the pin note, at the top if it isn't "", as digestPin (#159) needs the body
-// to start with it; then how many items wait, and each of items in the order
-// given, with their cc lines (digestRenderItem); then the identity marker.
-// With no items it says "Nothing is waiting on you." If the body, cc lines
-// and all, would go over digestRenderLimit, the items at the end,
-// the lowest ranked, are cut, and a line says how many.
+// to start with it; then how many items wait, and each of items, ranked by
+// waitRank, in the body's order (waitBodyOrder): priority first, then by
+// the rank, with their cc lines (digestRenderItem); then the identity
+// marker. With no items it says "Nothing is waiting on you." If the body,
+// cc lines and all, would go over digestRenderLimit, the items at the end
+// of the body's order are cut, and a line says how many.
 func digestRenderBody(note string, items []waitItem, notify []string) string {
+	items = waitBodyOrder(items)
 	var head []string
 	if note = strings.TrimSpace(note); note != "" {
 		head = append(head, github.Escape(defuse(note)))
@@ -80,7 +83,7 @@ func digestRenderBody(note string, items []waitItem, notify []string) string {
 	}
 	intro := "1 item waits on you."
 	if len(items) > 1 {
-		intro = fmt.Sprintf("%d items wait on you, the ones that unblock the most first.", len(items))
+		intro = fmt.Sprintf("%d items wait on you, the highest priority first.", len(items))
 	}
 	head = append(head, intro)
 	parts := make([]string, len(items))
