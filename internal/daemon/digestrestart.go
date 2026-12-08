@@ -147,6 +147,7 @@ func (d *Daemon) digestRestartLeave(n int) {
 // listing showed of it for them (digestKeptList).
 func (d *Daemon) digestRestartGone(n int) {
 	delete(d.digestRestartUnknown, n)
+	delete(d.ownerKept.unknown, n)
 	delete(d.digestKept, n)
 	delete(d.digestKeptListed, n)
 }

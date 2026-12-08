@@ -295,9 +295,11 @@ func TestStoryFailureReviewWaits(t *testing.T) {
 	f.ReviewPR(pr, wholeRunOwner, github.ReviewChangesRequested, "Rename it.", nil)
 	writes := len(f.Writes())
 	v.pass()
-	if pickStage(f, 1) != "stage:pr-open" || len(f.Writes()) != writes {
-		t.Fatalf("the review's pass left the task at %s, and wrote %+v; want pr-open, and nothing", pickStage(f, 1), f.Writes()[writes:])
+	if pickStage(f, 1) != "stage:pr-open" || !slices.Equal(writesOf(f)[writes:], []string{storyMergeDigest}) {
+		t.Fatalf("the review's pass left the task at %s, and wrote %+v; want pr-open, and only %q, for the story's PR review",
+			pickStage(f, 1), f.Writes()[writes:], storyMergeDigest)
 	}
+	v.pass() // reads back the digest's edit
 	v.quietPass("a review waiting on the open failure")
 	v.quietPass("again")
 	f.CloseBy(bug, "owner")

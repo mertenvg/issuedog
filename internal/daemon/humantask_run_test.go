@@ -464,7 +464,7 @@ func TestHumanTaskRun(t *testing.T) {
 		"- Its children: #4, #5, #6, #3.\n" +
 		"- Answer here: https://github.com/o/r/issues/1\n\n" +
 		"cc @" + humanRunOwner + "\n\n<!-- issuedog:digest -->"
-	if body := f.State().Issues[1].Body; !strings.HasSuffix(body, finished) {
+	if body := digestNoStories(f.State().Issues[1].Body); !strings.HasSuffix(body, finished) {
 		t.Errorf("T3 completed: the digest =\n%s\nwant the story's item, its cc line under it, last\n%s", body, finished)
 	}
 	l.digest("T3 completed", []string{"#1 Finished story p2 1"}, story, 4, 5, 6)

@@ -412,7 +412,7 @@ func TestChildrenRun(t *testing.T) {
 	storyPlan := childrenRunStoryPlan(t)
 	l.outs(storyPlan, storyPlan)
 	from := len(f.Requests())
-	l.step("S1's plan", 2, "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:planning")
+	l.step("S1's plan", 2, "PATCH /issues/2", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:planning")
 	s1Plan := l.planned("S1's plan", 3, 2)
 	l.g.checkFlags(2, "opus", "high", "")
 	l.step("S2's plan", 3, "PATCH /issues/2", "POST /issues/3/assignees",
@@ -476,7 +476,7 @@ func TestChildrenRun(t *testing.T) {
 		"to start without it and production can't run without expiry by mistake. (issuedog, plan rev 1)\n") {
 		t.Errorf("S1's /approve: S1's body =\n%s\nwant its plan's assumptions under its Decisions", body)
 	}
-	l.step("S1's unassign", 3, "DELETE /issues/3/assignees")
+	l.step("S1's unassign", 3, "PATCH /issues/2", "DELETE /issues/3/assignees")
 	l.digest("S1's unassign", 2, plans[1:], 4)
 	l.quiet("the tasks")
 
@@ -581,6 +581,7 @@ func TestChildrenRunIssueTypes(t *testing.T) {
 	runRecord(t, f, "the /approve", story, 1, 3, tasks, map[int][]int{4: {3}})
 	l.labels("the /approve", story, false, "stage:planned")
 	l.digest("the /approve", 2, nil)
+	l.step("the story's counts", l.g.runs(), "PATCH /issues/2") // the story's line, as step 1 counts its moves (ownercount.go)
 	l.quiet("the tasks")
 	l.restart("the end")
 	runChildren(t, f, "the end", story, 1, cs[len(cs)-2].ID, 3, tasks)

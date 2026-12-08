@@ -37,7 +37,7 @@ func TestConflictFFHeadFails(t *testing.T) {
 	if got := v.originTip(tipBranch); got != c.head {
 		t.Fatalf("the fast-forward's pass left the story branch at %s; want the bug's head %s", got, c.head)
 	}
-	if got, want := writesOf(f)[writes:], tipFailureWrites(filed); !slices.Equal(got, want) {
+	if got, want := writesOf(f)[writes:], append([]string{"PATCH /issues/2"}, tipFailureWrites(filed)...); !slices.Equal(got, want) {
 		t.Errorf("the fast-forward's pass wrote %q; want %q, the new bug's filing, then the tip's check", got, want)
 	}
 	if got := f.State().CheckRuns; !slices.Contains(got, tipCheck(c.head, tipBranch, "failure")) {

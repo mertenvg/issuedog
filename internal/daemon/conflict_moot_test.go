@@ -386,6 +386,10 @@ func TestConflictMootReplay(t *testing.T) {
 	}, func(f *githubtest.Fake) error {
 		v := s.rig(t, f, roots[f], clones[f])
 		clones[f] = v.d.Clone
+		// A crash at the digest's create, the bug closed all the same, then
+		// a restart leaves the bug's counts out of its story's line, as
+		// none was written for it (SPEC §9.4), so the digest is off here.
+		v.d.Digest = false
 		for range 5 {
 			if err := v.d.Iterate(context.Background()); err != nil {
 				return err

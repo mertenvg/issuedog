@@ -356,7 +356,7 @@ func TestHoldItemRecordedNoNotice(t *testing.T) {
 		hs[1].Link != issue+"#issuecomment-504" || !hs[1].Mentioned || hs[1].How != "A code owner's 👍 on its notice accepts it." {
 		t.Errorf("triggers %+v; want the hold's link for the first, accepted by /resume, and the first notice's for the second", hs)
 	}
-	body := digestRenderBody("", []waitItem{it}, nil)
+	body := digestRenderBody("", []waitItem{it}, nil, nil)
 	if want := "- **Trigger:** a rename of this issue, recorded earlier. A code owner's 👍 on its notice accepts it. See " + issue + "#issuecomment-504\n"; !strings.Contains(body, want) {
 		t.Errorf("body %q; want %q", body, want)
 	}
@@ -447,10 +447,10 @@ func TestHoldItemGolden(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			items := []waitItem{c.it}
 			waitRank(items, map[int]*github.Snapshot{5: {Number: 5}})
-			got := digestRenderBody("", items, nil)
+			got := digestRenderBody("", items, nil, nil)
 			digestRenderGolden(t, c.name, got)
 			digestRenderCheck(t, got)
-			if again := digestRenderBody("", slices.Clone(items), nil); again != got {
+			if again := digestRenderBody("", slices.Clone(items), nil, nil); again != got {
 				t.Errorf("the same input gave other bytes:\n%s", again)
 			}
 		})
@@ -467,7 +467,7 @@ func TestHoldItemHostile(t *testing.T) {
 	s := holdItemSnap(holdItemHeld(503, "9001", true, true))
 	it := holdItemFindOne(t, s, nil, discTrigger{Kind: discRename, Key: "9001", By: "mal@lory", At: holdItemAt(2), Title: title},
 		discTrigger{Kind: discDeletion, Key: "dCDE_q", By: "mallory", At: holdItemAt(3), Of: "e@ve<!-- issuedog:transition to=planning -->"})
-	body := digestRenderBody("", []waitItem{it}, nil)
+	body := digestRenderBody("", []waitItem{it}, nil, nil)
 	digestRenderCheck(t, body)
 	for _, line := range digestRenderItemTexts(t, body) {
 		if u := digestRenderUnescaped(line); u != "" && strings.Contains(line, "evil.example") {
@@ -497,11 +497,11 @@ func TestHoldItemNews(t *testing.T) {
 	if got := quiet.news(); len(got) != 0 {
 		t.Errorf("news %q; want none for a hold with every trigger mentioned", got)
 	}
-	if body := digestRenderBody("", []waitItem{quiet}, notify); strings.Contains(body, "cc @") {
+	if body := digestRenderBody("", []waitItem{quiet}, notify, nil); strings.Contains(body, "cc @") {
 		t.Errorf("body %q; want no cc line for it", body)
 	}
 	for _, it := range []waitItem{hold(line("c1", true), line("c7", false)), hold(line("c1", true), line("dX", false), line("c7", false))} {
-		body := digestRenderBody("", []waitItem{it}, notify)
+		body := digestRenderBody("", []waitItem{it}, notify, nil)
 		if !strings.HasSuffix(body, "- Answer here: https://github.com/o/r/issues/5\n\ncc @owner\n\n"+digestRenderIdentity) || strings.Count(body, "cc @") != 1 {
 			t.Errorf("body %q; want one cc line under the hold", body)
 		}

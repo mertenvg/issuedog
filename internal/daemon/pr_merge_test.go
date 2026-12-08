@@ -40,6 +40,11 @@ func storyMergeReady(t *testing.T) (*githubtest.Fake, *verdictRig, string, strin
 	return f, v, tip, head, storyPROpened(t, f, v, head, tip, pass)
 }
 
+// storyMergeDigest is the edit of the digest, #3, on the pass after the
+// task's move to pr-open, whose story's line counts one more PR review
+// (ownercount.go).
+const storyMergeDigest = "PATCH /issues/3"
+
 // storyMergePath is the path of PR pr's merge, PUT /pulls/{n}/merge.
 func storyMergePath(pr int) string {
 	return "/pulls/" + strconv.Itoa(pr) + "/merge"
@@ -156,7 +161,7 @@ func TestPRMergeMerges(t *testing.T) {
 	body := f.State().PRs[0].Body
 	from, writes := len(f.Requests()), len(f.Writes())
 	v.pass()
-	if got, want := writesOf(f)[writes:], []string{"PUT " + storyMergePath(pr)}; !slices.Equal(got, want) {
+	if got, want := writesOf(f)[writes:], []string{"PUT " + storyMergePath(pr), storyMergeDigest}; !slices.Equal(got, want) {
 		t.Fatalf("the merge's pass wrote %q; want %q", got, want)
 	}
 	var sent storyMergeBody
@@ -430,6 +435,9 @@ func TestPRMergeRefused(t *testing.T) {
 				}
 				f.AnswerOnce(match, status)
 				v.pass()
+				if i == 0 {
+					v.pass() // reads back the digest's edit for the story's PR review (storyMergeDigest)
+				}
 				v.quietPass("after a refusal")
 			}
 			logs := stop()
@@ -437,8 +445,8 @@ func TestPRMergeRefused(t *testing.T) {
 			if got := strings.Count(logs, want); got != 1 {
 				t.Errorf("the refusal was warned of %d times; want once, in\n%s", got, logs)
 			}
-			if got := writesOf(f)[writes:]; len(got) != 0 {
-				t.Errorf("the refused passes wrote %q; want nothing", got)
+			if got := writesOf(f)[writes:]; !slices.Equal(got, []string{storyMergeDigest}) {
+				t.Errorf("the refused passes wrote %q; want only %q, for the story's PR review", got, storyMergeDigest)
 			}
 			var tries, reads []githubtest.Request
 			for _, r := range f.Requests()[from:] {
@@ -554,6 +562,7 @@ func TestPRMergePersonFailedHead(t *testing.T) {
 		t.Fatalf("the task's branch is at %s, the story branch at %s; want %s, and %s", v.originTip(prBranch), v.originTip(storyVerifyBranch), person, tip)
 	}
 	v.pass()
+	v.pass() // reads back the digest's edit for the story's PR review
 	v.quietPass("a failed person's head at pr-open")
 	v.quietPass("again")
 	if got := storyMerges(f, 0, pr); len(got) != 0 || f.State().PRs[0].State != "open" || pickStage(f, 1) != "stage:pr-open" {
@@ -590,6 +599,7 @@ func TestPRMergePersonCheckFailed(t *testing.T) {
 	if reads != 1 {
 		t.Errorf("the pass read the head's checks %d times; want once", reads)
 	}
+	v.pass() // reads back the digest's edit for the story's PR review
 	from = len(f.Requests())
 	v.quietPass("a person's head with a failure at pr-open")
 	v.quietPass("again")

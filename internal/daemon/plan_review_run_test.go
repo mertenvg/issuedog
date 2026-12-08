@@ -594,7 +594,7 @@ func TestPlanReviewRun(t *testing.T) {
 	ask := plGolden(t, "questions")
 	l.outs(ask, ask, ask)
 	from := len(f.Requests())
-	l.step("S1's round", 3, "POST /issues/6/comments")
+	l.step("S1's round", 3, "PATCH /issues/5", "POST /issues/6/comments")
 	recordStands(t, f, "S1's round", from, epic, approvedBy.CreatedAt, []int{7, 8}, true)
 	l.storyRound("S1's round", 6, 3, "high")
 	l.step("S2's round", 4, "PATCH /issues/5", "POST /issues/6/assignees", "POST /issues/7/comments")
