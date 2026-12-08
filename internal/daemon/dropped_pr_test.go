@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/daemon"
@@ -773,26 +775,40 @@ func TestDroppedPRRunResult(t *testing.T) {
 }
 
 // A held T2's child taken out of its story, so it's a task with no story,
-// whose PR merged into main, by the owner: with its "Closes #3", the merge
-// closes it, and the close judge accepts that, with no read of the PR; with
-// that line edited out, nothing on GitHub closes it, so it isn't left held.
-// The next pass reads the PR once and closes it as not planned, keyed apart
-// from its hold, saying why, its link to the bug removed. A pass after the
-// close's judging writes nothing to it. Each crash, then a fresh daemon,
-// writes nothing twice.
+// whose PR merged into main, by the owner, is closed by what GitHub did,
+// not by what its PR's body says. With its "Closes #3", the merge closes
+// it, and the close judge accepts that, with no read of the PR. With that
+// line edited out, or kept where GitHub doesn't act on it, as in a code
+// fence, nothing on GitHub closes it: it stays held, at no read, till the
+// merge is droppedCloseWait old, then the pass reads the PR once and closes
+// it as not planned, keyed apart from its hold, saying why, its link to the
+// bug removed. A close GitHub makes in that wait, for a reference no parse
+// of the body caught, or just as the PR is read once the wait is up, is
+// the close judge's, as completed, with no close as not planned. A pass
+// after the close's judging writes nothing to it. Each crash, then a fresh
+// daemon, writes nothing twice.
+// droppedPRCloseWait is droppedCloseWait, the wait for GitHub's close of a
+// held task with no story after its PR's merge into main.
+const droppedPRCloseWait = 10 * time.Minute
+
 func TestDroppedPRMergedNoStory(t *testing.T) {
 	t.Parallel()
+	const fenced = "What changed.\n\n```\nCloses #3\n```"
 	for _, tt := range []struct {
 		name, body, reason string
 		reads              int
+		late, onRead       bool // GitHub closes it in the wait, or as its PR is read
 	}{
-		{"closes", "Closes #3\n\nWhat changed.", "completed", 0},
-		{"edited out", "What changed.", "not_planned", 1},
+		{name: "closes", body: "Closes #3\n\nWhat changed.", reason: "completed"},
+		{name: "edited out", body: "What changed.", reason: "not_planned", reads: 1},
+		{name: "fenced", body: fenced, reason: "not_planned", reads: 1},
+		{name: "closed late", body: "What changed.", reason: "completed", late: true},
+		{name: "closed on read", body: "What changed.", reason: "completed", reads: 1, onRead: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			o := droppedPROrigin(t)
-			setup := func(tb testing.TB) *githubtest.Fake {
+			merged := func(tb testing.TB) *githubtest.Fake {
 				f, _ := droppedPRSettled(tb, o)
 				f.SetParent(3, 0)
 				f.EditBody(6, "owner", tt.body)
@@ -800,19 +816,41 @@ func TestDroppedPRMergedNoStory(t *testing.T) {
 				f.ForgetWrites()
 				return f
 			}
-			f := setup(t)
+			f := merged(t)
 			p, _ := changedApproval(t, f)
 			d := droppedPRDaemon(t, f, o, false, false)
 			from := len(f.Requests())
 			iterate(t, d)
+			if got := mergedPRReads(f, from, 6); got != 0 {
+				t.Errorf("the pass in the wait read PR #6 %d times; want none", got)
+			}
+			if tt.reason == "not_planned" || tt.late || tt.onRead {
+				if t2 := f.State().Issues[2]; t2.Closed || pickStage(f, 3) != "stage:held" {
+					t.Fatalf("in the wait, T2's child is closed %t, at %s; want it held", t2.Closed, pickStage(f, 3))
+				}
+			}
+			if tt.late {
+				f.CloseByPullRequest(3, "owner", githubtest.ClosingPR{Merged: true})
+			}
+			f.Advance(droppedPRCloseWait)
+			if tt.onRead {
+				f.BeforeRequest(func(r githubtest.Request) bool { return r.Method == http.MethodGet && r.Path == "/pulls/6" },
+					func() { f.CloseByPullRequest(3, "owner", githubtest.ClosingPR{Merged: true}) })
+			}
+			from = len(f.Requests())
+			iterate(t, d)
 			if got := mergedPRReads(f, from, 6); got != tt.reads {
-				t.Errorf("the pass read PR #6 %d times; want %d", got, tt.reads)
+				t.Errorf("the pass after the wait read PR #6 %d times; want %d", got, tt.reads)
+			}
+			if tt.onRead {
+				droppedNoWrite(t, f, 3, "closed by GitHub as its PR was read")
+				iterate(t, d) // judges GitHub's close
 			}
 			if t2 := f.State().Issues[2]; !t2.Closed || droppedReason(t, f, 3) != tt.reason {
 				t.Errorf("T2's child is closed %t, as %q, at %s; want it closed as %s", t2.Closed, droppedReason(t, f, 3), pickStage(f, 3), tt.reason)
 			}
 			if tt.reason == "not_planned" {
-				want := fmt.Sprintf("Closed as not planned: its PR #6 merged into `main` with no `Closes #3`, so the merge didn't close it, "+
+				want := fmt.Sprintf("Closed as not planned: its PR #6 merged into `main`, but GitHub didn't close this issue for the merge, "+
 					"and a plan's revision dropped it.\n\n<!-- issuedog:transition from=held to=closed reason=not_planned event=p%d-closed -->", p)
 				if got := droppedPRNewest(f, 3); got != want {
 					t.Errorf("T2's child's newest comment is\n%s\nwant\n%s", got, want)
@@ -820,12 +858,22 @@ func TestDroppedPRMergedNoStory(t *testing.T) {
 				if got := f.State().Issues[4].BlockedBy; len(got) != 0 {
 					t.Errorf("the bug is blocked by %v; want nothing, as T2's child closed as not planned", got)
 				}
+			} else if got := droppedPRNewest(f, 3); strings.HasPrefix(got, "Closed as not planned") {
+				t.Errorf("T2's child's newest comment is\n%s\nwant no close as not planned, as GitHub closed it", got)
 			}
 			iterate(t, d) // judges the close
 			f.ForgetWrites()
 			iterate(t, d)
 			droppedNoWrite(t, f, 3, "closed after its PR's merge into main")
-			githubtest.Replay(t, setup, droppedPRPass(t, o, false))
+			if tt.reason == "not_planned" {
+				githubtest.Replay(t, func(tb testing.TB) *githubtest.Fake {
+					f := merged(tb)
+					f.Advance(droppedPRCloseWait)
+					return f
+				}, droppedPRPass(t, o, false))
+			} else {
+				githubtest.Replay(t, merged, droppedPRPass(t, o, false))
+			}
 		})
 	}
 }
