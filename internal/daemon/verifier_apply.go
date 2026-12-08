@@ -128,17 +128,34 @@ type verifierFacts struct {
 	Notify []string
 	// Scopes is the config's scopes, the ones a follow-up candidate may name.
 	Scopes []string
-	// MaxQuestions is loop.max_questions_per_round, and Round the number a
-	// question round takes, the next of every stage's (SPEC §9.1).
-	MaxQuestions, Round int
+	// MaxQuestions is loop.max_questions_per_round.
+	MaxQuestions int
+	// Story is the task's story (Daemon.taskStory), or nil for none. A
+	// question is asked only on a story, as its round (SPEC §9.1).
+	Story *github.Snapshot
+	// StoryRounds is the question count of each round of every stage on
+	// the story so far (ivRoundCounts of allRounds): a question round is
+	// asked there as round len(StoryRounds)+1, as nextRound numbers it.
+	StoryRounds []int
 }
 
 // facts are what checkVerifier holds r's output to, on an issue in state is
-// whose App is appSlug.
-func (v *Verifier) facts(r Result, is state.Issue, appSlug string) verifierFacts {
+// whose App is appSlug, with the task's story, if any, and the rounds of
+// every stage on it so far. It reads only what step 1 left
+// (Daemon.taskStory).
+func (v *Verifier) facts(ctx context.Context, r Result, is state.Issue, appSlug string) (verifierFacts, error) {
 	c := v.Daemon.Config
-	return verifierFacts{Head: r.Start, Attempt: verifyAttempt(is), Limit: int(c.Loop.MaxAttempts), Issue: r.S.Number, Notify: c.Notify, Scopes: c.Scopes,
-		MaxQuestions: int(c.Loop.MaxQuestionsPerRound), Round: nextRound(allRounds(r.S, appSlug, r.Dirt.Has))}
+	f := verifierFacts{Head: r.Start, Attempt: verifyAttempt(is), Limit: int(c.Loop.MaxAttempts), Issue: r.S.Number, Notify: c.Notify, Scopes: c.Scopes,
+		MaxQuestions: int(c.Loop.MaxQuestionsPerRound)}
+	story, dirt, err := v.Daemon.taskStory(ctx, r.S)
+	if err != nil {
+		return verifierFacts{}, fmt.Errorf("the verifier's facts on #%d: %w", r.S.Number, err)
+	}
+	if story != nil {
+		f.Story = story
+		f.StoryRounds = ivRoundCounts(allRounds(story, appSlug, dirt.Has))
+	}
+	return f, nil
 }
 
 // atCap reports whether the head judged is the round's last attempt's, or
@@ -146,11 +163,17 @@ func (v *Verifier) facts(r Result, is state.Issue, appSlug string) verifierFacts
 // verifying that names no attempt never is, as verifyFindings has it.
 func (f verifierFacts) atCap() bool { return f.Attempt >= f.Limit }
 
-// questionComment is the comment a question posts: the round in the SPEC
-// §9.1 format, then the cc line. Only the questions reach it, so a question's
-// notes aren't posted.
+// questionComment is the comment a question posts on the task's story: the
+// round in the SPEC §9.1 format, at the story's next round, then the line
+// naming the task and the cc line (renderStoryRound). Only the questions
+// reach it, so a question's notes aren't posted. With no story, which the
+// check refuses, it's measured as on story #0.
 func questionComment(out verifierOutput, f verifierFacts) string {
-	return renderQuestions(interviewOutput{Questions: out.Questions}, f.Issue, f.Round, roundReplyPlain, f.Notify)
+	story := 0
+	if f.Story != nil {
+		story = f.Story.Number
+	}
+	return renderStoryRound(out.Questions, story, len(f.StoryRounds)+1, f.Issue, verifierAgent, f.Notify)
 }
 
 // changesComment is the comment request_changes posts: the findings
@@ -180,8 +203,10 @@ func changesComment(out verifierOutput, f verifierFacts) string {
 //     criterion is on one line, and the comment it posts (changesComment),
 //     the findings or at the cap the hand-off, is within maxText less
 //     textRoom.
-//   - question has questions and no findings. They follow the interviewer's
-//     question rules (checkVerifierQuestions), and the comment it posts
+//   - question has questions and no findings. It needs a story (rule
+//     question-story), and every question marked direction (rule
+//     question-class). They follow the interviewer's question rules
+//     (checkVerifierQuestions), and the comment it posts on the story
 //     (questionComment) is within maxText less textRoom.
 //
 // Any other verdict's candidates aren't looked at, as it drops them. With
@@ -232,6 +257,14 @@ func checkVerifier(out verifierOutput, f verifierFacts) error {
 		}
 		if len(out.Findings) > 0 {
 			fail(ruleOutcome, "question has no findings")
+		}
+		if f.Story == nil {
+			fail(ruleQuestionStory, "the task has no story, so the verifier asks no question")
+		}
+		for i, q := range out.Questions {
+			if q.Kind != kindDirection {
+				fail(ruleQuestionClass, "question %d isn't marked direction", i+1)
+			}
 		}
 		errs = append(errs, checkVerifierQuestions(out.Questions, f)...)
 		if n := textLen(questionComment(out, f)); n > maxText-textRoom {
@@ -332,9 +365,12 @@ func verdictRun(is state.Issue, runID string) bool {
 // counts no attempt: the task goes back to pr-open on person-pushed
 // instead, with the head's check a failure (Verifier.personChanges).
 //
-// A question is a question round, and the owner's answer starts a new round
-// of attempts. See applyQuestion. Its notes, candidates and decisions are
-// dropped.
+// A question is a question round on the task's story, and the owner's
+// answer starts a new round of attempts. See Verifier.applyQuestion. Its
+// notes, candidates and decisions are dropped. A story not at planned makes
+// the apply wait for a later pass (errApplyWaits), but one that has left
+// planned for good, closed or dropped, makes the question no readable
+// verdict, a request_changes, as for a task with no story.
 func (v *Verifier) Apply(ctx context.Context, a *Applier, r Result) error {
 	wrap := func(err error) error {
 		return fmt.Errorf("apply verifier run %s on %s/%s#%d: %w", r.RunID, a.Owner, a.Repo, r.S.Number, err)
@@ -351,13 +387,28 @@ func (v *Verifier) Apply(ctx context.Context, a *Applier, r Result) error {
 		}
 		return nil
 	}
-	f := v.facts(r, is, a.AppSlug)
+	f, err := v.facts(ctx, r, is, a.AppSlug)
+	if err != nil {
+		return wrap(err)
+	}
 	out, err := decodeVerifier(r.Output)
 	if err == nil {
 		err = checkVerifier(out, f)
 	}
 	if err != nil {
 		logr.Warnf("%s/%s#%d: run %s gave no readable verdict, which counts as %s: %v", a.Owner, a.Repo, r.S.Number, r.RunID, verdictRequestChanges, err)
+		out = noVerdict(err)
+	}
+	if out.Verdict == verdictQuestion {
+		err := v.applyQuestion(ctx, a, r, out, f)
+		var rule *ruleError
+		if !errors.As(err, &rule) {
+			if err != nil {
+				return wrap(err)
+			}
+			return nil
+		}
+		logr.Warnf("%s/%s#%d: run %s's question can't be asked, which counts as %s: %v", a.Owner, a.Repo, r.S.Number, r.RunID, verdictRequestChanges, err)
 		out = noVerdict(err)
 	}
 	if out.Verdict == verdictRequestChanges {
@@ -367,12 +418,6 @@ func (v *Verifier) Apply(ctx context.Context, a *Applier, r Result) error {
 			err = applyChanges(ctx, a, r, out, f)
 		}
 		if err != nil {
-			return wrap(err)
-		}
-		return nil
-	}
-	if out.Verdict == verdictQuestion {
-		if err := applyQuestion(ctx, a, r, out, f); err != nil {
 			return wrap(err)
 		}
 		return nil
@@ -408,25 +453,39 @@ func (v *Verifier) Apply(ctx context.Context, a *Applier, r Result) error {
 	return nil
 }
 
-// applyQuestion writes a question, as r.Move's move, keyed by the run, with
-// seen=, the lease's, and the run's model=, effort= and ran=: verifying →
-// clarifying on verifier-question, with round= and questions=, the round the
-// next of every stage's (nextRound, SPEC §9.1), and its comment
-// questionComment's. That releases the worker (SPEC §8.1), and the task waits
-// there for its answer (Step.AnswerVisit), which sends it back to ready, a new
-// round of attempts.
-func applyQuestion(ctx context.Context, a *Applier, r Result, out verifierOutput, f verifierFacts) error {
+// applyQuestion writes a question: first the round on the task's story,
+// asked by the verifier (askOnStory), the next of every stage's there
+// (nextRound, SPEC §9.1), its comment questionComment's; then r.Move's
+// move, keyed by the run, with seen=, the lease's, and the run's model=,
+// effort= and ran=: verifying → clarifying on verifier-question, with
+// story= and round=, and no questions=, so the task's own rounds don't
+// count it, and its comment linking the story's round (renderTaskAsked).
+// That releases the worker (SPEC §8.1), and the task waits there for the
+// story's answer. A story not at planned, with no round of the run's on it,
+// makes the apply wait for a later pass (errApplyWaits), the task still at
+// verifying; one that has left planned for good, closed or dropped, fails
+// rule question-story (questionStory), which Apply counts as no readable
+// verdict.
+func (v *Verifier) applyQuestion(ctx context.Context, a *Applier, r Result, out verifierOutput, f verifierFacts) error {
+	story, dirt, err := questionStory(ctx, a, v.Daemon.Step.Trust, f.Story.Number, r)
+	if err != nil {
+		return fmt.Errorf("read the task's story #%d: %w", f.Story.Number, err)
+	}
+	round, err := askOnStory(ctx, a, story, dirt, r, out.Questions, verifierAgent, f.Notify)
+	if err != nil {
+		return fmt.Errorf("ask the verifier's question on story #%d: %w", story.Number, err)
+	}
 	m := r.Move(state.Clarifying, state.TriggerVerifierQuestion)
 	if m.Fields == nil {
 		m.Fields = map[string]string{}
 	}
-	m.Fields["round"], m.Fields["questions"] = strconv.Itoa(f.Round), strconv.Itoa(len(out.Questions))
-	m.Text = questionComment(out, f)
+	m.Fields[fieldStory], m.Fields["round"] = strconv.Itoa(story.Number), strconv.Itoa(round)
+	m.Text = renderTaskAsked(story.Number, round, verifierAgent)
 	if err := a.Transition(ctx, r.S, r.Dirt.Has, m); err != nil {
 		return fmt.Errorf("move the task to %s on the verifier's question: %w", state.Clarifying, err)
 	}
-	logr.Infof("%s/%s#%d: run %s asks round %d, of %d questions, on its head %s, moving to %s",
-		a.Owner, a.Repo, r.S.Number, r.RunID, f.Round, len(out.Questions), f.Head, state.Clarifying)
+	logr.Infof("%s/%s#%d: run %s asked round %d on story #%d, on its head %s, moving to %s",
+		a.Owner, a.Repo, r.S.Number, r.RunID, round, story.Number, f.Head, state.Clarifying)
 	return nil
 }
 

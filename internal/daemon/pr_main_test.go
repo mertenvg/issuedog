@@ -224,17 +224,18 @@ func TestPRMainBeforeThePick(t *testing.T) {
 // The checks on the merge with main never run on a pass that ran task
 // work, so the commands never overlap a claude run: with another task at
 // in-progress when main moves, its implementer's pass, its checks' pass
-// and its verifier's pass check no merge, and once its verifier's question
-// frees the worker, the next pass checks the head's merge.
+// and its verifier's pass check no merge, and once its verifier's findings on
+// the round's last attempt hand it off, which frees the worker, the next
+// pass checks the head's merge.
 func TestPRMainAfterTaskWork(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
-	v := newVerdictRig(t, f, 3)
+	v := newVerdictRig(t, f, 1)
 	head := v.prHeadOpen()
 	other := f.AddIssue(wholeRunOwner, "Refuse a stale quote", "Booking a stale quote returns 410.", "type:task", "priority:p1", "scope:booking")
 	f.AddLabel(other, wholeRunOwner, "stage:in-progress")
 	v.out(1, ivResult(t, implementerOutput(t, "commits")))
-	v.out(2, ivResult(t, verifierOutput(t, "question")))
+	v.out(2, ivResult(t, verifierOutput(t, "request_changes")))
 	main := v.prMainCommit("other.txt", "main's own change\n")
 	checks := len(f.State().CheckRuns)
 	for _, step := range []string{"the implementer", "the other task's checks", "the verifier"} {
@@ -243,8 +244,8 @@ func TestPRMainAfterTaskWork(t *testing.T) {
 			t.Fatalf("%s: the check runs = %+v; want no new one", step, got)
 		}
 	}
-	if v.runs() != 2 || pickStage(f, other) != "stage:clarifying" {
-		t.Fatalf("after %d runs, the other task is at %s; want the implementer's and the verifier's, and clarifying", v.runs(), pickStage(f, other))
+	if v.runs() != 2 || pickStage(f, other) != "stage:needs-human" {
+		t.Fatalf("after %d runs, the other task is at %s; want the implementer's and the verifier's, and needs-human", v.runs(), pickStage(f, other))
 	}
 	v.pass()
 	if !slices.Contains(f.State().CheckRuns, prMainCheck(head, main, "success")) {
@@ -446,12 +447,12 @@ func TestPRMainCrash(t *testing.T) {
 			}
 
 			v = v.restart()
-			v.out(1, ivResult(t, implementerOutput(t, "question")))
+			v.out(1, ivResult(t, implementerOutput(t, "handoff")))
 			v.passes(2)
 			if got := f.State().CheckRuns; !slices.Equal(got, want) {
 				t.Errorf("after the restart, the check runs = %+v; want %+v", got, want)
 			}
-			prMainMoved(t, f, "stage:clarifying", prMainConflictText(head, main), main, seen)
+			prMainMoved(t, f, "stage:needs-human", prMainConflictText(head, main), main, seen)
 			if v.runs() != 1 {
 				t.Fatalf("after the restart, claude ran %d times; want the implementer once", v.runs())
 			}

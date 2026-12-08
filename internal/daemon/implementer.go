@@ -75,7 +75,9 @@ func (*Implementer) Pending(in Input) bool {
 //   - conversation.md: the App's clean comments, the rounds labelled with
 //     their numbers and questions, and the trusted, clean comments, with
 //     author, ID and round, oldest first, as the planner's. The rounds are
-//     every stage's (allRounds).
+//     every stage's (allRounds). Then come the rounds asked for the task
+//     on its story (Daemon.taskStory), and their answers, each naming the
+//     story (storyRoundSections).
 //   - input.md: first, the round's latest findings from verify, the
 //     comment of the move back on them with its markers left out, under
 //     a heading naming their attempt, then, when a review's move started
@@ -84,9 +86,13 @@ func (*Implementer) Pending(in Input) bool {
 //     each labelled with
 //     its round, as ivInputs labels the interviewer's, when the move that
 //     sent it back to ready was an answer's and no implementer run has
-//     moved it since (implementerAnswers), then in.Inputs, or with
-//     neither, "none: first run".
-//   - system.md: the preamble (implementerPreamble), naming in.Target, on
+//     moved it since (implementerAnswers), or for a round on its story,
+//     the story's answers, or its decision for a 👍, labelled with the round
+//     and the story, then in.Inputs, then in.LastFailure, why the round's
+//     last attempt, a failed run, failed, under a heading naming it
+//     (failureLabel), or with none of these, "none: first run".
+//   - system.md: the preamble (implementerPreamble), naming the task's
+//     story, if any (Daemon.taskStory), with its rounds, in.Target, on
 //     in.Branch, when the run has one, and in.Dropped when the task's head
 //     was dropped, then .issuedog/prompts/implementer.md from
 //     main or the shipped default (agent.Prompt).
@@ -126,20 +132,42 @@ func (im *Implementer) Context(ctx context.Context, in Input) (map[string][]byte
 	if err := plannerTrustedTitleNote(ctx, a.AppSlug, tc, s, false, &text); err != nil {
 		return nil, wrap(err)
 	}
-	answers, err := implementerAnswers(ctx, s, in.Dirt, tc, in.Issue)
+	story, storyDirt, err := d.taskStory(ctx, s)
+	if err != nil {
+		return nil, wrap(err)
+	}
+	storySections, err := storyRoundSections(ctx, story, s.Number, a.AppSlug, storyDirt, tc)
+	if err != nil {
+		return nil, wrap(err)
+	}
+	text.Conversation = append(text.Conversation, storySections...)
+	answers, err := implementerAnswers(ctx, s, in.Dirt, tc, in.Issue, story, storyDirt, a.AppSlug)
 	if err != nil {
 		return nil, wrap(err)
 	}
 	input := implementerFindings(s, in.Issue)
-	input = append(input, contextInputs(answers, func(c github.Comment) string {
-		return "an answer to round " + strconv.Itoa(ivRoundOf(all, c.ID))
-	})...)
+	for _, c := range answers {
+		at, label := contextAt(c.Comment), "an answer to round "+strconv.Itoa(ivRoundOf(all, c.ID))
+		if c.Story != 0 {
+			at = storyCommentAt(c.Comment, c.Story, a.AppSlug)
+			label = fmt.Sprintf("an answer to round %d on story #%d", c.Round, c.Story)
+		}
+		input = append(input, ivSection(at+": "+label, c.Body))
+	}
 	input = append(input, contextInputs(in.Inputs, func(github.Comment) string {
 		return "new since the task came to in-progress"
 	})...)
+	var storyRounds []interviewerRound
+	storyNumber := 0
+	if story != nil {
+		storyNumber, storyRounds = story.Number, allRounds(story, a.AppSlug, storyDirt.Has)
+	}
 	overruled, err := overrulesFor(ctx, d, s, in.Issue, in.Dirt, tc, nil, nil)
 	if err != nil {
 		return nil, wrap(err)
+	}
+	if in.LastFailure != "" {
+		input = append(input, ivSection(failureLabel(in.Attempt-1), in.LastFailure))
 	}
 	if sec := contextOverrules(overruled); sec != "" {
 		input = append(input, sec)
@@ -151,7 +179,7 @@ func (im *Implementer) Context(ctx context.Context, in Input) (map[string][]byte
 		"input.md": []byte(ivFile("Input for this run", implementerInputIntro,
 			input, "none: first run")),
 		"prompt.md": []byte(implementerTask(s.Number, in.ContextDir)),
-		"system.md": []byte(implementerPreamble(d.Config, all, in.Branch, in.Target, in.Dropped, in.Conflict) + "\n\n" + string(prompt)),
+		"system.md": []byte(implementerPreamble(d.Config, storyNumber, storyRounds, in.Branch, in.Target, in.Dropped, in.Conflict) + "\n\n" + string(prompt)),
 	}
 	return files, nil
 }
@@ -249,6 +277,12 @@ func findingsLabel(attempt int) string {
 	return "the findings of verify attempt " + strconv.Itoa(attempt)
 }
 
+// failureLabel is the heading of input.md's section on why the round's
+// last attempt, attempt, a failed run, failed (Input.LastFailure).
+func failureLabel(attempt int) string {
+	return "why implementer attempt " + strconv.Itoa(attempt) + " failed"
+}
+
 // implementerScope is issue.md's scope for s: its first scope:<name>
 // label's name, in a code span and escaped, or "none". s is as step 1
 // checked it, so an untrusted scope label is reverted already.
@@ -276,6 +310,7 @@ const (
 	implementerConversationIntro = "issuedog's comments and comments by trusted people, oldest first, with issuedog's markers left out. " +
 		"Rounds are labelled with their numbers and questions. " +
 		"The round a comment is in is the latest round asked before it, so it answers that round's questions. " +
+		storyRoundsIntro + " " +
 		"This run's input is in input.md too."
 	implementerInputIntro = "What's new since the implementer last ran, or since the task came to in-progress. " +
 		"Verify's findings on the task's head, if any, come first: fix every one, unless they say there's nothing to fix."
@@ -313,14 +348,17 @@ func implementerTask(number int, dir string) string {
 //     verify.test_globs, which it lists, as SPEC §10.1's rule 6 counts it;
 //   - the protected paths of SPEC §6.3, then verify.protected_paths
 //     (verify.Protected);
-//   - the rounds so far, every stage's (all), the next round's number
-//     (nextRound), and loop.max_questions_per_round;
+//   - whether the task has a story, story, and with one, that a question
+//     round is posted there and only of direction questions, the story's
+//     rounds so far, every stage's (storyRounds), the next round's number
+//     (nextRound), and loop.max_questions_per_round, or with none, that it
+//     never returns question (checkImplementerQuestion);
 //   - that a hand-off's kind is required and one of humanKinds, and that a
 //     goal that tests, confirms or checks something fails the run, as
 //     checkHandoff enforces them;
 //   - that commits needs commits past the run's start, and the comment's
 //     length (maxText less textRoom), as checkCommits counts it.
-func implementerPreamble(c *config.Config, all []interviewerRound, branch, target, dropped, conflict string) string {
+func implementerPreamble(c *config.Config, story int, storyRounds []interviewerRound, branch, target, dropped, conflict string) string {
 	types := make([]string, len(c.PR.TitleTypes))
 	for i, t := range c.PR.TitleTypes {
 		types[i] = "`" + github.Escape(t) + "`"
@@ -337,9 +375,16 @@ func implementerPreamble(c *config.Config, all []interviewerRound, branch, targe
 		}
 		testFiles = ": " + strings.Join(globs, ", ") + ". Test files don't count. It's a hard limit."
 	}
-	asked := fmt.Sprintf("No questions have been asked on this issue yet, so a question round now is round %d.", nextRound(all))
-	if len(all) > 0 {
-		asked = fmt.Sprintf("Questions so far on this issue: %s. A question round now is round %d.", ivRoundList(all), nextRound(all))
+	asked := "This task has no story, so never return `question`: decide every ambiguity by the simplest sound option, and record it in `decisions`."
+	if story != 0 {
+		asked = fmt.Sprintf("This task is in story #%d, so a question round is posted there, as the story's round, and only that story's tasks wait for its answer. "+
+			"Return `question` only for direction questions, each with `kind` `direction`: decide anything else by the simplest sound option, and record it in `decisions`. ", story)
+		if len(storyRounds) == 0 {
+			asked += fmt.Sprintf("No questions have been asked on story #%d yet, so a question round now is round %d.", story, nextRound(storyRounds))
+		} else {
+			asked += fmt.Sprintf("Questions so far on story #%d: %s. A question round now is round %d.", story, ivRoundList(storyRounds), nextRound(storyRounds))
+		}
+		asked += fmt.Sprintf(" At most %d questions in a round, each with 2 to 4 options.", c.Loop.MaxQuestionsPerRound)
 	}
 	has := "with its history but no branches and no remote"
 	if target != "" {
@@ -385,7 +430,7 @@ func implementerPreamble(c *config.Config, all []interviewerRound, branch, targe
 			c.Verify.MaxDiffLines, testFiles),
 		"- Never touch a protected path: " + strings.Join(paths, ", ") + ". A change that needs one is an owner action.",
 		"- `commits` needs at least one commit past the commit your checkout started at. Uncommitted work doesn't count.",
-		"- " + asked + fmt.Sprintf(" At most %d questions in a round, each with 2 to 4 options.", c.Loop.MaxQuestionsPerRound),
+		"- " + asked,
 		"- A hand-off's `kind` is required, and is one of: `" + strings.Join(humanKinds, "`, `") + "`. " +
 			"Testing, confirming or checking something is never a hand-off: a goal that tests, confirms or checks something fails the run.",
 		fmt.Sprintf("- The comment issuedog posts from your output, its PR title and summary, is at most %d characters. "+

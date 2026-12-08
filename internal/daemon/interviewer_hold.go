@@ -45,6 +45,18 @@ func ivHoldOrigin(is state.Issue) state.Stage {
 // (resolveFields), as the interviewer reads the discussion next, or by, a
 // stage set by hand, an override.
 func ivHoldLatest(is state.Issue, entries bool) github.Marker {
+	trail := ivHoldTrail(is, entries)
+	if len(trail) == 0 {
+		return github.Marker{}
+	}
+	return trail[len(trail)-1]
+}
+
+// ivHoldTrail returns is's transitions that bound a round, oldest first,
+// leaving out those ivHoldLatest looks through, so its last is
+// ivHoldLatest's.
+func ivHoldTrail(is state.Issue, entries bool) []github.Marker {
+	var trail []github.Marker
 	var last github.Marker
 	for _, m := range is.Markers {
 		if _, ok := state.RoundBound(m, 0); !ok {
@@ -60,8 +72,9 @@ func ivHoldLatest(is state.Issue, entries bool) github.Marker {
 			continue
 		}
 		last = m
+		trail = append(trail, m)
 	}
-	return last
+	return trail
 }
 
 // ivHoldSpan is what an issue's transition markers say of its holds

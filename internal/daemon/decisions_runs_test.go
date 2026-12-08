@@ -45,9 +45,10 @@ func markerKinds(body string) []string {
 	return kinds
 }
 
-// A commits, question or handoff result with decisions posts the comment
-// it posts without them, then their decisions marker last, and no other
-// marker the run's text planted.
+// A commits or handoff result with decisions posts the comment it posts
+// without them, then their decisions marker last, and no other marker the
+// run's text planted. A question's is on the task's move
+// (TestImplementerDecisionsMarkerQuestion).
 func TestImplementerDecisionsMarker(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -60,9 +61,6 @@ func TestImplementerDecisionsMarker(t *testing.T) {
 		{"commits", implementerTask, func(t *testing.T) *origin { return newOrigin(t) }, func(t *testing.T, g *rig, _ int, seen int64) string {
 			return implementerCommitted(t, "run1", g.trimmed("commit.1"), 1, seen)
 		}, []string{"transition", "pr-text", "decisions"}},
-		{"question", implementerAsked, implementerAskedOrigin, func(_ *testing.T, _ *rig, n int, seen int64) string {
-			return implementerRound(n, 3, "run1", seen)
-		}, []string{"transition", "decisions"}},
 		{"handoff", implementerTask, func(t *testing.T) *origin { return digestNotifyOrigin(t) }, func(_ *testing.T, _ *rig, _ int, seen int64) string {
 			return handoffPosted("run1", seen)
 		}, []string{"transition", "decisions"}},
@@ -87,6 +85,32 @@ func TestImplementerDecisionsMarker(t *testing.T) {
 				t.Errorf("the comment's markers are %q, want %q", got, tt.kinds)
 			}
 		})
+	}
+}
+
+// A question with decisions carries their decisions marker last on the
+// task's move to clarifying, not on the story's round, and the task's
+// comment is as it is without them, but for that line.
+func TestImplementerDecisionsMarkerQuestion(t *testing.T) {
+	t.Parallel()
+	out := implementerOutput(t, "question")
+	out["decisions"] = runDecisions()
+	f, v := storyQuestionRig(t, out)
+	v.pass()
+	if v.runs() != 1 {
+		t.Fatalf("claude ran %d times, want once", v.runs())
+	}
+	task := implementerComments(t, f, 2)
+	last := task[len(task)-1]
+	if !strings.HasSuffix(last.Body, " story=1 -->\n"+runDecisionsLine(t)) {
+		t.Errorf("the task's newest comment =\n%s\nwant its move, then the decisions marker", last.Body)
+	}
+	if got := markerKinds(last.Body); strings.Join(got, " ") != "transition decisions" {
+		t.Errorf("the task's comment's markers are %q, want a transition and decisions", got)
+	}
+	story := implementerComments(t, f, 1)
+	if got, want := story[len(story)-1].Body, storyRoundText(3, "run2"); got != want {
+		t.Errorf("the story's newest comment =\n%s\nwant\n%s", got, want)
 	}
 }
 

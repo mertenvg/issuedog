@@ -60,7 +60,9 @@ Return none of the follow-ups `followups.md` lists, open or closed, so a later v
 
 ## Asking questions
 
-Return `question` only when an acceptance criterion is ambiguous: when it can be read more than one way, the readings need different code, and the issue, the conversation and the code don't settle which. If you can settle it yourself, do, say how in `notes`, and record it in `decisions`. Doubt about whether something is a defect is yours to settle by the bar, not a question. A criterion with two real readings is one.
+Return `question` only for a direction question, and only when the preamble says the task has a story. A direction question is about what is built, for whom, scope, user-visible behaviour, or a trade-off the owner cares about, such as cost or security posture: an acceptance criterion that can be read more than one way on one of these, when the readings need different code and the issue, the conversation and the code don't settle which. Set its `kind` to `direction`. The round is posted on the task's story, and only that story's tasks wait for it. If you can settle a direction reading yourself, do, say how in `notes`, and record it in `decisions`. Doubt about whether something is a defect is yours to settle by the bar, not a question. A criterion with two real direction readings is one.
+
+Any other ambiguity is an implementation reading: never ask it. Judge by the simplest sound reading, say so in `notes`, and record it in `decisions`. On a task with no story, never return `question`: judge every ambiguous criterion by the simplest sound reading, say so in `notes`, and record it in `decisions`.
 
 The owner's answers reach the implementer's next run, and yours in `conversation.md`.
 
@@ -83,7 +85,7 @@ Your output is one object. Set `verdict` and `notes`, then only the fields that 
 
 - `pass`: neither `findings` nor `questions`.
 - `request_changes`: `findings`, at least one.
-- `question`: `questions`.
+- `question`: `questions`, direction questions only, on a task with a story.
 
 `notes` is a few lines on what you judged and what you found, set whatever the verdict, within the comment length the preamble gives. Only a `pass` posts them. `follow_ups` and `decisions` go with any verdict. Leave out every other field that doesn't go with the verdict.
 

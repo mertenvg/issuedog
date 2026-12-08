@@ -155,16 +155,9 @@ func AnswerByReaction(trust github.Trust) func(ctx context.Context, a *Applier, 
 			logr.Debugf("%s/%s#%d: no answer by 👍: %v", a.Owner, a.Repo, s.Number, err)
 			return nil
 		}
-		reactions, err := a.Client.Reactions(ctx, a.Owner, a.Repo, comment)
-		if err != nil {
-			return fmt.Errorf("the 👍s on round %d of %s/%s#%d: %w", round, a.Owner, a.Repo, s.Number, err)
-		}
-		first, err := firstTrustedThumb(ctx, trust, reactions, nil)
-		if err != nil {
-			return fmt.Errorf("the 👍s on round %d of %s/%s#%d: %w", round, a.Owner, a.Repo, s.Number, err)
-		}
-		if first == nil {
-			return nil
+		first, err := roundThumb(ctx, a, trust, s, round, comment)
+		if err != nil || first == nil {
+			return err
 		}
 		replies, err := trustedInputs(ctx, trust, s, is, d)
 		if err != nil {
@@ -175,21 +168,8 @@ func AnswerByReaction(trust github.Trust) func(ctx context.Context, a *Applier, 
 				a.Owner, a.Repo, s.Number, first.User.Login, round, replies[0].ID)
 			return nil
 		}
-		heading := fmt.Sprintf("### Questions for #%d (round %d)", s.Number, round)
-		var lines, taken []string
-		q := 0
-		for _, l := range waitQuestions(waitBody(s, comment), heading, n, "") {
-			switch {
-			case l.Question > 0:
-				q = l.Question
-			case l.Recommended && q > 0:
-				option, why, _ := strings.Cut(l.Text, recommendedSep)
-				id := questionID{round, q}
-				lines = append(lines, thumbLine(id, 'a', option, why, first.User.Login, round))
-				taken = append(taken, fmt.Sprintf("%s → a. %s", id, option))
-			}
-		}
-		if len(lines) != n {
+		lines, taken, ok := thumbTaken(s, comment, round, n, first.User.Login)
+		if !ok {
 			logr.Infof("%s/%s#%d: ignoring %s's 👍 on round %d: its questions don't read back from comment %d",
 				a.Owner, a.Repo, s.Number, first.User.Login, round, comment)
 			return nil
@@ -218,6 +198,44 @@ func AnswerByReaction(trust github.Trust) func(ctx context.Context, a *Applier, 
 		}
 		return nil
 	}
+}
+
+// roundThumb is the earliest 👍 on round's comment, comment, on s, by a
+// user trust trusts, not a bot (firstTrustedThumb), or nil with none. It
+// reads the comment's reactions once.
+func roundThumb(ctx context.Context, a *Applier, trust github.Trust, s *github.Snapshot, round int, comment int64) (*github.Reaction, error) {
+	reactions, err := a.Client.Reactions(ctx, a.Owner, a.Repo, comment)
+	if err != nil {
+		return nil, fmt.Errorf("the 👍s on round %d of %s/%s#%d: %w", round, a.Owner, a.Repo, s.Number, err)
+	}
+	first, err := firstTrustedThumb(ctx, trust, reactions, nil)
+	if err != nil {
+		return nil, fmt.Errorf("the 👍s on round %d of %s/%s#%d: %w", round, a.Owner, a.Repo, s.Number, err)
+	}
+	return first, nil
+}
+
+// thumbTaken reads round's n questions back from its comment, comment, on
+// s (waitQuestions), and returns, for login's 👍 on it, each question's
+// decision, its recommended option, a, as RecordDecisions records it
+// (thumbLine), and each option taken, "Q<r>.<n> → a. <option>", for the
+// move's comment. It reports false when they don't read back, as after a
+// format change.
+func thumbTaken(s *github.Snapshot, comment int64, round, n int, login string) (lines, taken []string, ok bool) {
+	heading := fmt.Sprintf("### Questions for #%d (round %d)", s.Number, round)
+	q := 0
+	for _, l := range waitQuestions(waitBody(s, comment), heading, n, "") {
+		switch {
+		case l.Question > 0:
+			q = l.Question
+		case l.Recommended && q > 0:
+			option, why, _ := strings.Cut(l.Text, recommendedSep)
+			id := questionID{round, q}
+			lines = append(lines, thumbLine(id, 'a', option, why, login, round))
+			taken = append(taken, fmt.Sprintf("%s → a. %s", id, option))
+		}
+	}
+	return lines, taken, len(lines) == n
 }
 
 // withRoundAnswer is input.md's sections, with roundAnswerSection first

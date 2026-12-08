@@ -63,9 +63,9 @@ func TestImplementerSchemaShape(t *testing.T) {
 	}
 }
 
-// A question is the interviewer's own question shape, so the daemon checks
-// it as it checks the interviewer's (SPEC §9.1), not a near variant of it,
-// though it has no kind: only the interviewer's and the planner's are classed.
+// A question is the interviewer's own question shape, direction mark
+// included, so the daemon checks it as it checks the interviewer's (SPEC
+// §9.1), not a near variant of it.
 func TestImplementerQuestionShapeIsTheInterviewers(t *testing.T) {
 	t.Parallel()
 	raw, err := StageSchema("interviewer")
@@ -80,9 +80,6 @@ func TestImplementerQuestionShapeIsTheInterviewers(t *testing.T) {
 	for _, k := range []string{"type", "items"} {
 		got := valueAt(t, implementer, "properties", "questions", k)
 		want := valueAt(t, interviewer, "properties", "questions", k)
-		if k == "items" {
-			want = unclassed(t, want)
-		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("questions.%s is %v, want the interviewer's %v", k, got, want)
 		}
@@ -252,9 +249,9 @@ func TestImplementerPrompt(t *testing.T) {
 		"Keep the diff outside test files within the line limit the preamble gives. Tests don't count toward it.",
 		"one of the preamble's title types",
 		"At most the per-round limit the preamble gives",
-		// A question for an ambiguous criterion, a hand-off only for an
+		// A question only for a direction question, a hand-off only for an
 		// owner action, every field filled.
-		"Ask when an acceptance criterion is ambiguous",
+		"Ask only a direction question, and only when the preamble says the task has a story.",
 		"Hand off only for an action only the owner can do",
 		"Fill every field of `handoff`, `kind` included. If you can't fill one, such as an exact value you don't know, ask a question instead.",
 		// A hand-off is only for one of three kinds, each described, and
@@ -273,7 +270,7 @@ func TestImplementerPrompt(t *testing.T) {
 		// The question shape is the interviewer's.
 		"`recommended` first, with a one-line `why`, then 1 to 3 `others`",
 		// The three outcomes and their fields.
-		"- `commits`: `title` and `summary`.", "- `question`: `questions`.", "- `handoff`: `handoff`.",
+		"- `commits`: `title` and `summary`.", "- `question`: `questions`, direction questions only, on a task with a story.", "- `handoff`: `handoff`.",
 		"`tests_added`", "`tests_updated`", "`what_changed`",
 		"`goal`", "`why_blocks`", "`steps`", "`links`", "`done_when`", "`estimated_time`",
 		`in one line that reads on after "can't proceed until"`,
@@ -288,7 +285,7 @@ func TestImplementerPrompt(t *testing.T) {
 		"Record each choice you make for the owner in `decisions`: a question you settled yourself, a trade-off, or a reading of the spec or the task.",
 		"Each entry is one `choice` and one `reason`, one line each.", "Never record a question there, and never a routine coding choice",
 		"The owner sees them under the issue's Decisions heading, and can overrule one by comment.",
-		"If you can settle it yourself, do, and record it in `decisions`.", "With any outcome, add `decisions` when you made any.",
+		"If you can settle a direction question yourself, do, and record it in `decisions`.", "With any outcome, add `decisions` when you made any.",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("implementer.md doesn't contain %q", want)

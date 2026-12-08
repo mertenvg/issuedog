@@ -283,7 +283,7 @@ func (v *verdictRig) quietPass(step string) {
 // with the filed record standing, opened the task's PR (pr_open_test.go),
 // checked its head and moved it to pr-open (pr_move_test.go), which
 // releases the worker, and the one after that has read those writes and
-// picked the next task, whose run asks a question, and the one after has
+// picked the next task, whose run hands off an owner action, and the one after has
 // read that, each unchanged pass after makes no request but 304s.
 func TestVerifierWholeRun(t *testing.T) {
 	t.Parallel()
@@ -292,7 +292,7 @@ func TestVerifierWholeRun(t *testing.T) {
 	v.out(1, ivResult(t, implementerOutput(t, "commits")))
 	pass := verifierOutput(t, "pass")
 	v.out(2, ivResult(t, pass))
-	v.out(3, ivResult(t, implementerOutput(t, "question")))
+	v.out(3, ivResult(t, implementerOutput(t, "handoff")))
 	n := f.AddIssue(wholeRunOwner, "Refuse an expired quote", "Booking an expired quote returns 410.",
 		"type:task", "priority:p1", "scope:booking", "model:sonnet", "effort:low", "verifier-model:opus", "verifier-effort:high")
 	f.AddLabel(n, wholeRunOwner, "stage:in-progress")
@@ -388,8 +388,8 @@ func TestVerifierWholeRun(t *testing.T) {
 	// after reads the follow-up and the task again, lists the follow-up on
 	// the digest and assigns notify to it (SPEC §9.4, §9.6), and opens the
 	// task's PR, checks its head and moves it to pr-open, and the one after
-	// that reads those writes, and picks the next task, whose run asks a
-	// question.
+	// that reads those writes, and picks the next task, whose run hands off
+	// an owner action.
 	v.passes(3)
 	if got := filingFollowUps(f); len(got) != 1 || got[0].Title != "A quote that expires between the check and the write is still booked" {
 		t.Errorf("the follow-ups = %+v; want the candidate's", got)
@@ -397,11 +397,11 @@ func TestVerifierWholeRun(t *testing.T) {
 	if prs := f.State().PRs; len(prs) != 1 || prs[0].HeadSHA != head || prs[0].State != "open" || pickStage(f, n) != "stage:pr-open" {
 		t.Errorf("the PRs = %+v, the task at %s; want one, open at %s, and the task at pr-open", prs, pickStage(f, n), head)
 	}
-	if pickStage(f, ready) != "stage:clarifying" || v.runs() != 3 {
-		t.Errorf("the next task is at %s, after %d runs; want it picked, as the task at pr-open released the worker, and its run's question at clarifying",
+	if pickStage(f, ready) != "stage:needs-human" || v.runs() != 3 {
+		t.Errorf("the next task is at %s, after %d runs; want it picked, as the task at pr-open released the worker, and its run's hand-off at needs-human",
 			pickStage(f, ready), v.runs())
 	}
-	// The next pass reads the question, lists it on the digest and assigns
+	// The next pass reads the hand-off, lists it on the digest and assigns
 	// notify to it, and the one after reads those writes.
 	v.passes(2)
 	for _, step := range []string{"first", "second"} {
@@ -1099,7 +1099,7 @@ func TestVerifierApplyReplay(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				return (&daemon.Verifier{Daemon: &daemon.Daemon{Config: cfg}}).Apply(ctx, a, daemon.Result{RunID: "applied", S: s, Dirt: d, Output: out, Start: head})
+				return (&daemon.Verifier{Daemon: &daemon.Daemon{Config: cfg, Step: &daemon.Step{Applier: a}}}).Apply(ctx, a, daemon.Result{RunID: "applied", S: s, Dirt: d, Output: out, Start: head})
 			})
 		})
 	}

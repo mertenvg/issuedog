@@ -82,7 +82,7 @@ func TestImplementerAnswers(t *testing.T) {
 	} {
 		s := &github.Snapshot{Number: 1, Comments: append(taskAnswerComments(), tt.more...)}
 		d := Dirt{14: "alice"}
-		got, err := implementerAnswers(context.Background(), s, d, contextTestTC(), state.Derive(s, "issuedog", d.Has))
+		got, err := implementerAnswers(context.Background(), s, d, contextTestTC(), state.Derive(s, "issuedog", d.Has), nil, Dirt{}, "issuedog")
 		if err != nil {
 			t.Fatalf("%s: %v", tt.name, err)
 		}
@@ -119,7 +119,7 @@ func TestImplementerAnswersMiddleAndNoSeen(t *testing.T) {
 	} {
 		cs := append(slices.Clone(answers), github.Comment{ID: 14, Author: contextTestApp, Body: "Answered.\n\n" + tt.move})
 		s := &github.Snapshot{Number: 1, Comments: cs}
-		got, err := implementerAnswers(context.Background(), s, Dirt{}, contextTestTC(), state.Derive(s, "issuedog", Dirt{}.Has))
+		got, err := implementerAnswers(context.Background(), s, Dirt{}, contextTestTC(), state.Derive(s, "issuedog", Dirt{}.Has), nil, Dirt{}, "issuedog")
 		if err != nil {
 			t.Fatalf("%s: %v", tt.name, err)
 		}
@@ -140,7 +140,7 @@ func TestImplementerAnswersTrustFails(t *testing.T) {
 	cs := taskAnswerComments()
 	cs[2].Author.Login = "broken"
 	s := &github.Snapshot{Number: 1, Comments: cs}
-	_, err := implementerAnswers(context.Background(), s, Dirt{}, contextTestTC(), state.Derive(s, "issuedog", Dirt{}.Has))
+	_, err := implementerAnswers(context.Background(), s, Dirt{}, contextTestTC(), state.Derive(s, "issuedog", Dirt{}.Has), nil, Dirt{}, "issuedog")
 	if !errors.Is(err, errContextTestTrust) {
 		t.Errorf("implementerAnswers = %v, want the trust check's error", err)
 	}

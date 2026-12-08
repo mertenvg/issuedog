@@ -43,6 +43,8 @@ func TestLookupFindsEveryRow(t *testing.T) {
 		{PROpen, Held, ClassTask, TriggerDropped},
 		{Planned, Closed, ClassStory, TriggerStoryVerified},
 		{Planned, Closed, ClassEpic, TriggerChildrenClosed},
+		{Planned, Planned, ClassStory, TriggerTaskQuestion},
+		{Planned, Planned, ClassEpic, TriggerTaskAnswered},
 		{Ready, InProgress, ClassBug, TriggerScheduled},
 		{InProgress, Clarifying, ClassTask, TriggerImplementerQuestion},
 		{InProgress, Verifying, ClassTask, TriggerImplemented},

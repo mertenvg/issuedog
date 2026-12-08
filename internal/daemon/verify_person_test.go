@@ -328,19 +328,23 @@ func TestPersonHeadVerifierFails(t *testing.T) {
 	personNever(t, f)
 }
 
-// A verifier's question on a person's head goes to clarifying, as any
-// question does (SPEC §9.1), with no check and no PR write.
+// A verifier's question on a person's head, on a task with no story, is
+// no readable verdict (SPEC §9.1, §10.2): the task goes back to pr-open on
+// person-pushed, as for findings, with issuedog/verify a failure on the
+// head naming rule question-story, and no round is posted.
 func TestPersonHeadQuestion(t *testing.T) {
 	t.Parallel()
 	f, v, head := personRig(t)
-	body := f.State().PRs[0].Body
 	tip, _ := v.personPush(head, "person.txt")
 	v.pass()
 	v.out(1, ivResult(t, verifierOutput(t, "question")))
 	v.pass()
-	if pickStage(f, 1) != "stage:clarifying" || len(personChecks(t, f, tip)) != 0 || f.State().PRs[0].Body != body {
-		t.Errorf("the task at %s, the checks on %s %+v, the PR's body changed %t; want clarifying, none, and unchanged",
-			pickStage(f, 1), tip, personChecks(t, f, tip), f.State().PRs[0].Body != body)
+	back, _ := personBack(t, f, tip)
+	if !strings.Contains(back.Body, "rule question-story: the task has no story, so the verifier asks no question") || strings.Contains(back.Body, "### Questions") {
+		t.Errorf("the move's comment =\n%s\nwant it to name rule question-story, and no round", back.Body)
+	}
+	if checks := personChecks(t, f, tip); len(checks) != 1 || checks[0].Conclusion != "failure" {
+		t.Errorf("the checks on %s = %+v; want one failure", tip, checks)
 	}
 	personNever(t, f)
 }

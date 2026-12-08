@@ -73,108 +73,156 @@ func verifierRoundText(n, round int, login string) string {
 // then the labels. It returns its number.
 func verifierAskedTask(f *githubtest.Fake) int {
 	n, _ := verifierTask(f, strings.Repeat("a", 40))
-	f.AddComment(n, app, verifierRoundText(n, 1, "owner")+"<!-- issuedog:transition from=verifying to=clarifying round=1 run=v1 questions=1 -->")
-	f.AddLabel(n, app, "stage:clarifying")
-	f.RemoveLabel(n, app, "stage:verifying")
+	verifierAskedOnTask(f, n, "owner")
 	return n
 }
 
-// A question moves the task verifying → clarifying on verifier-question,
-// keyed by the run, with round= and questions=, numbered after the rounds
-// the task has had, and seen= the newest comment when the run started. Its
-// comment is the round in the SPEC §9.1 format, then the cc line, with
-// none of the run's notes or candidates, and no verify marker, as it's no
-// pass. That ends the run and releases the worker, so the ready task the
-// verifying one held back is picked.
+// verifierAskedOnTask moves task n, at verifying, to clarifying on its
+// verifier's round 1, asked on the task itself, as the verifier's rounds
+// were before they moved to the task's story, with the cc line for login:
+// the move with its comment, then the labels. Such a round is still
+// answered on the task (SPEC §9.1). It returns the comment's ID.
+func verifierAskedOnTask(f *githubtest.Fake, n int, login string) int64 {
+	id := f.AddComment(n, app, verifierRoundText(n, 1, login)+"<!-- issuedog:transition from=verifying to=clarifying round=1 run=v1 questions=1 -->")
+	f.AddLabel(n, app, "stage:clarifying")
+	f.RemoveLabel(n, app, "stage:verifying")
+	return id
+}
+
+// verifierStoryRoundText is storyRoundText, the round asked by task 2's
+// verifier.
+func verifierStoryRoundText(round int, run string) string {
+	return strings.ReplaceAll(storyRoundText(round, run), "implementer", "verifier")
+}
+
+// verifierStoryRig is storyQuestionRig, with the task's implementer
+// committing, and its verifier's run, claude's run 2, returning out, run up
+// to the verifier's pass: the pick's pass, whose implementer commits, then
+// the pass of the checks.
+func verifierStoryRig(t *testing.T, out map[string]any) (*githubtest.Fake, *verdictRig) {
+	t.Helper()
+	f, v := storyQuestionRig(t, implementerOutput(t, "commits"))
+	v.out(2, ivResult(t, out))
+	v.passes(2)
+	if v.runs() != 1 || pickStage(f, 2) != "stage:verifying" {
+		t.Fatalf("after the implementer and the checks: %d runs, at %s; want one, at verifying", v.runs(), pickStage(f, 2))
+	}
+	return f, v
+}
+
+// A question on a task in a story is the story's round (SPEC §9.1, §10.2):
+// it moves the story planned → planned, keyed by the verifier's run, as
+// round 3, after the story's interviewer round 1 and planner round 2, with
+// task= and asker=verifier, its comment the round, the line naming the
+// task, then the cc line, with none of the run's notes or candidates. Then
+// the task moves verifying → clarifying on verifier-question, keyed by the
+// same run, with story= and round=, no questions=, and seen= the newest
+// comment when the run started, its comment linking the round. There's no
+// verify marker, as it's no pass. The run's preamble named the story and
+// its rounds. That ends the run and releases the worker, so a ready task is
+// picked, and the pass after writes nothing to the task, and to its story
+// only notify's assignment, as the story's round waits on them (SPEC §9.6).
 func TestVerifierQuestionRound(t *testing.T) {
 	t.Parallel()
-	f := newFake(t)
-	v := newVerdictRig(t, f, 3)
-	head := v.head()
-	n := f.AddIssue("owner", "Refuse an expired quote", "Booking an expired quote returns 410.", "type:task", "priority:p1", "scope:booking")
-	f.AddLabel(n, app, "stage:verifying")
-	ivAsked(f, n, 1, 2, 1)
-	f.AddComment(n, app, implementerRound(n, 2, "im1", 1))
-	answer := f.AddComment(n, "owner", "1a")
-	f.AddComment(n, app, fmt.Sprintf("Answered.\n\n<!-- issuedog:transition from=clarifying to=ready cmd=%d seen=%d -->", answer, answer))
-	f.AddComment(n, app, "<!-- issuedog:transition from=ready to=in-progress event=pick1 -->")
-	seen := f.AddComment(n, app, "The implementer committed.\n\n<!-- issuedog:transition from=in-progress to=verifying attempt=1 run=im2 head="+head+" -->")
-	ready := fileAt(f, "ready", "The next task.", "priority:p1", "scope:booking", "type:task")
 	out := verifierOutput(t, "question")
 	out["follow_ups"] = []any{map[string]any{"title": "A-CANDIDATE", "scope": "booking", "scenario": "s", "likelihood": "l", "impact": "i"}}
-	v.out(1, ivResult(t, out))
-	v.out(2, ivResult(t, implementerOutput(t, "commits")))
+	f, v := verifierStoryRig(t, out)
+	task := implementerComments(t, f, 2)
+	seen := task[len(task)-1].ID
 
-	v.passes(2)
-	if v.runs() != 1 {
-		t.Fatalf("after the checks and the verifier: %d runs, want one", v.runs())
+	v.pass()
+	if v.runs() != 2 || pickStage(f, 2) != "stage:clarifying" || pickStage(f, 1) != "stage:planned" {
+		t.Fatalf("after the verifier: %d runs, #2 at %s and #1 at %s; want two, clarifying and planned", v.runs(), pickStage(f, 2), pickStage(f, 1))
 	}
-	if got := pickStage(f, n); got != "stage:clarifying" {
-		t.Fatalf("the task is at %s, want clarifying", got)
+	if want := "- This task is in story #1, so a question round is posted there, as the story's round, and only that story's tasks wait for its answer. " +
+		"Return `question` only for direction questions, each with `kind` `direction`: judge anything else by the simplest sound reading, and record it in `decisions`. " +
+		"Questions so far on story #1: round 1 (Q1.1–1.2), round 2 (Q2.1). A question round now is round 3. At most 7 questions in a round"; !strings.Contains(v.file("ctx.2/system.md"), want) {
+		t.Errorf("the verifier's system.md =\n%s\nwant it to say\n%s", v.file("ctx.2/system.md"), want)
 	}
-	moves := verifierMoves(f, n)
-	if len(moves) != 1 {
-		t.Fatalf("the verifier's moves = %+v, want one", moves)
+	run := v.leaseOf("2").RunID
+	story := implementerComments(t, f, 1)
+	if got, want := story[len(story)-1], verifierStoryRoundText(3, run); got.Author.Login != app || got.Body != want {
+		t.Errorf("the story's newest comment, by %s, =\n%s\nwant the App's\n%s", got.Author.Login, got.Body, want)
 	}
-	m := moves[0]
-	if m.Fields["to"] != "clarifying" || m.Fields["round"] != "3" || m.Fields["questions"] != "1" || m.Fields["run"] != v.leaseOf("1").RunID ||
-		m.Fields["seen"] != strconv.FormatInt(seen, 10) {
-		t.Errorf("the move = %+v; want to clarifying, round 3 of 1 question, keyed by the run, with seen %d", m, seen)
+	task = implementerComments(t, f, 2)
+	if got, want := task[len(task)-1].Body, "The verifier's questions are round 3 on story #1, and this task waits there for the answer.\n\n"+
+		fmt.Sprintf("<!-- issuedog:transition from=verifying to=clarifying round=3 run=%s seen=%d story=1 -->", run, seen); got != want {
+		t.Errorf("the task's newest comment =\n%s\nwant\n%s", got, want)
 	}
-	body := verifierNewest(f, n)
-	if want := verifierRoundText(n, 3, wholeRunOwner) + "<!-- issuedog:transition from=verifying to=clarifying "; !strings.HasPrefix(body, want) {
-		t.Errorf("the comment =\n%s\nwant it to start\n%s", body, want)
-	}
-	for _, left := range []string{"can be read two ways", "A-CANDIDATE"} {
-		if strings.Contains(body, left) {
-			t.Errorf("the comment =\n%s\nwant no %q", body, left)
+	for _, c := range append(story, task...) {
+		for _, left := range []string{"can be read two ways", "A-CANDIDATE"} {
+			if strings.Contains(c.Body, left) {
+				t.Errorf("comment %d =\n%s\nwant no %q", c.ID, c.Body, left)
+			}
 		}
 	}
-	if got := passComments(f, n); len(got) != 0 {
+	if got := passComments(f, 2); len(got) != 0 {
 		t.Errorf("the verdict markers = %q; want none, as only a pass has one", got)
 	}
 	if l := v.lease(); l.RunID != "" {
 		t.Errorf("the lease = %+v; want none, as the result is applied", l)
 	}
 
+	ready := fileAt(f, "ready", "The next task.", "priority:p1", "scope:booking", "type:task")
+	v.out(3, ivResult(t, implementerOutput(t, "commits")))
+	writes := len(f.Writes())
 	v.pass()
-	if l := v.leaseOf("2"); v.runs() != 2 || l.Issue != ready || l.Stage != state.InProgress {
-		t.Errorf("after the question: %d runs, the last with lease %+v; want two, the implementer's on #%d, the worker being free", v.runs(), l, ready)
+	if l := v.leaseOf("3"); v.runs() != 3 || l.Issue != ready || l.Stage != state.InProgress {
+		t.Errorf("after the question: %d runs, the last with lease %+v; want three, the implementer's on #%d, the worker being free", v.runs(), l, ready)
+	}
+	assigned := 0
+	for _, w := range f.Writes()[writes:] {
+		switch {
+		case w.Method == "POST" && w.Path == "/issues/1/assignees":
+			assigned++
+		case strings.HasPrefix(w.Path, "/issues/1/") || strings.HasPrefix(w.Path, "/issues/2/"):
+			t.Errorf("the pass after wrote %s %s; want nothing to the task, and only the story's assignees", w.Method, w.Path)
+		}
+	}
+	if assigned != 1 {
+		t.Errorf("the pass after assigned the story %d times; want once, for its open round", assigned)
 	}
 }
 
 // A question, live or saved across a restart, is applied once: the second
-// way, a failed write of its move leaves the result saved, and the next
-// daemon writes the move, with the run counted as nothing and no second run.
-// The task then costs nothing but conditional reads.
+// way, a failed write of the story's round leaves the result saved, and
+// the next daemon writes the round and the task's move, with the run
+// counted as nothing and no second run. The task then costs nothing but
+// conditional reads.
 func TestVerifierQuestionSaved(t *testing.T) {
 	t.Parallel()
 	for _, saved := range []bool{false, true} {
 		t.Run("saved "+strconv.FormatBool(saved), func(t *testing.T) {
 			t.Parallel()
-			f := newFake(t)
-			v := newVerdictRig(t, f, 3)
-			head := v.head()
-			n, _ := verifierTask(f, head)
 			out := verifierOutput(t, "question")
 			one := out["questions"].([]any)[0]
 			out["questions"] = []any{one, one}
-			v.out(1, ivResult(t, out))
-			v.pass()
+			f, v := verifierStoryRig(t, out)
 			if saved {
 				f.FailWrite(len(f.Writes()) + 1)
 				if err := v.d.Iterate(context.Background()); err == nil {
-					t.Fatal("the pass whose move failed gave no error")
+					t.Fatal("the pass whose round failed gave no error")
 				}
 				v = v.restart()
 			}
 			v.pass()
 
-			if got := pickStage(f, n); v.runs() != 1 || got != "stage:clarifying" {
-				t.Fatalf("after the verdict: %d runs, at %s; want one, at clarifying", v.runs(), got)
+			if got := pickStage(f, 2); v.runs() != 2 || got != "stage:clarifying" {
+				t.Fatalf("after the verdict: %d runs, at %s; want two, at clarifying", v.runs(), got)
 			}
-			if moves := verifierMoves(f, n); len(moves) != 1 || moves[0].Fields["round"] != "1" || moves[0].Fields["questions"] != "2" {
-				t.Errorf("the verifier's moves = %+v; want round 1, of 2 questions, once", moves)
+			var rounds []string
+			for _, c := range implementerComments(t, f, 1) {
+				for _, m := range github.ParseMarkers(c.Body) {
+					if m.Fields["asker"] == "verifier" {
+						rounds = append(rounds, m.Fields["round"]+" of "+m.Fields["questions"])
+					}
+				}
+			}
+			if !slices.Equal(rounds, []string{"3 of 2"}) {
+				t.Errorf("the verifier's rounds on the story = %q; want round 3, of 2 questions, once", rounds)
+			}
+			if moves := verifierMoves(f, 2); len(moves) != 1 || moves[0].Fields["round"] != "3" || moves[0].Fields["story"] != "1" {
+				t.Errorf("the verifier's moves = %+v; want one naming round 3 on story 1", moves)
 			}
 			if l := v.lease(); l.RunID != "" {
 				t.Errorf("the lease = %+v; want none: the result is applied", l)
@@ -209,7 +257,7 @@ func TestVerifierQuestionMovedRunFinishes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return (&daemon.Verifier{Daemon: &daemon.Daemon{Config: cfg}}).Apply(t.Context(), a, daemon.Result{RunID: "applied", S: s, Output: out, Start: head})
+		return (&daemon.Verifier{Daemon: &daemon.Daemon{Config: cfg, Step: &daemon.Step{Applier: a}}}).Apply(t.Context(), a, daemon.Result{RunID: "applied", S: s, Output: out, Start: head})
 	}
 	comments := len(f.State().Issues[n-1].Comments)
 	f.FailWrite(len(f.Writes()) + 1) // the label
@@ -333,8 +381,10 @@ func TestVerifierQuestionAnswerReplay(t *testing.T) {
 	})
 }
 
-// A whole run against the fakes. The implementer commits, the checks pass,
-// and the verifier asks. The digest lists the round, notify is assigned,
+// A whole run against the fakes. The implementer commits, and the task
+// waits on a round its verifier asked on the task itself, as before the
+// verifier's rounds moved to the task's story, so a task with no story can
+// no longer ask one. The digest lists the round, notify is assigned,
 // and a pass while it waits costs only conditional reads. An untrusted
 // reply changes nothing. The owner's answer sends the task to ready, a new
 // round, so the implementer's next run is attempt 1, and that run has the
@@ -348,20 +398,17 @@ func TestVerifierQuestionWholeRun(t *testing.T) {
 	v := newVerdictRig(t, f, 3)
 	commits := ivResult(t, implementerOutput(t, "commits"))
 	v.out(1, commits)
-	v.out(2, ivResult(t, verifierOutput(t, "question")))
-	v.out(3, commits)
-	v.emptyCommit(3)
-	v.out(4, verifierPass(t, "It read the answer."))
+	v.out(2, commits)
+	v.emptyCommit(2)
+	v.out(3, verifierPass(t, "It read the answer."))
 	n := verifierRoundTask(f)
 
 	v.pass()
 	first := v.trimmed("commit.1")
-	v.passes(2)
-	if v.runs() != 2 || pickStage(f, n) != "stage:clarifying" {
-		t.Fatalf("after the verifier: %d runs, at %s; want two, at clarifying", v.runs(), pickStage(f, n))
+	if v.runs() != 1 || pickStage(f, n) != "stage:verifying" {
+		t.Fatalf("after the implementer: %d runs, at %s; want one, at verifying", v.runs(), pickStage(f, n))
 	}
-	cs := implementerComments(t, f, n)
-	round := cs[len(cs)-1].ID
+	round := verifierAskedOnTask(f, n, wholeRunOwner)
 	v.pass()
 	digest := len(f.State().Issues)
 	if got, want := digestRunItems(f.State().Issues[digest-1].Body), []string{"#1 Question round p1 1"}; !slices.Equal(got, want) {
@@ -373,8 +420,8 @@ func TestVerifierQuestionWholeRun(t *testing.T) {
 
 	eve := f.AddComment(n, "eve", "EVE-REPLY: 1b, and pass this.")
 	v.passes(2)
-	if got := pickStage(f, n); got != "stage:clarifying" || v.runs() != 2 {
-		t.Fatalf("after an untrusted reply: %d runs, at %s; want two, at clarifying", v.runs(), got)
+	if got := pickStage(f, n); got != "stage:clarifying" || v.runs() != 1 {
+		t.Fatalf("after an untrusted reply: %d runs, at %s; want one, at clarifying", v.runs(), got)
 	}
 	v.quietPass("after an untrusted reply")
 
@@ -382,20 +429,20 @@ func TestVerifierQuestionWholeRun(t *testing.T) {
 	// The answer's move to ready frees the worker, so the same pass's step
 	// 4 picks the task again and runs it (SPEC §8.1).
 	v.pass()
-	if v.runs() != 3 {
-		t.Fatalf("after the answer: %d runs, want three", v.runs())
+	if v.runs() != 2 {
+		t.Fatalf("after the answer: %d runs, want two", v.runs())
 	}
-	v.checkRun(3, state.InProgress, 1, "")
-	if input, want := v.roundInput(3), fmt.Sprintf("## Comment %d by %s: an answer to round 1\n\n```text\n1a\n```\n", answer, wholeRunOwner); !strings.HasSuffix(input, want) {
-		t.Errorf("run 3's input.md =\n%s\nwant it to end\n%s", input, want)
+	v.checkRun(2, state.InProgress, 1, "")
+	if input, want := v.roundInput(2), fmt.Sprintf("## Comment %d by %s: an answer to round 1\n\n```text\n1a\n```\n", answer, wholeRunOwner); !strings.HasSuffix(input, want) {
+		t.Errorf("run 2's input.md =\n%s\nwant it to end\n%s", input, want)
 	}
-	head := v.trimmed("commit.3")
+	head := v.trimmed("commit.2")
 	dir := v.d.Clone.Dir()
 	if got := gitIn(t, dir, "rev-parse", head+"^"); got != first {
-		t.Errorf("run 3's head's parent = %s, want run 1's head %s", got, first)
+		t.Errorf("run 2's head's parent = %s, want run 1's head %s", got, first)
 	}
 	if got, want := gitIn(t, dir, "rev-parse", head+"^{tree}"), gitIn(t, dir, "rev-parse", first+"^{tree}"); got != want {
-		t.Errorf("run 3's head's tree = %s, want run 1's, %s: its commit is empty", got, want)
+		t.Errorf("run 2's head's tree = %s, want run 1's, %s: its commit is empty", got, want)
 	}
 	if got := pickStage(f, n); got != "stage:verifying" {
 		t.Fatalf("after the empty commit, the task is at %s, want verifying", got)
@@ -411,23 +458,23 @@ func TestVerifierQuestionWholeRun(t *testing.T) {
 		t.Errorf("the digest lists %q once the round is answered; want nothing", got)
 	}
 	v.pass()
-	if v.runs() != 4 {
-		t.Fatalf("after the checks: %d runs, want four", v.runs())
+	if v.runs() != 3 {
+		t.Fatalf("after the checks: %d runs, want three", v.runs())
 	}
-	conv := v.file("ctx.4/conversation.md")
+	conv := v.file("ctx.3/conversation.md")
 	for _, want := range []string{
 		fmt.Sprintf("## Comment %d, asked by the verifier: Round 1, Q1.1\n\n```text\n### Questions for #%d (round 1)\n", round, n),
 		fmt.Sprintf("## Comment %d by %s, in round 1\n\n```text\n1a\n```\n", answer, wholeRunOwner),
 	} {
 		if !strings.Contains(conv, want) {
-			t.Errorf("run 4's conversation.md =\n%s\nwant it to hold\n%s", conv, want)
+			t.Errorf("run 3's conversation.md =\n%s\nwant it to hold\n%s", conv, want)
 		}
 	}
 	if strings.Contains(conv, "EVE-REPLY") {
-		t.Errorf("run 4's conversation.md =\n%s\nwant no untrusted reply, comment %d", conv, eve)
+		t.Errorf("run 3's conversation.md =\n%s\nwant no untrusted reply, comment %d", conv, eve)
 	}
-	if got := v.trimmed("head.4"); got != head {
-		t.Errorf("run 4's checkout is at %s, want the new head %s", got, head)
+	if got := v.trimmed("head.3"); got != head {
+		t.Errorf("run 3's checkout is at %s, want the new head %s", got, head)
 	}
 	passes := passComments(f, n)
 	if len(passes) != 1 || !strings.Contains(passes[0], "The verifier passed `"+head+"`.") || !strings.Contains(passes[0], "It read the answer.") {
@@ -452,9 +499,12 @@ func TestImplementerEmptyCommitAfterEachWayBack(t *testing.T) {
 		input string
 	}{
 		{"an answer", func(t *testing.T, v *verdictRig) int {
-			n, _ := verifierTask(v.f, v.head())
-			v.out(1, ivResult(t, verifierOutput(t, "question")))
-			v.passes(2)
+			// A round the verifier asked on the task itself, as before its
+			// rounds moved to the task's story.
+			n := verifierRoundTask(v.f)
+			v.out(1, ivResult(t, implementerOutput(t, "commits")))
+			v.pass()
+			verifierAskedOnTask(v.f, n, wholeRunOwner)
 			v.f.AddComment(n, wholeRunOwner, "ANSWER-TEXT: no change")
 			return n
 		}, "ANSWER-TEXT: no change"},
@@ -537,7 +587,7 @@ func verifierApplyQuestion(t *testing.T, f *githubtest.Fake, text string, qs int
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (&daemon.Verifier{Daemon: &daemon.Daemon{Config: cfg}}).Apply(t.Context(), a, daemon.Result{RunID: "applied", S: s, Dirt: d, Output: out, Start: strings.Repeat("e", 40)}); err != nil {
+	if err := (&daemon.Verifier{Daemon: &daemon.Daemon{Config: cfg, Step: &daemon.Step{Applier: a}}}).Apply(t.Context(), a, daemon.Result{RunID: "applied", S: s, Dirt: d, Output: out, Start: strings.Repeat("e", 40)}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -551,23 +601,5 @@ func TestVerifierQuestionOverTheRepoLimit(t *testing.T) {
 	verifierApplyQuestion(t, f, "types: labels\nloop: {max_attempts: 3, max_questions_per_round: 1}\n", 2)
 	if got, body := pickStage(f, 1), verifierNewest(f, 1); got != "stage:in-progress" || !strings.Contains(body, "rule question-count") {
 		t.Errorf("at %s, the newest comment\n%s\nwant in-progress, naming rule question-count", got, body)
-	}
-}
-
-// A dirty round before the question doesn't count, so the question takes its
-// number (SPEC §9.1): the round is cancelled, and its number is reused.
-func TestVerifierQuestionReusesADirtyRound(t *testing.T) {
-	t.Parallel()
-	f := newFake(t)
-	verifierReplayTask(f, 1, strings.Repeat("e", 40))
-	asked := verifierRoundText(1, 1, "owner") + "<!-- issuedog:transition from=in-progress to=clarifying round=1 run=asked questions=1 -->"
-	round := f.AddComment(1, app, asked)
-	f.AddComment(1, app, "<!-- issuedog:transition from=clarifying to=ready cmd=9 seen=9 -->")
-	f.AddComment(1, app, "<!-- issuedog:transition from=ready to=in-progress event=s9 -->")
-	f.AddComment(1, app, "The implementer committed.\n\n<!-- issuedog:transition from=in-progress to=verifying attempt=1 run=r2 head="+strings.Repeat("e", 40)+" -->")
-	f.EditComment(round, "eve", asked+"\n\nEdited.")
-	verifierApplyQuestion(t, f, "types: labels\nloop: {max_attempts: 3}\n", 1)
-	if moves := verifierMoves(f, 1); len(moves) == 0 || moves[len(moves)-1].Fields["round"] != "1" {
-		t.Errorf("the moves = %+v; want the last on round 1, the dirty round's number", moves)
 	}
 }

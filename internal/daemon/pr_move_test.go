@@ -130,7 +130,7 @@ func TestPRMoveWholeRun(t *testing.T) {
 	v := newVerdictRig(t, f, 3)
 	v.out(1, ivResult(t, implementerOutput(t, "commits")))
 	v.out(2, verifierPass(t, "Fine."))
-	v.out(3, ivResult(t, implementerOutput(t, "question")))
+	v.out(3, ivResult(t, implementerOutput(t, "handoff")))
 	n := f.AddIssue(wholeRunOwner, "Refuse an expired quote", "Booking an expired quote returns 410.", "type:task", "priority:p1", "scope:booking")
 	f.AddLabel(n, wholeRunOwner, "stage:in-progress")
 	next := fileAt(f, "ready", "The next task.", "priority:p1", "scope:booking", "type:task")
@@ -181,8 +181,8 @@ func TestPRMoveWholeRun(t *testing.T) {
 	}
 
 	v.pass()
-	if pickStage(f, next) != "stage:clarifying" || v.runs() != 3 {
-		t.Errorf("the next task is at %s, after %d runs; want it picked on this pass, its run's question at clarifying", pickStage(f, next), v.runs())
+	if pickStage(f, next) != "stage:needs-human" || v.runs() != 3 {
+		t.Errorf("the next task is at %s, after %d runs; want it picked on this pass, its run's hand-off at needs-human", pickStage(f, next), v.runs())
 	}
 	// That pass reads the move too: the digest lists the PR, and notify is
 	// assigned to the PR, not the task (SPEC §9.4, §9.6).
@@ -193,7 +193,7 @@ func TestPRMoveWholeRun(t *testing.T) {
 	if got, task := assignees(f, pr), assignees(f, n); !slices.Equal(got, []string{wholeRunOwner}) || len(task) != 0 {
 		t.Errorf("the PR's assignees = %q, the task's %q; want %s on the PR, and nobody on the task", got, task, wholeRunOwner)
 	}
-	// The next pass reads the question, lists it on the digest and assigns
+	// The next pass reads the hand-off, lists it on the digest and assigns
 	// notify to it, and the one after reads those writes.
 	v.passes(2)
 	for _, step := range []string{"first", "second"} {

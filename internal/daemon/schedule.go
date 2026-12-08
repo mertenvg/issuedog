@@ -410,6 +410,10 @@ func (r *Runs) pickOpenBlocker(ctx context.Context, n int) (int, bool, error) {
 // picked, or whether rd waits, uncounted. With neither, rd is picked, and
 // its run starts from the branch's checked tip.
 //
+// First, while its story's direction round is open (roundWait), rd waits,
+// as every task in the story does, with no cut, logged once a round
+// (pickStoryOnce), at no request.
+//
 // Its story's branch is the one with its prefix in the bare clone, as the
 // pass's sync left it, and its tip that branch's (storyBranch), at no
 // request. Two branches with its prefix get no cut and no pick, and that's
@@ -433,6 +437,13 @@ func (r *Runs) pickOpenBlocker(ctx context.Context, n int) (int, bool, error) {
 func (r *Runs) pickStory(ctx context.Context, rd Ready, story *github.Snapshot) (cut, wait bool, err error) {
 	d, n, sn := r.Daemon, rd.S.Number, story.Number
 	a := d.Step.Applier
+	switch round, why, err := d.roundWait(ctx, story); {
+	case err != nil:
+		return false, false, err
+	case why != "":
+		r.pickStoryOnce(sn, roundKey(sn, round), logr.Infof, "%s/%s#%d: no task in it is picked, as %s", a.Owner, a.Repo, sn, why)
+		return false, true, nil
+	}
 	branch, tip, err := d.storyBranch(ctx, story)
 	switch {
 	case errors.Is(err, errTwoBranches):
