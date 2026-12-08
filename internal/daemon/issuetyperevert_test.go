@@ -61,6 +61,18 @@ func issueTypeRevertCheck(t *testing.T, f *githubtest.Fake, typ string, comments
 	}
 }
 
+// digestEntryMentions counts the digest's mentions, the digest being issue
+// n: the cc lines in its body, one under each item that gets the mention
+// (SPEC §9.4, "Announcing new items"). It fails t if the digest has a
+// comment, as the App posts none there (#1301).
+func digestEntryMentions(t *testing.T, f *githubtest.Fake, n int) int {
+	t.Helper()
+	if cs := digestComments(f, n); len(cs) != 0 {
+		t.Errorf("the digest, #%d, has comments %q; want none", n, cs)
+	}
+	return strings.Count(f.State().Issues[n-1].Body, "\n\ncc @")
+}
+
 // An untrusted change of the issue type, to one that doesn't fit the
 // stage, is reverted under Replay: the comment, then the type set back.
 // The pass's type check reads the type set back, so it reports no type
@@ -227,12 +239,12 @@ func (d *issueTypeRevertLoop) pass(t *testing.T) []string {
 // mention in the digest, and a pass after the last writes nothing. Flips
 // made all between two passes, back to the type that stands, write
 // nothing at all. The owner's own flip to Epic, by contrast, is a type
-// error, which the digest announces.
+// error, which the digest lists with the cc line under it.
 func TestIssueTypeRevertFlips(t *testing.T) {
 	t.Parallel()
 	f := issueTypeRevertReady(nil)(t)
 	d := issueTypeRevertDaemon(t, f)
-	news := digestRunNews(f, 2)
+	news := digestEntryMentions(t, f, 2)
 	var want []string
 	for _, typ := range []string{"Epic", "Bug", "Epic", "Task"} {
 		key := f.SetTypeBy(1, "mallory", typ)
@@ -246,8 +258,8 @@ func TestIssueTypeRevertFlips(t *testing.T) {
 			t.Errorf("flip back to Task: writes %q; want none", writes)
 		}
 		issueTypeRevertCheck(t, f, "Task", want...)
-		if got := digestRunNews(f, 2); got != news {
-			t.Errorf("flip to %s: %d digest announcements; want %d", typ, got, news)
+		if got := digestEntryMentions(t, f, 2); got != news {
+			t.Errorf("flip to %s: %d mentions in the digest; want %d", typ, got, news)
 		}
 	}
 	if w := d.pass(t); len(w) != 0 {
@@ -265,8 +277,8 @@ func TestIssueTypeRevertFlips(t *testing.T) {
 	if errs := errorMarkers(f, 1); !slices.Equal(errs, []string{fmt.Sprintf("<!-- issuedog:error kind=type key=%d -->", key)}) {
 		t.Errorf("after the owner's flip, state errors %q; want the type error", errs)
 	}
-	if got := digestRunNews(f, 2); got != news+1 {
-		t.Errorf("after the owner's flip, %d digest announcements; want %d", got, news+1)
+	if got := digestEntryMentions(t, f, 2); got != news+1 {
+		t.Errorf("after the owner's flip, %d mentions in the digest; want %d", got, news+1)
 	}
 }
 
@@ -276,7 +288,7 @@ func TestIssueTypeRevertDroppedLoop(t *testing.T) {
 	t.Parallel()
 	f := issueTypeRevertReady(nil)(t)
 	d := issueTypeRevertDaemon(t, f)
-	news := digestRunNews(f, 2)
+	news := digestEntryMentions(t, f, 2)
 	f.DropTypeChanges()
 	key := f.SetTypeBy(1, "mallory", "Epic")
 	for range 2 {
@@ -285,8 +297,8 @@ func TestIssueTypeRevertDroppedLoop(t *testing.T) {
 		}
 	}
 	issueTypeRevertCheck(t, f, "Epic", issueTypeRevertWant("restored", "Task", key))
-	if got := digestRunNews(f, 2); got != news {
-		t.Errorf("%d digest announcements; want %d", got, news)
+	if got := digestEntryMentions(t, f, 2); got != news {
+		t.Errorf("%d mentions in the digest; want %d", got, news)
 	}
 }
 
@@ -299,7 +311,7 @@ func TestIssueTypeRevertLateEvent(t *testing.T) {
 	t.Parallel()
 	f := issueTypeRevertReady(nil)(t)
 	d := issueTypeRevertDaemon(t, f)
-	news := digestRunNews(f, 2)
+	news := digestEntryMentions(t, f, 2)
 	f.LagEvents(2 * time.Second)
 	key := f.SetTypeBy(1, "mallory", "Epic")
 	if w := d.pass(t); len(w) != 0 {
@@ -318,8 +330,8 @@ func TestIssueTypeRevertLateEvent(t *testing.T) {
 	if w := d.pass(t); len(w) != 0 {
 		t.Errorf("once the App's event lands: writes %q; want none", w)
 	}
-	if got := digestRunNews(f, 2); got != news {
-		t.Errorf("%d digest announcements; want %d", got, news)
+	if got := digestEntryMentions(t, f, 2); got != news {
+		t.Errorf("%d mentions in the digest; want %d", got, news)
 	}
 }
 
@@ -332,7 +344,7 @@ func TestIssueTypeRevertEventNeverLands(t *testing.T) {
 	t.Parallel()
 	f := issueTypeRevertReady(nil)(t)
 	d := issueTypeRevertDaemon(t, f)
-	news := digestRunNews(f, 2)
+	news := digestEntryMentions(t, f, 2)
 	f.LagEvents(time.Hour)
 	f.SetTypeBy(1, "mallory", "Epic")
 	for _, wait := range []time.Duration{0, github.HoldBound / 2} {
@@ -355,8 +367,8 @@ func TestIssueTypeRevertEventNeverLands(t *testing.T) {
 	if w := d.pass(t); len(w) != 0 {
 		t.Errorf("after the revert: writes %q; want none", w)
 	}
-	if got := digestRunNews(f, 2); got != news {
-		t.Errorf("%d digest announcements; want %d", got, news)
+	if got := digestEntryMentions(t, f, 2); got != news {
+		t.Errorf("%d mentions in the digest; want %d", got, news)
 	}
 }
 
@@ -367,7 +379,7 @@ func TestIssueTypeRevertLateTrusted(t *testing.T) {
 	t.Parallel()
 	f := issueTypeRevertReady(nil)(t)
 	d := issueTypeRevertDaemon(t, f)
-	news := digestRunNews(f, 2)
+	news := digestEntryMentions(t, f, 2)
 	f.LagEvents(2 * time.Second)
 	key := f.SetTypeBy(1, "owner", "Epic")
 	if w := d.pass(t); len(w) != 0 {
@@ -382,7 +394,7 @@ func TestIssueTypeRevertLateTrusted(t *testing.T) {
 	if got := f.State().Issues[0].Type; got != "Epic" {
 		t.Errorf("type %q; want the owner's Epic", got)
 	}
-	if got := digestRunNews(f, 2); got != news+1 {
-		t.Errorf("%d digest announcements; want %d", got, news+1)
+	if got := digestEntryMentions(t, f, 2); got != news+1 {
+		t.Errorf("%d mentions in the digest; want %d", got, news+1)
 	}
 }

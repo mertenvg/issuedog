@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -16,11 +15,8 @@ import (
 //   - digestRenderBody is the digest's body: the pin note if there is one,
 //     then every item in the order given, then the identity marker last.
 //     The digest's pass (#160) ranks the items with waitRank first.
-//   - digestRenderNews is the comment that announces new items, with the
-//     cc line and a digest-new marker naming their keys.
-//   - digestRenderNew picks the items no digest-new comment announced yet.
 //
-// Both texts are the same bytes for the same input: they hold no times,
+// It's the same bytes for the same input: it holds no times,
 // relative or not.
 //
 // Whose text is what (SPEC §5.1, "Embedded text"):
@@ -43,9 +39,10 @@ import (
 //     Title is (digestRenderPR);
 //   - waiting.go's own lines, the pin note and the link are the App's.
 //
-// The body mentions nobody: titles and copied lines are defused, and the
+// The body mentions nobody but in the cc line under an item that gets the
+// mention (digestRenderItem): titles and copied lines are defused, and the
 // pin note is defused too, which changes nothing in digestPinNote's
-// (#159). Only the announcement's cc line mentions anyone.
+// (#159). GitHub notifies a mention an edit adds, not one already there.
 
 // digestRenderIdentity is the digest's identity marker, as
 // github.FormatMarker writes kind "digest" with no fields. It's the one
@@ -69,10 +66,11 @@ func digestRenderSize(s string) int {
 // digestRenderBody renders the digest's body (SPEC §9.4, "The body"): note,
 // the pin note, at the top if it isn't "", as digestPin (#159) needs the body
 // to start with it; then how many items wait, and each of items in the order
-// given; then the identity marker. With no items it says "Nothing is waiting
-// on you." If the body would go over digestRenderLimit, the items at the end,
+// given, with their cc lines (digestRenderItem); then the identity marker.
+// With no items it says "Nothing is waiting on you." If the body, cc lines
+// and all, would go over digestRenderLimit, the items at the end,
 // the lowest ranked, are cut, and a line says how many.
-func digestRenderBody(note string, items []waitItem) string {
+func digestRenderBody(note string, items []waitItem, notify []string) string {
 	var head []string
 	if note = strings.TrimSpace(note); note != "" {
 		head = append(head, github.Escape(defuse(note)))
@@ -87,7 +85,7 @@ func digestRenderBody(note string, items []waitItem) string {
 	head = append(head, intro)
 	parts := make([]string, len(items))
 	for i, it := range items {
-		parts[i] = digestRenderItem(i+1, it)
+		parts[i] = digestRenderItem(i+1, it, notify)
 	}
 	render := func(k int) string {
 		body := append(append([]string{}, head...), parts[:k]...)
@@ -115,16 +113,21 @@ func digestRenderFit(n int, render func(k int) string) int {
 // digestRenderItem renders it, ranked rank: a heading with its issue and
 // escaped title, what it is, its lines as a list, with each question's
 // options under it, the recommended one first and marked, and the link to
-// answer at. An item read back from the digest's body (waitItem.Kept)
+// answer at, then, if it gets the mention, notify's cc line, a paragraph of
+// its own. An item read back from the digest's body (waitItem.Kept)
 // keeps its title and lines as the body showed them, already escaped.
-func digestRenderItem(rank int, it waitItem) string {
+func digestRenderItem(rank int, it waitItem, notify []string) string {
+	var cc []string
+	if digestRenderMentions(it) {
+		cc = ccLines(notify)
+	}
 	heading := fmt.Sprintf("### %d. #%d", rank, it.Issue)
 	if k := it.Kept; k != nil {
 		if k.Title != "" {
 			heading += ": " + k.Title
 		}
 		lines := append(slices.Clone(k.Lines), digestKeptAnswer+it.Link)
-		return strings.Join([]string{heading, digestRenderAbout(it), strings.Join(lines, "\n")}, "\n\n")
+		return strings.Join(append([]string{heading, digestRenderAbout(it), strings.Join(lines, "\n")}, cc...), "\n\n")
 	}
 	if title := digestRenderTitle(it.Title); title != "" {
 		// A heading drops the #s that end it after a space, so an escaped
@@ -158,7 +161,7 @@ func digestRenderItem(rank int, it waitItem) string {
 		}
 	}
 	lines = append(lines, digestKeptAnswer+it.Link)
-	return strings.Join([]string{heading, about, strings.Join(lines, "\n")}, "\n\n")
+	return strings.Join(append([]string{heading, about, strings.Join(lines, "\n")}, cc...), "\n\n")
 }
 
 // digestRenderAbout is the line under it's heading: its kind, priority
@@ -259,7 +262,7 @@ func digestRenderKindName(k waitKind) string {
 	return "Item (" + k.String() + ")"
 }
 
-// digestRenderMentions reports whether new item it gets the digest's
+// digestRenderMentions reports whether item it gets the digest's
 // mention (SPEC §9.4, "Announcing new items"): only one whose own comment
 // doesn't mention notify already. A question round, a spec's revision, a
 // plan's revision (the plan comment ends in one, #270) and a triage flag end
@@ -279,9 +282,12 @@ func digestRenderKindName(k waitKind) string {
 // hold's comment has no cc line (droppedHoldText). A kind added later gets
 // the mention unless it's listed here. A state error's comment, a finished
 // story's comment (storyDonePass) and a pull request's body (prCCPass) now
-// end in a cc line too (#1103), but they keep the digest's mention till the
-// digest stops posting, so none goes unmentioned in between.
+// end in a cc line too (#1103), and keep the digest's mention all the same.
+// A kept item (waitItem.Kept) gets it if the body showed it (waitKept.Mention).
 func digestRenderMentions(it waitItem) bool {
+	if it.Kept != nil {
+		return it.Kept.Mention
+	}
 	switch it.Kind {
 	case waitApproval, waitPlanApproval, waitQuestion, waitFlag, waitHuman, waitHandoff, waitFollowUp:
 		return false
@@ -321,98 +327,4 @@ func digestRenderPR(pr int, title string) string {
 		line += ": " + t
 	}
 	return line
-}
-
-// digestRenderNew returns the items, in order, with a key that announces
-// them (waitItem.news), as github.EncodeValue writes it, that isn't in
-// announced: the keys the App's digest-new comments that were never
-// edited hold (#159's digestState.announced). That's an item's own key,
-// or for a hold, one for each trigger no App comment mentioned (#192). An
-// item announced before isn't new, even if it went away and came back
-// with the same key (SPEC §9.4, "Announcing new items").
-//
-// A key is one of a comma-separated list that github.ParseMarkers reads
-// back and #159's digestState.comment splits on ",". The encoding leaves
-// every key waitFind makes today as it is, since an error's kind and key
-// come from a marker, which holds no space, "<" or ">", and the App's
-// keys hold no "," or "%". It's never split on "-", which an error's key
-// may hold.
-func digestRenderNew(items []waitItem, announced map[string]bool) []waitItem {
-	var fresh []waitItem
-	for _, it := range items {
-		if slices.ContainsFunc(it.news(), func(k string) bool { return !announced[github.EncodeValue(k)] }) {
-			fresh = append(fresh, it)
-		}
-	}
-	return fresh
-}
-
-// digestRenderNews renders the comment that announces the new items
-// (one comment per pass, SPEC §9.4), or "" if there's nothing to post. items
-// are the new ones in rank order (digestRenderNew), and it chooses the ones
-// that get the mention itself (digestRenderMentions), so the caller passes
-// every new item. With notify empty, or no item that gets the mention, it's
-// "", and nothing is posted: an item it leaves out stays unannounced, which
-// costs nothing, as it never gets a mention.
-//
-// The comment lists each item it announces on one line, with its issue,
-// escaped title, kind and link, then the cc line for notify, then a
-// digest-new marker with the keys that announce them (waitItem.news,
-// github.EncodeValue): a hold's keys name each trigger no App comment
-// mentioned, so a later one makes the hold new again, and one resolved
-// doesn't (#192). If it would go over digestRenderLimit, the
-// lowest-ranked items are left out of the list and
-// the marker both, and a line says so: they're new on the next pass, and
-// the next comment announces them.
-func digestRenderNews(items []waitItem, notify []string) (string, error) {
-	var mention []waitItem
-	for _, it := range items {
-		if digestRenderMentions(it) {
-			mention = append(mention, it)
-		}
-	}
-	if len(notify) == 0 || len(mention) == 0 {
-		return "", nil
-	}
-	lines := make([]string, len(mention))
-	keys := make([]string, len(mention))
-	for i, it := range mention {
-		title := ""
-		if t := digestRenderTitle(it.Title); t != "" {
-			title = ": " + t
-		}
-		lines[i] = fmt.Sprintf("- **%s** on #%d%s. Answer here: %s", digestRenderKindName(it.Kind), it.Issue, title, it.Link)
-		var news []string
-		for _, k := range it.news() {
-			news = append(news, github.EncodeValue(k))
-		}
-		keys[i] = strings.Join(news, ",")
-	}
-	// The marker is formatted with one key at least, so k = 0 is sized
-	// with one too much, rather than failing.
-	var ferr error
-	render := func(k int) string {
-		marker, err := github.FormatMarker(github.Marker{Kind: "digest-new", Fields: map[string]string{"items": strings.Join(keys[:max(k, 1)], ",")}})
-		if err != nil {
-			ferr = cmp.Or(ferr, err)
-			return ""
-		}
-		list := strings.Join(lines[:k], "\n")
-		if k < len(mention) {
-			list += fmt.Sprintf("\n\n…and %d more, which I'll announce in the next comment.", len(mention)-k)
-		}
-		parts := append([]string{"New on the digest, waiting on you:", list}, ccLines(notify)...)
-		return strings.Join(append(parts, marker), "\n\n")
-	}
-	k := digestRenderFit(len(mention), render)
-	text := render(k)
-	switch {
-	case ferr != nil:
-		// A key github.EncodeValue wrote is never one the marker can't hold, but
-		// for an empty one: none is ever given.
-		return "", fmt.Errorf("announce %s on the digest: %w", waitCount(len(mention), "new item"), ferr)
-	case k == 0:
-		return "", fmt.Errorf("announce %s on the digest: the first, %s, doesn't fit in a comment", waitCount(len(mention), "new item"), mention[0].Key)
-	}
-	return text, nil
 }

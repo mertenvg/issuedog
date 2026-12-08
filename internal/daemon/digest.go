@@ -52,18 +52,17 @@ var errDigestGone = errors.New("the digest is gone, deleted or transferred")
 // digestState is what the daemon knows of the digest, from the poll and
 // its own writes.
 type digestState struct {
-	issues map[int]digestSeen   // the digests, by number, as last listed or written
-	news   map[int64]digestNews // the App's digest-new comments, by ID
-	done   digestSeen           // the close or reopen last resolved (digestOpen), without its body
-	pinned int                  // the digest whose pin note this start has handled
-	note   string               // the pin note the body should start with, "" for none
-	others string               // the other digests last logged
+	issues map[int]digestSeen // the digests, by number, as last listed or written
+	done   digestSeen         // the close or reopen last resolved (digestOpen), without its body
+	pinned int                // the digest whose pin note this start has handled
+	note   string             // the pin note the body should start with, "" for none
+	others string             // the other digests last logged
 	// pinFailed is the digest whose pin check or pin failed on this start,
 	// other than by GitHub's refusal, with note naming the failure: it's
 	// tried again only on a pass that writes the body anyway (digestPin).
 	pinFailed int
 	// wrote is the digest's updated_at after the App's last write to it,
-	// a body edit or a comment, as GitHub answered it (digestOpen).
+	// a body edit, as GitHub answered it (digestOpen).
 	wrote time.Time
 	// late is the reopen being waited for (lateReopen), or the zero value.
 	late lateReopenSeen
@@ -114,15 +113,6 @@ type digestSeen struct {
 	reason          string
 	closed, updated time.Time
 	body            string
-}
-
-// digestNews is a digest-new comment of the App's: the issue it's on, the
-// item keys it announced, and whether it was edited, which makes it count
-// for nothing (SPEC §9.4, "Announcing new items").
-type digestNews struct {
-	issue  int
-	items  []string
-	edited bool
 }
 
 // listed records a listed issue, never a pull request, which the poll
@@ -227,15 +217,12 @@ func digestIdentity(m github.Marker) bool { return m.Kind == "digest" }
 func digestOrigin(m github.Marker) bool { return m.Kind == "origin" }
 
 // comment records a listed comment on issue n if it is an App comment with
-// a digest-new marker, and forgets it otherwise. The same goes for an App
-// comment with an origin marker, edited or not, for digestTake, and one
-// with a digesthistory state error (digestHistoryReport).
+// an origin marker, edited or not, for digestTake, and one with a
+// digesthistory state error (digestHistoryReport), and forgets it otherwise.
+// The App's digest-new comments, which it wrote till #1301, are passed over.
 func (g *digestState) comment(slug string, n int, c *gogithub.IssueComment) {
 	author := github.Author{Login: c.GetUser().GetLogin(), Type: c.GetUser().GetType()}
 	markers := github.TrustedMarkers(author, c.GetBody(), slug)
-	if !g.record(c.GetID(), n, markers, c.GetUpdatedAt().After(c.GetCreatedAt().Time)) {
-		delete(g.news, c.GetID())
-	}
 	g.historyComment(c.GetID(), n, markers)
 	if !slices.ContainsFunc(markers, digestOrigin) {
 		delete(g.origins, c.GetID())
@@ -245,43 +232,6 @@ func (g *digestState) comment(slug string, n int, c *gogithub.IssueComment) {
 		g.origins = map[int64]int{}
 	}
 	g.origins[c.GetID()] = n
-}
-
-// record records comment id on issue n as a digest-new comment, edited or
-// not, if markers, the App's in it, have a digest-new marker, and reports
-// whether they do.
-func (g *digestState) record(id int64, n int, markers []github.Marker, edited bool) bool {
-	for _, m := range markers {
-		if m.Kind == "digest-new" {
-			if g.news == nil {
-				g.news = map[int64]digestNews{}
-			}
-			g.news[id] = digestNews{issue: n, items: strings.Split(m.Fields["items"], ","), edited: edited}
-			return true
-		}
-	}
-	return false
-}
-
-// announced returns the item keys the App's digest-new comments on issue n
-// announced, but for edited ones: the items not new any more. A deleted
-// comment still counts until a restart, as the poll lists no deletion:
-// its items aren't announced again till then (#159's verify). A reaction
-// on a comment doesn't move its updated_at (checked on real GitHub in
-// #160's verify), so a 👍 on an announcement isn't an edit. Whether hiding
-// a comment moves it isn't known (SPEC §16): if it does, a hidden comment
-// counts as edited, and its items are announced once more.
-func (g *digestState) announced(n int) map[string]bool {
-	keys := map[string]bool{}
-	for _, c := range g.news {
-		if c.issue != n || c.edited {
-			continue
-		}
-		for _, k := range c.items {
-			keys[k] = true
-		}
-	}
-	return keys
 }
 
 // has reports whether issue n is a digest.
@@ -460,7 +410,7 @@ func (d *Daemon) digestTake(ctx context.Context) {
 //   - It resolves a close or reopen (digestOpen, SPEC §9.4). A digest a
 //     trusted user closed is off: nothing more is done to it.
 //   - It handles the pin note (digestPin).
-//   - It announces new items, and writes the body if it changed
+//   - It writes the body if it changed
 //     (digestRewrite).
 //
 // A digest a request finds gone, deleted or transferred, is dropped
@@ -481,7 +431,7 @@ func (d *Daemon) digestPass(ctx context.Context) error {
 		return nil
 	}
 	if len(nums) == 0 {
-		body := digestBody(digestPinPending, items)
+		body := d.digestBody(digestPinPending, items)
 		n, err := a.Client.CreateIssue(ctx, a.Owner, a.Repo, digestTitle, body)
 		if err != nil {
 			return fmt.Errorf("create the digest: %w", err)
@@ -510,7 +460,7 @@ func (d *Daemon) digestPass(ctx context.Context) error {
 
 // digestKeep keeps digest n, which lists items: it resolves a close or
 // reopen, and on a digest that is on, handles the pin note, then
-// announces new items and writes the body.
+// writes the body.
 func (d *Daemon) digestKeep(ctx context.Context, n int, items []waitItem) error {
 	on, err := d.digestOpen(ctx, d.digest.issues[n])
 	if err != nil || !on {
@@ -530,12 +480,6 @@ func (d *Daemon) digestKeep(ctx context.Context, n int, items []waitItem) error 
 // That poll isn't a start's first all the same (Daemon.startPolled): it
 // judges the closes it lists as any later poll does (closingList), and
 // the items stay cached (digestRestartList).
-//
-// Its digest-new comments are kept: a digest found again, after a 404 that
-// was only a glitch, still has them, and the poll's comment cursor has
-// gone past them, so they'd never be listed again and its items would be
-// announced twice (#160's verify). A digest that is really gone can't
-// clash with them, as a new one gets a new number.
 func (d *Daemon) digestDrop(n int, err error) {
 	a, g := d.Step.Applier, &d.digest
 	logr.Warnf("%s/%s#%d, the digest, is gone, so it's dropped, and every issue is listed again to find or create one: %v", a.Owner, a.Repo, n, err)
@@ -581,62 +525,12 @@ func digestMoved(a *Applier, resp *gogithub.Response, is *gogithub.Issue) error 
 
 // digestRewrite brings digest n up to date with items, ranked
 // (SPEC §9.4, "The body" and "Announcing new items"):
-//   - The items whose keys no never-edited digest-new comment of the App's
-//     on n holds are new (digestRenderNew). If digestRenderNews gives a
-//     comment for them, as it does for a kind that doesn't mention the
-//     owner already, with notify set, it's posted, one per pass. Its keys
-//     are recorded at once (digestState.record), so the next pass doesn't
-//     announce them again before the poll lists the comment. A new item
-//     with no comment, such as a round, stays new, and never gets one.
-//   - Then the body is written, if it isn't already (digestEdit), with
+//   - The body is written, if it isn't already (digestEdit), with
 //     the pin note this start's check left (digestPin), a failed check's
 //     included (noteOf), or none: when the check didn't run, the body had
 //     none.
-//
-// The comment comes first, so a crash between the two leaves it, and the
-// next pass finds its keys. A failed announcement, or a comment that
-// can't be rendered, which is logged, still leaves the body written, and
-// the next pass announces the items. The edit's error and the comment's
-// are the pass's, but for a digest that's gone, which needs no edit.
 func (d *Daemon) digestRewrite(ctx context.Context, n int, items []waitItem) error {
-	a, g := d.Step.Applier, &d.digest
-	var notify []string
-	if d.Config != nil {
-		notify = d.Config.Notify
-	}
-	var errs []error
-	news, err := digestRenderNews(digestRenderNew(items, g.announced(n)), notify)
-	if err != nil {
-		logr.Errorf("the new items on %s/%s#%d, the digest, can't be announced, so only its body is written: %v", a.Owner, a.Repo, n, err)
-	}
-	if news != "" {
-		if err := d.digestAnnounce(ctx, n, news); errors.Is(err, errDigestGone) {
-			return err
-		} else if err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if err := d.digestEdit(ctx, n, digestBody(g.noteOf(n), items)); err != nil {
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
-}
-
-// digestAnnounce posts text, a digest-new comment, on digest n, and
-// records it at once, as the poll would.
-func (d *Daemon) digestAnnounce(ctx context.Context, n int, text string) error {
-	a, g := d.Step.Applier, &d.digest
-	c, resp, err := a.Client.Issues.CreateComment(ctx, a.Owner, a.Repo, n, gogithub.IssueCommentRequest{Body: text})
-	if moved := digestMoved(a, resp, nil); moved != nil {
-		err = moved // a redirected POST, a GET of the comments, posted nothing, whether that decoded or not
-	}
-	if err != nil {
-		return digestGone(fmt.Errorf("announce new items on the digest, %s/%s#%d: %w", a.Owner, a.Repo, n, err))
-	}
-	g.record(c.GetID(), n, github.ParseMarkers(text), false)
-	g.wrote = latest(g.wrote, c.GetCreatedAt().Time)
-	logr.Infof("announced new items on %s/%s#%d, the digest, in comment %d", a.Owner, a.Repo, n, c.GetID())
-	return nil
+	return d.digestEdit(ctx, n, d.digestBody(d.digest.noteOf(n), items))
 }
 
 // digestOpen resolves the digest's close or reopen (SPEC §9.4, "Closing it")
@@ -838,7 +732,7 @@ func (g *digestState) noteOf(n int) string {
 //
 // Any other failure, the check's included, is logged and named in the note
 // (digestPinFailNote), and stops nothing (#226): the rewrite that follows
-// announces new items and writes the body with that note. It's tried again
+// writes the body with that note. It's tried again
 // only on a later pass that writes the body anyway, as the items or the
 // body changed, even by an edit that took the note out, which the rewrite
 // puts back. So a check that fails on every pass adds no request to an
@@ -860,7 +754,7 @@ func (d *Daemon) digestPin(ctx context.Context, n int, items []waitItem) error {
 	case g.pinFailed == n:
 		// The note is this start's own, so it's tried again on any pass
 		// that writes the body, even one that puts back a note edited out.
-		if digestSameBody(body, digestBody(g.note, items)) {
+		if digestSameBody(body, d.digestBody(g.note, items)) {
 			return nil
 		}
 	case !strings.HasPrefix(strings.TrimSpace(body), digestPinPrefix):
@@ -888,7 +782,7 @@ func (d *Daemon) digestPin(ctx context.Context, n int, items []waitItem) error {
 			return nil
 		}
 	}
-	if err := d.digestEdit(ctx, n, digestBody(note, items)); err != nil {
+	if err := d.digestEdit(ctx, n, d.digestBody(note, items)); err != nil {
 		return err
 	}
 	g.pinned, g.pinFailed, g.note = n, 0, note
@@ -984,9 +878,15 @@ func digestPinNote(err error) string {
 }
 
 // digestBody is the digest's body (digestRenderBody): note, the pin note,
-// at its top if it isn't "", then items, ranked, then the identity marker.
-func digestBody(note string, items []waitItem) string {
-	return digestRenderBody(note, items)
+// at its top if it isn't "", then items, ranked, each that gets the mention
+// with the cc line for config's notify, none with no config, then the
+// identity marker.
+func (d *Daemon) digestBody(note string, items []waitItem) string {
+	var notify []string
+	if d.Config != nil {
+		notify = d.Config.Notify
+	}
+	return digestRenderBody(note, items, notify)
 }
 
 // digestEdit writes body as the digest's, unless it is already, as last

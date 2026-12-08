@@ -219,6 +219,23 @@ func (l *discRunLoop) ctx(n int) map[string]string {
 // digest is the digest's body, issue 1's.
 func (l *discRunLoop) digest() string { return l.f.State().Issues[0].Body }
 
+// mentioned checks that the digest has no comment, and a cc line only if
+// cc: then one, under issue n's entry, the last, after its link (SPEC
+// §9.4).
+func (l *discRunLoop) mentioned(step string, n int, cc bool) {
+	l.t.Helper()
+	body := l.digest()
+	switch {
+	case cc && (!strings.HasSuffix(body, fmt.Sprintf("- Answer here: https://github.com/o/r/issues/%d\n\ncc @owner\n\n<!-- issuedog:digest -->", n)) || strings.Count(body, "cc @") != 1):
+		l.t.Errorf("%s: digest %q; want #%d's entry to end in the one cc line", step, body, n)
+	case !cc && strings.Contains(body, "cc @"):
+		l.t.Errorf("%s: digest %q; want no cc line", step, body)
+	}
+	if cs := digestComments(l.f, 1); len(cs) != 0 {
+		l.t.Errorf("%s: digest comments %q; want none", step, cs)
+	}
+}
+
 // The whole run's text. Each of mallory's and eve's forges a marker, which
 // only ever shows escaped.
 const (
@@ -279,11 +296,13 @@ func discRunHeld(t *testing.T, l *discRunLoop) int64 {
 
 // The whole run (#193's acceptance criteria). The epic is on the owner's
 // /hold. Mallory's comment holds it for discussion too, which writes no
-// marker on an issue held already (SPEC §6.4): the digest lists it and
-// announces it, as no App comment mentions it, and notify is assigned.
-// Eve's comments, on the epic and on the task, hold nothing. Mallory's
-// rename and her deletion of the owner's answer each add a notice. The
-// owner's counter comment resolves her comment, and the 👍 on the rename's
+// marker on an issue held already (SPEC §6.4): the digest lists it, its
+// entry ending in the cc line, as no App comment mentions it, with no
+// comment on the digest, and notify is assigned. Eve's comments, on the
+// epic and on the task, hold nothing. Mallory's rename and her deletion of
+// the owner's answer each add a notice, which mentions notify. The
+// owner's counter comment resolves her comment, which takes the cc line
+// with it, and the 👍 on the rename's
 // notice the rename, but the deletion, made during the owner hold, which
 // may have hidden a /hold, waits for /resume, whatever 👍 its notice gets.
 // The /resume ends the owner hold too, and as a trusted response resolved
@@ -310,7 +329,7 @@ func TestDiscRunWhole(t *testing.T) {
 	m := f.AddComment(2, "mallory", discRunMallory)
 	f.AddComment(2, "eve", discRunEve)
 	f.AddComment(3, "eve", discRunEve)
-	l.step("mallory's comment", "POST /issues/1/comments", "PATCH /issues/1", "POST /issues/2/assignees")
+	l.step("mallory's comment", "PATCH /issues/1", "POST /issues/2/assignees")
 	if got := l.added(2); len(got) != 0 {
 		t.Errorf("#2's new comments %q; want none: no hold marker on an issue held already, and no notice for a comment", got)
 	}
@@ -328,10 +347,7 @@ func TestDiscRunWhole(t *testing.T) {
 	if strings.Contains(body, "`eve`") {
 		t.Errorf("digest %q names eve, who holds nothing", body)
 	}
-	news := digestComments(f, 1)
-	if len(news) != 1 || !strings.HasSuffix(news[0], fmt.Sprintf("\n\ncc @owner\n\n<!-- issuedog:digest-new items=hold-2-c%d -->", m)) {
-		t.Errorf("digest comments %q; want one announcement of mallory's comment, with the cc line", news)
-	}
+	l.mentioned("mallory's comment", 2, true)
 	if a2, a3 := assignees(f, 2), assignees(f, 3); !slices.Equal(a2, []string{"owner"}) || len(a3) != 0 {
 		t.Errorf("assignees #2 %q, #3 %q; want owner on #2, held for discussion, and nobody on #3", a2, a3)
 	}
@@ -340,16 +356,18 @@ func TestDiscRunWhole(t *testing.T) {
 	}
 	l.quiet("held for discussion")
 
-	// Mallory's rename: a notice, which mentions notify, so no announcement.
+	// Mallory's rename: a notice, which mentions notify, and the entry keeps
+	// its one cc line, for her comment.
 	rename := f.RenameIssue(2, "mallory", discRunRenamed)
 	l.step("mallory's rename", "POST /issues/2/comments", "PATCH /issues/1")
 	renameKey := strconv.FormatInt(rename, 10)
 	if got, want := l.added(2), []string{discNotice("`mallory` renamed this issue to “Quote expiry &lt;b>now&lt;/b> @\u200bowner”", renameKey)}; !slices.Equal(got, want) {
 		t.Errorf("#2's new comments %q; want %q", got, want)
 	}
-	if !strings.Contains(l.digest(), "### 1. #2: Quote expiry &lt;b>now&lt;/b> @\u200bowner\n") || len(digestComments(f, 1)) != 1 {
-		t.Errorf("digest %q, comments %q; want the new title escaped, and no other announcement", l.digest(), digestComments(f, 1))
+	if !strings.Contains(l.digest(), "### 1. #2: Quote expiry &lt;b>now&lt;/b> @\u200bowner\n") {
+		t.Errorf("digest %q; want the new title escaped", l.digest())
 	}
+	l.mentioned("mallory's rename", 2, true)
 
 	// Mallory's deletion of the owner's answer. A deletion changes no
 	// updated_at on the fake, but the notice above did, so the poll reads
@@ -372,6 +390,9 @@ func TestDiscRunWhole(t *testing.T) {
 	if body := l.digest(); strings.Contains(body, fmt.Sprintf("posted comment %d", m)) || !strings.Contains(body, "with 2 open triggers") {
 		t.Errorf("digest %q; want mallory's comment, countered, gone, and the rename and the deletion listed", body)
 	}
+	// Each trigger left has a notice that mentions notify, so the entry's
+	// cc line goes with her comment.
+	l.mentioned("the counter comment", 2, false)
 	discRunNoReaction(t, f, 2, "/approve")
 
 	// The 👍 on the rename's notice accepts it.
@@ -443,9 +464,7 @@ func TestDiscRunWhole(t *testing.T) {
 		fmt.Sprintf("from=planning to=held at=planning origin=planning reason=discussion event=c%d seen=%d", m2, approve))}; !slices.Equal(got, want) {
 		t.Errorf("#2's new comments %q; want %q", got, want)
 	}
-	if n := len(digestComments(f, 1)); n != 1 {
-		t.Errorf("%d digest comments; want the one announcement, as the hold's comment mentions notify", n)
-	}
+	l.mentioned("mallory's comment at planning", 2, false) // the hold's comment mentions notify
 	f.AddReaction(m2, "owner", "+1")
 	l.step("the 👍 on it", "POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:held", "PATCH /issues/1",
 		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:clarifying", "DELETE /issues/2/assignees")
@@ -472,6 +491,7 @@ func TestDiscRunWhole(t *testing.T) {
 	if is := f.State().Issues[2]; is.Closed || !slices.Equal(is.Assignees, []string{"owner"}) || !strings.Contains(l.digest(), "### 1. #3: Expire quotes nightly\n") {
 		t.Errorf("#3 = %+v, digest %q; want it open, assigned and listed", is, l.digest())
 	}
+	l.mentioned("mallory's close of the task", 3, false) // the hold's comment mentions notify
 	l.quiet("the task held")
 	notice := discRunFind(t, f, 3, discNoticeMarker(key))
 	f.AddReaction(notice, "owner", "+1")
@@ -496,8 +516,8 @@ func TestDiscRunWhole(t *testing.T) {
 	// no run.
 	l.quiet("the task's round waits")
 	l.restart("the end")
-	if n := len(digestComments(f, 1)); n != 1 || l.g.runs() != 3 {
-		t.Errorf("%d digest comments, %d runs; want the one announcement, and three runs", n, l.g.runs())
+	if n := len(digestComments(f, 1)); n != 0 || l.g.runs() != 3 {
+		t.Errorf("%d digest comments, %d runs; want none, and three runs", n, l.g.runs())
 	}
 }
 
@@ -520,10 +540,8 @@ func discRunTwoTriggers(t *testing.T, l *discRunLoop) (int64, string) {
 	discRunHeld(t, l)
 	m := l.f.AddComment(2, "mallory", discRunMallory)
 	key := strconv.FormatInt(l.f.RenameIssue(2, "mallory", discRunRenamed), 10)
-	l.step("mallory's comment and rename", "POST /issues/2/comments", "POST /issues/1/comments", "PATCH /issues/1", "POST /issues/2/assignees")
-	if news := digestComments(l.f, 1); len(news) != 1 || !strings.HasSuffix(news[0], fmt.Sprintf("<!-- issuedog:digest-new items=hold-2-c%d -->", m)) {
-		t.Fatalf("digest comments %q; want mallory's comment announced, and not the rename, whose notice mentions notify", news)
-	}
+	l.step("mallory's comment and rename", "POST /issues/2/comments", "PATCH /issues/1", "POST /issues/2/assignees")
+	l.mentioned("mallory's comment and rename", 2, true) // for her comment, as the rename's notice mentions notify
 	l.quiet("two open triggers")
 	return m, key
 }
@@ -538,13 +556,13 @@ func discRunTwoTriggers(t *testing.T, l *discRunLoop) (int64, string) {
 // them: that pass fails, with nothing written, and marks the issue to read
 // again. The pass after reads it, though no poll lists it, finds the
 // deletion, and posts its notice, so the 404 comes once, not on every
-// pass. The rename, whose notice is gone, is no longer mentioned, so the
-// digest announces it, and lists mallory's comment,
-// announced already, again with it, as SPEC §9.4 says (#192's verify note:
-// a second digest-new that lists a key announced already). The /resume,
+// pass. The rename, whose notice is gone, is no longer mentioned, but the
+// hold's entry has its cc line already, for mallory's comment, so it keeps
+// the one, and the edit mentions nobody again (SPEC §9.4). The /resume,
 // with nothing resolved by a trusted response, takes the epic back to
 // spec-review, where the deleted App comment after revision 1 makes the
-// App post revision 2.
+// App post revision 2, whose approval entry has no cc line, as the
+// revision's comment mentions notify.
 func TestDiscRunDeletedNotice404(t *testing.T) {
 	t.Parallel()
 	f := discRunFake(t)
@@ -553,18 +571,15 @@ func TestDiscRunDeletedNotice404(t *testing.T) {
 	notice := discRunFind(t, f, 2, discNoticeMarker(key))
 	del := f.DeleteCommentByUnmoved("mallory", notice)
 	l.fail("the pass after the deletion", []string{fmt.Sprintf("list reactions to comment %d in o/r", notice), "404 Not Found"})
-	l.step("the pass after the 404", "POST /issues/2/comments", "POST /issues/1/comments", "PATCH /issues/1")
+	l.step("the pass after the 404", "POST /issues/2/comments", "PATCH /issues/1")
 	if got, want := l.added(2), []string{discNotice("`mallory` deleted a comment by `issuedog[bot]`", "d"+del)}; !slices.Equal(got, want) {
 		t.Errorf("#2's new comments %q; want %q", got, want)
 	}
-	news := digestComments(f, 1)
-	if want := fmt.Sprintf("<!-- issuedog:digest-new items=hold-2-c%d,hold-2-%s -->", m, key); len(news) != 2 || !strings.HasSuffix(news[1], want) {
-		t.Errorf("digest comments %q; want a second announcement ending %q", news, want)
-	}
-	if body := l.digest(); !strings.Contains(body, "with 3 open triggers") || !strings.Contains(body,
+	if body := l.digest(); !strings.Contains(body, "with 3 open triggers") || !strings.Contains(body, fmt.Sprintf("`mallory` posted comment %d", m)) || !strings.Contains(body,
 		"- **Trigger:** `mallory` renamed this issue to “Quote expiry &lt;b>now&lt;/b> @\u200bowner”. It has no clean notice, as one may have been deleted or edited, so only `/resume` here accepts it.") {
 		t.Errorf("digest %q; want the rename, whose notice is gone, to need /resume, beside the comment and the deletion", body)
 	}
+	l.mentioned("the pass after the 404", 2, true)
 	l.quiet("after the deletion")
 	resume := f.AddComment(2, "owner", "/resume")
 	l.step("the /resume", "POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:held", discRunReact(resume),
@@ -577,6 +592,7 @@ func TestDiscRunDeletedNotice404(t *testing.T) {
 	if a := assignees(f, 2); !slices.Equal(a, []string{"owner"}) || !strings.Contains(l.digest(), "**Approval**") {
 		t.Errorf("digest %q, assignees %q; want revision 2 listed for approval, and owner assigned", l.digest(), a)
 	}
+	l.mentioned("the /resume", 2, false)
 	l.quiet("at spec-review")
 	l.restart("after the /resume")
 }
@@ -667,10 +683,11 @@ func TestDiscRunParentResume(t *testing.T) {
 		t.Errorf("new comments #3 %q, #4 %q; want none, as each is held already", got3, got4)
 	}
 	m := f.AddComment(3, "mallory", "Wait.")
-	l.step("mallory's comment on #3", "POST /issues/1/comments", "PATCH /issues/1", "POST /issues/3/assignees")
+	l.step("mallory's comment on #3", "PATCH /issues/1", "POST /issues/3/assignees")
 	if body := l.digest(); !strings.Contains(body, fmt.Sprintf("`mallory` posted comment %d", m)) || !strings.Contains(body, "It's on an owner hold too") {
 		t.Errorf("digest %q; want #3's hold listed, with its owner hold", body)
 	}
+	l.mentioned("mallory's comment on #3", 3, true) // no App comment mentions it
 	l.quiet("#3 held for discussion")
 
 	resume := f.AddComment(2, "owner", "/resume")
@@ -1058,16 +1075,16 @@ func TestDiscRunGraphQLDown(t *testing.T) {
 
 // #192's verify note, the restore case. The epic, at spec-review, is held
 // for mallory's comment, which the hold's comment records and mentions
-// notify for, so the digest announces nothing. Mallory deletes that
+// notify for, so the hold's entry has no cc line. Mallory deletes that
 // comment, the App's, which held the hold's marker: the App restores the
 // hold with a new marker, which the hold item is keyed by from then on,
 // once, and, as the deletion may have hidden a /hold, an owner hold too.
-// The restore's comment mentions notify for the deletion, so the digest
-// announces only her comment, whose record is gone, and the deletion gets
-// no announcement of its own. Eve's comment, which holds nothing, has the
-// poll read the epic again in the same pass (TestDiscRunDeletedUnread).
-// The owner's 👍 on mallory's comment resolves it, and the epic stays held
-// until the /resume, which takes it to clarifying, then back to
+// The restore's comment mentions notify for the deletion, but her comment's
+// record is gone, so the entry gets the cc line, for her comment, and the
+// digest no comment. Eve's comment, which holds nothing, has the poll read
+// the epic again in the same pass (TestDiscRunDeletedUnread). The owner's
+// 👍 on mallory's comment resolves it, which takes the cc line with it, and
+// the epic stays held until the /resume, which takes it to clarifying, then back to
 // spec-review, where the deleted App comment, after revision 1, makes the
 // App post revision 2 (SPEC §7.4).
 func TestDiscRunRestore(t *testing.T) {
@@ -1077,21 +1094,17 @@ func TestDiscRunRestore(t *testing.T) {
 	rev := discRunFind(t, f, 2, "issuedog:revision rev=1")
 	m := f.AddComment(2, "mallory", discRunMallory)
 	l.step("mallory's comment", "POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:spec-review", "PATCH /issues/1", "POST /issues/2/assignees")
-	if n := len(digestComments(f, 1)); n != 0 {
-		t.Errorf("%d digest comments; want none, as the hold's comment mentions notify", n)
-	}
+	l.mentioned("mallory's comment", 2, false) // the hold's comment mentions notify
 	l.quiet("held")
 	del := f.DeleteCommentBy("mallory", discRunFind(t, f, 2, "to=held"))
 	f.AddComment(2, "eve", discRunEve)
-	l.step("mallory's deletion of the hold's comment", "POST /issues/2/comments", "POST /issues/1/comments", "PATCH /issues/1")
+	l.step("mallory's deletion of the hold's comment", "POST /issues/2/comments", "PATCH /issues/1")
 	fields := fmt.Sprintf("at=spec-review origin=spec-review reason=discussion event=d%s seen=%d", del, rev)
 	if got, want := l.added(2), []string{discHeldAgain("spec-review", "`mallory` deleted a comment by `issuedog[bot]`", "from=held to=held "+fields,
 		fmt.Sprintf("from=held to=held at=spec-review origin=spec-review reason=owner event=d%s seen=%d", del, rev), "d"+del)}; !slices.Equal(got, want) {
 		t.Errorf("#2's new comments\n%q\nwant\n%q", got, want)
 	}
-	if news := digestComments(f, 1); len(news) != 1 || !strings.HasSuffix(news[0], fmt.Sprintf("<!-- issuedog:digest-new items=hold-2-c%d -->", m)) {
-		t.Errorf("digest comments %q; want one announcement, of mallory's comment alone", news)
-	}
+	l.mentioned("mallory's deletion of the hold's comment", 2, true)
 	if body := l.digest(); !strings.Contains(body, "with 2 open triggers") || !strings.Contains(body, "It's on an owner hold too") {
 		t.Errorf("digest %q; want both triggers, and the owner hold", body)
 	}
@@ -1101,6 +1114,7 @@ func TestDiscRunRestore(t *testing.T) {
 	if body := l.digest(); !strings.Contains(body, "with 1 open trigger ") || strings.Contains(body, fmt.Sprintf("posted comment %d", m)) {
 		t.Errorf("digest %q; want the deletion alone listed", body)
 	}
+	l.mentioned("the 👍 on mallory's comment", 2, false) // the restore's comment mentions notify for the deletion
 	l.quiet("the deletion waits for /resume")
 	resume := f.AddComment(2, "owner", "/resume")
 	l.step("the /resume", "POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:held", discRunReact(resume),
@@ -1173,7 +1187,8 @@ func TestDiscRunFourLevels(t *testing.T) {
 				"POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:planned", discRunReact(hold))
 			own := f.AddComment(5, "owner", "/hold")
 			m := f.AddComment(4, "mallory", "Wait.")
-			l.step("#5's own /hold, and mallory's comment on #4", discRunReact(own), "POST /issues/1/comments", "PATCH /issues/1", "POST /issues/4/assignees")
+			l.step("#5's own /hold, and mallory's comment on #4", discRunReact(own), "PATCH /issues/1", "POST /issues/4/assignees")
+			l.mentioned("mallory's comment on #4", 4, true) // no App comment mentions it
 			l.quiet("held")
 			top := f.AddComment(2, "owner", "/resume")
 			l.step("the epic's /resume", "POST /issues/comments/"+strconv.FormatInt(top, 10)+"/reactions", "POST /issues/2/comments")
@@ -1566,7 +1581,7 @@ func TestDiscRunReplay(t *testing.T) {
 			discRunHeld(t, l)
 			f.AddComment(2, "mallory", discRunMallory)
 			rename := strconv.FormatInt(f.RenameIssue(2, "mallory", discRunRenamed), 10)
-			l.step("mallory's comment and rename", "POST /issues/2/comments", "POST /issues/1/comments", "PATCH /issues/1", "POST /issues/2/assignees")
+			l.step("mallory's comment and rename", "POST /issues/2/comments", "PATCH /issues/1", "POST /issues/2/assignees")
 			f.DeleteCommentBy("mallory", answer)
 			f.AddComment(2, "owner", discRunCounter)
 			f.AddComment(2, "owner", "/approve")
@@ -1593,7 +1608,7 @@ func TestDiscRunReplay(t *testing.T) {
 				"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(discRunFind(t, f, 2, "/hold")))
 			own3, own4 := f.AddComment(3, "owner", "/hold"), f.AddComment(4, "owner", "/hold")
 			f.AddComment(3, "mallory", "Wait.")
-			l.step("the tasks' /holds and mallory's comment", discRunReact(own3), discRunReact(own4), "POST /issues/1/comments", "PATCH /issues/1", "POST /issues/3/assignees")
+			l.step("the tasks' /holds and mallory's comment", discRunReact(own3), discRunReact(own4), "PATCH /issues/1", "POST /issues/3/assignees")
 			f.AddComment(2, "owner", "/resume")
 		})
 	})

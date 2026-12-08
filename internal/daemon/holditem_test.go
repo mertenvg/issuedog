@@ -101,8 +101,8 @@ func TestHoldItemListedAndAssigned(t *testing.T) {
 		!strings.Contains(body, fmt.Sprintf("- **Trigger:** `mallory` posted comment %d. A code owner's 👍 on the comment approves it", c)) {
 		t.Errorf("digest body %q; want #2's hold listed with mallory's comment", body)
 	}
-	if cs := digestComments(f, 1); len(cs) != 0 {
-		t.Errorf("digest comments %q; want no announcement, as the hold's comment mentions the owner", cs)
+	if cs := digestComments(f, 1); len(cs) != 0 || strings.Contains(body, "cc @") {
+		t.Errorf("digest body %q, comments %q; want no cc line and no comment, as the hold's comment mentions the owner", body, cs)
 	}
 	if got := assignees(f, 2); !slices.Equal(got, []string{"owner"}) {
 		t.Errorf("#2's assignees %q; want owner while it's held for discussion", got)
@@ -129,11 +129,13 @@ func TestHoldItemListedAndAssigned(t *testing.T) {
 
 // Under an owner hold alone, nothing is listed or assigned. A write
 // collaborator's comment then holds #2 with no App comment of its own
-// (SPEC §6.4), so the digest announces the hold, mentioning the owner, keyed
-// by that comment. A rename, whose notice mentions the owner, is listed but
-// not announced, and a later comment announces it again, mentioning the owner
-// once more: its marker names every trigger no App comment named.
-func TestHoldItemAnnouncesUnmentioned(t *testing.T) {
+// (SPEC §6.4), so the hold's entry in the digest gets the cc line, which
+// the body edit that lists it adds, with no comment on the digest. A
+// rename, whose notice mentions the owner, and a later comment, which no
+// App comment mentions, are listed under the same entry by body edits
+// that keep its one cc line: one already in the body mentions nobody
+// again.
+func TestHoldItemMentionsUnmentioned(t *testing.T) {
 	t.Parallel()
 	f, o := holdItemOwnerHeld(t), digestNotifyOrigin(t)
 	d := holdItemDaemon(t, f, o)
@@ -142,43 +144,54 @@ func TestHoldItemAnnouncesUnmentioned(t *testing.T) {
 		t.Errorf("digest body %q, #2's assignees %q; want nothing listed or assigned for an owner hold alone", body, assignees(f, 2))
 	}
 	c := f.AddComment(2, "mallory", "Wait.")
-	if got := digestPass(t, f, d); !slices.Equal(got, []string{"POST /issues/1/comments", "PATCH /issues/1", "POST /issues/2/assignees"}) {
-		t.Errorf("writes %q; want the announcement, the body edit and the assignee", got)
+	if got := digestPass(t, f, d); !slices.Equal(got, []string{"PATCH /issues/1", "POST /issues/2/assignees"}) {
+		t.Errorf("writes %q; want the body edit and the assignee, and no comment", got)
 	}
-	cs := digestComments(f, 1)
-	key := fmt.Sprintf("hold-2-c%d", c)
-	if len(cs) != 1 || !strings.Contains(cs[0], "- **Discussion hold** on #2: Issue. Answer here: https://github.com/o/r/issues/2\n\ncc @owner\n\n") ||
-		!strings.HasSuffix(cs[0], "<!-- issuedog:digest-new items="+key+" -->") {
-		t.Errorf("digest comments %q; want one announcement of %s, with the cc line", cs, key)
-	}
+	holdItemMentioned(t, f, "held")
 	if body := f.State().Issues[0].Body; !strings.Contains(body, "It's on an owner hold too") || !strings.Contains(body, fmt.Sprintf("posted comment %d", c)) {
 		t.Errorf("digest body %q; want the hold, its comment and the owner hold", body)
 	}
-	holdItemQuiet(t, f, d, o, "announced")
+	holdItemQuiet(t, f, d, o, "held")
 
 	ev := f.RenameIssue(2, "mallory", "Wait")
 	if got := digestPass(t, f, d); !slices.Equal(got, []string{"POST /issues/2/comments", "PATCH /issues/1"}) {
-		t.Errorf("writes %q; want the rename's notice and the body edit, and no announcement", got)
+		t.Errorf("writes %q; want the rename's notice and the body edit", got)
 	}
 	if body := f.State().Issues[0].Body; !strings.Contains(body, "`mallory` renamed this issue to “Wait”. A code owner's 👍 on its notice accepts it.") {
 		t.Errorf("digest body %q; want the rename %d listed", body, ev)
 	}
+	holdItemMentioned(t, f, "renamed")
 	holdItemQuiet(t, f, d, o, "renamed")
 
 	c2 := f.AddComment(2, "mallory", "And another thing.")
-	if got := digestPass(t, f, d); !slices.Equal(got, []string{"POST /issues/1/comments", "PATCH /issues/1"}) {
-		t.Errorf("writes %q; want the announcement and the body edit", got)
+	if got := digestPass(t, f, d); !slices.Equal(got, []string{"PATCH /issues/1"}) {
+		t.Errorf("writes %q; want the body edit alone", got)
 	}
-	cs = digestComments(f, 1)
-	if want := fmt.Sprintf("<!-- issuedog:digest-new items=hold-2-c%d,hold-2-c%d -->", c, c2); len(cs) != 2 || !strings.HasSuffix(cs[1], want) {
-		t.Errorf("digest comments %q; want a second announcement ending %s", cs, want)
+	if body := f.State().Issues[0].Body; !strings.Contains(body, fmt.Sprintf("posted comment %d", c)) || !strings.Contains(body, fmt.Sprintf("posted comment %d", c2)) {
+		t.Errorf("digest body %q; want both of mallory's comments listed", body)
 	}
-	holdItemQuiet(t, f, d, o, "announced again")
+	holdItemMentioned(t, f, "commented again")
+	holdItemQuiet(t, f, d, o, "commented again")
+}
+
+// holdItemMentioned checks that the digest on f lists #2 alone, its entry
+// ending in the one cc line, after its link, and has no comment (SPEC
+// §9.4).
+func holdItemMentioned(t *testing.T, f *githubtest.Fake, step string) {
+	t.Helper()
+	body := f.State().Issues[0].Body
+	if !strings.HasSuffix(body, "- Answer here: https://github.com/o/r/issues/2\n\ncc @owner\n\n<!-- issuedog:digest -->") || strings.Count(body, "cc @") != 1 {
+		t.Errorf("%s: digest body %q; want #2's entry to end in the one cc line", step, body)
+	}
+	if cs := digestComments(f, 1); len(cs) != 0 {
+		t.Errorf("%s: digest comments %q; want none", step, cs)
+	}
 }
 
 // A trigger whose notice was lost, deleted after it was posted, gets no
 // second notice (discLost), so the digest names it, says only /resume
-// accepts it, and announces it.
+// accepts it, and gives the hold's entry the cc line, which it hadn't
+// while the notice mentioned the owner.
 func TestHoldItemLostNotice(t *testing.T) {
 	t.Parallel()
 	f, o := holdItemOwnerHeld(t), digestNotifyOrigin(t)
@@ -186,8 +199,8 @@ func TestHoldItemLostNotice(t *testing.T) {
 	d := holdItemDaemon(t, f, o)
 	iterate(t, d)
 	cs := f.State().Issues[1].Comments
-	if !strings.Contains(cs[len(cs)-1].Body, fmt.Sprintf("<!-- issuedog:notice key=%d -->", ev)) || len(digestComments(f, 1)) != 0 {
-		t.Fatalf("newest comment on #2 %q, digest comments %q; want the rename's notice, and no announcement", cs[len(cs)-1].Body, digestComments(f, 1))
+	if !strings.Contains(cs[len(cs)-1].Body, fmt.Sprintf("<!-- issuedog:notice key=%d -->", ev)) || strings.Contains(f.State().Issues[0].Body, "cc @") {
+		t.Fatalf("newest comment on #2 %q, digest body %q; want the rename's notice, and no cc line", cs[len(cs)-1].Body, f.State().Issues[0].Body)
 	}
 	ids := commentIDs(t, f, 2)
 	f.DeleteCommentBy("owner", ids[len(ids)-1])
@@ -196,17 +209,15 @@ func TestHoldItemLostNotice(t *testing.T) {
 	if !strings.Contains(body, "`mallory` renamed this issue to “Wait”. It has no clean notice, as one may have been deleted or edited, so only `/resume` here accepts it.") {
 		t.Errorf("digest body %q; want the rename listed, accepted only by /resume", body)
 	}
-	if got := digestComments(f, 1); len(got) != 1 || !strings.HasSuffix(got[0], fmt.Sprintf("<!-- issuedog:digest-new items=hold-2-%d -->", ev)) {
-		t.Errorf("digest comments %q; want the rename's hold announced", got)
-	}
+	holdItemMentioned(t, f, "lost notice")
 	if got := assignees(f, 2); !slices.Equal(got, []string{"owner"}) {
 		t.Errorf("#2's assignees %q; want owner", got)
 	}
 	holdItemQuiet(t, f, d, o, "lost notice")
 }
 
-// Replay passes for a hold's announcement, its body edit and its assignee,
-// whatever write a crash comes at.
+// Replay passes for a hold's body edit, whose cc line mentions the owner,
+// and its assignee, whatever write a crash comes at.
 func TestHoldItemReplay(t *testing.T) {
 	t.Parallel()
 	o := digestNotifyOrigin(t)
@@ -219,8 +230,9 @@ func TestHoldItemReplay(t *testing.T) {
 	if err := holdItemDaemon(t, clean, o).Iterate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := digestWrites(clean, 0); !slices.Equal(got, []string{"POST /issues/1/comments", "PATCH /issues/1", "POST /issues/2/assignees"}) {
-		t.Errorf("the clean pass wrote %q; want the announcement, the body edit and the assignee", got)
+	if got := digestWrites(clean, 0); !slices.Equal(got, []string{"PATCH /issues/1", "POST /issues/2/assignees"}) {
+		t.Errorf("the clean pass wrote %q; want the body edit and the assignee", got)
 	}
+	holdItemMentioned(t, clean, "the clean pass")
 	githubtest.Replay(t, setup, func(f *githubtest.Fake) error { return holdItemDaemon(t, f, o).Iterate(context.Background()) })
 }

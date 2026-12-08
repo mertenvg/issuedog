@@ -285,10 +285,26 @@ func failureEdited(s *github.Snapshot, appSlug string) func(int64) bool {
 // read from the bug's own markers, at no request, and a bug with none, so
 // with no PR, was never fast-forwarded. Of several, the lowest number is.
 func (d *Daemon) failureOpenBug(story int, tip string) (*github.Snapshot, bool) {
+	return d.failureBugOpen(story, tip, false)
+}
+
+// failureOpenBugStale reports whether a bug failureOpenBug would take, but
+// for a touch this pass, is open below story by the snapshots the daemon
+// holds, at no request: its snapshot is out of date, so it may still be
+// open, or be closed, as on its PR's merge, which the next pass's read
+// tells.
+func (d *Daemon) failureOpenBugStale(story int, tip string) bool {
+	_, ok := d.failureBugOpen(story, tip, true)
+	return ok
+}
+
+// failureBugOpen is failureOpenBug's search: among the bugs touched this
+// pass when stale, else among the rest.
+func (d *Daemon) failureBugOpen(story int, tip string, stale bool) (*github.Snapshot, bool) {
 	slug := d.Step.AppSlug
 	for _, n := range slices.Sorted(maps.Keys(d.snaps)) {
 		s := d.snaps[n]
-		if s == nil || s.Closed || d.stale[n] || s.Parent != story || s.ParentRepo != "" || s.Type != "bug" {
+		if s == nil || s.Closed || d.stale[n] != stale || s.Parent != story || s.ParentRepo != "" || s.Type != "bug" {
 			continue
 		}
 		is := state.Derive(s, slug, failureEdited(s, slug))

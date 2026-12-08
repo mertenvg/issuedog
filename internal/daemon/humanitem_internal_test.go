@@ -304,7 +304,7 @@ func TestWaitHumanDigestGolden(t *testing.T) {
 	if want := []string{"q-3-1", "human-50", "flag-4-402"}; !slices.Equal(keys, want) {
 		t.Fatalf("ranked %q, want %q", keys, want)
 	}
-	body := digestRenderBody("", items)
+	body := digestRenderBody("", items, nil)
 	digestRenderGolden(t, "human", body)
 	digestRenderCheck(t, body)
 	// The copied lines are made safe as every copied line is: inline'd,
@@ -314,12 +314,9 @@ func TestWaitHumanDigestGolden(t *testing.T) {
 	if strings.Contains(body, "<b>") || !strings.Contains(body, "- Goal: Rotate @\u200beve's key &lt;b>now&lt;/b> &lt;!-- issuedog:") {
 		t.Errorf("the body doesn't hold the goal made safe:\n%s", body)
 	}
-	human := items[1]
-	if fresh := digestRenderNew([]waitItem{human}, nil); len(fresh) != 1 {
-		t.Errorf("digestRenderNew = %+v; want the human task new until announced", fresh)
-	}
-	if news, err := digestRenderNews([]waitItem{human}, []string{"owner"}); news != "" || err != nil {
-		t.Errorf("announcing the human task gave %q, %v; want nothing to post", news, err)
+	// Its own body mentions notify, so the digest adds no cc line for it.
+	if cc := digestRenderBody("", items[1:2], []string{"owner"}); cc != digestRenderBody("", items[1:2], nil) {
+		t.Errorf("the human task with notify set gave a cc line:\n%s", cc)
 	}
 
 	edited := waitHumanSnap(t, 51)
@@ -327,7 +324,7 @@ func TestWaitHumanDigestGolden(t *testing.T) {
 	it := waitFindOne(t, waitIn(waitHumanSnap(t, 51), Dirt{}))
 	it.Lines = waitHumanLines(waitIn(edited, Dirt{}))
 	it.Unblocks = 1
-	body = digestRenderBody("", []waitItem{it})
+	body = digestRenderBody("", []waitItem{it}, nil)
 	digestRenderGolden(t, "human-edited", body)
 	digestRenderCheck(t, body)
 }

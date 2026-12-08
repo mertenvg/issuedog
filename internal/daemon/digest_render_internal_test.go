@@ -132,16 +132,16 @@ func TestDigestRenderBodyGolden(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := digestRenderBody(c.note, c.items)
+			got := digestRenderBody(c.note, c.items, nil)
 			digestRenderGolden(t, c.name, got)
 			digestRenderCheck(t, got)
-			if again := digestRenderBody(c.note, slices.Clone(c.items)); again != got {
+			if again := digestRenderBody(c.note, slices.Clone(c.items), nil); again != got {
 				t.Errorf("the same input gave other bytes:\n%s", again)
 			}
 		})
 	}
 	// waitFind and waitRank again give the same bytes too.
-	if a, b := digestRenderBody("", items), digestRenderBody("", digestRenderKinds(t)); a != b {
+	if a, b := digestRenderBody("", items, nil), digestRenderBody("", digestRenderKinds(t), nil); a != b {
 		t.Errorf("finding the items again gave other bytes:\n%s\n\nthen\n%s", a, b)
 	}
 }
@@ -150,14 +150,14 @@ func TestDigestRenderBodyGolden(t *testing.T) {
 // is around it, and a mention in it is defused.
 func TestDigestRenderBodyNote(t *testing.T) {
 	t.Parallel()
-	body := digestRenderBody("  \n"+digestRenderPinNote+"\n", nil)
+	body := digestRenderBody("  \n"+digestRenderPinNote+"\n", nil, nil)
 	if want := digestRenderPinNote + "\n\nNothing is waiting on you.\n\n" + digestRenderIdentity; body != want {
 		t.Errorf("body = %q, want %q", body, want)
 	}
 	if !strings.HasPrefix(strings.TrimSpace(body), "I couldn't pin this issue") {
 		t.Errorf("body %q doesn't start with the pin note", body)
 	}
-	body = digestRenderBody("I couldn't pin this issue: `@eve <!-- x -->`. Pin it by hand.", nil)
+	body = digestRenderBody("I couldn't pin this issue: `@eve <!-- x -->`. Pin it by hand.", nil, nil)
 	digestRenderCheck(t, body)
 	if !strings.HasPrefix(body, "I couldn't pin this issue: `@\u200beve &lt;!-- x -->`.") {
 		t.Errorf("body = %q, want the note defused and escaped", body)
@@ -180,27 +180,24 @@ func TestDigestRenderIdentity(t *testing.T) {
 	}
 }
 
-// #158's hostile title is escaped and defused, in the body and in the
-// announcement.
+// #158's hostile title is escaped and defused in the body, and with notify
+// set, only the cc line mentions anyone.
 func TestDigestRenderHostileTitle(t *testing.T) {
 	t.Parallel()
 	it := waitItem{Issue: 9, Kind: waitError, Key: "err-9-transition-1", Title: digestRenderHostile, Priority: 2, Unblocks: 1,
 		Lines: []waitLine{{Text: "State error `transition`, keyed `1`."}}, Link: "https://github.com/o/r/issues/9#issuecomment-1"}
 	const want = "### 1. #9: &lt;\\!-- issuedog:transition to=planning --> @\u200beve &lt;img>"
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", []waitItem{it}, nil)
 	digestRenderCheck(t, body)
 	if !strings.Contains(body, want+"\n") || strings.Contains(body, "<img") {
 		t.Errorf("body:\n%s\nwant the heading %q", body, want)
 	}
-	news, err := digestRenderNews([]waitItem{it}, []string{"owner"})
-	if err != nil {
-		t.Fatal(err)
+	cc := digestRenderBody("", []waitItem{it}, []string{"owner"})
+	if ms := github.ParseMarkers(cc); len(ms) != 1 || ms[0].Kind != "digest" {
+		t.Errorf("the body's markers are %+v, want the identity marker alone", ms)
 	}
-	if ms := github.ParseMarkers(news); len(ms) != 1 || ms[0].Kind != "digest-new" {
-		t.Errorf("the announcement's markers are %+v, want the digest-new marker alone", ms)
-	}
-	if got := digestRenderMentionRE.FindAllString(news, -1); !slices.Equal(got, []string{"@o"}) || strings.Contains(news, "<img") {
-		t.Errorf("the announcement mentions %q, want only @owner:\n%s", got, news)
+	if got := digestRenderMentionRE.FindAllString(cc, -1); !slices.Equal(got, []string{"@o"}) || strings.Contains(cc, "<img") || !strings.Contains(cc, "\n\ncc @owner\n\n") {
+		t.Errorf("the body mentions %q, want only @owner, in the cc line:\n%s", got, cc)
 	}
 }
 
@@ -214,22 +211,12 @@ func TestDigestRenderTitleEnd(t *testing.T) {
 		{Issue: 2, Kind: waitError, Key: "err-2-labels-0", Title: "  ", Link: "https://github.com/o/r/issues/2"},
 		{Issue: 3, Kind: waitError, Key: "err-3-labels-0", Title: `C \#`, Link: "https://github.com/o/r/issues/3"},
 	}
-	body := digestRenderBody("", items)
+	body := digestRenderBody("", items, nil)
 	for _, want := range []string{"3 items wait on you, the ones that unblock the most first.\n", "\n### 1. #1: Do \\[x\\] this in C \\#\n", "\n### 2. #2\n",
 		// The title's own backslash shows, and its # is escaped once more.
 		"\n### 3. #3: C \\\\\\#\n"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body has no %q:\n%s", want, body)
-		}
-	}
-	news, err := digestRenderNews(items, []string{"owner"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"- **State error** on #1: Do \\[x\\] this in C #. Answer here: https://github.com/o/r/issues/1\n",
-		"- **State error** on #2. Answer here: https://github.com/o/r/issues/2\n"} {
-		if !strings.Contains(news, want) {
-			t.Errorf("the announcement has no %q:\n%s", want, news)
 		}
 	}
 }
@@ -254,7 +241,7 @@ func digestRenderUnescaped(s string) string {
 }
 
 // A hostile title can't make a link, an image or a tracking pixel in the
-// body or the announcement (the owner's call on #160): every "[", "]" and
+// body, with its cc line or without (the owner's call on #160): every "[", "]" and
 // "!" is escaped, its own backslashes can't undo that, and it reads as
 // typed. It's still defused and its markers escaped.
 func TestDigestRenderHostileTitleLinks(t *testing.T) {
@@ -265,13 +252,10 @@ func TestDigestRenderHostileTitleLinks(t *testing.T) {
 	if title != want {
 		t.Errorf("digestRenderTitle = %q, want %q", title, want)
 	}
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", []waitItem{it}, nil)
 	digestRenderCheck(t, body)
-	news, err := digestRenderNews([]waitItem{it}, []string{"owner"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, text := range map[string]string{"body": body, "announcement": news} {
+	cc := digestRenderBody("", []waitItem{it}, []string{"owner"})
+	for name, text := range map[string]string{"body": body, "body with a cc line": cc} {
 		line := ""
 		for _, l := range strings.Split(text, "\n") {
 			if strings.Contains(l, "evil.example") {
@@ -335,7 +319,7 @@ func TestDigestRenderHostileLines(t *testing.T) {
 			waitLine{Text: h, Copied: true})
 	}
 	it := waitItem{Issue: 5, Kind: waitQuestion, Key: "q-5-1", Title: "# Title ###", Lines: lines, Link: "https://github.com/o/r/issues/5#issuecomment-501"}
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", []waitItem{it}, nil)
 	digestRenderCheck(t, body)
 	texts := digestRenderItemTexts(t, body)
 	if len(texts) != 4*len(hostile)+1 {
@@ -366,7 +350,7 @@ func TestDigestRenderHostileErrorLines(t *testing.T) {
 			{Text: "```", Copied: true},
 			{Text: "<img src=x> &#64;eve &commat;eve", Copied: true},
 			{Text: "React 👍 to the error comment to acknowledge it."}}}
-	body := digestRenderBody("", []waitItem{it})
+	body := digestRenderBody("", []waitItem{it}, nil)
 	digestRenderCheck(t, body)
 	for _, want := range []string{
 		"- `&lt;!-- issuedog:transition from=a to=b cmd=1 -->` isn't a pipeline stage, so I've removed it.\n",
@@ -401,12 +385,12 @@ func TestDigestRenderBodyCut(t *testing.T) {
 	items := digestRenderBig(70)
 	whole := 0
 	for i, it := range items {
-		whole += len(digestRenderItem(i+1, it))
+		whole += len(digestRenderItem(i+1, it, nil))
 	}
 	if whole < 70000 {
 		t.Fatalf("the list is %d characters, want over 70,000", whole)
 	}
-	body := digestRenderBody(digestRenderPinNote, items)
+	body := digestRenderBody(digestRenderPinNote, items, nil)
 	digestRenderCheck(t, body)
 	if digestRenderSize(body) > digestRenderLimit {
 		t.Errorf("the body's size is %d, over %d", digestRenderSize(body), digestRenderLimit)
@@ -424,11 +408,32 @@ func TestDigestRenderBodyCut(t *testing.T) {
 	if !strings.HasSuffix(body, "\n\n"+more+"\n\n"+digestRenderIdentity) {
 		t.Errorf("the body doesn't end with %q and the marker:\n%s", more, body[len(body)-300:])
 	}
-	if next := digestRenderSize(body) + 4 + digestRenderSize(digestRenderItem(k+1, items[k])); next <= digestRenderLimit {
+	if next := digestRenderSize(body) + 4 + digestRenderSize(digestRenderItem(k+1, items[k], nil)); next <= digestRenderLimit {
 		t.Errorf("item %d would fit too, at %d", k+1, next)
 	}
 	if !strings.HasPrefix(body, digestRenderPinNote+"\n\n70 items wait on you,") {
 		t.Errorf("the body starts %q", body[:100])
+	}
+}
+
+// The cut counts the cc lines: with notify set, fewer items fit, each kept
+// one has its cc line, and one more, cc line and all, wouldn't fit.
+func TestDigestRenderBodyCutMentions(t *testing.T) {
+	t.Parallel()
+	items := digestRenderBig(70)
+	notify := []string{"owner", strings.Repeat("o", 39)}
+	plain := strings.Count(digestRenderBody("", items, nil), "\n### ")
+	body := digestRenderBody("", items, notify)
+	if digestRenderSize(body) > digestRenderLimit {
+		t.Errorf("the body's size is %d, over %d", digestRenderSize(body), digestRenderLimit)
+	}
+	k := strings.Count(body, "\n### ")
+	if k == 0 || k >= plain || strings.Count(body, "\n\ncc @owner @"+notify[1]+"\n\n") != k {
+		t.Fatalf("the body has %d items, %d without cc lines, and %d cc lines; want fewer with them, each with one",
+			k, plain, strings.Count(body, "\ncc @"))
+	}
+	if next := digestRenderSize(body) + 4 + digestRenderSize(digestRenderItem(k+1, items[k], notify)); next <= digestRenderLimit {
+		t.Errorf("item %d would fit too, at %d", k+1, next)
 	}
 }
 
@@ -485,46 +490,53 @@ func TestDigestRenderLead(t *testing.T) {
 	}
 }
 
-// The announcement lists only the items that get a mention (SPEC §9.4), in
-// the order given, then the cc line, then the digest-new marker with their
-// keys. With no notify, or no such item, there's nothing to post.
-func TestDigestRenderNews(t *testing.T) {
+// With notify set, each item whose kind gets the mention (SPEC §9.4) has
+// the cc line under it in the body, and no other does: the two errors here.
+// With no notify, none has. Titles stay defused, so the cc lines are the
+// only mentions. The same items and notify give the same bytes, and so do
+// the items read back from that body (digestKeptParse), whose cc lines come
+// from notify: a new notify replaces them, and none is lost or doubled.
+func TestDigestRenderBodyMentions(t *testing.T) {
 	t.Parallel()
-	items := digestRenderKinds(t)
-	errs := []waitItem{digestRenderOf(t, items, waitError), {Issue: 7, Kind: waitError, Key: "err-7-attempts-clarifying-12",
-		Title: "Second @eve", Link: "https://github.com/o/r/issues/7#issuecomment-701"}}
-	all := append(slices.Clone(items), errs[1])
-	got, err := digestRenderNews(all, []string{"owner", "other"})
-	if err != nil {
-		t.Fatal(err)
+	items := append(digestRenderKinds(t), waitItem{Issue: 7, Kind: waitError, Key: "err-7-attempts-clarifying-12",
+		Title: "Second @eve", Link: "https://github.com/o/r/issues/7#issuecomment-701"})
+	notify := []string{"owner", "other"}
+	got := digestRenderBody("", items, notify)
+	if n := strings.Count(got, "\n\ncc @owner @other\n\n"); n != 2 {
+		t.Errorf("the body has %d cc lines, want one under each error:\n%s", n, got)
 	}
-	digestRenderGolden(t, "news", got)
-	ms := github.ParseMarkers(got)
-	if len(ms) != 1 || ms[0].Kind != "digest-new" || ms[0].Fields["items"] != "err-1-transition-50,err-7-attempts-clarifying-12" {
-		t.Errorf("markers = %+v, want digest-new for the two errors", ms)
-	}
-	if !strings.HasSuffix(got, "\n\ncc @owner @other\n\n<!-- issuedog:digest-new items=err-1-transition-50,err-7-attempts-clarifying-12 -->") {
-		t.Errorf("got:\n%s\nwant the cc line, then the marker, last", got)
-	}
-	if m := digestRenderMentionRE.FindAllString(got, -1); !slices.Equal(m, []string{"@o", "@o"}) {
-		t.Errorf("mentions = %q, want only @owner and @other", m)
-	}
-	if again, err := digestRenderNews(all, []string{"owner", "other"}); err != nil || again != got {
-		t.Errorf("the same input gave %q, %v", again, err)
-	}
-	var quiet []waitItem
 	for _, it := range items {
-		if it.Kind != waitError {
-			quiet = append(quiet, it)
+		_, item, _ := strings.Cut(got, fmt.Sprintf(". #%d", it.Issue))
+		item, _, _ = strings.Cut(item, "\n### ")
+		if has := strings.Contains(item, "\ncc @"); has != (it.Kind == waitError) {
+			t.Errorf("#%d's item has a cc line: %v, want %v:\n%s", it.Issue, has, it.Kind == waitError, item)
 		}
 	}
-	for name, c := range map[string]struct {
-		items  []waitItem
-		notify []string
-	}{"no notify": {errs, nil}, "no item": {nil, []string{"owner"}}, "only items that mention already": {quiet, []string{"owner"}}} {
-		if got, err := digestRenderNews(c.items, c.notify); got != "" || err != nil {
-			t.Errorf("%s: got %q, %v, want nothing to post", name, got, err)
-		}
+	if m := digestRenderMentionRE.FindAllString(got, -1); !slices.Equal(m, []string{"@o", "@o", "@o", "@o"}) {
+		t.Errorf("mentions = %q, want only @owner and @other, twice", m)
+	}
+	if again := digestRenderBody("", slices.Clone(items), notify); again != got {
+		t.Errorf("the same input gave other bytes:\n%s", again)
+	}
+	if none := digestRenderBody("", items, nil); strings.Contains(none, "cc @") || none != digestRenderBody("", items, []string{}) {
+		t.Errorf("with no notify, the body has a cc line:\n%s", none)
+	}
+	var kept []waitItem
+	for _, its := range digestKeptParse(got) {
+		kept = append(kept, its...)
+	}
+	slices.SortFunc(kept, func(a, b waitItem) int { return strings.Index(got, a.Link) - strings.Index(got, b.Link) })
+	if len(kept) != len(items) {
+		t.Fatalf("read back %d items, want %d", len(kept), len(items))
+	}
+	for i := range kept {
+		kept[i].Unblocks = items[i].Unblocks // from the snapshots, as digestKeptRanked does
+	}
+	if again := digestRenderBody("", kept, notify); again != got {
+		t.Errorf("the items read back gave other bytes:\n%s\n\nwant\n%s", again, got)
+	}
+	if other := digestRenderBody("", kept, []string{"eve"}); strings.Count(other, "\n\ncc @eve\n\n") != 2 || strings.Contains(other, "cc @owner") {
+		t.Errorf("the items read back, with another notify, gave:\n%s", other)
 	}
 }
 
@@ -547,6 +559,14 @@ func TestDigestRenderKinds(t *testing.T) {
 	if !digestRenderMentions(loud) {
 		t.Errorf("a hold with a trigger no App comment mentioned gets no mention; want one")
 	}
+	// A kept item gets it as the body showed it, whatever its kind.
+	for _, k := range []waitKind{waitError, waitHold, waitQuestion} {
+		for _, m := range []bool{false, true} {
+			if got := digestRenderMentions(waitItem{Kind: k, Kept: &waitKept{Mention: m}}); got != m {
+				t.Errorf("digestRenderMentions(kept %s, mention %v) = %v", k, m, got)
+			}
+		}
+	}
 	for k, want := range map[waitKind]string{waitError: "State error", waitHold: "Discussion hold", waitApproval: "Approval", waitPlanApproval: "Plan approval", waitQuestion: "Question round",
 		waitFlag: "Triage flag", waitHuman: "Human task", waitFollowUp: "Follow-up", waitPR: "Pull request", waitStalled: "Stalled task", waitDropped: "Dropped with an open PR", waitKind(13): "Item (kind13)"} {
 		if got := digestRenderKindName(k); got != want {
@@ -555,92 +575,6 @@ func TestDigestRenderKinds(t *testing.T) {
 	}
 	if got := waitKind(13).String(); got != "kind13" || waitHold.String() != "hold" {
 		t.Errorf("kind names %q and %q; want kind13 and hold", got, waitHold.String())
-	}
-}
-
-// Every key goes into the marker so that github.ParseMarkers reads it
-// back and a split on "," gives it, as #159's digestState.comment does:
-// today's keys as they are, and any other byte percent-encoded.
-func TestDigestRenderKeys(t *testing.T) {
-	t.Parallel()
-	keys := map[string]string{
-		"q-1-2": "q-1-2", "rev-2-0": "rev-2-0", "flag-3-401": "flag-3-401", "err-4-transition-50": "err-4-transition-50",
-		"err-4-transition-clarifying-17-9f2a61c0": "err-4-transition-clarifying-17-9f2a61c0", "err-4-transition-r12": "err-4-transition-r12",
-		"err-5-x-a,b": "err-5-x-a%2Cb", "err-5-x-50%": "err-5-x-50%25", "err-5-x-a b\tc": "err-5-x-a%20b%09c", "err-5-x-<a>": "err-5-x-%3Ca%3E",
-		"err-5-x-é": "err-5-x-%C3%A9", "err-5-x-\x00\x7f": "err-5-x-%00%7F", "err-5-x-a=b/c@d-->": "err-5-x-a=b/c@d--%3E",
-	}
-	var items []waitItem
-	var want []string
-	for _, k := range slices.Sorted(func(yield func(string) bool) {
-		for k := range keys {
-			if !yield(k) {
-				return
-			}
-		}
-	}) {
-		if got := github.EncodeValue(k); got != keys[k] {
-			t.Errorf("github.EncodeValue(%q) = %q, want %q", k, got, keys[k])
-		}
-		items = append(items, waitItem{Issue: 1, Kind: waitError, Key: k, Title: "T", Link: "https://github.com/o/r/issues/1"})
-		want = append(want, keys[k])
-	}
-	news, err := digestRenderNews(items, []string{"owner"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ms := github.ParseMarkers(news)
-	if len(ms) != 1 || ms[0].Kind != "digest-new" {
-		t.Fatalf("markers = %+v, want one digest-new", ms)
-	}
-	if got := strings.Split(ms[0].Fields["items"], ","); !slices.Equal(got, want) {
-		t.Errorf("keys read back = %q, want %q", got, want)
-	}
-}
-
-// digestRenderNew keeps the items whose key, as the marker holds it, no
-// announcement has, in order.
-func TestDigestRenderNew(t *testing.T) {
-	t.Parallel()
-	items := []waitItem{{Key: "err-1-x-a,b"}, {Key: "q-2-1"}, {Key: "err-3-labels-0"}, {Key: "rev-4-1"}}
-	got := digestRenderNew(items, map[string]bool{"err-1-x-a%2Cb": true, "rev-4-1": true, "err-1-x-a,b": false})
-	if keys := []string{got[0].Key, got[1].Key}; len(got) != 2 || !slices.Equal(keys, []string{"q-2-1", "err-3-labels-0"}) {
-		t.Errorf("new = %+v, want q-2-1 and err-3-labels-0", got)
-	}
-	if got := digestRenderNew(items, nil); len(got) != 4 {
-		t.Errorf("with nothing announced, got %d new, want 4", len(got))
-	}
-}
-
-// An announcement over the limit lists, and its marker names, only the
-// highest-ranked items that fit, and says how many more there are. One
-// whose first item alone doesn't fit is an error.
-func TestDigestRenderNewsCut(t *testing.T) {
-	t.Parallel()
-	items := digestRenderBig(400)
-	for i := range items {
-		items[i].Title = strings.Repeat("<b>", 70)
-	}
-	news, err := digestRenderNews(items, []string{"owner"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if digestRenderSize(news) > digestRenderLimit {
-		t.Errorf("the announcement's size is %d, over %d", digestRenderSize(news), digestRenderLimit)
-	}
-	k := strings.Count(news, "\n- **State error** on #")
-	keys := strings.Split(github.ParseMarkers(news)[0].Fields["items"], ",")
-	if k == 0 || k >= len(items) || len(keys) != k || keys[k-1] != items[k-1].Key {
-		t.Fatalf("listed %d and marked %d of %d", k, len(keys), len(items))
-	}
-	if more := fmt.Sprintf("\n\n…and %d more, which I'll announce in the next comment.\n\ncc @owner\n\n", len(items)-k); !strings.Contains(news, more) {
-		t.Errorf("the announcement has no %q", more)
-	}
-	huge := []waitItem{{Issue: 1, Kind: waitError, Key: "err-1-labels-0", Title: strings.Repeat("x", digestRenderLimit)}}
-	if got, err := digestRenderNews(huge, []string{"owner"}); err == nil || got != "" || !strings.Contains(err.Error(), "err-1-labels-0") {
-		t.Errorf("got %q, %v, want an error naming the item", got, err)
-	}
-	if got, err := digestRenderNews([]waitItem{{Kind: waitError}}, []string{"owner"}); err == nil || got != "" {
-		t.Errorf("an item with no key gave %q, %v, want an error", got, err)
 	}
 }
 
@@ -668,7 +602,7 @@ func TestDigestRenderRoundReplyByAsker(t *testing.T) {
 	if len(items) != 2 || items[0].Kind != waitQuestion || items[1].Kind != waitQuestion {
 		t.Fatalf("found %+v, want a question item on each", items)
 	}
-	body := digestRenderBody("", items)
+	body := digestRenderBody("", items, nil)
 	for _, c := range []struct {
 		n         int
 		want, not string

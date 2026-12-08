@@ -27,6 +27,9 @@ import (
 //     out, closes it here, as not planned, as the drop of a task with no PR
 //     does. What GitHub did is read, not the PR's body, as no parse of a
 //     body matches every closing reference GitHub honours, and none else;
+//     a task with a parent in this repo has no "Closes #N" by design, so
+//     it stays held while its story can't be told, as when its parent's
+//     plan doesn't read back;
 //   - a task in a story's PR that merges into its story branch, or into
 //     main once retargeted there, as the poll lists it (Daemon.prs),
 //     closes nothing on GitHub, as it has no "Closes #N", so it's read
@@ -84,7 +87,8 @@ func (d *Daemon) droppedPROpen(is state.Issue) (int, bool, bool) {
 //     App opened, as an issue above a task has none. A PR listed open
 //     leaves it held, and so does the merged PR of a task with no story
 //     till GitHub has had droppedCloseWait to close the task, as by its
-//     "Closes #N", or once it has; and
+//     "Closes #N", or once it has, and of a task with a parent in this
+//     repo whose story can't be told; and
 //   - no open issue is below it, as the snapshots held show (droppedBelow).
 //
 // Its close removes every dependency link to and from it first
@@ -151,17 +155,22 @@ func (d *Daemon) droppedPass(ctx context.Context) (map[int]bool, error) {
 // droppedMerge reads p, the PR of task s, held for it, which the poll
 // lists merged, and returns it with its merger judged, and true, once it
 // merged into s's story branch, or into main once retargeted there
-// (prMergeRead), which ends the hold. A task with no story is left held,
-// false, at no request, till its PR's merge, as the poll lists its close,
-// is droppedCloseWait old, as GitHub's close by a closing reference it
-// honours, such as "Closes #N", lands by then. Then the PR is read once
-// more, and the task too, and it's returned Unclosed, and true, once the
-// PR reads as merged into main and the task as still open, as nothing on
-// GitHub closed it, as after someone edited that line out, so the hold
-// ends. A task that reads as closed stays held, as GitHub closed it, which
-// the close judge judges once the poll lists it. Each read is one
-// conditional request, made only while the task is held for the PR, as
-// the close ends that.
+// (prMergeRead), which ends the hold. A task with a parent in this repo
+// whose merge that doesn't judge, as its parent's plan doesn't read back,
+// its parent's snapshot is missing or its parent reads as no story, stays
+// held, false, with no further read: its PR went into its story branch
+// with no "Closes #N" (SPEC §11.5), so a merge into main with none tells
+// nothing, and a later pass judges it again. A task with no parent in this
+// repo is left held, false, at no request, till its PR's merge, as the
+// poll lists its close, is droppedCloseWait old, as GitHub's close by a
+// closing reference it honours, such as "Closes #N", lands by then. Then
+// the PR is read once more, and the task too, and it's returned Unclosed,
+// and true, once the PR reads as merged into main and the task as still
+// open, as nothing on GitHub closed it, as after someone edited that line
+// out, so the hold ends. A task that reads as closed stays held, as GitHub
+// closed it, which the close judge judges once the poll lists it. Each
+// read is one conditional request, made only while the task is held for
+// the PR, as the close ends that.
 func (d *Daemon) droppedMerge(ctx context.Context, s *github.Snapshot, p listedPR) (*prMerge, bool, error) {
 	a, n := d.Step.Applier, s.Number
 	mg, ok, err := d.prMergeRead(ctx, s, p)
@@ -170,6 +179,10 @@ func (d *Daemon) droppedMerge(ctx context.Context, s *github.Snapshot, p listedP
 	}
 	if ok {
 		return &mg, true, nil
+	}
+	if s.Parent != 0 && s.ParentRepo == "" {
+		logr.Debugf("%s/%s#%d: held for PR #%d, whose merge isn't judged while its parent #%d isn't read as its story, so it stays held", a.Owner, a.Repo, n, p.Number, s.Parent)
+		return nil, false, nil
 	}
 	if age := a.Client.Now().Sub(p.ClosedAt); age < droppedCloseWait {
 		logr.Debugf("%s/%s#%d: held for PR #%d, which merged %s ago, so it stays held for any close GitHub makes for the merge", a.Owner, a.Repo, n, p.Number, age)

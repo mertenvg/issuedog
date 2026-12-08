@@ -130,6 +130,7 @@ func TestFailureFind(t *testing.T) {
 // is the tip, as a conflict bug's fast-forwarded onto the branch, and one
 // whose only origin is in an App comment someone else edited aren't, and
 // of two, the lower number is. One whose head is another tip still is.
+// failureOpenBugStale finds only the one touched this pass.
 func TestFailureOpenBug(t *testing.T) {
 	t.Parallel()
 	app := github.Author{Login: "issuedog[bot]", Type: "Bot"}
@@ -188,6 +189,9 @@ func TestFailureOpenBug(t *testing.T) {
 		got, ok := d.failureOpenBug(1, failureTestTip)
 		if ok != tt.want || ok && got != tt.s {
 			t.Errorf("%s: failureOpenBug = %+v, %t; want %t", tt.name, got, ok, tt.want)
+		}
+		if got, want := d.failureOpenBugStale(1, failureTestTip), tt.name == "one touched this pass"; got != want {
+			t.Errorf("%s: failureOpenBugStale = %t; want %t", tt.name, got, want)
 		}
 	}
 	d := &Daemon{Step: &Step{Applier: &Applier{AppSlug: "issuedog"}}, snaps: map[int]*github.Snapshot{9: bug(9, nil), 6: bug(6, nil), 7: nil}}

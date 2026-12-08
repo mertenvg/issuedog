@@ -34,13 +34,34 @@ func digestRestartGets(f *githubtest.Fake, from int) map[int]int {
 	return gets
 }
 
+// digestRestartMentioned checks, at step, that the digest, l's issue 1,
+// has no comment, and that its body mentions owner, notify, only in the cc
+// lines under the entries of issues ns, in order: discussion holds whose
+// trigger no App comment mentioned (SPEC §9.4, "Announcing new items").
+func digestRestartMentioned(t *testing.T, l *discRunLoop, step string, ns ...int) {
+	t.Helper()
+	body := l.digest()
+	got, ok := digestRunMentions(body, "owner")
+	var issues []int
+	for _, it := range got {
+		n, _ := strconv.Atoi(strings.TrimPrefix(strings.Fields(it)[0], "#"))
+		issues = append(issues, n)
+	}
+	if !ok || !slices.Equal(issues, ns) {
+		t.Errorf("%s: entries with the cc line %q, alone %t, in digest %q; want those of %v, and no other mention", step, got, ok, body, ns)
+	}
+	if c := digestComments(l.f, 1); len(c) != 0 {
+		t.Errorf("%s: the digest's comments = %q; want none", step, c)
+	}
+}
+
 // digestRestartHeld runs l, on discRunFamily, up to TestDiscRunParentResume's
 // "#3 held for discussion": a pass that knows every issue, then the epic's
 // /hold, the tasks' own /holds, and mallory's comment on #3, which the
-// digest lists and announces, and which assigns owner to #3. It checks
-// that the /hold, on a pass after the start's first, reads the tasks only
-// as the /hold's walk of the family does, once each. It returns mallory's
-// comment's ID.
+// digest lists, in one edit, with the cc line under its entry, and which
+// assigns owner to #3. It checks that the /hold, on a pass after the
+// start's first, reads the tasks only as the /hold's walk of the family
+// does, once each. It returns mallory's comment's ID.
 func digestRestartHeld(t *testing.T, l *discRunLoop) int64 {
 	t.Helper()
 	f := l.f
@@ -57,11 +78,12 @@ func digestRestartHeld(t *testing.T, l *discRunLoop) int64 {
 	own3, own4 := f.AddComment(3, "owner", "/hold"), f.AddComment(4, "owner", "/hold")
 	l.step("the tasks' own /holds", discRunReact(own3), discRunReact(own4))
 	m := f.AddComment(3, "mallory", "Wait.")
-	l.step("mallory's comment on #3", "POST /issues/1/comments", "PATCH /issues/1", "POST /issues/3/assignees")
+	l.step("mallory's comment on #3", "PATCH /issues/1", "POST /issues/3/assignees")
 	l.quiet("#3 held for discussion")
 	if body := l.digest(); !strings.Contains(body, fmt.Sprintf("`mallory` posted comment %d", m)) || !strings.Contains(body, "It's on an owner hold too") {
 		t.Fatalf("digest %q; want #3's hold listed, with its owner hold", body)
 	}
+	digestRestartMentioned(t, l, "#3 held for discussion", 3)
 	return m
 }
 
@@ -69,9 +91,10 @@ func digestRestartHeld(t *testing.T, l *discRunLoop) int64 {
 // the restart's first pass's to handle. It writes the "ended" record to
 // each task, so each is read again at its turn and visited: #3's hold
 // item stays, and the pass writes what the /resume writes on a pass that
-// isn't a restart's, with no digest edit, and owner stays assigned. The
-// epic, which nothing else wrote to, is read once. The passes after it
-// write nothing, and an unchanged one asks only for 304s.
+// isn't a restart's, with no digest edit, so #3's cc line stays as it was
+// and mentions nobody again, and owner stays assigned. The epic, which
+// nothing else wrote to, is read once. The passes after it write nothing,
+// and an unchanged one asks only for 304s.
 func TestDigestRestartTouchedResume(t *testing.T) {
 	t.Parallel()
 	f := discRunFamily(t)
@@ -104,6 +127,7 @@ func TestDigestRestartTouchedResume(t *testing.T) {
 	if body := l.digest(); body != before {
 		t.Errorf("digest\n%q\nwant it as before the restart\n%q", body, before)
 	}
+	digestRestartMentioned(t, l, "after the restart", 3)
 	l.restart("after the restart")
 }
 
@@ -155,8 +179,10 @@ func TestDigestRestartTouchedOwnResume(t *testing.T) {
 // and the epic's /resume, in one pass that isn't a restart's: the close
 // is reverted before the visits, and the /resume writes its record to #3
 // before #3's turn, so #3 is read again then, and visited. The digest is
-// written once, with #3's hold and its new trigger, the close, and the
-// pass after writes nothing.
+// written once, with #3's hold and its new trigger, the close, whose
+// notice mentions notify, and the cc line under #3's entry stays for
+// mallory's comment, which nothing else mentioned. The pass after writes
+// nothing.
 func TestDigestRestartTouchedReopened(t *testing.T) {
 	t.Parallel()
 	f := discRunFamily(t)
@@ -172,6 +198,7 @@ func TestDigestRestartTouchedReopened(t *testing.T) {
 		!strings.Contains(body, fmt.Sprintf("`mallory` closed this issue, which I reopened. A code owner's 👍 on its notice accepts it. See https://github.com/o/r/issues/3#issuecomment-%d", notice)) {
 		t.Errorf("digest %q; want #3's hold listed, with mallory's comment and her close", body)
 	}
+	digestRestartMentioned(t, l, "mallory's close and the epic's /resume", 3)
 	l.quiet("after the close")
 }
 
@@ -181,8 +208,9 @@ func TestDigestRestartTouchedReopened(t *testing.T) {
 // visit, read again, fails at its own /resume's first write. #4, which
 // only the epic's visit, which worked, wrote to, is still read again and
 // visited, so its item stays. #3's stays too, as the digest's body showed
-// it, since a failed visit after a restart has no items cached to keep
-// (#360): so the digest isn't written, and owner stays assigned to #3, as
+// it, cc line and all, since a failed visit after a restart has no items
+// cached to keep (#360): so the digest isn't written, and mentions nobody
+// again, and owner stays assigned to #3, as
 // any issue whose visit fails keeps its assignees. The next pass, which
 // handles #3's /resume, takes it back to ready, and drops its item and
 // owner together.
@@ -192,8 +220,9 @@ func TestDigestRestartTouchedFailedVisit(t *testing.T) {
 	l := newDiscRunLoop(t, f)
 	m3 := digestRestartHeld(t, l)
 	m4 := f.AddComment(4, "mallory", "Wait.")
-	l.step("mallory's comment on #4", "POST /issues/1/comments", "PATCH /issues/1", "POST /issues/4/assignees")
+	l.step("mallory's comment on #4", "PATCH /issues/1", "POST /issues/4/assignees")
 	l.quiet("both tasks held for discussion")
+	digestRestartMentioned(t, l, "both tasks held for discussion", 3, 4)
 	before := l.digest()
 	resume, r3 := f.AddComment(2, "owner", "/resume"), f.AddComment(3, "owner", "/resume")
 	l.start()
@@ -213,6 +242,7 @@ func TestDigestRestartTouchedFailedVisit(t *testing.T) {
 	if body := l.digest(); !strings.Contains(body, "1 item waits on you.") || !strings.Contains(body, fmt.Sprintf("`mallory` posted comment %d", m4)) {
 		t.Errorf("digest %q; want #4's hold alone listed", body)
 	}
+	digestRestartMentioned(t, l, "the restart's second pass", 4)
 	l.quiet("#3 resumed")
 }
 
@@ -272,10 +302,11 @@ func TestDigestRestartTouchedResumeThenHold(t *testing.T) {
 		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:ready",
 		"POST /issues/2/comments", "POST /issues/2/labels", "DELETE /issues/2/labels/stage:planned", discRunReact(hold))
 	m := f.AddComment(4, "mallory", "Wait.")
-	l.step("mallory's comment on #4", "POST /issues/1/comments", "PATCH /issues/1", "POST /issues/4/assignees")
+	l.step("mallory's comment on #4", "PATCH /issues/1", "POST /issues/4/assignees")
 	if body := l.digest(); !strings.Contains(body, fmt.Sprintf("`mallory` posted comment %d", m)) || !strings.Contains(body, "It's on an owner hold too") {
 		t.Fatalf("digest %q; want #4's hold listed, on the owner hold too", body)
 	}
+	digestRestartMentioned(t, l, "mallory's comment on #4", 4)
 	l.quiet("#4 held for discussion")
 	resume, own := f.AddComment(2, "owner", "/resume"), f.AddComment(3, "owner", "/hold")
 	l.start()
@@ -294,6 +325,7 @@ func TestDigestRestartTouchedResumeThenHold(t *testing.T) {
 		strings.Contains(body, "owner hold too") {
 		t.Errorf("digest %q; want #4's hold alone listed, with no owner hold", body)
 	}
+	digestRestartMentioned(t, l, "the /resume and #3's /hold on a restart's first pass", 4)
 	l.quiet("#3 held by its own /hold")
 	l.restart("#3 held by its own /hold")
 }
@@ -302,11 +334,11 @@ func TestDigestRestartTouchedResumeThenHold(t *testing.T) {
 // aren't cached. The epic's /resume, and #3's own /hold after it, which
 // #3, held already, answers with a 👍 alone, for a restart's first pass:
 // #3's visit, read again, fails at that 👍, so the digest keeps #3's item
-// as its body showed it, with nothing cached for #3 (#360), and isn't
-// written. On the next pass, the epic's new /hold writes to #3 before its
-// turn again, so #3 is read again again, and visited: its 👍 is posted,
-// and its own item, the same, takes the place of the one kept, so the
-// digest isn't written then either.
+// as its body showed it, cc line and all, with nothing cached for #3
+// (#360), and isn't written. On the next pass, the epic's new /hold writes
+// to #3 before its turn again, so #3 is read again again, and visited: its
+// 👍 is posted, and its own item, the same, with the same cc line, takes
+// the place of the one kept, so the digest isn't written then either.
 func TestDigestRestartTouchedFailedThenTouched(t *testing.T) {
 	t.Parallel()
 	f := discRunFamily(t)
@@ -329,6 +361,7 @@ func TestDigestRestartTouchedFailedThenTouched(t *testing.T) {
 	if body := l.digest(); !strings.Contains(body, fmt.Sprintf("`mallory` posted comment %d", m)) {
 		t.Errorf("digest %q; want #3's hold listed still", body)
 	}
+	digestRestartMentioned(t, l, "the epic's /hold, and #3 read again", 3)
 	if a := assignees(f, 3); !slices.Equal(a, []string{"owner"}) {
 		t.Errorf("#3's assignees %q; want owner, as the digest lists #3", a)
 	}

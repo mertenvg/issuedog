@@ -811,7 +811,7 @@ func TestPlanReviewRunApproveReasons(t *testing.T) {
 			if tt.hide {
 				f.EditComment(hold.ID, "mallory", hold.Body+" Or never.")
 				l.step("mallory's edit of the hold", 1, "POST /issues/1/comments", fmt.Sprintf("PATCH /issues/comments/%d", hold.ID),
-					"POST /issues/2/comments", "PATCH /issues/2")
+					"PATCH /issues/2")
 				why = append(why, "a comment of mine after plan revision 1 was edited without approval or deleted, so it may hide a newer revision")
 			}
 			why = append(why, fmt.Sprintf("the comment of plan revision 1 changed after it was posted, so it no longer matches `%s`", hash),

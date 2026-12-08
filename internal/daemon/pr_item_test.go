@@ -73,11 +73,12 @@ func prItemDaemon(t testing.TB, f *githubtest.Fake, o *origin) *daemon.Daemon {
 	return d
 }
 
-// prItemBody is the digest's item for PR #2 at rank 1.
+// prItemBody is the digest's item for PR #2 at rank 1, with the cc line
+// that mentions notify, as the move to pr-open has none (SPEC §9.4).
 const prItemBody = "### 1. #1: Refuse an expired quote\n\n**Pull request**, priority p1, unblocks 1 open issue (itself included)\n\n" +
 	"- **PR #2**: " + prItemTitle + "\n" +
 	"- It waits for your review. Merging it closes this task, and closing it without merging hands the task back to you.\n" +
-	"- Answer here: https://github.com/o/r/pull/2"
+	"- Answer here: https://github.com/o/r/pull/2\n\ncc @" + digestRunOwner
 
 // prItemQuiet runs a pass of d that must write nothing and send no request
 // about the PR, #2.
@@ -98,8 +99,8 @@ func prItemQuiet(t *testing.T, f *githubtest.Fake, d *daemon.Daemon, step string
 // A task at pr-open whose PR is open has the digest's pull request item,
 // pr-1-2: it names the PR and its title, says merging closes the task and
 // closing it hands the task back, links the PR and ranks as an approval.
-// The digest announces it, as the move has no cc line, and notify is
-// assigned to the PR, never the task. A pass after writes nothing, and
+// Its entry ends in the cc line, as the move has none, the digest gets no
+// comment, and notify is assigned to the PR, never the task. A pass after writes nothing, and
 // makes no request about the PR. Then the PR merges, which closes the
 // task, or closes, which hands the task off at needs-human (SPEC §7.2):
 // the item ends, and notify is unassigned from the PR, once, on that pass,
@@ -126,10 +127,8 @@ func TestPRItemThroughMergeAndClose(t *testing.T) {
 			if !strings.Contains(digest.Body, "1 item waits on you.\n\n"+prItemBody+"\n\n<!-- issuedog:digest -->") {
 				t.Errorf("the digest =\n%s\nwant it to list\n%s", digest.Body, prItemBody)
 			}
-			news := "- **Pull request** on #1: Refuse an expired quote. Answer here: https://github.com/o/r/pull/2\n\ncc @" + digestRunOwner +
-				"\n\n<!-- issuedog:digest-new items=pr-1-2 -->"
-			if len(digest.Comments) != 1 || !strings.Contains(digest.Comments[0].Body, news) {
-				t.Errorf("the digest's comments = %+v; want one announcing the PR, ending\n%s", digest.Comments, news)
+			if len(digest.Comments) != 0 {
+				t.Errorf("the digest's comments = %+v; want none", digest.Comments)
 			}
 			if got, task := assignees(f, 2), assignees(f, 1); !slices.Equal(got, []string{digestRunOwner}) || len(task) != 0 {
 				t.Errorf("the PR's assignees = %q, the task's %q; want %s on the PR, and nobody on the task", got, task, digestRunOwner)
@@ -175,9 +174,9 @@ func TestPRItemThroughMergeAndClose(t *testing.T) {
 
 // A task held at pr-open has no pull request item, as a /hold is the
 // owner's own, so notify is unassigned from the PR, and the task gets
-// nobody. /resume brings the task back to pr-open, and the item back with
-// its key, so it isn't announced again, and notify is assigned to the PR
-// again.
+// nobody. /resume brings the task back to pr-open, and the item back, its
+// entry ending in the cc line again, with no comment on the digest, and
+// notify is assigned to the PR again.
 func TestPRItemHeld(t *testing.T) {
 	t.Parallel()
 	o := prItemOrigin(t)
@@ -213,20 +212,20 @@ func TestPRItemHeld(t *testing.T) {
 		t.Errorf("after /resume, the PR's assignees = %q, the task's %q; want %s on the PR, and nobody on the task", got, task, digestRunOwner)
 	}
 	digest := f.State().Issues[2]
-	if !strings.Contains(digest.Body, prItemBody) || len(digest.Comments) != 1 {
-		t.Errorf("after /resume, the digest =\n%s\nwith comments %+v; want it to list\n%s\nwith the one announcement", digest.Body, digest.Comments, prItemBody)
+	if !strings.Contains(digest.Body, prItemBody) || len(digest.Comments) != 0 {
+		t.Errorf("after /resume, the digest =\n%s\nwith comments %+v; want it to list\n%s\nwith no comment", digest.Body, digest.Comments, prItemBody)
 	}
 	prItemQuiet(t, f, d, "after /resume")
 }
 
 // A restart reads the item back from the digest's body: with the task's
 // read failing on the restart's first pass, the digest lists what its
-// body showed, so it isn't edited, and the PR keeps notify, with no write,
-// as the task keeps its last items, and no request about the PR, as the
-// task isn't judged in step 2. Once the read works, nothing is written
-// either: that pass judges the task's PR, a restart's first judging,
-// with its one timeline read (SPEC §6.4), and the pass after makes no
-// request about the PR.
+// body showed, cc line and all, so it isn't edited, and the PR keeps
+// notify, with no write, as the task keeps its last items, and no request
+// about the PR, as the task isn't judged in step 2. Once the read works,
+// nothing is written either: that pass judges the task's PR, a restart's
+// first judging, with its one timeline read (SPEC §6.4), and the pass
+// after makes no request about the PR.
 func TestPRItemRestart(t *testing.T) {
 	t.Parallel()
 	o := prItemOrigin(t)

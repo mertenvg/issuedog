@@ -16,8 +16,8 @@ import (
 // may list them: on a restart's first pass, which reads and visits every
 // issue, a child numbered after the parent would drop out of the digest
 // for that pass, an edit that says "Nothing is waiting on you", and come
-// back on the next, another edit, unannounced, as its key was announced
-// already (#216). So an issue the start's first poll listed open, whose
+// back on the next, another edit, which may mention the owner again
+// (#216). So an issue the start's first poll listed open, whose
 // step 1 hasn't succeeded since (Daemon.digestRestartUnknown), is read
 // again at its turn instead, after the writes made to it, and visited on
 // that snapshot, as the next pass would visit it. It stays touched all
