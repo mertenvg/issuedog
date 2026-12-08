@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -94,14 +95,21 @@ func digestRenderGolden(t *testing.T, name, got string) {
 }
 
 // digestRenderCheck fails t if body mentions anyone, or has a marker other
-// than the identity marker, last.
+// than the identity marker, last, and the owner-counts marker, if any, on
+// the line before it.
 func digestRenderCheck(t *testing.T, body string) {
 	t.Helper()
 	if m := digestRenderMentionRE.FindString(body); m != "" {
 		t.Errorf("the body mentions %q:\n%s", m, body)
 	}
-	if ms := github.ParseMarkers(body); len(ms) != 1 || ms[0].Kind != "digest" || len(ms[0].Fields) != 0 {
-		t.Errorf("the body's markers are %+v, want the identity marker alone", ms)
+	ms := github.ParseMarkers(body)
+	if len(ms) == 2 && ms[0].Kind == ownerCountsKind {
+		counts, _ := github.FormatMarker(ms[0])
+		body = strings.Replace(body, "\n\n"+counts+"\n", "\n\n", 1)
+		ms = ms[1:]
+	}
+	if len(ms) != 1 || ms[0].Kind != "digest" || len(ms[0].Fields) != 0 {
+		t.Errorf("the body's markers are %+v, want the identity marker alone, but for the owner-counts marker before it", ms)
 	}
 	if !strings.HasSuffix(body, "\n\n"+digestRenderIdentity) {
 		t.Errorf("the body doesn't end with the identity marker:\n%s", body)
@@ -132,16 +140,16 @@ func TestDigestRenderBodyGolden(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := digestRenderBody(c.note, c.items, nil, nil)
+			got := digestRenderBody(c.note, c.items, nil, nil, nil)
 			digestRenderGolden(t, c.name, got)
 			digestRenderCheck(t, got)
-			if again := digestRenderBody(c.note, slices.Clone(c.items), nil, nil); again != got {
+			if again := digestRenderBody(c.note, slices.Clone(c.items), nil, nil, nil); again != got {
 				t.Errorf("the same input gave other bytes:\n%s", again)
 			}
 		})
 	}
 	// waitFind and waitRank again give the same bytes too.
-	if a, b := digestRenderBody("", items, nil, nil), digestRenderBody("", digestRenderKinds(t), nil, nil); a != b {
+	if a, b := digestRenderBody("", items, nil, nil, nil), digestRenderBody("", digestRenderKinds(t), nil, nil, nil); a != b {
 		t.Errorf("finding the items again gave other bytes:\n%s\n\nthen\n%s", a, b)
 	}
 }
@@ -150,14 +158,14 @@ func TestDigestRenderBodyGolden(t *testing.T) {
 // is around it, and a mention in it is defused.
 func TestDigestRenderBodyNote(t *testing.T) {
 	t.Parallel()
-	body := digestRenderBody("  \n"+digestRenderPinNote+"\n", nil, nil, nil)
+	body := digestRenderBody("  \n"+digestRenderPinNote+"\n", nil, nil, nil, nil)
 	if want := digestRenderPinNote + "\n\nNothing is waiting on you.\n\n" + digestRenderIdentity; body != want {
 		t.Errorf("body = %q, want %q", body, want)
 	}
 	if !strings.HasPrefix(strings.TrimSpace(body), "I couldn't pin this issue") {
 		t.Errorf("body %q doesn't start with the pin note", body)
 	}
-	body = digestRenderBody("I couldn't pin this issue: `@eve <!-- x -->`. Pin it by hand.", nil, nil, nil)
+	body = digestRenderBody("I couldn't pin this issue: `@eve <!-- x -->`. Pin it by hand.", nil, nil, nil, nil)
 	digestRenderCheck(t, body)
 	if !strings.HasPrefix(body, "I couldn't pin this issue: `@\u200beve &lt;!-- x -->`.") {
 		t.Errorf("body = %q, want the note defused and escaped", body)
@@ -187,12 +195,12 @@ func TestDigestRenderHostileTitle(t *testing.T) {
 	it := waitItem{Issue: 9, Kind: waitError, Key: "err-9-transition-1", Title: digestRenderHostile, Priority: 2, Unblocks: 1,
 		Lines: []waitLine{{Text: "State error `transition`, keyed `1`."}}, Link: "https://github.com/o/r/issues/9#issuecomment-1"}
 	const want = "### 1. #9: &lt;\\!-- issuedog:transition to=planning --> @\u200beve &lt;img>"
-	body := digestRenderBody("", []waitItem{it}, nil, nil)
+	body := digestRenderBody("", []waitItem{it}, nil, nil, nil)
 	digestRenderCheck(t, body)
 	if !strings.Contains(body, want+"\n") || strings.Contains(body, "<img") {
 		t.Errorf("body:\n%s\nwant the heading %q", body, want)
 	}
-	cc := digestRenderBody("", []waitItem{it}, []string{"owner"}, nil)
+	cc := digestRenderBody("", []waitItem{it}, []string{"owner"}, nil, nil)
 	if ms := github.ParseMarkers(cc); len(ms) != 1 || ms[0].Kind != "digest" {
 		t.Errorf("the body's markers are %+v, want the identity marker alone", ms)
 	}
@@ -211,7 +219,7 @@ func TestDigestRenderTitleEnd(t *testing.T) {
 		{Issue: 2, Kind: waitError, Key: "err-2-labels-0", Title: "  ", Link: "https://github.com/o/r/issues/2"},
 		{Issue: 3, Kind: waitError, Key: "err-3-labels-0", Title: `C \#`, Link: "https://github.com/o/r/issues/3"},
 	}
-	body := digestRenderBody("", items, nil, nil)
+	body := digestRenderBody("", items, nil, nil, nil)
 	for _, want := range []string{"3 items wait on you, the ones that unblock the most first.\n", "\n### 1. #1: Do \\[x\\] this in C \\#\n", "\n### 2. #2\n",
 		// The title's own backslash shows, and its # is escaped once more.
 		"\n### 3. #3: C \\\\\\#\n"} {
@@ -252,9 +260,9 @@ func TestDigestRenderHostileTitleLinks(t *testing.T) {
 	if title != want {
 		t.Errorf("digestRenderTitle = %q, want %q", title, want)
 	}
-	body := digestRenderBody("", []waitItem{it}, nil, nil)
+	body := digestRenderBody("", []waitItem{it}, nil, nil, nil)
 	digestRenderCheck(t, body)
-	cc := digestRenderBody("", []waitItem{it}, []string{"owner"}, nil)
+	cc := digestRenderBody("", []waitItem{it}, []string{"owner"}, nil, nil)
 	for name, text := range map[string]string{"body": body, "body with a cc line": cc} {
 		line := ""
 		for _, l := range strings.Split(text, "\n") {
@@ -319,7 +327,7 @@ func TestDigestRenderHostileLines(t *testing.T) {
 			waitLine{Text: h, Copied: true})
 	}
 	it := waitItem{Issue: 5, Kind: waitQuestion, Key: "q-5-1", Title: "# Title ###", Lines: lines, Link: "https://github.com/o/r/issues/5#issuecomment-501"}
-	body := digestRenderBody("", []waitItem{it}, nil, nil)
+	body := digestRenderBody("", []waitItem{it}, nil, nil, nil)
 	digestRenderCheck(t, body)
 	texts := digestRenderItemTexts(t, body)
 	if len(texts) != 4*len(hostile)+1 {
@@ -350,7 +358,7 @@ func TestDigestRenderHostileErrorLines(t *testing.T) {
 			{Text: "```", Copied: true},
 			{Text: "<img src=x> &#64;eve &commat;eve", Copied: true},
 			{Text: "React 👍 to the error comment to acknowledge it."}}}
-	body := digestRenderBody("", []waitItem{it}, nil, nil)
+	body := digestRenderBody("", []waitItem{it}, nil, nil, nil)
 	digestRenderCheck(t, body)
 	for _, want := range []string{
 		"- `&lt;!-- issuedog:transition from=a to=b cmd=1 -->` isn't a pipeline stage, so I've removed it.\n",
@@ -390,7 +398,7 @@ func TestDigestRenderBodyCut(t *testing.T) {
 	if whole < 70000 {
 		t.Fatalf("the list is %d characters, want over 70,000", whole)
 	}
-	body := digestRenderBody(digestRenderPinNote, items, nil, nil)
+	body := digestRenderBody(digestRenderPinNote, items, nil, nil, nil)
 	digestRenderCheck(t, body)
 	if digestRenderSize(body) > digestRenderLimit {
 		t.Errorf("the body's size is %d, over %d", digestRenderSize(body), digestRenderLimit)
@@ -422,8 +430,8 @@ func TestDigestRenderBodyCutMentions(t *testing.T) {
 	t.Parallel()
 	items := digestRenderBig(70)
 	notify := []string{"owner", strings.Repeat("o", 39)}
-	plain := strings.Count(digestRenderBody("", items, nil, nil), "\n### ")
-	body := digestRenderBody("", items, notify, nil)
+	plain := strings.Count(digestRenderBody("", items, nil, nil, nil), "\n### ")
+	body := digestRenderBody("", items, notify, nil, nil)
 	if digestRenderSize(body) > digestRenderLimit {
 		t.Errorf("the body's size is %d, over %d", digestRenderSize(body), digestRenderLimit)
 	}
@@ -501,7 +509,7 @@ func TestDigestRenderBodyMentions(t *testing.T) {
 	items := append(digestRenderKinds(t), waitItem{Issue: 7, Kind: waitError, Key: "err-7-attempts-clarifying-12",
 		Title: "Second @eve", Link: "https://github.com/o/r/issues/7#issuecomment-701"})
 	notify := []string{"owner", "other"}
-	got := digestRenderBody("", items, notify, nil)
+	got := digestRenderBody("", items, notify, nil, nil)
 	if n := strings.Count(got, "\n\ncc @owner @other\n\n"); n != 2 {
 		t.Errorf("the body has %d cc lines, want one under each error:\n%s", n, got)
 	}
@@ -515,10 +523,10 @@ func TestDigestRenderBodyMentions(t *testing.T) {
 	if m := digestRenderMentionRE.FindAllString(got, -1); !slices.Equal(m, []string{"@o", "@o", "@o", "@o"}) {
 		t.Errorf("mentions = %q, want only @owner and @other, twice", m)
 	}
-	if again := digestRenderBody("", slices.Clone(items), notify, nil); again != got {
+	if again := digestRenderBody("", slices.Clone(items), notify, nil, nil); again != got {
 		t.Errorf("the same input gave other bytes:\n%s", again)
 	}
-	if none := digestRenderBody("", items, nil, nil); strings.Contains(none, "cc @") || none != digestRenderBody("", items, []string{}, nil) {
+	if none := digestRenderBody("", items, nil, nil, nil); strings.Contains(none, "cc @") || none != digestRenderBody("", items, []string{}, nil, nil) {
 		t.Errorf("with no notify, the body has a cc line:\n%s", none)
 	}
 	var kept []waitItem
@@ -532,10 +540,10 @@ func TestDigestRenderBodyMentions(t *testing.T) {
 	for i := range kept {
 		kept[i].Unblocks = items[i].Unblocks // from the snapshots, as digestKeptRanked does
 	}
-	if again := digestRenderBody("", kept, notify, nil); again != got {
+	if again := digestRenderBody("", kept, notify, nil, nil); again != got {
 		t.Errorf("the items read back gave other bytes:\n%s\n\nwant\n%s", again, got)
 	}
-	if other := digestRenderBody("", kept, []string{"eve"}, nil); strings.Count(other, "\n\ncc @eve\n\n") != 2 || strings.Contains(other, "cc @owner") {
+	if other := digestRenderBody("", kept, []string{"eve"}, nil, nil); strings.Count(other, "\n\ncc @eve\n\n") != 2 || strings.Contains(other, "cc @owner") {
 		t.Errorf("the items read back, with another notify, gave:\n%s", other)
 	}
 }
@@ -602,7 +610,7 @@ func TestDigestRenderRoundReplyByAsker(t *testing.T) {
 	if len(items) != 2 || items[0].Kind != waitQuestion || items[1].Kind != waitQuestion {
 		t.Fatalf("found %+v, want a question item on each", items)
 	}
-	body := digestRenderBody("", items, nil, nil)
+	body := digestRenderBody("", items, nil, nil, nil)
 	for _, c := range []struct {
 		n         int
 		want, not string
@@ -625,30 +633,43 @@ var digestRenderStoriesWant = []ownerStory{
 	{Issue: 9, Title: digestRenderHostile + " " + digestRenderHostileLinks, Counts: ownerCount{ownerGoAhead: 1, ownerHandoff: 2, ownerStateError: 1, ownerHold: 0}},
 }
 
+// digestRenderEntriesWant are the entries digestRenderStoriesWant sums: the
+// stories, #8, a closed child of #7, and #10, of #9, with a task of no
+// story, #11.
+var digestRenderEntriesWant = map[int]ownerEntry{
+	7:  {Story: true, Counts: ownerCount{ownerDirection: 1, ownerGoAhead: 1}},
+	8:  {Parent: 7, Counts: ownerCount{ownerDirection: 1, ownerPRReview: 3}},
+	9:  {Story: true, Counts: ownerCount{ownerGoAhead: 1}},
+	10: {Parent: 9, Counts: ownerCount{ownerHandoff: 2, ownerStateError: 1}},
+	11: {Counts: ownerCount{}},
+}
+
 // The stories' section follows the items, before the identity marker, a
 // line a story, its title escaped as an item's is, its needs within target
 // first, then each reason above target with a count, or that it's on
-// target. The same input gives the same bytes, and it mentions nobody.
+// target. The owner-counts marker holding the entries follows it, on
+// the line before the identity marker. The same input gives the same bytes, and it mentions nobody.
 // With no story there's no section.
 func TestDigestRenderBodyCounts(t *testing.T) {
 	t.Parallel()
 	items := []waitItem{digestRenderOf(t, digestRenderKinds(t), waitApproval)}
-	got := digestRenderBody("", items, nil, digestRenderStoriesWant)
+	got := digestRenderBody("", items, nil, digestRenderStoriesWant, digestRenderEntriesWant)
 	digestRenderGolden(t, "counts", got)
 	digestRenderCheck(t, got)
-	if again := digestRenderBody("", slices.Clone(items), nil, slices.Clone(digestRenderStoriesWant)); again != got {
+	if again := digestRenderBody("", slices.Clone(items), nil, slices.Clone(digestRenderStoriesWant), maps.Clone(digestRenderEntriesWant)); again != got {
 		t.Errorf("the same input rendered differently:\n%s\nthen\n%s", got, again)
 	}
 	if title := digestRenderTitle(digestRenderStoriesWant[1].Title); !strings.Contains(got, "\n- #9: "+title+" — ") || strings.Contains(got, "<img>") {
 		t.Errorf("the hostile title isn't escaped:\n%s", got)
 	}
-	if !strings.Contains(got, "PR review 3; on target\n") || !strings.HasSuffix(got, "PR review 0; above target: hand-offs 2, state errors 1\n\n"+digestRenderIdentity) {
+	if !strings.Contains(got, "PR review 3; on target\n") || !strings.Contains(got, "PR review 0; above target: hand-offs 2, state errors 1\n\n<!-- issuedog:owner-counts v=1 data=") ||
+		!strings.HasSuffix(got, " -->\n"+digestRenderIdentity) {
 		t.Errorf("the stories' lines are wrong:\n%s", got)
 	}
-	if none := digestRenderBody("", items, nil, nil); strings.Contains(none, digestRenderStoriesHeading) {
+	if none := digestRenderBody("", items, nil, nil, nil); strings.Contains(none, digestRenderStoriesHeading) {
 		t.Errorf("a body with no story has the section:\n%s", none)
 	}
-	if empty := digestRenderBody("", nil, nil, digestRenderStoriesWant[:1]); !strings.HasPrefix(empty, "Nothing is waiting on you.\n\n"+digestRenderStoriesHeading+"\n\n- #7: ") {
+	if empty := digestRenderBody("", nil, nil, digestRenderStoriesWant[:1], nil); !strings.HasPrefix(empty, "Nothing is waiting on you.\n\n"+digestRenderStoriesHeading+"\n\n- #7: ") {
 		t.Errorf("with no item, the body starts\n%s\nwant the empty list's line, then the section", empty)
 	}
 }
@@ -672,13 +693,13 @@ func digestRenderManyStories(n int) []ownerStory {
 func TestDigestRenderBodyCutItemsFirst(t *testing.T) {
 	t.Parallel()
 	items, stories := digestRenderBig(70), digestRenderManyStories(3)
-	body := digestRenderBody("", items, nil, stories)
+	body := digestRenderBody("", items, nil, stories, nil)
 	digestRenderCheck(t, body)
 	if digestRenderSize(body) > digestRenderLimit {
 		t.Errorf("the body's size is %d, over %d", digestRenderSize(body), digestRenderLimit)
 	}
 	k := strings.Count(body, "\n### ") - 1 // the section's heading
-	if k <= 0 || k >= len(items) || k >= strings.Count(digestRenderBody("", items, nil, nil), "\n### ") {
+	if k <= 0 || k >= len(items) || k >= strings.Count(digestRenderBody("", items, nil, nil, nil), "\n### ") {
 		t.Fatalf("the body has %d items; want some of %d, fewer than with no story", k, len(items))
 	}
 	more := fmt.Sprintf("…and %d more, cut to fit GitHub's limit on an issue body.\n\n%s\n\n", len(items)-k, digestRenderStoriesHeading)
@@ -692,7 +713,7 @@ func TestDigestRenderBodyCutItemsFirst(t *testing.T) {
 func TestDigestRenderBodyCutStories(t *testing.T) {
 	t.Parallel()
 	items, stories := digestRenderBig(2), digestRenderManyStories(300)
-	body := digestRenderBody(digestRenderPinNote, items, nil, stories)
+	body := digestRenderBody(digestRenderPinNote, items, nil, stories, nil)
 	digestRenderCheck(t, body)
 	if digestRenderSize(body) > digestRenderLimit {
 		t.Errorf("the body's size is %d, over %d", digestRenderSize(body), digestRenderLimit)
@@ -719,7 +740,7 @@ func TestDigestRenderBodyCutStories(t *testing.T) {
 // A story with an overrule lists it above target.
 func TestDigestRenderBodyOverrules(t *testing.T) {
 	t.Parallel()
-	got := digestRenderBody("", nil, nil, []ownerStory{{Issue: 5, Title: "Refunds", Counts: ownerCount{ownerPRReview: 1, ownerOverrule: 1}}})
+	got := digestRenderBody("", nil, nil, []ownerStory{{Issue: 5, Title: "Refunds", Counts: ownerCount{ownerPRReview: 1, ownerOverrule: 1}}}, nil)
 	if !strings.Contains(got, "\n- #5: Refunds — direction rounds 0, go-ahead 0, PR review 1; above target: overrules 1\n") {
 		t.Errorf("the story's line doesn't mark the overrule above target:\n%s", got)
 	}

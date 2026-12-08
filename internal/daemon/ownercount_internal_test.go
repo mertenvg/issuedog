@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"maps"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mertenvg/issuedog/internal/github"
@@ -152,7 +154,7 @@ func TestOwnerKeptRead(t *testing.T) {
 		{Issue: 5, Title: "", Counts: ownerCount{ownerPRReview: 4}},
 	}
 	body := digestRenderBody("", []waitItem{{Issue: 3, Kind: waitError, Priority: 2, Title: "x", Link: "https://github.com/o/r/issues/3",
-		Lines: []waitLine{{Text: "- #3 — direction rounds 1, go-ahead 1, PR review 1; on target"}}}}, nil, stories)
+		Lines: []waitLine{{Text: "- #3 — direction rounds 1, go-ahead 1, PR review 1; on target"}}}}, nil, stories, nil)
 	d := &Daemon{}
 	d.ownerKeptRead(body)
 	want := map[int]ownerCount{2: {ownerDirection: 1, ownerGoAhead: 0, ownerPRReview: 0, ownerHandoff: 2, ownerStateError: 3, ownerOther: 1},
@@ -184,7 +186,7 @@ func TestOwnerKeptSettle(t *testing.T) {
 	d.ownerCountList(1, true)
 	d.ownerCountList(2, true)
 	d.ownerCountList(3, false)
-	d.ownerKeptRead(digestRenderBody("", nil, nil, []ownerStory{{Issue: 1, Counts: ownerCount{ownerHandoff: 2, ownerGoAhead: 1}}}))
+	d.ownerKeptRead(digestRenderBody("", nil, nil, []ownerStory{{Issue: 1, Counts: ownerCount{ownerHandoff: 2, ownerGoAhead: 1}}}, nil))
 	d.snaps[1] = story
 	d.ownerCountSet(story, Dirt{})
 	d.ownerKeptSettle()
@@ -212,8 +214,8 @@ func TestDigestKeptParseStories(t *testing.T) {
 	t.Parallel()
 	items := digestRenderKinds(t)
 	stories := []ownerStory{{Issue: 1, Title: "### 1. #4: Issue 4", Counts: ownerCount{ownerHandoff: 1}}, {Issue: 2, Title: "Answer here", Counts: ownerCount{}}}
-	kept := digestKeptParse(digestRenderBody("", items, []string{"owner"}, stories))
-	same := digestKeptParse(digestRenderBody("", items, []string{"owner"}, nil))
+	kept := digestKeptParse(digestRenderBody("", items, []string{"owner"}, stories, nil))
+	same := digestKeptParse(digestRenderBody("", items, []string{"owner"}, nil, nil))
 	if len(kept) != len(items) || !maps.EqualFunc(kept, same, func(a, b []waitItem) bool {
 		return slices.EqualFunc(a, b, func(x, y waitItem) bool {
 			return x.Issue == y.Issue && x.Kind == y.Kind && x.Link == y.Link && slices.Equal(x.Kept.Lines, y.Kept.Lines) && x.Kept.Mention == y.Kept.Mention
@@ -221,7 +223,121 @@ func TestDigestKeptParseStories(t *testing.T) {
 	}) {
 		t.Errorf("with the stories, the items read back are %+v; want %+v, as without", kept, same)
 	}
-	if got := digestKeptParse(digestRenderBody("", nil, nil, stories)); len(got) != 0 {
+	if got := digestKeptParse(digestRenderBody("", nil, nil, stories, nil)); len(got) != 0 {
 		t.Errorf("a body of stories alone read back %+v; want no item", got)
+	}
+}
+
+// ownerCountsBody is a digest's body with the owner-counts marker m, as
+// digestRenderBody writes it, or with data in its place, for a marker that
+// doesn't read back.
+func ownerCountsBody(t *testing.T, fields map[string]string) string {
+	t.Helper()
+	m, err := github.FormatMarker(github.Marker{Kind: ownerCountsKind, Fields: fields})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "Nothing is waiting on you.\n\n" + m + "\n" + digestRenderIdentity
+}
+
+// ownerCountsData is v as the owner-counts marker's data, for a marker of
+// version 1 holding JSON the reader must refuse.
+func ownerCountsData(t *testing.T, v any) map[string]string {
+	t.Helper()
+	data, err := markerData(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]string{"v": ownerCountsVersion, "data": data}
+}
+
+// The owner-counts marker round-trips through the body: ownerCountsRead
+// gives back every entry ownerCountsMarker wrote, a story's, a closed
+// child's and a loner's with no counts alike. Its JSON is a sorted array
+// of n, story, s and c, the reasons by name. The same entries give the
+// same bytes, and with none the body has no marker.
+func TestOwnerCountsMarker(t *testing.T) {
+	t.Parallel()
+	body := digestRenderBody("", nil, nil, nil, digestRenderEntriesWant)
+	got, err := ownerCountsRead(body, waitSlug)
+	if err != nil || !reflect.DeepEqual(got, digestRenderEntriesWant) {
+		t.Fatalf("read back %+v, %v; want %+v", got, err, digestRenderEntriesWant)
+	}
+	if again := digestRenderBody("", nil, nil, nil, maps.Clone(digestRenderEntriesWant)); again != body {
+		t.Errorf("the same entries rendered\n%s\nthen\n%s", body, again)
+	}
+	ms := github.ParseMarkers(body)
+	if len(ms) != 2 || ms[0].Kind != "owner-counts" || ms[0].Fields["v"] != "1" || !strings.HasSuffix(body, " -->\n"+digestRenderIdentity) {
+		t.Fatalf("markers %+v in\n%s\nwant owner-counts v=1 on the line before the identity marker", ms, body)
+	}
+	var raw []map[string]any
+	if err := readMarkerData(ms[0].Fields["data"], &raw); err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) != 5 || raw[0]["n"] != 7.0 || raw[0]["story"] != 0.0 || raw[0]["s"] != true ||
+		!reflect.DeepEqual(raw[0]["c"], map[string]any{"round": 1.0, "go-ahead": 1.0}) ||
+		raw[1]["n"] != 8.0 || raw[1]["story"] != 7.0 || raw[1]["s"] != false ||
+		!reflect.DeepEqual(raw[3]["c"], map[string]any{"hand-off": 2.0, "state-error": 1.0}) ||
+		!reflect.DeepEqual(raw[4]["c"], map[string]any{}) {
+		t.Errorf("the marker's JSON is %+v", raw)
+	}
+	if none := digestRenderBody("", nil, nil, nil, map[int]ownerEntry{}); strings.Contains(none, "owner-counts") {
+		t.Errorf("a body with no entry has the marker:\n%s", none)
+	}
+	if got, err := ownerCountsRead(digestRenderBody("", nil, nil, nil, nil), waitSlug); got != nil || err != nil {
+		t.Errorf("a body with no marker reads back %+v, %v; want nothing", got, err)
+	}
+}
+
+// A marker that doesn't read back is an error: a second one, another
+// version, data that isn't base64url, DEFLATE or JSON, or JSON not of
+// exactly the entries' fields.
+func TestOwnerCountsReadRefuses(t *testing.T) {
+	t.Parallel()
+	good := ownerCountsData(t, []map[string]any{{"n": 3, "story": 0, "s": false, "c": map[string]int{}}})
+	two := ownerCountsBody(t, good)
+	two = strings.Replace(two, "\n"+digestRenderIdentity, "\n"+two, 1)
+	for name, body := range map[string]string{
+		"two markers":  two,
+		"v=2":          ownerCountsBody(t, map[string]string{"v": "2", "data": good["data"]}),
+		"no v":         ownerCountsBody(t, map[string]string{"data": good["data"]}),
+		"not base64":   ownerCountsBody(t, map[string]string{"v": "1", "data": "not-base64!"}),
+		"not DEFLATE":  ownerCountsBody(t, map[string]string{"v": "1", "data": "AAAA"}),
+		"not an array": ownerCountsBody(t, ownerCountsData(t, map[string]int{"n": 3})),
+		"other field":  ownerCountsBody(t, ownerCountsData(t, []map[string]any{{"n": 3, "story": 0, "s": false, "c": map[string]int{}, "x": 1}})),
+		"no c":         ownerCountsBody(t, ownerCountsData(t, []map[string]any{{"n": 3, "story": 0, "s": false}})),
+		"no s":         ownerCountsBody(t, ownerCountsData(t, []map[string]any{{"n": 3, "story": 0, "c": map[string]int{}}})),
+		"other reason": ownerCountsBody(t, ownerCountsData(t, []map[string]any{{"n": 3, "story": 0, "s": false, "c": map[string]int{"rounds": 1}}})),
+		"zero count":   ownerCountsBody(t, ownerCountsData(t, []map[string]any{{"n": 3, "story": 0, "s": false, "c": map[string]int{"hold": 0}}})),
+		"issue 0":      ownerCountsBody(t, ownerCountsData(t, []map[string]any{{"n": 0, "story": 0, "s": false, "c": map[string]int{}}})),
+		"twice":        ownerCountsBody(t, ownerCountsData(t, []map[string]any{{"n": 3, "story": 0, "s": false, "c": map[string]int{}}, {"n": 3, "story": 1, "s": false, "c": map[string]int{}}})),
+	} {
+		if got, err := ownerCountsRead(body, waitSlug); err == nil || got != nil {
+			t.Errorf("%s: read %+v, %v; want an error", name, got, err)
+		}
+	}
+	if got, err := ownerCountsRead(ownerCountsBody(t, good), waitSlug); err != nil || len(got) != 1 {
+		t.Errorf("the good marker read %+v, %v; want #3", got, err)
+	}
+}
+
+// A start puts each entry the body holds into the cache only where none is
+// cached yet: one step 1 cached already stands. A marker that doesn't read
+// back gives none, and leaves the cache as it was.
+func TestOwnerCountsKeep(t *testing.T) {
+	t.Parallel()
+	d := ownerDaemon(ownerChild(10, 9, ownerHandoffMarker))
+	cached := d.ownerCounts[10]
+	d.ownerCountsKeep(digestRenderBody("", nil, nil, nil, digestRenderEntriesWant))
+	want := maps.Clone(digestRenderEntriesWant)
+	want[10] = cached
+	if !reflect.DeepEqual(d.ownerCounts, want) {
+		t.Errorf("cached %+v; want %+v", d.ownerCounts, want)
+	}
+
+	d = ownerDaemon(ownerChild(10, 9, ownerHandoffMarker))
+	d.ownerCountsKeep(ownerCountsBody(t, map[string]string{"v": "2", "data": "x"}))
+	if len(d.ownerCounts) != 1 || !reflect.DeepEqual(d.ownerCounts[10], cached) {
+		t.Errorf("a v=2 marker cached %+v; want #10's alone", d.ownerCounts)
 	}
 }

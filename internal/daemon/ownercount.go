@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"errors"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -216,4 +218,127 @@ func (d *Daemon) ownerKeptSettle() {
 		o.offset[n] = off
 	}
 	o.counts = nil
+}
+
+// The owner-counts marker keeps every cached entry in the digest's body,
+// on the line before its identity marker (digestRenderBody), so a start
+// reads them back with no request (digestKeptRead): a closed child's, which
+// no step 1 caches again, included (SPEC §5, §9.4).
+const (
+	ownerCountsKind    = "owner-counts"
+	ownerCountsVersion = "1"
+)
+
+// ownerCountKeys names each reason as the owner-counts marker's JSON keys
+// it, by ownerReason.
+var ownerCountKeys = [...]string{
+	ownerDirection:  "round",
+	ownerGoAhead:    "go-ahead",
+	ownerPRReview:   "pr-review",
+	ownerHandoff:    "hand-off",
+	ownerHold:       "hold",
+	ownerOverrule:   "overrule",
+	ownerStateError: "state-error",
+	ownerOther:      "other",
+}
+
+// ownerCountsJSON is an entry as the owner-counts marker's data holds it:
+// its issue, its parent in this repo or 0, whether it's a story, and its
+// counts above 0, by reason (ownerCountKeys). Each field must be there.
+type ownerCountsJSON struct {
+	N     *int           `json:"n"`
+	Story *int           `json:"story"`
+	S     *bool          `json:"s"`
+	C     map[string]int `json:"c"`
+}
+
+// ownerCountsMarker is the owner-counts marker holding entries, by issue,
+// in issue-number order, so the same entries are the same bytes.
+func ownerCountsMarker(entries map[int]ownerEntry) (github.Marker, error) {
+	list := make([]ownerCountsJSON, 0, len(entries))
+	for _, n := range slices.Sorted(maps.Keys(entries)) {
+		e := entries[n]
+		c := map[string]int{}
+		for r, k := range e.Counts {
+			if k > 0 {
+				c[ownerCountKeys[r]] = k
+			}
+		}
+		list = append(list, ownerCountsJSON{N: &n, Story: &e.Parent, S: &e.Story, C: c})
+	}
+	data, err := markerData(list)
+	if err != nil {
+		return github.Marker{}, fmt.Errorf("owner counts: %w", err)
+	}
+	return github.Marker{Kind: ownerCountsKind, Fields: map[string]string{"v": ownerCountsVersion, "data": data}}, nil
+}
+
+// ownerCountsRead reads the entries back from body, the digest's body as
+// the App wrote it (digestKeptApp), as ownerCountsMarker wrote them. With
+// no owner-counts marker there are none. One that doesn't read back is an
+// error: a second one, another version, or data that isn't base64url, raw
+// DEFLATE, or JSON of exactly ownerCountsJSON's fields, each issue once.
+func ownerCountsRead(body, appSlug string) (map[int]ownerEntry, error) {
+	var found []github.Marker
+	for _, m := range github.TrustedMarkers(github.Author{Login: appSlug + "[bot]", Type: "Bot"}, body, appSlug) {
+		if m.Kind == ownerCountsKind {
+			found = append(found, m)
+		}
+	}
+	if len(found) == 0 {
+		return nil, nil
+	}
+	if len(found) > 1 {
+		return nil, fmt.Errorf("owner counts: %d markers, not one", len(found))
+	}
+	if v := found[0].Fields["v"]; v != ownerCountsVersion {
+		return nil, fmt.Errorf("owner counts: version %q, not %s", v, ownerCountsVersion)
+	}
+	var list []ownerCountsJSON
+	if err := readMarkerData(found[0].Fields["data"], &list); err != nil {
+		return nil, fmt.Errorf("owner counts: %w", err)
+	}
+	entries := map[int]ownerEntry{}
+	for _, j := range list {
+		if j.N == nil || j.Story == nil || j.S == nil || j.C == nil {
+			return nil, errors.New("owner counts: an entry without each of n, story, s and c")
+		}
+		n := *j.N
+		if _, dup := entries[n]; dup || n <= 0 || *j.Story < 0 || *j.Story == n {
+			return nil, fmt.Errorf("owner counts: entry for #%d, with story %d, again or out of range", n, *j.Story)
+		}
+		c := ownerCount{}
+		for key, k := range j.C {
+			r := slices.Index(ownerCountKeys[:], key)
+			if r < 0 || k <= 0 {
+				return nil, fmt.Errorf("owner counts: #%d counts %d of %q", n, k, key)
+			}
+			c[ownerReason(r)] = k
+		}
+		entries[n] = ownerEntry{Parent: *j.Story, Story: *j.S, Counts: c}
+	}
+	return entries, nil
+}
+
+// ownerCountsKeep puts each entry the digest's body held, body, as the App
+// wrote it, into the cache (Daemon.ownerCounts) where none is cached yet,
+// as on a start. A step 1 that succeeds on its issue replaces it
+// (ownerCountSet). A marker that doesn't read back is logged, and gives
+// none.
+func (d *Daemon) ownerCountsKeep(body string) {
+	st := d.Step
+	entries, err := ownerCountsRead(body, st.AppSlug)
+	if err != nil {
+		logr.Errorf("%s/%s: the digest's owner counts read back as none: %v", st.Owner, st.Repo, err)
+		return
+	}
+	for n, e := range entries {
+		if _, ok := d.ownerCounts[n]; ok {
+			continue
+		}
+		if d.ownerCounts == nil {
+			d.ownerCounts = map[int]ownerEntry{}
+		}
+		d.ownerCounts[n] = e
+	}
 }

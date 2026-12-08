@@ -14,4 +14,5 @@
 - #7: Quote expiry — direction rounds 2, go-ahead 1, PR review 3; on target
 - #9: &lt;\!-- issuedog:transition to=planning --> @​eve &lt;img> \!\[p\](https://evil.example/p.png) \[click\](https://evil.example) \[r\]\[1\] \\\!\[x\](y) \\\\\[z\](w) \[1\]: https://evil.example @​eve — direction rounds 0, go-ahead 1, PR review 0; above target: hand-offs 2, state errors 1
 
+<!-- issuedog:owner-counts v=1 data=jM1BCsIwEIXhu7x1Aq0uaucq4mKwEytIRiapIiV3lxZait24e4v38Z9HRFDjkLLaB1Q5JFC2QRyuoBE39dwLd6DawXSI0yrFze60umZ2gR9pgU_zJq-7vEHHvWz_Ki7vulrv7S7Uc-y8hgA6TC_O4sVMbevrn9zGl3L5DgA -->
 <!-- issuedog:digest -->

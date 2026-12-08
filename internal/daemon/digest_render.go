@@ -14,8 +14,9 @@ import (
 // items"). It's pure, with no I/O:
 //   - digestRenderBody is the digest's body: the pin note if there is one,
 //     then every item in the order given, then how often each open story
-//     needed the owner (digestRenderStories), then the identity marker
-//     last. The digest's pass (#160) ranks the items with waitRank first.
+//     needed the owner (digestRenderStories), then the owner-counts marker
+//     and the identity marker last. The digest's pass (#160) ranks the
+//     items with waitRank first.
 //
 // It's the same bytes for the same input: it holds no times,
 // relative or not.
@@ -69,14 +70,19 @@ func digestRenderSize(s string) int {
 // digestRenderBody renders the digest's body (SPEC §9.4, "The body"): note,
 // the pin note, at the top if it isn't "", as digestPin (#159) needs the body
 // to start with it; then how many items wait, and each of items in the order
-// given, with their cc lines (digestRenderItem); then the identity marker.
-// With no items it says "Nothing is waiting on you." Then, with any
-// stories, how often each needed the owner (digestRenderStories). If the
-// body, cc lines and all, would go over digestRenderLimit, the items at the
-// end, the lowest ranked, are cut, and a line says how many; if it still
-// would with no item, the stories at the end are cut, and a line says how
-// many.
-func digestRenderBody(note string, items []waitItem, notify []string, stories []ownerStory) string {
+// given, with their cc lines (digestRenderItem). With no items it says
+// "Nothing is waiting on you." Then, with any stories, how often each
+// needed the owner (digestRenderStories); then, with any entries, the
+// owner-counts marker holding them (digestRenderCounts), on the line
+// before the identity marker, which is last. If the body, cc lines and
+// all, would go over digestRenderLimit, the items at the end, the lowest
+// ranked, are cut, and a line says how many; if it still would with no
+// item, the stories at the end are cut, and a line says how many.
+func digestRenderBody(note string, items []waitItem, notify []string, stories []ownerStory, entries map[int]ownerEntry) string {
+	identity := digestRenderIdentity
+	if counts := digestRenderCounts(entries); counts != "" {
+		identity = counts + "\n" + identity
+	}
 	var head []string
 	if note = strings.TrimSpace(note); note != "" {
 		head = append(head, github.Escape(defuse(note)))
@@ -99,7 +105,7 @@ func digestRenderBody(note string, items []waitItem, notify []string, stories []
 			body = append(body, fmt.Sprintf("…and %d more, cut to fit GitHub's limit on an issue body.", len(items)-k))
 		}
 		body = append(body, digestRenderStories(stories, j)...)
-		return strings.Join(append(body, digestRenderIdentity), "\n\n")
+		return strings.Join(append(body, identity), "\n\n")
 	}
 	k := digestRenderFit(len(items), func(k int) string { return render(k, len(stories)) })
 	j := len(stories)
@@ -107,6 +113,25 @@ func digestRenderBody(note string, items []waitItem, notify []string, stories []
 		j = digestRenderFit(len(stories), func(j int) string { return render(0, j) })
 	}
 	return render(k, j)
+}
+
+// digestRenderCounts is the owner-counts marker holding entries
+// (ownerCountsMarker), or "" with none. Entries whose JSON is over
+// maxPlanData get none either: a start then reads each story's total back
+// from its line alone (ownerKeptRead).
+func digestRenderCounts(entries map[int]ownerEntry) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	m, err := ownerCountsMarker(entries)
+	if err != nil {
+		return ""
+	}
+	s, err := github.FormatMarker(m)
+	if err != nil {
+		return ""
+	}
+	return s
 }
 
 // digestRenderStoriesHeading heads the section on how often each open story

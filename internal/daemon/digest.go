@@ -889,7 +889,7 @@ func (d *Daemon) digestBody(note string, items []waitItem) string {
 	if d.Config != nil {
 		notify = d.Config.Notify
 	}
-	return digestRenderBody(note, items, notify, d.ownerStories())
+	return digestRenderBody(note, items, notify, d.ownerStories(), d.ownerCounts)
 }
 
 // digestEdit writes body as the digest's, unless it is already, as last
