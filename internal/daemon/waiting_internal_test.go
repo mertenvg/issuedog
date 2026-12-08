@@ -376,7 +376,7 @@ func TestWaitPlanRoundDigestGolden(t *testing.T) {
 	t.Parallel()
 	items := []waitItem{waitFindOne(t, waitIn(waitPlanRound(), Dirt{}))}
 	waitRank(items, map[int]*github.Snapshot{12: waitPlanRound()})
-	body := digestRenderBody("", items, nil)
+	body := digestRenderBody("", items, nil, nil)
 	waitGolden(t, "plan-round", body)
 	digestRenderCheck(t, body)
 	// Beside an interviewer round of the same priority on an older issue,
@@ -1172,14 +1172,14 @@ func TestWaitPlanApprovalDigestGolden(t *testing.T) {
 	if want := []string{"rev-8-1", "plan-46-1", "plan-47-1"}; !slices.Equal(keys, want) {
 		t.Fatalf("ranked %q, want %q", keys, want)
 	}
-	body := digestRenderBody("", items, nil)
+	body := digestRenderBody("", items, nil, nil)
 	digestRenderGolden(t, "plan-approval", body)
 	digestRenderCheck(t, body)
 	if n := strings.Count(body, "**Plan approval**, priority p"); n != 2 {
 		t.Errorf("the body names %d plan approvals, want 2:\n%s", n, body)
 	}
 	// It gets no mention, so it has no cc line under it.
-	if cc := digestRenderBody("", items[1:], []string{"owner"}); cc != digestRenderBody("", items[1:], nil) {
+	if cc := digestRenderBody("", items[1:], []string{"owner"}, nil); cc != digestRenderBody("", items[1:], nil, nil) {
 		t.Errorf("the plan approvals with notify set gave a cc line:\n%s", cc)
 	}
 }

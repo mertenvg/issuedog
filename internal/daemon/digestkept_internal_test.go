@@ -22,7 +22,7 @@ func TestDigestKeptParseRoundTrip(t *testing.T) {
 	items := digestRenderKinds(t)
 	items = append(items, waitItem{Issue: 9, Kind: waitDone, Key: "done-9", Title: digestRenderHostileLinks + " #", Priority: 3, Unblocks: 1,
 		Lines: []waitLine{{Text: "The story waits for story verification."}}, Link: "https://github.com/o/r/issues/9"})
-	body := digestRenderBody(digestRenderPinNote, items, nil)
+	body := digestRenderBody(digestRenderPinNote, items, nil, nil)
 	kept := digestKeptParse(body)
 	var again []waitItem
 	for _, it := range items {
@@ -40,7 +40,7 @@ func TestDigestKeptParseRoundTrip(t *testing.T) {
 	if len(kept) != len(items) {
 		t.Errorf("read back items for %d issues; want %d", len(kept), len(items))
 	}
-	if got := digestRenderBody(digestRenderPinNote, again, nil); got != body {
+	if got := digestRenderBody(digestRenderPinNote, again, nil, nil); got != body {
 		t.Errorf("rendered again:\n%s\nwant the body it was read from:\n%s", got, body)
 	}
 	if got := digestKeptParse(strings.ReplaceAll(body, "\n", "\r\n")); len(got) != len(items) {
@@ -61,7 +61,7 @@ func TestDigestKeptParseMention(t *testing.T) {
 	items := append(digestRenderKinds(t), waitItem{Issue: 9, Kind: waitDone, Key: "done-9", Title: "Done", Priority: 3,
 		Lines: []waitLine{{Text: "The story waits for story verification."}}, Link: "https://github.com/o/r/issues/9"})
 	notify := []string{"owner", "other"}
-	body := digestRenderBody(digestRenderPinNote, items, notify)
+	body := digestRenderBody(digestRenderPinNote, items, notify, nil)
 	kept := digestKeptParse(body)
 	var again []waitItem
 	for _, it := range items {
@@ -75,10 +75,10 @@ func TestDigestKeptParseMention(t *testing.T) {
 		got[0].Unblocks = it.Unblocks
 		again = append(again, got[0])
 	}
-	if got := digestRenderBody(digestRenderPinNote, again, notify); got != body {
+	if got := digestRenderBody(digestRenderPinNote, again, notify, nil); got != body {
 		t.Errorf("rendered again:\n%s\nwant the body it was read from:\n%s", got, body)
 	}
-	if got := digestRenderBody(digestRenderPinNote, again, nil); got != digestRenderBody(digestRenderPinNote, items, nil) {
+	if got := digestRenderBody(digestRenderPinNote, again, nil, nil); got != digestRenderBody(digestRenderPinNote, items, nil, nil) {
 		t.Errorf("rendered again with no notify:\n%s\nwant no cc line", got)
 	}
 }

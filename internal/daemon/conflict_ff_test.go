@@ -185,7 +185,7 @@ func TestConflictFFMerges(t *testing.T) {
 			t.Errorf("the story branch's merge base with %s is %s; want it in the branch's history", sha, in)
 		}
 	}
-	if got, want := writesOf(f)[writes:], []string{"POST /check-runs"}; !slices.Equal(got, want) {
+	if got, want := writesOf(f)[writes:], []string{"PATCH /issues/2", "POST /check-runs"}; !slices.Equal(got, want) {
 		t.Errorf("the fast-forward's pass wrote %q; want %q, step 4's check of the new tip", got, want)
 	}
 	reads := 0
@@ -425,7 +425,7 @@ func TestConflictFFCrash(t *testing.T) {
 	t.Parallel()
 	c := conflictFFReady(t, false)
 	f, v := c.f, c.v
-	f.FailWrite(len(f.Writes()) + 1)
+	f.FailWrite(len(f.Writes()) + 2) // after the digest's edit for the story's PR review (ownercount.go)
 	if err := v.d.Iterate(t.Context()); err == nil || !strings.Contains(err.Error(), "500") {
 		t.Fatalf("Iterate = %v; want step 4's check of the new tip refused", err)
 	}

@@ -421,6 +421,7 @@ func (d *Daemon) digestPass(ctx context.Context) error {
 	if !d.Digest {
 		return nil
 	}
+	d.ownerKeptSettle()
 	a, g := d.Step.Applier, &d.digest
 	items := d.digestCacheRanked()
 	nums := slices.Sorted(maps.Keys(g.issues))
@@ -879,14 +880,16 @@ func digestPinNote(err error) string {
 
 // digestBody is the digest's body (digestRenderBody): note, the pin note,
 // at its top if it isn't "", then items, ranked, each that gets the mention
-// with the cc line for config's notify, none with no config, then the
-// identity marker.
+// with the cc line for config's notify, none with no config, then how
+// often each open story needed the owner (ownerStories), then the
+// identity marker. Every caller, digestPass's create, digestPin and
+// digestRewrite, so gets the stories as of this pass.
 func (d *Daemon) digestBody(note string, items []waitItem) string {
 	var notify []string
 	if d.Config != nil {
 		notify = d.Config.Notify
 	}
-	return digestRenderBody(note, items, notify)
+	return digestRenderBody(note, items, notify, d.ownerStories())
 }
 
 // digestEdit writes body as the digest's, unless it is already, as last
@@ -940,6 +943,7 @@ func digestSameBody(a, b string) bool {
 // one whose step 1 failed does.
 func (d *Daemon) digestCacheSet(s *github.Snapshot, inputs []github.Comment, dirt Dirt, holds []discTrigger, ownerHeld, blocked bool) {
 	st := d.Step
+	d.ownerCountSet(s, dirt) // for the digest's stories (ownercount.go)
 	is := state.Derive(s, st.AppSlug, dirt.Has)
 	d.prTaskSet(s.Number, taskPR(is)) // for its PR's priority label (prLabelPass)
 	var stalled *prStall

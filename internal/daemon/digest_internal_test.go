@@ -308,7 +308,7 @@ func TestDigestEditNormalised(t *testing.T) {
 	if err := d.poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.digestEdit(context.Background(), 1, digestRenderBody("", nil, nil)); err != nil {
+	if err := d.digestEdit(context.Background(), 1, digestRenderBody("", nil, nil, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if w := f.Writes(); len(w) != 0 {
@@ -335,8 +335,8 @@ func TestDigestRewriteNote(t *testing.T) {
 		pinned int
 		want   string
 	}{
-		{1, "Note.\n\n" + digestRenderBody("", nil, nil)},
-		{2, digestRenderBody("", nil, nil)},
+		{1, "Note.\n\n" + digestRenderBody("", nil, nil, nil)},
+		{2, digestRenderBody("", nil, nil, nil)},
 	} {
 		f := githubtest.New(t, "o/r", "issuedog")
 		f.AddIssue("issuedog[bot]", "issuedog digest", "gone")
@@ -374,7 +374,7 @@ func digestRewriteDaemon(t *testing.T, f *githubtest.Fake, notify ...string) *Da
 func TestDigestRewriteMentionsInBody(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil, nil))
 	f.AddComment(1, "issuedog[bot]", "New on the digest. <!-- issuedog:digest-new items=err-2-labels-0 -->")
 	d := digestRewriteDaemon(t, f, "owner")
 	items := []waitItem{{Issue: 2, Kind: waitError, Key: "err-2-labels-0", Title: "T", Link: "https://github.com/o/r/issues/2"}}
@@ -387,7 +387,7 @@ func TestDigestRewriteMentionsInBody(t *testing.T) {
 		t.Errorf("writes = %+v; want one body edit and no comment", w)
 	}
 	body := f.State().Issues[0].Body
-	if want := "- Answer here: https://github.com/o/r/issues/2\n\ncc @owner\n\n"; !strings.Contains(body, want) || body != digestRenderBody("", items, []string{"owner"}) {
+	if want := "- Answer here: https://github.com/o/r/issues/2\n\ncc @owner\n\n"; !strings.Contains(body, want) || body != digestRenderBody("", items, []string{"owner"}, nil) {
 		t.Errorf("body = %q; want the item with %q", body, want)
 	}
 	if strings.Contains(body, "New on the digest, waiting on you") {
@@ -400,7 +400,7 @@ func TestDigestRewriteMentionsInBody(t *testing.T) {
 func TestDigestRewriteHugeItem(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil, nil))
 	d := digestRewriteDaemon(t, f, "owner")
 	items := []waitItem{{Issue: 2, Kind: waitError, Key: "err-2-labels-0", Title: strings.Repeat("x", digestRenderLimit), Link: "https://github.com/o/r/issues/2"}}
 	if err := d.digestRewrite(context.Background(), 1, items); err != nil {
@@ -418,7 +418,7 @@ func TestDigestCacheGone(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
 	f.SetPermission("owner", "admin")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil, nil))
 	n := f.AddIssue("owner", "Mine", "")
 	f.AddLabel(n, "issuedog[bot]", "stage:ready")
 	f.AddComment(n, "issuedog[bot]", "<!-- issuedog:transition from=intake to=ready run=r1 -->")
@@ -436,7 +436,7 @@ func TestDigestCacheGone(t *testing.T) {
 	if err := d.Iterate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := d.digestCache[n]; ok || f.State().Issues[0].Body != digestRenderBody("", nil, nil) {
+	if _, ok := d.digestCache[n]; ok || f.State().Issues[0].Body != digestRenderBody("", nil, nil, nil) {
 		t.Errorf("cache %+v, body %q; want the item gone", d.digestCache, f.State().Issues[0].Body)
 	}
 }
@@ -534,7 +534,7 @@ func (digestTrust404) Trusted(context.Context, string) (bool, error) {
 func TestDigestTrust404NotGone(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil, nil))
 	f.CloseBy(1, "owner")
 	f.ReopenBy(1, "owner")
 	st := &Step{Applier: &Applier{Client: f.Client(t), Owner: "o", Repo: "r", AppSlug: "issuedog"}, Trust: digestTrust404{}}

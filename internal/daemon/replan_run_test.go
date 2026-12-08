@@ -224,7 +224,7 @@ func TestReplanRun(t *testing.T) {
 		[]string{"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review"},
 		childWrites(epic, 3, 4, 5), blockWrites(4, 5), []string{recordWrite(epic), "PATCH /issues/2", "DELETE /issues/1/assignees"})...)
 	l.outs(replanRunOneTask(t), plGolden(t, "story-plan"), replanRunOneTask(t))
-	l.step("S1's plan", 2, "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:planning")
+	l.step("S1's plan", 2, "PATCH /issues/2", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:planning")
 	l.step("S2's plan", 3, slices.Concat(childWrites(3, 6), []string{recordWrite(3), "PATCH /issues/3",
 		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:planning"})...)
 	l.step("S3's plan", 4, slices.Concat(childWrites(4, 7, 8, 9), blockWrites(8, 8), []string{recordWrite(4), "PATCH /issues/4",
@@ -348,7 +348,7 @@ func TestReplanRun(t *testing.T) {
 	from = len(f.Writes())
 	l.outs(replanRunOneTask(t), replanRunStoryRevision(t))
 	l.step("S2's decisions", 7, "POST /issues/5/labels", "DELETE /issues/5/labels/stage:planned", "POST /issues/10/labels", "DELETE /issues/10/labels/stage:ready",
-		"PATCH /issues/4", "POST /issues/11/comments", "POST /issues/11/labels", "DELETE /issues/11/labels/stage:planning")
+		"PATCH /issues/4", "PATCH /issues/2", "POST /issues/11/comments", "POST /issues/11/labels", "DELETE /issues/11/labels/stage:planning")
 	l.labels("S2's decisions", 5, true, "effort:medium", "priority:p2", "stage:discarded", "type:story")
 	l.labels("S2's decisions", 10, true, "effort:medium", "model:sonnet", "priority:p2", "scope:booking", "stage:discarded", "type:task")
 	l.step("S2's revision", 8, slices.Concat(childWrites(11, 12), []string{recordWrite(11), "PATCH /issues/11",

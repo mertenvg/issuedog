@@ -224,7 +224,7 @@ func (l *discRunLoop) digest() string { return l.f.State().Issues[0].Body }
 // §9.4).
 func (l *discRunLoop) mentioned(step string, n int, cc bool) {
 	l.t.Helper()
-	body := l.digest()
+	body := digestNoStories(l.digest())
 	switch {
 	case cc && (!strings.HasSuffix(body, fmt.Sprintf("- Answer here: https://github.com/o/r/issues/%d\n\ncc @owner\n\n<!-- issuedog:digest -->", n)) || strings.Count(body, "cc @") != 1):
 		l.t.Errorf("%s: digest %q; want #%d's entry to end in the one cc line", step, body, n)
@@ -1184,7 +1184,8 @@ func TestDiscRunFourLevels(t *testing.T) {
 			hold := f.AddComment(3, "owner", "/hold")
 			l.step("#3's /hold", "POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:planned",
 				"POST /issues/5/comments", "POST /issues/5/labels", "DELETE /issues/5/labels/stage:ready",
-				"POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:planned", discRunReact(hold))
+				"POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:planned", discRunReact(hold),
+				"PATCH /issues/1") // the stories #3 and #4 count the hold (ownercount.go)
 			own := f.AddComment(5, "owner", "/hold")
 			m := f.AddComment(4, "mallory", "Wait.")
 			l.step("#5's own /hold, and mallory's comment on #4", discRunReact(own), "PATCH /issues/1", "POST /issues/4/assignees")

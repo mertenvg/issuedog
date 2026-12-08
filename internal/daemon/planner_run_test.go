@@ -631,7 +631,7 @@ func TestPlannerWholeRunEpic(t *testing.T) {
 	ask := plGolden(t, "questions")
 	p.outputs(ask, ask, ask)
 	from := len(f.Requests())
-	p.iterate("S1's round", 6, unassign, "POST /issues/3/comments")
+	p.iterate("S1's round", 6, "PATCH /issues/2", unassign, "POST /issues/3/comments")
 	recordStands(t, f, "S1's round", from, p.n, approvedBy.CreatedAt, []int{4, 5}, true)
 	p.storyRound("S1's round", 3, 6, "opus", "high")
 	p.iterate("S2's round", 7, digestEdit, "POST /issues/3/assignees", "POST /issues/4/comments")

@@ -107,8 +107,9 @@ func digestKeptApp(h []github.Edit, body, appSlug string) bool {
 // heading, the line with its kind and priority, and its lines, the last
 // of which is its link, as digestRenderItem writes them, then its cc
 // line, if any. Anything else is
-// passed over: the pin note, the count, the line on items cut to fit and
-// the identity marker, and an item in any other form.
+// passed over: the pin note, the count, the line on items cut to fit, the
+// section on stories (ownerKeptRead reads it) and the identity marker, and
+// an item in any other form.
 func digestKeptParse(body string) map[int][]waitItem {
 	parts := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n\n")
 	kept := map[int][]waitItem{}
@@ -183,6 +184,7 @@ func (d *Daemon) digestKeptRead(n int, body string) {
 		return
 	}
 	d.digestKept = nil
+	d.ownerKeptRead(body) // and each story's total
 	for m, items := range digestKeptParse(body) {
 		if _, held := d.digest.titled[m]; held || !d.digestRestartUnknown[m] {
 			continue

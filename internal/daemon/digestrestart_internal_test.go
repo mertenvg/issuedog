@@ -50,7 +50,7 @@ func TestDigestRestartDropMarksNone(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
 	f.SetPermission("owner", "admin")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil, nil))
 	var tasks []int
 	for range 2 {
 		n := f.AddIssue("owner", "Mine", "")
@@ -104,7 +104,7 @@ func TestDigestRestartGoneForgotten(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
 	f.SetPermission("owner", "admin")
-	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil))
+	f.AddIssue("issuedog[bot]", "issuedog digest", digestRenderBody("", nil, nil, nil))
 	n := f.AddIssue("owner", "Mine", "")
 	f.AddLabel(n, "issuedog[bot]", "stage:ready")
 	f.AddComment(n, "issuedog[bot]", "<!-- issuedog:transition from=intake to=ready run=r1 -->")

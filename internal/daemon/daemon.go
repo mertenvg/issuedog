@@ -71,6 +71,8 @@ type Daemon struct {
 
 	digest        digestState
 	digestCache   map[int][]waitItem // what waits on the owner, by issue, after its last good step 1, for the digest and assignment
+	ownerCounts   map[int]ownerEntry // each issue's owner counts after its last good step 1, kept past a close for its story (ownercount.go)
+	ownerKept     ownerKeptState     // the stories' counts a start read back from the digest's body (ownercount.go)
 	assignManaged map[int]bool       // issues whose assignees assignment keeps, as of their last pass (assign.go)
 	assignDropped map[string]bool    // logins, in lower case, GitHub wouldn't assign (assignDrop)
 	assignFor     string             // the notify list, in lower case, that assignDropped was found with
@@ -841,6 +843,7 @@ func (d *Daemon) poll(ctx context.Context) error {
 				d.closingForget(n)
 				d.stale[n] = true
 				d.digestRestartList(n, start)
+				d.ownerCountList(n, start)
 				d.digestKeptList(is) // for a kept item's rank if its read fails (digestkept.go)
 			}
 		}
@@ -890,6 +893,7 @@ func (d *Daemon) leave(n int) {
 	delete(d.openErrs, n)
 	d.digestRestartLeave(n)
 	delete(d.digestCache, n) // a closed issue has nothing waiting
+	d.ownerCountLeave(n)     // but its counts may stay in its story's
 	delete(d.assignManaged, n)
 	delete(d.prOf, n)
 	delete(d.prDirt, n)

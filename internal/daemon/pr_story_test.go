@@ -587,6 +587,10 @@ func TestPRStoryReplay(t *testing.T) {
 		g.d.Clone, g.r.Workspace.Bare = clones[f], clones[f].Dir()
 		v := &verdictRig{rig: g, o: base.o, cfg: base.cfg, ran: base.ran}
 		v.wire()
+		// The digest's line for the story counts the move to pr-open on
+		// the pass after it, which this replay stops before, while a
+		// restart's first pass counts it, so the digest is off here.
+		v.d.Digest = false
 		v.storyFetch(head)
 		for range 3 {
 			if err := v.d.Iterate(context.Background()); err != nil {
