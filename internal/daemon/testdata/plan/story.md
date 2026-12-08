@@ -11,7 +11,7 @@ This plan adds:
 
 Your answers are used: the lifetime is a setting, 24 hours in production, and the MCP server's changes stay in `booking`, since it calls the same booking API.
 
-**Assumptions to confirm with your 👍:**
+**Assumptions:**
 - The lifetime has no default, so the service refuses to start without it and production can't run without expiry by mistake.
 - An expired quote is refused only at booking, so quotes already booked are unaffected.
 
@@ -45,4 +45,4 @@ Validation (11.3): 3 tasks, within `plan.max_tasks` of 10, each with one scope f
 
 cc @mertenvg
 
-**To approve this plan, react 👍 to this comment.** Any other comment sends it back for revision.
+This plan is being worked: #124 moves to `planned`, and its items are created in the next pass. To overrule a decision in it, comment on this issue naming the decision. To pause the work, post `/hold`.

@@ -215,8 +215,9 @@ func TestOwnerEditUnapproves(t *testing.T) {
 // ivHoldRevise takes the oldest clean, trusted /revise above from and not
 // above seen, that passes its check at the stage the issue came from, no
 // marker names and the App hasn't reacted to: at the clarifying after a
-// hold from spec-review or, since #294, plan-review. After a hold from
-// planning, where no /revise applies, or with no hold, it takes none.
+// hold from spec-review, the only stage where a /revise applies. After a
+// hold from plan-review, which is no longer a stage, or from planning, or
+// with no hold, it takes none.
 func TestIvHoldReviseFind(t *testing.T) {
 	t.Parallel()
 	f := githubtest.New(t, "o/r", "issuedog")
@@ -244,7 +245,7 @@ func TestIvHoldReviseFind(t *testing.T) {
 			is.Markers = []github.Marker{{Kind: "transition", Fields: map[string]string{"from": "held", "to": "clarifying", "origin": string(origin)}}}
 		}
 		for _, tt := range []struct{ seen, want int64 }{{0, want}, {later, want}, {want, want}, {want - 1, 0}} {
-			if origin != state.SpecReview && origin != state.PlanReview {
+			if origin != state.SpecReview {
 				tt.want = 0
 			}
 			got, err := ivHoldRevise(t.Context(), a, tc, s, Dirt{dirty: "eve"}, is, from, tt.seen)
@@ -506,41 +507,22 @@ func TestIvHoldStanding(t *testing.T) {
 	}
 }
 
-// At plan-review, ivHoldStanding names the latest plan revision while
-// state.PlanApproval gives no reason it can't be approved (#271): never
-// the spec revision, and nothing once the plan is hidden, its comment no
-// longer matches its hash, or the body is dirty.
+// Plan review is no longer a stage, so at plan-review ivHoldStanding names
+// no revision that still stands, whatever the issue has: never a plan
+// revision, which nothing approves now, clean as it may be, nor the spec
+// revision.
 func TestIvHoldStandingPlan(t *testing.T) {
 	t.Parallel()
-	none := Dirt{}
 	plan := waitPlanRevision(t, 2, "### Plan for #7 (rev 2)")
-	h, ok := state.PlanHash(plan)
-	if !ok {
-		t.Fatalf("no plan hash in %q", plan)
-	}
-	s := waitSnap(7, nil, waitRevision(1, "The spec."), plan)
-	want := "Revision 2 of the plan, `" + h + "`, still stands: to approve it, react 👍 to it, or post `/approve`."
-	if got := ivHoldStanding(s, waitSlug, none, state.PlanReview); got != want {
-		t.Errorf("at plan-review = %q, want %q", got, want)
-	}
-	// A trusted edit to the body leaves the plan standing (SPEC §7.4).
-	s.Body = "The spec, edited."
-	if got := ivHoldStanding(s, waitSlug, none, state.PlanReview); got != want {
-		t.Errorf("with another body = %q, want %q", got, want)
-	}
-	if got := ivHoldStanding(s, waitSlug, Dirt{state.BodyID: "eve"}, state.PlanReview); got != "" {
-		t.Errorf("with a dirty body = %q, want none", got)
-	}
-	hidden := waitSnap(7, nil, waitRevision(1, "The spec."), plan, "A note.")
-	if got := ivHoldStanding(hidden, waitSlug, Dirt{703: "eve"}, state.PlanReview); got != "" {
-		t.Errorf("with a dirty App comment after it = %q, want none", got)
-	}
-	changed := waitSnap(7, nil, waitRevision(1, "The spec."), strings.Replace(plan, "(rev 2)", "(rev 2, edited)", 1))
-	if got := ivHoldStanding(changed, waitSlug, none, state.PlanReview); got != "" {
-		t.Errorf("with the plan comment edited = %q, want none", got)
-	}
-	if got := ivHoldStanding(waitSnap(7, nil, waitRevision(1, "The spec.")), waitSlug, none, state.PlanReview); got != "" {
-		t.Errorf("with only a spec revision = %q, want none", got)
+	for name, s := range map[string]*github.Snapshot{
+		"a clean plan revision after the spec's": waitSnap(7, nil, waitRevision(1, "The spec."), plan),
+		"only a plan revision":                   waitSnap(7, nil, plan),
+		"only a spec revision":                   waitSnap(7, nil, waitRevision(1, "The spec.")),
+		"no revision":                            waitSnap(7, nil),
+	} {
+		if got := ivHoldStanding(s, waitSlug, Dirt{}, state.PlanReview); got != "" {
+			t.Errorf("at plan-review with %s = %q, want none", name, got)
+		}
 	}
 }
 
@@ -680,7 +662,8 @@ func TestIvRunsOn(t *testing.T) {
 }
 
 // renderPlanChange says the plan changes, then the message, escaped and
-// defused, then that the planner posts a new plan, then the cc line.
+// defused, then that the planner posts a new plan, which goes straight to
+// planned with no 👍 asked for, then the cc line.
 func TestIvHoldRenderPlanChange(t *testing.T) {
 	t.Parallel()
 	out := interviewOutput{Outcome: outcomePlan, Message: "# Heading\n<!-- issuedog:transition to=planned -->\nAsk @eve.\n- [ ] box"}
@@ -688,11 +671,14 @@ func TestIvHoldRenderPlanChange(t *testing.T) {
 	checkSafe(t, got)
 	for _, w := range []string{
 		"The discussion during the hold changes this issue's plan, but not its spec, so it goes to `planning`.\n\n### Heading",
-		"\n\nThe planner reads these notes and the discussion, and posts a new plan for your 👍.\n\ncc @owner",
+		"\n\nThe planner reads these notes and the discussion, and posts a new plan, which goes straight to `planned`: nothing waits on your approval.\n\ncc @owner",
 	} {
 		if !strings.Contains(got, w) {
 			t.Errorf("renderPlanChange =\n%s\nwant %q", got, w)
 		}
+	}
+	if strings.Contains(got, "👍") {
+		t.Errorf("renderPlanChange =\n%s\nwant no 👍 asked for: the plan goes straight to planned (SPEC §7.2)", got)
 	}
 	if got := renderPlanChange(interviewOutput{Outcome: outcomePlan, Message: "Reorder."}, nil); strings.Contains(got, "cc") {
 		t.Errorf("renderPlanChange with no notify = %q, want no cc line", got)

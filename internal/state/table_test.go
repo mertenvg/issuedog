@@ -21,7 +21,6 @@ func TestLookupFindsEveryRow(t *testing.T) {
 		{Intake, Clarifying, ClassUntyped, TriggerTrusted},
 		{Intake, Planning, ClassStory, TriggerCreated},
 		{Intake, Ready, ClassTask, TriggerCreated},
-		{Intake, Ready, ClassTask, TriggerFollowUpApproved},
 		{Intake, NeedsHuman, ClassHumanTask, TriggerCreated},
 		{Intake, Ready, ClassBug, TriggerCreated},
 		{Clarifying, Clarifying, ClassBug, TriggerMoreQuestions},
@@ -33,10 +32,10 @@ func TestLookupFindsEveryRow(t *testing.T) {
 		{SpecReview, Planning, ClassEpic, TriggerSpecApproved},
 		{Planning, Planning, ClassOwnerStory, TriggerPlanQuestions},
 		{Planning, Planning, ClassStory, TriggerRoundAnswered},
-		{Planning, PlanReview, ClassStory, TriggerPlanValid},
-		{Planning, Planned, ClassStory, TriggerPlanNoReview},
-		{PlanReview, Planning, ClassEpic, TriggerPlanRevise},
-		{PlanReview, Planned, ClassOwnerStory, TriggerPlanApproved},
+		{Planning, Planned, ClassStory, TriggerPlanValid},
+		{Planning, Planning, ClassEpic, TriggerPlanDirty},
+		{PlanReview, Planned, ClassEpic, TriggerPlanReviewEnded},
+		{PlanReview, Planning, ClassOwnerStory, TriggerPlanReviewEnded},
 		{InProgress, Ready, ClassTask, TriggerParentChangedTask},
 		{Held, NeedsHuman, ClassHumanTask, TriggerParentChangedHumanTask},
 		{Planned, Planning, ClassStory, TriggerParentChangedStory},
@@ -100,6 +99,37 @@ func TestLookupFindsEveryRow(t *testing.T) {
 	}
 }
 
+// Every valid plan moves planning → planned, for an epic and either story,
+// and no row leads any class into plan-review: an issue there is one left
+// from before, which plan-review-ended moves on to planned or planning. A
+// task, a bug and a story with a parent still never enter spec-review.
+func TestPlanReviewIsNoStage(t *testing.T) {
+	for _, c := range []Class{ClassEpic, ClassStory, ClassOwnerStory} {
+		if _, err := Lookup(Planning, Planned, c, TriggerPlanValid); err != nil {
+			t.Errorf("Lookup(planning, planned, %s, plan-valid): %v", c, err)
+		}
+		if _, err := Lookup(Planning, PlanReview, c, TriggerPlanValid); !errors.Is(err, ErrNoTransition) {
+			t.Errorf("Lookup(planning, plan-review, %s, plan-valid) = %v, want no transition", c, err)
+		}
+		for _, to := range []Stage{Planned, Planning} {
+			if _, err := Lookup(PlanReview, to, c, TriggerPlanReviewEnded); err != nil {
+				t.Errorf("Lookup(plan-review, %s, %s, plan-review-ended): %v", to, c, err)
+			}
+		}
+	}
+	for _, r := range table {
+		if r.to == PlanReview {
+			t.Errorf("row %+v leads into plan-review", r)
+		}
+		if r.to == SpecReview && r.classes&(AnyTask|ClassStory|NewBugOrOwnerTask|ClassHumanTask) != 0 {
+			t.Errorf("row %+v leads a task, a bug or a story with a parent into spec-review", r)
+		}
+	}
+	if !Fits(PlanReview, fitsItems["epic"]) || !Fits(PlanReview, fitsItems["story"]) {
+		t.Error("an epic or a story left at plan-review doesn't fit it")
+	}
+}
+
 func TestLookupMissing(t *testing.T) {
 	for _, c := range []struct {
 		name     string
@@ -129,6 +159,8 @@ func TestLookupMissing(t *testing.T) {
 		{"placeholder as input", Held, PreviousAt, ClassTask, TriggerResume},
 		{"closed is not open", Closed, Held, ClassTask, TriggerHold},
 		{"nothing to merge hands off no more", Verifying, NeedsHuman, ClassTask, TriggerNothingToMerge},
+		{"plan sent back from plan-review", PlanReview, Planning, ClassEpic, Trigger("plan-revise")},
+		{"plan approved at plan-review", PlanReview, Planned, ClassOwnerStory, Trigger("plan-approved")},
 	} {
 		if _, err := Lookup(c.from, c.to, c.class, c.trigger); !errors.Is(err, ErrNoTransition) {
 			t.Errorf("%s: got %v, want ErrNoTransition", c.name, err)
@@ -220,24 +252,17 @@ func TestLookupCreated(t *testing.T) {
 	}
 }
 
-// TestLookupFollowUpApproved: a follow-up's approval (SPEC §7.2, §10.2) is
-// its first move, intake → ready, for a task the daemon filed alone, and
-// from intake alone. No other class gets it, the owner's tasks and bugs
-// included, nor does it move a task to any other stage.
-func TestLookupFollowUpApproved(t *testing.T) {
+// TestLookupFollowUpFirstMove: a follow-up enters by its first move,
+// intake → ready on created, as a plan's task does (SPEC §7.2, §10.2), and
+// no row moves anything on a follow-up's approval, which is gone.
+func TestLookupFollowUpFirstMove(t *testing.T) {
 	t.Parallel()
-	for c := Class(1); c&All != 0; c <<= 1 {
-		for _, from := range append(slices.Clone(openStages), Closed) {
-			for _, to := range append(slices.Clone(openStages), Closed) {
-				r, err := Lookup(from, to, c, TriggerFollowUpApproved)
-				want := c == ClassTask && from == Intake && to == Ready
-				switch {
-				case want && (err != nil || r.Classes() != ClassTask || r.Trigger() != TriggerFollowUpApproved):
-					t.Errorf("%s: Lookup(%s, %s) = %+v, %v; want the follow-up's approval for a task alone", c, from, to, r, err)
-				case !want && !errors.Is(err, ErrNoTransition):
-					t.Errorf("%s: Lookup(%s, %s) = %v, want ErrNoTransition", c, from, to, err)
-				}
-			}
+	if r, err := Lookup(Intake, Ready, ClassTask, TriggerCreated); err != nil || r.Classes()&ClassTask == 0 {
+		t.Errorf("Lookup(intake, ready, task, created) = %+v, %v; want the first move's row", r, err)
+	}
+	for _, r := range table {
+		if r.Trigger() == "follow-up-approved" {
+			t.Errorf("the table has the row %+v; want no follow-up-approved row", r)
 		}
 	}
 }
@@ -549,6 +574,16 @@ func TestFitsUnchangedByCreatedRows(t *testing.T) {
 			if got, want := Fits(s, it), with[name+" at "+string(s)]; got != want {
 				t.Errorf("Fits(%s, %s) = %v without the created rows, %v with them", s, name, got, want)
 			}
+		}
+	}
+}
+
+// Plan review ended, so no row has the plan-revise or plan-approved
+// trigger: nothing sends a plan back or approves it.
+func TestNoPlanReviseOrApprovedRow(t *testing.T) {
+	for _, r := range table {
+		if r.trigger == "plan-revise" || r.trigger == "plan-approved" {
+			t.Errorf("row %+v has an obsolete plan review trigger", r)
 		}
 	}
 }

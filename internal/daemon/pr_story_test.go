@@ -60,7 +60,7 @@ func (v *verdictRig) storyPRBody(head, tip string, pass int64) string {
 		"The implementer's summary isn't on #1: the task's move to `verifying` keeps no `pr-text` data, as a move made by hand doesn't.\n\n" +
 		prNoDecisions +
 		strings.Replace(v.prResults(), "| Rules 2 to 7 |", "| `"+personBrokenCommand+"` | pass |\n| Rules 2 to 7 |", 1) +
-		"\n\n## Verifier notes\n\nFine.\n\n" +
+		"\n\n## Verifier notes\n\nFine.\n\n" + prNoFollowUps + "\n\n" +
 		"Verified at `" + head + "`, against " + storyAgainst(tip) + ": https://github.com/o/r/issues/1#issuecomment-" + strconv.FormatInt(pass, 10)
 }
 

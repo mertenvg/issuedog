@@ -155,17 +155,25 @@ func TestAssignFailKeepsInputs(t *testing.T) {
 
 // What a run's result leaves on the issue it applied to decides whether
 // the unassign put off until after Work is made (assignApplied, SPEC
-// §9.6): a question round with no answer since calls it off, and so it
-// does unless the result was re-applied, when step 1's Inputs, the
-// answers since the round, count, as apply checks for none then. A
-// failure to find what waits on the issue, as an epic at planned whose
-// plan data doesn't read back gives, leaves the unassign to be made, for
-// the next pass to judge again.
+// §9.6): a spec revision's approval calls it off, and so does a question
+// round with no answer since, unless the result was re-applied, when
+// step 1's Inputs, the answers since the round, count, as apply checks
+// for none then. A plan, which goes straight to planned, waits on
+// nobody, so the unassign is made (#1133). A failure to find what waits
+// on the issue, as an epic at planned whose plan data doesn't read back
+// gives, leaves the unassign to be made, for the next pass to judge
+// again.
 func TestAssignAppliedUnassign(t *testing.T) {
 	t.Parallel()
 	answer := []github.Comment{{ID: 199, Author: waitOwner, Body: "1a 2a"}}
+	spec := func(*testing.T) *github.Snapshot {
+		return waitSnap(1, []string{"stage:spec-review"}, waitRevision(1, "The spec."))
+	}
 	round := func(*testing.T) *github.Snapshot {
 		return waitSnap(1, []string{"stage:clarifying"}, waitRoundMarker(1, 2))
+	}
+	plan := func(t *testing.T) *github.Snapshot {
+		return waitSnap(1, []string{"stage:planned"}, waitPlanApproved, waitPlanRevision(t, 1, waitPlannedText(1)))
 	}
 	badData := func(t *testing.T) *github.Snapshot {
 		s := doneSnap(t, 1, "epic", "story-plan", 12)
@@ -179,10 +187,12 @@ func TestAssignAppliedUnassign(t *testing.T) {
 		inputs   []github.Comment
 		unassign bool
 	}{
+		{"a spec revision", spec, false, nil, false},
 		{"a new round", round, false, nil, false},
 		{"a new round, after the answer to the one before", round, false, answer, false},
 		{"a re-applied round", round, true, nil, false},
 		{"a re-applied round answered since", round, true, answer, true},
+		{"a plan, straight to planned", plan, false, nil, true},
 		{"plan data that doesn't read back", badData, false, nil, true},
 	} {
 		f := githubtest.New(t, "o/r", waitSlug)

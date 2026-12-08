@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -85,8 +86,10 @@ func adoptedAgainRevision(t testing.TB) map[string]any {
 }
 
 // adoptedApprovalOf returns, of issue 1's comments, the move into planned
-// that approved plan revision rev, which keys the changed children's
-// moves, and that revision's plan comment, which their comments link.
+// on plan revision rev, which keys the changed children's moves: the plan
+// comment itself, as the planner's move goes straight to planned, or a
+// later move from plan-review left from before. And it returns that
+// revision's plan comment, which their comments link.
 func adoptedApprovalOf(t *testing.T, f *githubtest.Fake, rev int) (approve, plan int64) {
 	t.Helper()
 	s, err := f.Client(t).Snapshot(context.Background(), "o", "r", 1)
@@ -94,16 +97,20 @@ func adoptedApprovalOf(t *testing.T, f *githubtest.Fake, rev int) (approve, plan
 		t.Fatal(err)
 	}
 	for _, c := range s.Comments {
-		switch {
-		case c.Author.Login != app:
-		case strings.Contains(c.Body, fmt.Sprintf("from=plan-review to=planned rev=%d ", rev)):
-			approve = c.ID
-		case strings.Contains(c.Body, fmt.Sprintf("<!-- issuedog:revision kind=plan rev=%d ", rev)):
-			plan = c.ID
+		if c.Author.Login != app {
+			continue
+		}
+		for _, m := range github.ParseMarkers(c.Body) {
+			switch {
+			case m.Kind == "transition" && m.Fields["to"] == "planned" && m.Fields["rev"] == strconv.Itoa(rev):
+				approve = c.ID
+			case m.Kind == "revision" && m.Fields["kind"] == "plan" && m.Fields["rev"] == strconv.Itoa(rev):
+				plan = c.ID
+			}
 		}
 	}
 	if approve == 0 || plan == 0 {
-		t.Fatalf("issue 1's approval of plan revision %d is comment %d, and its plan comment %d; want both", rev, approve, plan)
+		t.Fatalf("issue 1's move into planned on plan revision %d is comment %d, and its plan comment %d; want both", rev, approve, plan)
 	}
 	return approve, plan
 }
@@ -173,9 +180,8 @@ func adoptedAgainSetup(t *testing.T) func(testing.TB) *githubtest.Fake {
 		f.AddComment(r.n, app, "Moved.\n\n<!-- issuedog:transition from=planned to=planning event=32 by=owner -->")
 		f.RemoveLabel(r.n, app, "stage:planned")
 		f.AddLabel(r.n, app, "stage:planning")
-		rev := revMove(tb, f, r.n, daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p3"},
+		revMove(tb, f, r.n, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p3"},
 			PlanRev: 3, Text: planText(r.n, 3), Markers: []github.Marker{changedPlanData(tb, adoptedAgainRevision(tb))}})
-		f.AddReaction(rev, "owner", "+1")
 		f.ForgetWrites()
 		return f
 	}

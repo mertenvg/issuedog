@@ -238,8 +238,6 @@ func digestRenderKindName(k waitKind) string {
 		return "Discussion hold"
 	case waitApproval:
 		return "Approval"
-	case waitPlanApproval:
-		return "Plan approval"
 	case waitQuestion:
 		return "Question round"
 	case waitFlag:
@@ -250,8 +248,6 @@ func digestRenderKindName(k waitKind) string {
 		return "Finished story"
 	case waitHandoff:
 		return "Hand-off"
-	case waitFollowUp:
-		return "Follow-up"
 	case waitPR:
 		return "Pull request"
 	case waitStalled:
@@ -264,12 +260,10 @@ func digestRenderKindName(k waitKind) string {
 
 // digestRenderMentions reports whether item it gets the digest's
 // mention (SPEC §9.4, "Announcing new items"): only one whose own comment
-// doesn't mention notify already. A question round, a spec's revision, a
-// plan's revision (the plan comment ends in one, #270) and a triage flag end
-// in a cc line, and so do a human task's body (#287, SPEC §9.4), a
-// hand-off comment (renderHandoff) and a follow-up's body (followUpBody,
-// SPEC §10.2), so that
-// leaves state errors, and a discussion hold with a trigger that no App
+// doesn't mention notify already. A question round, a spec's revision and
+// a triage flag end
+// in a cc line, and so do a human task's body (#287, SPEC §9.4) and a
+// hand-off comment (renderHandoff), so that leaves state errors, and a discussion hold with a trigger that no App
 // comment mentioning notify names (waitItem.news, #192): a comment on an
 // issue held already, which writes no hold marker (SPEC §6.4), or a trigger
 // whose notice discLost held back, unless the hold's own transition marker
@@ -289,7 +283,7 @@ func digestRenderMentions(it waitItem) bool {
 		return it.Kept.Mention
 	}
 	switch it.Kind {
-	case waitApproval, waitPlanApproval, waitQuestion, waitFlag, waitHuman, waitHandoff, waitFollowUp:
+	case waitApproval, waitQuestion, waitFlag, waitHuman, waitHandoff:
 		return false
 	case waitHold:
 		return len(it.news()) > 0

@@ -341,7 +341,8 @@ func TestHumanItemAssignReplay(t *testing.T) {
 }
 
 // End to end (#284, #287 and #277): the human tasks ChildrenVisit creates
-// from an approved plan, T3 #4 and T2 #5 of humanPlan, are at
+// from a plan in the comment that moved its story to planned, T3 #4 and
+// T2 #5 of humanPlan, are at
 // needs-human, and T3, which depends on T2, is blocked by it. So the
 // digest's first pass lists T2 alone, linking the issue, with the Goal and
 // "Done when" copied from the body humanBody wrote: "Done when" the

@@ -178,17 +178,30 @@ func TestChildOriginLostHostileEdit(t *testing.T) {
 	}
 }
 
-// Through the loop, as the verifier ran it: mertenvg's 👍 approves the
-// epic's plan, #1, and the pass files S1, #3, links and moves it, then
-// dies just after S1's first move, before S2's create. mertenvg removes
-// S1's marker from its body, and a restart visits #1 before #3, so the
-// epic's visit finds S1 by its body's history: it files S2, #4, alone,
-// not a fifth issue for S1. #3's step 1, later in the same pass, reposts
-// S1's origin, and the pass reads #3's history once, and the digest's
-// once, for its identity marker (SPEC §5.1). Every unchanged pass after
-// costs no rate limit.
+// Through the loop, as the verifier ran it: the planner's plan of the
+// epic, #1, moves it to planned, and the next pass files S1, #3, links and
+// moves it, keyed by the plan comment, then dies just after S1's first
+// move, before S2's create. mertenvg removes S1's marker from its body,
+// and a restart visits #1 before #3, so the epic's visit finds S1 by its
+// body's history: it files S2, #4, alone, not a fifth issue for S1. #3's
+// step 1, later in the same pass, reposts S1's origin, and the pass reads
+// #3's history once, and the digest's once, for its identity marker (SPEC
+// §5.1). Every unchanged pass after costs no rate limit.
 func TestChildOriginLostRun(t *testing.T) {
 	t.Parallel()
+	childOriginRun(t, "Quotes expire after 24 hours, put better.")
+}
+
+// childOriginRun is the run of TestChildOriginLostRun with S1's body
+// edited by mertenvg to body after the crash. The planner then runs on
+// S1 in the restart's pass, as S1 isn't written to there but for the
+// repost, and on S2 in the pass after, which files S1's tasks from S1's
+// plan comment, but writes no Decisions into S1's body, which isn't the
+// App's text now. The pass after that files S2's tasks, and writes S2's
+// Decisions, an edit of the App's whose history the next visit reads, as
+// Dirty does for any edit of a body after its post.
+func childOriginRun(t *testing.T, body string) {
+	t.Helper()
 	f := newFake(t)
 	f.SetPermission(childrenRunOwner, "admin")
 	epic := childrenRunAtPlanning(f, "type:epic")
@@ -197,27 +210,19 @@ func TestChildOriginLostRun(t *testing.T) {
 	l.step("the epic's plan", 1, "POST /issues", "POST /graphql", "PATCH /issues/2",
 		"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:planning")
 	plan := l.planned("the epic's plan", epic, 1)
-	l.step("the epic's plan listed", 1, "PATCH /issues/2", "POST /issues/1/assignees")
 
-	f.AddReaction(plan.ID, childrenRunOwner, "+1")
-	l.crash("the approval, crashing after S1's first move", 6, 1,
-		"POST /issues/1/comments", "POST /issues/1/labels", "DELETE /issues/1/labels/stage:plan-review",
-		"POST /issues", "POST /issues/1/sub_issues", "POST /issues/3/comments")
-	approvedBy := l.comments(epic)[len(l.comments(epic))-1]
+	l.crash("the epic's children, crashing after S1's first move", 3, 1, "POST /issues", "POST /issues/1/sub_issues", "POST /issues/3/comments")
 	if st := f.State(); len(st.Issues) != 3 || st.Issues[2].Parent != epic || len(st.Issues[2].Comments) != 1 {
-		t.Fatalf("the approval: %d issues, #3 under #%d with comments %+v; want S1 alone, linked and moved", len(st.Issues), st.Issues[2].Parent, st.Issues[2].Comments)
+		t.Fatalf("the epic's children: %d issues, #3 under #%d with comments %+v; want S1 alone, linked and moved", len(st.Issues), st.Issues[2].Parent, st.Issues[2].Comments)
 	}
 
-	// S1 isn't written to in the restart's pass, so the planner runs on it
-	// there, and on S2 in the pass after.
-	f.EditBody(3, childrenRunOwner, "Quotes expire after 24 hours, put better.")
+	f.EditBody(3, childrenRunOwner, body)
 	storyPlan := childrenRunStoryPlan(t)
 	l.outs(storyPlan, storyPlan)
 	l.start()
 	histories := f.HistoryQueries()
 	l.step("the restart after the edit", 2, slices.Concat(childWrites(epic, 4), blockWrites(4),
-		[]string{recordWrite(epic), "POST /issues/3/comments", "PATCH /issues/2", "DELETE /issues/1/assignees",
-			"POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:planning"})...)
+		[]string{recordWrite(epic), "POST /issues/3/comments", "POST /issues/3/comments", "POST /issues/3/labels", "DELETE /issues/3/labels/stage:planning"})...)
 	if q := f.HistoryQueries() - histories; q != 2 {
 		t.Errorf("the restart after the edit sent %d history queries; want 2, for #3's edit and the digest's identity marker", q)
 	}
@@ -229,19 +234,22 @@ func TestChildOriginLostRun(t *testing.T) {
 		{"S2", "S2. Customers see when a quote expires", "", []string{"priority:p2", "stage:planning", "type:story"}, state.Planning},
 	}
 	runRecord(t, f, "the restart after the edit", epic, 1, 3, stories, map[int][]int{4: {3}})
-	if got, want := childrenCrashMoves(f.State().Issues[2]), []string{firstMoveUnder(epic, 1, stories[0], approvedBy.ID)}; !slices.Equal(got, want) {
+	if got, want := childrenCrashMoves(f.State().Issues[2]), []string{firstMoveUnder(epic, 1, stories[0], plan.ID)}; !slices.Equal(got, want) {
 		t.Errorf("S1's first moves are\n%q\nwant\n%q", got, want)
 	}
 	if added := l.added(3); len(added) != 2 || !strings.HasPrefix(added[0], originRepost("<!-- issuedog:origin plan=#1 rev=1 item=S1 ")) {
 		t.Errorf("#3's new comments %q; want the repost of its origin, item S1, then its plan", added)
 	}
 	l.planned("the restart after the edit", 3, 2)
-	l.step("S2's plan", 3, "PATCH /issues/2", "POST /issues/3/assignees",
-		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:planning")
+	l.step("S2's plan", 3, slices.Concat(childWrites(3, 5, 6), blockWrites(6), []string{recordWrite(3),
+		"POST /issues/4/comments", "POST /issues/4/labels", "DELETE /issues/4/labels/stage:planning"})...)
 	l.planned("S2's plan", 4, 3)
-	l.step("S2's plan listed", 3, "PATCH /issues/2", "POST /issues/4/assignees")
 	if q := f.HistoryQueries() - histories; q != 2 {
 		t.Errorf("the passes after the edit sent %d history queries; want 2, for #3's edit and the digest's identity marker", q)
 	}
-	l.quiet("the stories' plans")
+	l.step("S2's tasks", 3, slices.Concat(childWrites(4, 7, 8), blockWrites(8), []string{recordWrite(4), "PATCH /issues/4"})...)
+	if q := f.HistoryQueries() - histories; q != 3 {
+		t.Errorf("the passes after the edit, to S2's tasks, sent %d history queries; want 3: none more for #3's edit, and one for #4's Decisions", q)
+	}
+	l.quiet("the stories' tasks")
 }

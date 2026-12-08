@@ -34,11 +34,9 @@ type planFacts struct {
 	// one of its own gets, or "" if the issue has none.
 	Priority string
 	Notify   []string // config's notify, for the cc line
-	// Rev is the plan revision the plan is posted as, and NoReview is set
-	// when the plan skips review (planView.NoReview): they change the
+	// Rev is the plan revision the plan is posted as: it changes the
 	// comment's text, which the length rule counts.
-	Rev      int
-	NoReview bool
+	Rev int
 	// Fields are the move's marker fields beside from, to, rev and run,
 	// as Result.Move sets them: seen=, model=, effort= and ran=. They're
 	// in the comment too, so the length rule counts them.
@@ -50,7 +48,7 @@ type planFacts struct {
 
 // view is the planView a plan is rendered with under f.
 func (f planFacts) view() planView {
-	v := planView{Issue: f.Issue, Rev: f.Rev, Priority: f.Priority, Notify: f.Notify, NoReview: f.NoReview,
+	v := planView{Issue: f.Issue, Rev: f.Rev, Priority: f.Priority, Notify: f.Notify,
 		MaxTasks: f.MaxTasks, SubIssues: f.SubIssues}
 	if f.Prior != nil {
 		v.Revised, v.Earlier = true, f.Prior.Items
@@ -670,15 +668,11 @@ func checkPlanLength(p planBody, f planFacts, fail func(string, string, ...any))
 // marker. Only the run's ID stands in, planLengthRunID, as long as the
 // real one.
 func planCommentBody(p planBody, f planFacts) (string, error) {
-	to := state.PlanReview
-	if f.NoReview {
-		to = state.Planned
-	}
 	fields := maps.Clone(f.Fields)
 	if fields == nil {
 		fields = map[string]string{}
 	}
-	fields["from"], fields["to"], fields["rev"], fields["run"] = string(state.Planning), string(to), strconv.Itoa(f.Rev), planLengthRunID
+	fields["from"], fields["to"], fields["rev"], fields["run"] = string(state.Planning), string(state.Planned), strconv.Itoa(f.Rev), planLengthRunID
 	transition, err := github.FormatMarker(github.Marker{Kind: "transition", Fields: fields})
 	if err != nil {
 		return "", fmt.Errorf("the plan comment's transition marker: %w", err)

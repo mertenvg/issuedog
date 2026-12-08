@@ -17,8 +17,8 @@ import (
 )
 
 // This file files a pass's follow-up candidates as follow-ups (SPEC §10.2):
-// each one a task the App files at intake, which waits there for a trusted
-// 👍 to approve it (followup.go), then the filed record on the task.
+// each one a task the App files at intake and gives its first move to
+// ready at once (firstMove), then the filed record on the task.
 
 // filedKind is the kind of the record that a pass's follow-ups are filed
 // (SPEC §5, filed), as created is a plan's children's.
@@ -35,9 +35,9 @@ const followUpsErrKind = "followups"
 // run's result, so a replay, a restart or a crash between the comment and
 // the filing changes nothing: the next visit files what the comment lists.
 // A closed issue gets nothing. A held one files as any other does, as its
-// passes came before the hold: a follow-up waits at intake for its
-// approval all the same, and in a story it's linked and its addendum
-// posted too, so the record can stand (SPEC §10.2). A task with a parent
+// passes came before the hold: a follow-up gets its first move to ready
+// all the same, and in a story it's linked and its addendum posted too, so
+// the record can stand (SPEC §10.2). A task with a parent
 // files its follow-ups under its story, the parent (followUpLink,
 // followUpAddendum). One whose parent is in another repo files none, as
 // cross-repo work isn't built (SPEC §14): this repo's issue of that number
@@ -54,19 +54,20 @@ const followUpsErrKind = "followups"
 // with no verify-data marker of the App's, files nothing, and needs no
 // record. Then it describes each follow-up before any write
 // (followUpsDescribe), lists the ones filed already (followUpsFind), files
-// each one not found, in the pass's order (followUpWrite), and last posts
-// the record, which names each, found or filed (followUpsRecord). In a
-// story, each follow-up, found or filed, is linked under the story unless
-// it's a sub-issue already (followUpLink), then gets its addendum on the
-// story unless a clean one of the App's names it (followUpAddenda,
-// followUpAddendum), before the next follow-up, so the order is the issue,
-// its link, its addendum, and last the record. So each write is checked
-// first, and the record stands only once every follow-up does (SPEC §5.2).
+// each one not found, in the pass's order (followUpWrite), gives each,
+// found open or filed, its first move, intake → ready keyed run=<run>
+// (firstMove, read fresh), and last posts the record, which names each,
+// found or filed (followUpsRecord). In a story, each follow-up is then linked
+// under the story unless it's a sub-issue already (followUpLink), then gets
+// its addendum on the story unless a clean one of the App's names it
+// (followUpAddenda, followUpAddendum), before the next follow-up, so the
+// order is the issue, its first move, its link, its addendum, and last the
+// record. So each write is checked first, and the record stands only once
+// every follow-up does (SPEC §5.2).
 // The task is reported to Touched before its first write, the record's or
 // the state error's, so it skips the rest of the pass and is read again on
 // the next, and so are the story and a follow-up found unlinked, before
-// the writes to them. A follow-up filed in this visit isn't one the pass
-// has read, so it isn't reported.
+// the writes to them, and each follow-up as its first move reads it fresh.
 //
 // A failed read or write is returned, wrapped: Iterate reads the task again
 // next pass, and the visit starts again from the reads. A failure no later
@@ -176,6 +177,14 @@ func (st *Step) followUpsFile(ctx context.Context, s *github.Snapshot, run strin
 		if !ok {
 			if f, err = st.followUpWrite(ctx, s.Number, run, c); err != nil {
 				return fail(err)
+			}
+		}
+		// One found closed is dropped, so it gets no first move.
+		if !f.Closed {
+			err := st.firstMove(ctx, s.Number, f.Number, "the follow-up of candidate "+c.Item, state.Ready,
+				followUpKey(run), followUpCreated(s.Number, c.Item, run), nil)
+			if err != nil {
+				return fmt.Errorf("pass comment %d: %w", pass.ID, err)
 			}
 		}
 		if s.Parent != 0 {
@@ -399,7 +408,7 @@ func (st *Step) followUpAddenda(ctx context.Context, story int, since time.Time)
 // followUpAddendum posts the addendum of child, the follow-up of c, a
 // candidate of the pass on task s whose comment is at link, on s's parent,
 // its story (SPEC §10.2): addendumText, then the marker
-// addendum child=<child>, which followUpAddendumOf reads back. The story is
+// addendum child=<child>, which followUpAddenda reads back. The story is
 // reported to Touched first, as the comment moves its updated_at.
 func (st *Step) followUpAddendum(ctx context.Context, s *github.Snapshot, link string, c followUpChild, child int) error {
 	marker, err := github.FormatMarker(github.Marker{Kind: addendumKind, Fields: map[string]string{"child": strconv.Itoa(child)}})

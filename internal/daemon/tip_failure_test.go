@@ -487,13 +487,13 @@ func tipFailureAtIntake(more func(t testing.TB, f *githubtest.Fake)) func(testin
 func TestTipFailureApprovedLabel(t *testing.T) {
 	t.Parallel()
 	f := tipFailureAtIntake(func(t testing.TB, f *githubtest.Fake) { f.AddLabel(1, "owner", "approved") })(t)
-	d := approvalDaemon(t, f, newOrigin(t))
+	d := followDaemon(t, f, newOrigin(t))
 	iterate(t, d)
 	iterate(t, d)
 	if w := f.Writes(); len(w) != 0 {
 		t.Errorf("writes %+v, want none", w)
 	}
-	approvalState(t, f, []string{"approved", "priority:p1", "stage:intake"}, nil)
+	followState(t, f, []string{"approved", "priority:p1", "stage:intake"}, nil)
 }
 
 // /track on a bug filed for a failure on a story branch, at intake, is
@@ -507,10 +507,10 @@ func TestTipFailureTrack(t *testing.T) {
 			t.Fatalf("/track's comment ID = %d, want 1001", id)
 		}
 	})
-	githubtest.Replay(t, setup, approvalPass(t, o))
+	githubtest.Replay(t, setup, followPass(t, o))
 
-	f := run(t, setup, approvalPass(t, o))
-	approvalState(t, f, []string{"priority:p1", "stage:intake"}, []string{"/track",
+	f := run(t, setup, followPass(t, o))
+	followState(t, f, []string{"priority:p1", "stage:intake"}, []string{"/track",
 		"> /track\n\nI didn't apply this command: this issue was filed for a failure on its story's branch, which `/track` doesn't admit: " +
 			"its own first move, written when that failing tip is checked again, puts it in the pipeline.\n\n<!-- issuedog:reply reason=rejected cmd=1001 -->"})
 	if r := f.State().Issues[0].Comments[0].Reactions; !slices.Equal(r, []string{app + " -1"}) {

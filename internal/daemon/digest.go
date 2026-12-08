@@ -926,10 +926,7 @@ func digestSameBody(a, b string) bool {
 // with its dirty content dirt and, if it's held, its open discussion
 // triggers holds, and whether an owner hold stays too, ownerHeld
 // (holdItemFind), and whether an open issue blocks it, if it's a human
-// task, blocked (humanBlocked). For a follow-up waiting at intake in a
-// story, it finds the clean addendum on the story that names it in the
-// story's snapshot held, at no request (digestCacheAddendum). For a task
-// with a PR (taskPR), it gives waitFind the PR as the poll listed it
+// task, blocked (humanBlocked). For a task with a PR (taskPR), it gives waitFind the PR as the poll listed it
 // (prOfDigest), and records it for the PR's priority label (prTaskSet).
 // For a task at verifying, it gives waitFind the PR step's wait that
 // stands (prStalled), or after a restart, the stalled task's item read
@@ -949,7 +946,7 @@ func (d *Daemon) digestCacheSet(s *github.Snapshot, inputs []github.Comment, dir
 		stalled = &w
 	}
 	items, err := waitFind(waitInput{Owner: st.Owner, Repo: st.Repo, AppSlug: st.AppSlug, S: s, Dirt: dirt, Inputs: inputs, CloserErrEnded: st.closerErrEnded(s, dirt.Has, st.trustOnceTrust()), BranchesNow: st.branchesNow, Holds: holds,
-		OwnerHeld: ownerHeld, Blocked: blocked, Addendum: d.digestCacheAddendum(s), PR: d.prOfDigest(is), Stall: stalled})
+		OwnerHeld: ownerHeld, Blocked: blocked, PR: d.prOfDigest(is), Stall: stalled})
 	if err != nil {
 		logr.Errorf("%s/%s#%d keeps the items it had on the digest: %v", st.Owner, st.Repo, s.Number, err)
 		return
@@ -962,27 +959,6 @@ func (d *Daemon) digestCacheSet(s *github.Snapshot, inputs []github.Comment, dir
 		d.digestCache = map[int][]waitItem{}
 	}
 	d.digestCache[s.Number] = items
-}
-
-// digestCacheAddendum is the ID of the clean addendum comment that names
-// s, if s may be a follow-up waiting at intake (followUpWaits) in a story
-// in this repo, on that story's snapshot the daemon holds, as
-// FollowUpByReaction finds it, at no request (followUpAddendumOf), or 0
-// for none: for any other issue, a story the daemon doesn't hold, or one
-// with no clean addendum for s (waitInput.Addendum).
-func (d *Daemon) digestCacheAddendum(s *github.Snapshot) int64 {
-	if !followUpWaits(s, d.Step.AppSlug) || s.Parent == 0 || s.ParentRepo != "" {
-		return 0
-	}
-	story := d.snaps[s.Parent]
-	if story == nil {
-		return 0
-	}
-	id, ok := followUpAddendumOf(story, s.Number, d.Step.AppSlug)
-	if !ok {
-		return 0
-	}
-	return id
 }
 
 // holdItemFind returns the open discussion triggers on s, as its visit

@@ -43,10 +43,9 @@ import (
 
 // waitKind is a kind of item. The order's tie-break after the unblock
 // count (SPEC §9.4, The order) goes by waitKind.rank: state errors, then
-// discussion holds (#192), then approvals, then follow-ups waiting for
-// their approval (SPEC §10.2), then questions, then human tasks (#287) and
-// hand-offs, then flags, then finished stories (#278). A plan's approval
-// (#270) and a pull request's review rank as an approval, a hand-off
+// discussion holds (#192), then approvals, then questions, then human
+// tasks (#287) and hand-offs, then flags, then finished stories (#278). A pull request's
+// review ranks as an approval, a hand-off
 // and a task stalled at verifying as a human task, and a task a revision
 // dropped while its PR is open as a discussion hold, as each is an issue
 // held for the owner: each is a kind of its own only for its key and its
@@ -59,21 +58,18 @@ const (
 	waitApproval
 	waitQuestion
 	waitFlag
-	waitPlanApproval
 	waitHuman
 	waitDone
 	waitHandoff
-	waitFollowUp
 	waitPR
 	waitStalled
 	waitDropped
 )
 
-// rank is k's place in SPEC §9.4's order of kinds, lowest first: a plan's
-// approval and a pull request's are an approval's, as a PR waits for the
-// owner's yes to finished work, a follow-up's comes after an approval's
-// and before a question's, a human task's, a hand-off's and a stalled
-// task's after a question's and before a flag's (#287), as each is an
+// rank is k's place in SPEC §9.4's order of kinds, lowest first: a pull
+// request's is an approval's, as a PR waits for the
+// owner's yes to finished work, a human task's, a hand-off's and a
+// stalled task's after a question's and before a flag's (#287), as each is an
 // owner action a task waits on, a flag's after that, and a finished
 // story's after every other kind's (#278), as story verification unblocks
 // no other issue. A task a revision dropped while its PR is open ranks as
@@ -84,18 +80,16 @@ func (k waitKind) rank() int {
 	switch k {
 	case waitDropped:
 		return int(waitHold)
-	case waitPlanApproval, waitPR:
+	case waitPR:
 		return int(waitApproval)
-	case waitFollowUp:
-		return int(waitApproval) + 1
 	case waitQuestion:
-		return int(waitApproval) + 2
+		return int(waitApproval) + 1
 	case waitHuman, waitHandoff, waitStalled:
-		return int(waitApproval) + 3
+		return int(waitApproval) + 2
 	case waitFlag:
-		return int(waitApproval) + 4
+		return int(waitApproval) + 3
 	case waitDone:
-		return int(waitApproval) + 5
+		return int(waitApproval) + 4
 	}
 	return int(k)
 }
@@ -112,16 +106,12 @@ func (k waitKind) String() string {
 		return "question"
 	case waitFlag:
 		return "flag"
-	case waitPlanApproval:
-		return "plan-approval"
 	case waitHuman:
 		return "human"
 	case waitDone:
 		return "done"
 	case waitHandoff:
 		return "handoff"
-	case waitFollowUp:
-		return "followup"
 	case waitPR:
 		return "pr"
 	case waitStalled:
@@ -139,12 +129,10 @@ type waitItem struct {
 	// Key names the item across passes and restarts (SPEC §9.4), so the
 	// digest can order ties (waitRank): q-<n>-<round>,
 	// rev-<n>-<rev> (rev-<n>-0 when there's no revision yet),
-	// plan-<n>-<rev> for a plan's (plan-<n>-0 with no clean plan revision,
-	// #270), flag-<n>-<comment id>,
+	// flag-<n>-<comment id>,
 	// err-<n>-<kind>-<key>, hold-<n>-<hold marker id> (holdItemOf),
-	// human-<n> for a human task's (#287), done-<n> for a finished
-	// story's (#278) or followup-<n> for a follow-up's (SPEC §10.2), of
-	// each of which an issue has one at most, or
+	// human-<n> for a human task's (#287) or done-<n> for a finished
+	// story's (#278), of each of which an issue has one at most, or
 	// handoff-<n>-<comment id> for a hand-off's, naming its comment, or
 	// pr-<n>-<PR number> for a pull request's, naming the PR, or
 	// stalled-<n>-<run> for a task stalled at verifying, naming the run of
@@ -173,14 +161,6 @@ type waitItem struct {
 	// issue.
 	Created time.Time
 	Comment int64
-	// Plan and Index place a plan's approval in the plan its issue was
-	// filed from (#270, SPEC §9.4, Plan order): Plan is that plan's
-	// issue number and Index the item's number in it, as 2 for S2, both
-	// from the issue's origin marker (state.Issue.Origin, waitPlanOrder).
-	// waitRank lists the approvals of one plan together, in item order.
-	// They're 0 for every other item, and for an issue with no origin
-	// marker, such as an epic, which ranks alone.
-	Plan, Index int
 	// Children are the children a finished story's record names (waitDone,
 	// #278), in its order, and nil for every other item. waitFind doesn't
 	// know whether they're closed, so it finds the item whatever they are,
@@ -279,13 +259,6 @@ type waitInput struct {
 	// that an open issue blocks, as its visit read them (Daemon.humanBlocked,
 	// #287), and unset for any other issue.
 	Blocked bool
-	// Addendum is the ID of the clean addendum comment on S's story that
-	// names S, a follow-up waiting at intake, as the story's snapshot the
-	// daemon holds shows it (followUpAddendumOf), at no request, or 0 for
-	// none: for a follow-up with no parent, or whose story the daemon
-	// doesn't hold or has no clean addendum for it, and for any other
-	// issue (Daemon.digestCacheSet).
-	Addendum int64
 	// PR is S's PR, the pr= of its latest move into pr-open that names
 	// one (taskPR), as the poll last listed it, if the App opened it, or
 	// nil (Daemon.prOfDigest).
@@ -325,10 +298,6 @@ type waitInput struct {
 //   - at planning, a question round in the same way, when that latest
 //     transition is a planner round (planRoundMove, #253). Its key and
 //     rank are an interviewer round's, as the rounds share one numbering;
-//   - at plan-review, a plan's approval (#270): of the latest plan
-//     revision, or, with no clean one, of none. One that can't be approved
-//     yet says why, a reason a line (waitPlanApprovalLines). It's placed
-//     in its plan's order (waitPlanOrder);
 //   - at needs-human, a human task (#287, SPEC §9.6's row), when it is
 //     one (waitHumanTask) and no open issue blocks it (in.Blocked). It
 //     links the issue, whose body says what to do (waitHumanLines);
@@ -366,9 +335,6 @@ type waitInput struct {
 //     plan revision's children stands (waitDoneChildren), whether or not
 //     they're closed: the digest and assignment judge that on each pass
 //     (Daemon.digestDoneStands). It links the issue;
-//   - at intake, a follow-up waiting for its approval (SPEC §10.2), when
-//     a 👍 would approve it (followUpApprovable). It links its addendum on
-//     its story, in.Addendum, or with none the issue (waitFollowUpLines);
 //   - at intake with no stage label, a flag: when the latest triage
 //     marker has verdict=ask, as FlagByReaction answers it.
 //
@@ -440,10 +406,6 @@ func waitFind(in waitInput) ([]waitItem, error) {
 		}
 		lines = append(lines, waitLine{Text: reply})
 		add(waitQuestion, strconv.Itoa(round), comment, lines)
-	case is.Stage == state.PlanReview:
-		rev, comment, lines := waitPlanApprovalLines(in, is)
-		add(waitPlanApproval, strconv.Itoa(rev), comment, lines)
-		items[len(items)-1].Plan, items[len(items)-1].Index = waitPlanOrder(is.Origin)
 	case waitHumanTask(is) && !in.Blocked:
 		// An issue has one human task at most: its key is human-<n>.
 		add(waitHuman, "", state.BodyID, waitHumanLines(in))
@@ -490,15 +452,6 @@ func waitFind(in waitInput) ([]waitItem, error) {
 		items[len(items)-1].Key = fmt.Sprintf("%s-%d", waitKeyPrefix[waitDone], s.Number)
 		items[len(items)-1].Children = children
 		items[len(items)-1].Moved = is.TransitionComment
-	case followUpApprovable(s, is):
-		// An issue is one follow-up at most: its key is followup-<n>. It
-		// links its clean addendum, on its story, if there is one.
-		add(waitFollowUp, "", state.BodyID, waitFollowUpLines(in, is))
-		it := &items[len(items)-1]
-		it.Key = fmt.Sprintf("%s-%d", waitKeyPrefix[waitFollowUp], s.Number)
-		if in.Addendum != 0 {
-			it.Link, it.Comment = waitLink(in.Owner, in.Repo, s.Parent, in.Addendum), in.Addendum
-		}
 	case is.Stage == state.Intake && stageOf(s) == "" && is.Triage.Verdict == triageAsk:
 		lines := []waitLine{{Text: "Triage flagged this issue: should issuedog handle it?"}}
 		heading := fmt.Sprintf("### Should issuedog handle #%d?", s.Number)
@@ -525,7 +478,7 @@ const waitReplyThumb = "Reply in plain words, or react 👍 to the round comment
 
 // waitKeyPrefix starts each kind's key.
 var waitKeyPrefix = map[waitKind]string{waitError: "err", waitHold: "hold", waitApproval: "rev", waitQuestion: "q", waitFlag: "flag",
-	waitPlanApproval: "plan", waitHuman: "human", waitDone: "done", waitHandoff: "handoff", waitFollowUp: "followup", waitPR: "pr",
+	waitHuman: "human", waitDone: "done", waitHandoff: "handoff", waitPR: "pr",
 	waitStalled: "stalled", waitDropped: "dropped"}
 
 // waitLink is the link to comment id on issue n, or to the issue itself
@@ -632,81 +585,6 @@ func waitTypeWhy(s *github.Snapshot, is state.Issue, next state.Stage, trigger s
 		return []string{fmt.Sprintf("an issue of its type doesn't go on to `%s` on approval", next)}
 	}
 	return nil
-}
-
-// waitPlanApprovalLines returns the plan's approval at plan-review (#270):
-// the latest plan revision's number, or 0 with no clean one, the comment
-// to link (the plan comment, or else the transition's), and its lines.
-// The reasons it can't be approved yet are state.PlanApproval's, in its
-// order, then the type's, as at spec-review (waitTypeWhy). A plan that
-// can't be approved as it stands, with no clean revision, a hidden one or
-// one whose comment changed, needs a new plan, which only a planner run
-// posts: the daemon doesn't repost one (SPEC §7.4). So the last line
-// says that sending it back gets one. A dirty body stays dirty through a
-// new plan, as nothing at planning or plan-review rewrites it (SPEC
-// §7.4), so then the last line says instead what clears it, as /approve's
-// rejection does (planDirtyClears, #331): moving the issue to clarifying,
-// where the interviewer's new spec replaces the edit, and then a new plan,
-// which also stands in for the new plan the other reasons need. For a
-// story with a parent, which the interviewer never rewrites (SPEC §9.1),
-// it's an approved revision of the parent's plan that changes the story,
-// which rewrites its body and sends it back to planning (SPEC §6.4, #525),
-// named as planDirtyParent names it, with its repo if that isn't this one.
-// The App plans only this repo's issues, so for a parent in another repo
-// it says that plan can't be revised from here instead (#638).
-func waitPlanApprovalLines(in waitInput, is state.Issue) (int, int64, []waitLine) {
-	s := in.S
-	latest, reasons := state.PlanApproval(s, in.AppSlug, in.Dirt.Has)
-	lines := []waitLine{{Text: "The plan waits for review, with no clean revision to approve."}}
-	comment := is.TransitionComment
-	if latest.Comment != 0 {
-		lines[0].Text = fmt.Sprintf("Revision %d of the plan, `%s`, waits for approval.", latest.Rev, latest.Hash)
-		comment = latest.Comment
-	}
-	var why []string
-	renew := false // only a new plan can be approved
-	dirty := false // only a new spec, then a new plan, can be approved
-	for _, r := range reasons {
-		switch r {
-		case state.PlanNoRevision:
-			// The only plan comment may have been made dirty or deleted,
-			// not just never posted (#267's verify).
-			why = append(why, "there's no clean plan revision to approve: none was posted, or it was edited without approval or deleted")
-			renew = true
-		case state.PlanHidden:
-			why = append(why, fmt.Sprintf("a comment of mine after plan revision %d was edited without approval or deleted, so it may hide a newer revision", latest.Rev))
-			renew = true
-		case state.PlanChanged:
-			why = append(why, fmt.Sprintf("the comment of plan revision %d changed after it was posted, so it no longer matches `%s`", latest.Rev, latest.Hash))
-			renew = true
-		case state.PlanBodyDirty:
-			why = append(why, "the issue description has an edit that wasn't approved (see the note on it)")
-			dirty = true
-		}
-	}
-	why = append(why, waitTypeWhy(s, is, state.Planned, state.TriggerPlanApproved)...)
-	for _, w := range why {
-		lines = append(lines, waitLine{Text: "It can't be approved yet: " + w + "."})
-	}
-	if len(why) == 0 {
-		lines = append(lines, waitLine{Text: "React 👍 to the plan comment, or post `/approve`, to approve it."})
-	}
-	back := "Post `/revise <notes>`, or any other comment, to send it back."
-	switch p := planDirtyParent(s, is.Item); {
-	case dirty && p.elsewhere:
-		back = fmt.Sprintf("The description is its item of %s's plan, which can't be revised from here, as it's in another repo. "+
-			"Sending the plan back won't clear the edit.", p.ref)
-	case dirty && p.ref != "":
-		back = fmt.Sprintf("Get a revision of %s's plan that changes the issue to clear the edit, as by moving %s to `stage:planning`: "+
-			"once that's approved, it rewrites the description, which replaces the edit, and then the issue gets a new plan. "+
-			"Sending the plan back won't clear it.", p.ref, p.ref)
-	case dirty:
-		back = "Move the issue to `stage:clarifying` to clear the edit: that gets a new spec from the interviewer, " +
-			"which replaces it, and then a new plan. Sending the plan back won't clear it."
-	case renew:
-		back = "Post `/revise <notes>`, or any other comment, to send it back and get a new plan."
-	}
-	return latest.Rev, comment, append(lines, waitLine{Text: back})
 }
 
 // waitHumanTask reports whether is is a human task at needs-human (SPEC
@@ -1092,26 +970,6 @@ func waitDroppedLines(s *github.Snapshot, is state.Issue, p listedPR) []waitLine
 	}
 }
 
-// waitFollowUpLines returns the lines of a follow-up waiting at intake for
-// its approval (SPEC §9.4, §10.2), whose state is is: that it waits, naming
-// the issue whose verify found it, from its origin marker, then how to
-// approve it, and that closing it drops it. A 👍 on its addendum approves
-// it only on a clean one on its story (FollowUpByReaction), in.Addendum,
-// which the item then links. With none, the lines name only a 👍 on the
-// issue, which the item links. Every line is this file's own words, with
-// only numbers in them.
-func waitFollowUpLines(in waitInput, is state.Issue) []waitLine {
-	approve := "React 👍 to the issue to approve it, and it goes to `ready`."
-	if in.Addendum != 0 {
-		approve = fmt.Sprintf("React 👍 to its addendum on #%d, or to the issue, to approve it, and it goes to `ready`.", in.S.Parent)
-	}
-	return []waitLine{
-		{Text: fmt.Sprintf("A follow-up the verifier found on #%d waits for your approval.", is.Origin.Verify)},
-		{Text: approve},
-		{Text: "Close the issue to drop it."},
-	}
-}
-
 // waitDoneChildren returns the children of in.S, an issue at planned
 // with state is, for its finished story's item (#278, SPEC §9.4, Finished
 // story): those the clean record of its approved plan revision's children
@@ -1150,27 +1008,6 @@ func waitDoneLines(children []int) []waitLine {
 		{Text: "Every child of this story is closed, so it waits for story verification, which runs by hand for now. Close it once that passes."},
 		{Text: those},
 	}
-}
-
-// waitPlanItemRE is a plan item's ID, as the planner's schema has it: S
-// for a story or T for a task, then its number in the plan, from 1.
-var waitPlanItemRE = regexp.MustCompile(`^[ST]([1-9][0-9]{0,8})$`)
-
-// waitPlanOrder returns the plan and item index of a plan's approval on
-// an issue with origin o (waitItem.Plan, waitItem.Index): o's plan, and
-// its item's number. With no origin, or an item ID that isn't a plan
-// item's, it's 0 and 0, and the item ranks alone.
-func waitPlanOrder(o state.Origin) (int, int) {
-	m := waitPlanItemRE.FindStringSubmatch(o.Item)
-	if o.Plan == 0 || m == nil {
-		return 0, 0
-	}
-	// At most 9 digits, so it always fits.
-	index, err := strconv.Atoi(m[1])
-	if err != nil {
-		return 0, 0
-	}
-	return o.Plan, index
 }
 
 // holdItemTrigger is one open discussion trigger on a hold item's issue
@@ -1451,14 +1288,6 @@ func waitQuestions(body, heading string, n int, missing string) []waitLine {
 // Each issue has one parent, so the walk down from an issue meets each
 // issue below it once, unless the parents loop back to the issue itself,
 // which GitHub shouldn't allow: the walk stops there.
-//
-// A plan's approvals with the same Plan form a group (#270, SPEC §9.4,
-// Plan order): the stories one plan filed are listed together, in the
-// plan's item order (Index), whatever their priorities. The group sits
-// where its best member would rank on its own by the rules above, and
-// within it, members go by Index, then by those rules, so the order stays
-// total. Every item outside a group ranks as it did, and an approval with
-// no Plan, such as an epic's, ranks on its own.
 func waitRank(items []waitItem, snaps map[int]*github.Snapshot) {
 	children := map[int][]int{}
 	for n, s := range snaps {
@@ -1491,25 +1320,8 @@ func waitRank(items []waitItem, snaps map[int]*github.Snapshot) {
 			items[i].Unblocks += k.Blocking
 		}
 	}
-	// SPEC §9.4's order of two items on their own.
-	q3a := func(a, b waitItem) int {
+	slices.SortFunc(items, func(a, b waitItem) int {
 		return cmp.Or(cmp.Compare(b.Unblocks, a.Unblocks), cmp.Compare(a.Kind.rank(), b.Kind.rank()), cmp.Compare(a.Priority, b.Priority),
 			a.Created.Compare(b.Created), cmp.Compare(a.Issue, b.Issue), cmp.Compare(a.Comment, b.Comment), cmp.Compare(a.Key, b.Key))
-	}
-	best := map[int]waitItem{} // each group's best member, by Plan
-	for _, it := range items {
-		if b, ok := best[it.Plan]; it.Plan != 0 && (!ok || q3a(it, b) < 0) {
-			best[it.Plan] = it
-		}
-	}
-	// place is where it ranks: as its group's best member, or as itself.
-	place := func(it waitItem) waitItem {
-		if it.Plan != 0 {
-			return best[it.Plan]
-		}
-		return it
-	}
-	slices.SortFunc(items, func(a, b waitItem) int {
-		return cmp.Or(q3a(place(a), place(b)), cmp.Compare(a.Plan, b.Plan), cmp.Compare(a.Index, b.Index), q3a(a, b))
 	})
 }

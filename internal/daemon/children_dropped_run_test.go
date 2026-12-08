@@ -17,10 +17,46 @@ import (
 	"github.com/mertenvg/issuedog/internal/state"
 )
 
-// A dropped task's run (SPEC §6.4, §8.2, #369): an approved revision that
-// drops a task whose run's result is still waiting to be applied closes
-// the task as not planned, like any other, and the result is dropped on
-// the closed issue, uncounted, with nothing of it written there.
+// A dropped task's run (SPEC §6.4, §8.2, #369): a revision that drops a
+// task whose run's result is still waiting to be applied closes the task
+// as not planned, like any other, once its plan comment, the move to
+// planned, is applied, and the result is dropped on the closed issue,
+// uncounted, with nothing of it written there.
+
+// droppedRunStory is changedStoryWith's story, brought back to planning
+// by the owner, and its children, T2's picked up and at in-progress, with
+// edit, if set, applied, but with no revision posted yet: droppedRunPlan
+// posts it. The writes are forgotten.
+func droppedRunStory(t testing.TB, f *githubtest.Fake, edit func(*githubtest.Fake, changedIDs)) changedIDs {
+	t.Helper()
+	r := changedIDs{revIDs: revStory(t, f, revByOwner)}
+	first := func(n int, stage string) {
+		f.AddComment(n, app, fmt.Sprintf("Created.\n\n<!-- issuedog:transition from=intake to=%s event=p%d -->", stage, r.approve))
+	}
+	first(r.t2, "ready")
+	f.AddComment(r.t2, app, "Picked up.\n\n<!-- issuedog:transition from=ready to=in-progress run=i1 -->")
+	f.RemoveLabel(r.t2, app, "stage:ready")
+	f.AddLabel(r.t2, app, "stage:in-progress")
+	f.AddLabel(r.t2, "owner", "priority:p3")
+	f.AddLabel(r.t2, app, "model:opus")
+	f.EditBody(r.t3, app, "The human task.\n\n<!-- issuedog:origin plan=#1 rev=1 item=T3 human=1 -->")
+	f.SetParent(r.t3, r.n) // creation links each child in the pass that files it
+	first(r.t3, "needs-human")
+	if edit != nil {
+		edit(f, r)
+	}
+	f.ForgetWrites()
+	return r
+}
+
+// droppedRunPlan posts droppedRunRevision on r's story as the planner
+// posts it, plan revision 2's comment, the move from planning to planned,
+// which the next pass applies, and returns its ID.
+func droppedRunPlan(t testing.TB, f *githubtest.Fake, r changedIDs) int64 {
+	t.Helper()
+	return revMove(t, f, r.n, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p2"},
+		PlanRev: 2, Text: planText(r.n, 2), Markers: []github.Marker{changedPlanData(t, droppedRunRevision(t))}})
+}
 
 // droppedRunRevision is the golden story revision with T2 dropped rather
 // than changed, so the task picked up at in-progress, T2's child, is
@@ -73,14 +109,15 @@ func (s *droppedRunStage) Apply(ctx context.Context, a *daemon.Applier, r daemon
 	return nil
 }
 
-// Through the loop: a pass with no approval handler runs T2's child, at
-// in-progress, and its result fails to apply, its move written or not,
-// so the lease waits. Then the owner's 👍 on the revision that drops T2
-// is handled, by the same daemon, or by a new one on the same state
-// directory, as after a restart: the next pass closes T2's child as not
-// planned, and its waiting result is dropped, uncounted, with no write of
-// it on the closed issue: not its move, if it wasn't written, nor its
-// follow-up. The lease and the run's files go, and no run starts again.
+// Through the loop: a pass, with the story at planning, runs T2's child,
+// at in-progress, and its result fails to apply, its move written or not,
+// so the lease waits. Then the planner's revision that drops T2 is posted
+// as the move to planned, and the next pass, by the same daemon, or by a
+// new one on the same state directory, as after a restart, applies it: it
+// closes T2's child as not planned, and its waiting result is dropped,
+// uncounted, with no write of it on the closed issue: not its move, if it
+// wasn't written, nor its follow-up. The lease and the run's files go,
+// and no run starts again.
 func TestChildrenDroppedRunResult(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct{ before, restart bool }{
@@ -92,7 +129,7 @@ func TestChildrenDroppedRunResult(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newFake(t)
-			r := changedStoryWith(t, f, false, nil, changedPlanData(t, droppedRunRevision(t)))
+			r := droppedRunStory(t, f, nil)
 			o, root := newOrigin(t), t.TempDir()
 			o.commit(config.Path, "types: labels\nmodels: {allowed: [opus]}\n") // the model revision 1 gave T2
 			// The story's branch, as T2's child has been in-progress: with
@@ -122,7 +159,7 @@ func TestChildrenDroppedRunResult(t *testing.T) {
 			if tt.restart {
 				g = newDroppedRig(&droppedRunStage{before: tt.before, failed: true})
 			}
-			g.d.Step.Reactions = daemon.ApproveByReaction(g.d.Step.CurrentTrust())
+			droppedRunPlan(t, f, r)
 			g.d.Step.Models = g.d.CurrentModels
 			g.pass()
 			t2 := f.State().Issues[r.t2-1]

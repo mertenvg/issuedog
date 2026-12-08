@@ -545,7 +545,7 @@ func TestDigestRenderBodyMentions(t *testing.T) {
 // none, as with no triggers at all, gets none.
 func TestDigestRenderKinds(t *testing.T) {
 	t.Parallel()
-	for k, want := range map[waitKind]bool{waitError: true, waitHold: false, waitApproval: false, waitPlanApproval: false, waitQuestion: false, waitFlag: false, waitHuman: false, waitFollowUp: false, waitPR: true, waitStalled: true, waitDropped: true, waitKind(13): true} {
+	for k, want := range map[waitKind]bool{waitError: true, waitHold: false, waitApproval: false, waitQuestion: false, waitFlag: false, waitHuman: false, waitPR: true, waitStalled: true, waitDropped: true, waitKind(13): true} {
 		if got := digestRenderMentions(waitItem{Kind: k}); got != want {
 			t.Errorf("digestRenderMentions(%s) = %v, want %v", k, got, want)
 		}
@@ -567,8 +567,8 @@ func TestDigestRenderKinds(t *testing.T) {
 			}
 		}
 	}
-	for k, want := range map[waitKind]string{waitError: "State error", waitHold: "Discussion hold", waitApproval: "Approval", waitPlanApproval: "Plan approval", waitQuestion: "Question round",
-		waitFlag: "Triage flag", waitHuman: "Human task", waitFollowUp: "Follow-up", waitPR: "Pull request", waitStalled: "Stalled task", waitDropped: "Dropped with an open PR", waitKind(13): "Item (kind13)"} {
+	for k, want := range map[waitKind]string{waitError: "State error", waitHold: "Discussion hold", waitApproval: "Approval", waitQuestion: "Question round",
+		waitFlag: "Triage flag", waitHuman: "Human task", waitPR: "Pull request", waitStalled: "Stalled task", waitDropped: "Dropped with an open PR", waitKind(13): "Item (kind13)"} {
 		if got := digestRenderKindName(k); got != want {
 			t.Errorf("digestRenderKindName(%d) = %q, want %q", k, got, want)
 		}

@@ -57,7 +57,7 @@ var (
 // commands are the known commands, each with the stages it applies at. Nil
 // means any stage.
 var commands = map[string][]Stage{
-	"approve": {SpecReview, PlanReview}, "revise": {SpecReview, PlanReview}, "done": {NeedsHuman},
+	"approve": {SpecReview}, "revise": {SpecReview}, "done": {NeedsHuman},
 	"hold": nil, "resume": nil, "priority": nil, "model": nil, "effort": nil,
 	// A code owner's answer to a flag, or a way past triage (SPEC §6.2,
 	// §9.2): /track admits the issue, and /ignore leaves it to people.
@@ -167,9 +167,8 @@ func (c Command) setting() bool {
 // commands, and that no cmd or reply marker names. At clarifying, those are
 // this round's answers (SPEC §9.2), after the revision
 // request that sent the spec back, if one did, as the notes (SPEC §7.4). At
-// planning, they are comments posted after the approval, or after the
-// revision request that sent the plan back, if one did, as the notes, first
-// (SPEC §7.4), and the answers to the planner's round. A hold keeps the
+// planning, they are comments posted after the approval (SPEC §7.4), and
+// the answers to the planner's round. A hold keeps the
 // round it came in (HeldStack.Seen), so after one they include what was
 // posted while the issue was held, and the notes (Notes). It's only right
 // after a successful daemon Step.Run on s, which posts a lost reply again:
@@ -188,10 +187,9 @@ func (is Issue) Inputs(s *github.Snapshot, counts func(github.Comment) bool) []g
 	return in
 }
 
-// Notes returns the ID of the comment whose revision request sent the spec or
-// the plan back, if the latest transition did so, keyed by the comment: from
-// spec-review to clarifying, read at clarifying, or from plan-review to
-// planning, read at planning (SPEC §7.4). It looks through a hold at that
+// Notes returns the ID of the comment whose revision request sent the spec
+// back, if the latest transition did so, keyed by the comment: from
+// spec-review to clarifying, read at clarifying (SPEC §7.4). It looks through a hold at that
 // stage, which keeps the round (SPEC §5): through the move into held, any
 // held → held marker, and the move back to the stage that keeps the round
 // (heldStackThrough). A reply marker naming the comment, as for an edit made
@@ -218,8 +216,8 @@ func (is Issue) Notes() int64 {
 }
 
 // sendsBack reports whether a move from from to to sends a revision back
-// (SPEC §7.4): the spec from spec-review to clarifying, or the plan from
-// plan-review to planning.
+// (SPEC §7.4): the spec, from spec-review to clarifying. Nothing sends a
+// plan back, as there's no plan review.
 func sendsBack(from, to Stage) bool {
-	return (from == SpecReview && to == Clarifying) || (from == PlanReview && to == Planning)
+	return from == SpecReview && to == Clarifying
 }

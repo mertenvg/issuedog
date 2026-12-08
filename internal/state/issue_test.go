@@ -370,6 +370,32 @@ func TestCreatedRecord(t *testing.T) {
 	}
 }
 
+// RecordedChildren names every child of each revision's clean record,
+// but none of a dirty record's, someone else's, or one that doesn't read
+// back (#1212).
+func TestRecordedChildren(t *testing.T) {
+	t.Parallel()
+	two := []github.Author{appBot, appBot}
+	for _, tt := range []struct {
+		name  string
+		s     *github.Snapshot
+		dirty func(int64) bool
+		want  map[int]bool
+	}{
+		{"two revisions", snap("", two, "<!-- issuedog:created rev=1 children=12,13 -->", "<!-- issuedog:created rev=2 children=13,20 -->"), clean,
+			map[int]bool{12: true, 13: true, 20: true}},
+		{"a dirty one", snap("", two, "<!-- issuedog:created rev=1 children=12 -->", "<!-- issuedog:created rev=2 children=20 -->"), dirtyIDs(2),
+			map[int]bool{12: true}},
+		{"someone else's", snap("", []github.Author{mallory}, "<!-- issuedog:created rev=1 children=12 -->"), clean, map[int]bool{}},
+		{"one that doesn't read back", snap("", []github.Author{appBot}, "<!-- issuedog:created rev=1 children=12,x -->"), clean, map[int]bool{}},
+		{"children=none", snap("", []github.Author{appBot}, "<!-- issuedog:created rev=1 children=none -->"), clean, map[int]bool{}},
+	} {
+		if got := RecordedChildren(Derive(tt.s, slug, tt.dirty)); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: RecordedChildren = %v; want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
 // FiledRecord reads the latest clean filed record of a run's pass, as
 // CreatedRecord reads a plan's: not a dirty one, nor another run's, nor
 // one whose follow-ups don't all read back as numbers above 0, nor one of
@@ -931,5 +957,30 @@ func TestDeriveFailureOrigin(t *testing.T) {
 	}
 	if failure := (Origin{Story: 625, Tip: failureTip}); !failure.Any() {
 		t.Errorf("Any of %+v = false, want true", failure)
+	}
+}
+
+// FiledRecordMarker gives the index of the record FiledRecord reads: the
+// latest clean one of the run that reads back, past an earlier record of
+// the same run, and not a later one of another run or one that doesn't
+// read back.
+func TestFiledRecordMarker(t *testing.T) {
+	t.Parallel()
+	const (
+		first  = "<!-- issuedog:filed run=r1 children=12,13 -->"
+		second = "<!-- issuedog:filed run=r1 children=12,14 -->"
+		other  = "<!-- issuedog:filed run=r2 children=15 -->"
+		bad    = "<!-- issuedog:filed run=r1 children=x -->"
+	)
+	app := []github.Author{appBot, appBot, appBot, appBot}
+	is := Derive(snap("", app, first, second, other, bad), slug, clean)
+	if i, ok := FiledRecordMarker(is, "r1"); !ok || is.Markers[i].Fields["children"] != "12,14" {
+		t.Errorf("FiledRecordMarker(r1) = %d, %v; want the second record's", i, ok)
+	}
+	if i, ok := FiledRecordMarker(is, "r2"); !ok || is.Markers[i].Fields["children"] != "15" {
+		t.Errorf("FiledRecordMarker(r2) = %d, %v; want r2's record", i, ok)
+	}
+	if i, ok := FiledRecordMarker(is, "r3"); ok {
+		t.Errorf("FiledRecordMarker(r3) = %d, %v; want none", i, ok)
 	}
 }

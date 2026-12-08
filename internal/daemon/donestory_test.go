@@ -38,7 +38,7 @@ func doneParent(t testing.TB, f *githubtest.Fake, typ string, k childPlan) {
 		t.Fatalf("comment 1002 is no plan revision: %q", f.State().Issues[0].Comments[1].Body)
 	}
 	r := f.AddReaction(1002, "owner", "+1")
-	moveOn(t, f, 1, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanApproved, Key: state.Key{Field: "cmd", ID: fmt.Sprintf("r%d", r)},
+	moveOn(t, f, 1, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanReviewEnded, Key: state.Key{Field: "cmd", ID: fmt.Sprintf("r%d", r)},
 		Fields: map[string]string{"rev": "1", "body": hash, "seen": "1002"}}, 1004)
 }
 

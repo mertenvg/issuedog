@@ -161,9 +161,11 @@ func oneDataMarker(c github.Comment, appSlug, kind, version string) (github.Mark
 // Story, the story's number, which are empty for a task with no parent;
 // the checks' results on them, each of verify.commands; and Decisions,
 // the decisions recorded on the task, each rendered and numbered as its
-// body's Decisions section lists it, "D<n>. ...". Failed is set
-// for a head someone else pushed that fails verify (personBack): Head is
-// that head, and nothing but the summary, Decisions and Story is read.
+// body's Decisions section lists it, "D<n>. ..."; and FollowUps, the
+// follow-ups the task's clean filed records name, in record order, each
+// once. Failed is set for a head someone else pushed that fails verify
+// (personBack): Head is that head, and nothing but the summary,
+// Decisions, FollowUps and Story is read.
 type prSource struct {
 	Task         int
 	Story        int
@@ -176,7 +178,16 @@ type prSource struct {
 	Results      []verify.CommandResult
 	VerifierLink string
 	Decisions    []string
+	FollowUps    []prFollowUp
 	Failed       bool
+}
+
+// prFollowUp is one follow-up a PR lists (SPEC §11.5): its number, and its
+// title as its filed record's line gives it, or "" when that line doesn't
+// read back.
+type prFollowUp struct {
+	Number int
+	Title  string
 }
 
 // renderPRTitle is the PR's title (SPEC §11.5): the implementer's
@@ -215,13 +226,16 @@ const (
 // changed, Why and Tests from the implementer's summary, Decisions, a
 // bullet for each decision recorded on the task, or "None.", Results, a table
 // of each of verify.commands and its result, then a row saying rules 2 to
-// 7 passed, then the verifier's notes, and last a line naming the head
+// 7 passed, then the verifier's notes, then Follow-ups, a line for each
+// follow-up filed from the task's passes, or "None." (prFollowUps), and
+// last a line naming the head
 // verified and main's SHA, or for a task in a story its story branch and
 // tip, and linking the verifier's comment. A move
 // with no pr-text has a line saying the summary isn't on the issue in place
 // of What changed, Why and Tests. A head that fails verify (prSource.Failed)
 // has a line naming it in place of Results, saying its check has the
-// findings, and no notes, and isn't said to be verified.
+// findings, and no notes, and isn't said to be verified, but still has
+// Follow-ups.
 //
 // Each agent field is made safe as a comment's is (block, inline), then its
 // issue references are defused (defuseRefs), so on a squash merge, whose
@@ -234,7 +248,7 @@ const (
 // GitHub's limit, has the notes left out, or if that's not enough, the
 // summary, or both, each for a line saying so and linking its comment, or
 // else the decisions too, for a line pointing to the task's Decisions
-// heading, so the PR always opens.
+// heading, so the PR always opens. Follow-ups is never left out.
 func renderPRBody(src prSource) string {
 	for _, cut := range []struct{ summary, notes bool }{{false, false}, {false, true}, {true, false}, {true, true}} {
 		if body := prBody(src, cut.summary, cut.notes, false); textLen(body) <= maxText {
@@ -282,7 +296,7 @@ func prBody(src prSource, cutSummary, cutNotes, cutDecisions bool) string {
 	}
 	parts = append(parts, decisionsHeading+"\n\n"+section)
 	if src.Failed {
-		parts = append(parts, "## Results\n\n"+fmt.Sprintf(prFailed, src.Head), "## Verifier notes\n\n"+prNoNotes)
+		parts = append(parts, "## Results\n\n"+fmt.Sprintf(prFailed, src.Head), "## Verifier notes\n\n"+prNoNotes, prFollowUps(src.FollowUps))
 		return github.Escape(strings.Join(parts, "\n\n"))
 	}
 	parts = append(parts, "## Results\n\n"+prResults(src.Results))
@@ -290,9 +304,26 @@ func prBody(src prSource, cutSummary, cutNotes, cutDecisions bool) string {
 	if cutNotes {
 		notes = fmt.Sprintf(prCutNotes, src.VerifierLink)
 	}
-	parts = append(parts, "## Verifier notes\n\n"+notes,
+	parts = append(parts, "## Verifier notes\n\n"+notes, prFollowUps(src.FollowUps),
 		fmt.Sprintf("Verified at `%s`, against %s: %s", src.Head, VerifyTarget{Branch: src.Base, SHA: src.Main}.label(), src.VerifierLink))
 	return github.Escape(strings.Join(parts, "\n\n"))
+}
+
+// prFollowUps is the PR's Follow-ups (SPEC §11.5): a line for each of
+// followUps, "- #812: title", or "- #812" for one with no title, or
+// "None.". A title is the verifier's text, so it's made safe (inline) and
+// its issue references defused, but the number is the daemon's, so it's
+// left a link. The caller escapes the whole.
+func prFollowUps(followUps []prFollowUp) string {
+	var lines []string
+	for _, f := range followUps {
+		line := fmt.Sprintf("- #%d", f.Number)
+		if title := defuseRefs(inline(f.Title)); title != "" {
+			line += ": " + title
+		}
+		lines = append(lines, line)
+	}
+	return "## Follow-ups\n\n" + orNone(strings.Join(lines, "\n"))
 }
 
 // prResults is the checks' results, as the PR's Results (SPEC §11.5) and

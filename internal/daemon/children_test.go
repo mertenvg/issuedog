@@ -27,9 +27,9 @@ import (
 	"github.com/mertenvg/logr/v2"
 )
 
-// Creating each child of an approved plan once, linked under its parent
-// and at its first stage (#276): ChildrenVisit, after step 1 on the
-// parent, in the pass that approves the plan or skips its review.
+// Creating each child of a plan once, linked under its parent and at its
+// first stage (#276): ChildrenVisit, after step 1 on the parent, in the
+// pass that reads the plan comment's move to planned.
 
 // childPlan is a parent and the plan it gets: its type, internal/agent's
 // golden planner output its plan comes from, with its first items items,
@@ -130,14 +130,11 @@ func atPlanning(k childPlan, more func(t testing.TB, f *githubtest.Fake)) func(t
 }
 
 // planOfK posts k's plan, revision 1, on issue 1 as comment 1002, with the
-// planner's move to: plan-review, or planned when it skips review.
+// planner's move to: planned, or plan-review as before plan review ended
+// (legacyPlanMove).
 func planOfK(t testing.TB, f *githubtest.Fake, k childPlan, to state.Stage) {
 	t.Helper()
-	trigger := state.TriggerPlanValid
-	if to == state.Planned {
-		trigger = state.TriggerPlanNoReview
-	}
-	moveOn(t, f, 1, daemon.Move{To: to, Trigger: trigger, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1,
+	moveOn(t, f, 1, daemon.Move{To: to, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1,
 		Text: planText(1, 1), Markers: []github.Marker{planData(t, k)}}, 1002)
 }
 
@@ -145,7 +142,7 @@ func planOfK(t testing.TB, f *githubtest.Fake, k childPlan, to state.Stage) {
 // then more.
 func planAtReview(k childPlan, more func(t testing.TB, f *githubtest.Fake)) func(testing.TB) *githubtest.Fake {
 	return atPlanning(k, func(t testing.TB, f *githubtest.Fake) {
-		planOfK(t, f, k, state.PlanReview)
+		planOfK(t, f, k, state.Planned)
 		more(t, f)
 	})
 }
@@ -344,35 +341,48 @@ func noSearch(t *testing.T, f *githubtest.Fake) {
 	}
 }
 
-// An approval by 👍 or /approve, or a planner's move that skips review,
-// creates every item's child in the same pass: with its title, body,
-// labels and type, linked under the parent in plan order, and with one
-// first move to its first stage. A pass that crashes before or after any
-// write, on either kind of repo, leaves the same children when run again,
-// and no request goes to the search API.
+// A plan comment that moves the issue to planned, an epic's or a story's,
+// creates every item's child in the pass that reads it, keyed by the
+// comment that holds the move, 1002: with its title, body, labels and
+// type, linked under the parent in plan order, and with one first move to
+// its first stage. A trusted 👍 on the plan comment, or an /approve after
+// it, writes no other move into planned, as there's no plan review: the
+// /approve gets the reply that it applies only at spec-review. A pass that
+// crashes before or after any write, on either kind of repo, leaves the
+// same children when run again, and no request goes to the search API.
 func TestChildrenCreated(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name  string
 		k     childPlan
 		setup func(testing.TB) *githubtest.Fake
+		reply string // a reply issue 1 must have, if set
 	}{
-		{"a 👍 on an epic's plan, on a labels repo", twoStories, planAtReview(twoStories, thumbsUp)},
-		{"an /approve of an epic's plan, on a labels repo", twoStories, planAtReview(twoStories, func(t testing.TB, f *githubtest.Fake) {
+		{"an epic's plan with the owner's 👍, on a labels repo", twoStories, planAtReview(twoStories, thumbsUp), ""},
+		{"an epic's plan with the owner's /approve after it, on a labels repo", twoStories, planAtReview(twoStories, func(t testing.TB, f *githubtest.Fake) {
 			post(t, f, 1003, "owner", "/approve")
-		})},
-		{"a 👍 on a story's plan with a human task, on an issue-types repo", threeTasks, planAtReview(threeTasks, thumbsUp)},
-		{"a story's plan that skips review, on an issue-types repo", threeTasks, atPlanning(threeTasks, func(t testing.TB, f *githubtest.Fake) {
+		}), rejected("/approve", "wrong stage: `/approve` applies only at `spec-review`, and this issue is at `planned`", "1003")},
+		{"a story's plan with a human task and the owner's 👍, on an issue-types repo", threeTasks, planAtReview(threeTasks, thumbsUp), ""},
+		{"a story's plan, moved to planned in its plan comment, on an issue-types repo", threeTasks, atPlanning(threeTasks, func(t testing.TB, f *githubtest.Fake) {
 			planOfK(t, f, threeTasks, state.Planned)
-		})},
+		}), ""},
+		{"an epic's plan, moved to planned in its plan comment, on a labels repo", twoStories, atPlanning(twoStories, func(t testing.TB, f *githubtest.Fake) {
+			planOfK(t, f, twoStories, state.Planned)
+		}), ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			githubtest.Replay(t, tt.setup, childrenPass(t, tt.k))
 			f := run(t, tt.setup, childrenPass(t, tt.k))
 			checkChildren(t, f, tt.k)
+			if ids, _ := childrenCrashPlanMoves(t, f); !slices.Equal(ids, []int64{1002}) {
+				t.Errorf("issue 1's moves into planned with plan revision 1 are %v, want only the plan comment's, 1002", ids)
+			}
 			if got := f.State().Issues[0].Labels; !slices.Contains(got, "stage:planned") {
 				t.Errorf("issue 1 is labelled %v, want stage:planned", got)
+			}
+			if tt.reply != "" && !slices.ContainsFunc(f.State().Issues[0].Comments, func(c githubtest.CommentState) bool { return c.Body == tt.reply }) {
+				t.Errorf("issue 1 has no reply\n%s", tt.reply)
 			}
 			noSearch(t, f)
 		})
@@ -969,9 +979,8 @@ func TestChildrenRecordEscaped(t *testing.T) {
 	}
 	setup := atPlanning(twoStories, func(t testing.TB, f *githubtest.Fake) {
 		data := planDataEdited(t, twoStories, func(item map[string]any) { item["title"] = titles[fmt.Sprint(item["id"])] })
-		moveOn(t, f, 1, daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1,
+		moveOn(t, f, 1, daemon.Move{To: state.Planned, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1,
 			Text: planText(1, 1), Markers: []github.Marker{data}}, 1002)
-		thumbsUp(t, f)
 	})
 	f := run(t, setup, childrenPass(t, twoStories))
 	st := f.State()

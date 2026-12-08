@@ -3,6 +3,7 @@ package state
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mertenvg/issuedog/internal/github"
@@ -88,7 +89,11 @@ func TestCommandCheck(t *testing.T) {
 	}{
 		{"/approve", SpecReview, nil},
 		{"/approve", Ready, ErrWrongStage},
-		{"/revise\nshorter", PlanReview, nil},
+		{"/revise\nshorter", SpecReview, nil},
+		{"/revise\nshorter", PlanReview, ErrWrongStage},
+		{"/revise\nshorter", Planned, ErrWrongStage},
+		{"/approve", PlanReview, ErrWrongStage},
+		{"/approve", Planned, ErrWrongStage},
 		{"/revise", SpecReview, ErrBadArgument},
 		{"/revise.notes", SpecReview, ErrBadArgument},
 		{"/priority p3", Held, nil},
@@ -155,10 +160,39 @@ func TestCommandSetting(t *testing.T) {
 	}
 }
 
-// At planning, the comment whose revision request sent the plan back, from
-// plan-review, is the notes (SPEC §7.4), as a spec's request is at
-// clarifying. A hold at planning keeps them once the issue is back at
-// planning, as at clarifying.
+// /approve and /revise apply only at spec-review, and their rejection
+// anywhere else names spec-review alone as the stage they apply at: there's
+// no plan review.
+func TestReviewCommandsOnlyAtSpecReview(t *testing.T) {
+	t.Parallel()
+	for _, body := range []string{"/approve", "/revise shorter"} {
+		c, _ := ParseCommand(body)
+		for _, stage := range []Stage{PlanReview, Planned, Planning} {
+			err := c.Check(stage)
+			if !errors.Is(err, ErrWrongStage) || !strings.Contains(err.Error(), "applies only at `spec-review`, and this issue is at `"+string(stage)+"`") ||
+				strings.Contains(err.Error(), "or `") {
+				t.Errorf("%q at %s: Check = %v, want it to apply only at spec-review", body, stage, err)
+			}
+		}
+	}
+}
+
+// Nothing sends a plan back (SPEC §7.4): only a move from spec-review to
+// clarifying does, and a plan-review → planning move from before plan
+// review ended carries no notes into planning.
+func TestSendsBack(t *testing.T) {
+	t.Parallel()
+	if !sendsBack(SpecReview, Clarifying) {
+		t.Error("sendsBack(spec-review, clarifying) = false, want true")
+	}
+	if sendsBack(PlanReview, Planning) {
+		t.Error("sendsBack(plan-review, planning) = true, want false")
+	}
+}
+
+// At planning, no comment is the notes (SPEC §7.4): not even one whose
+// revision request moved the issue from plan-review to planning before
+// plan review ended, through a hold or not.
 func TestNotesAtPlanning(t *testing.T) {
 	t.Parallel()
 	const (
@@ -169,35 +203,21 @@ func TestNotesAtPlanning(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
 		markers []string
-		reply   bool // a reply marker names the request
-		want    int64
 	}{
-		{"sent back", []string{back}, false, 5},
-		{"through a hold", []string{back, hold, resume}, false, 5},
-		{"through a hold by hand on it too", []string{back, hold, "from=held to=held at=planning reason=owner by=owner event=8 seen=5", resume}, false, 5},
-		{"through a hand-set planning, which keeps the round too", []string{back, hold, "from=held to=planning by=owner event=8 seen=5"}, false, 5},
-		{"held, no notes yet", []string{back, hold}, false, 0},
-		{"a resume to another stage than the hold's", []string{back, hold, "from=held to=plan-review by=owner event=8 seen=5"}, false, 0},
-		{"a resume to clarifying", []string{back, hold, "from=held to=clarifying by=owner event=8 seen=5"}, false, 0},
-		{"after the planner's round, they're gone", []string{back, "from=planning to=planning round=1 questions=2 run=b seen=5"}, false, 0},
-		{"an edit after they were used drops them", []string{back}, true, 0},
-		{"a spec approval sends no notes", []string{"from=spec-review to=planning rev=1 body=aaaaaaaa cmd=5 seen=5"}, false, 0},
-		{"nor does a move from plan-review anywhere else", []string{"from=plan-review to=clarifying cmd=5 seen=5"}, false, 0},
-		{"nor a move to planning set by hand, keyed by no comment", []string{"from=plan-review to=planning by=owner event=8"}, false, 0},
+		{"sent back", []string{back}},
+		{"through a hold", []string{back, hold, resume}},
+		{"through a hand-set planning", []string{back, hold, "from=held to=planning by=owner event=8 seen=5"}},
+		{"a spec approval", []string{"from=spec-review to=planning rev=1 body=aaaaaaaa cmd=5 seen=5"}},
 	} {
-		s := heldStackSnap(tt.markers...)
-		if tt.reply {
-			s.Comments = append(s.Comments, github.Comment{ID: int64(len(s.Comments) + 1), Author: appBot, Body: "<!-- issuedog:reply reason=edited cmd=5 -->"})
-		}
-		if got := Derive(s, slug, clean).Notes(); got != tt.want {
-			t.Errorf("%s: notes = %d, want %d", tt.name, got, tt.want)
+		if got := Derive(heldStackSnap(tt.markers...), slug, clean).Notes(); got != 0 {
+			t.Errorf("%s: notes = %d, want 0", tt.name, got)
 		}
 	}
 }
 
-// At planning after the plan was sent back, the request is the first of
-// Inputs, a /revise though it may be, then what came after it, and so after
-// a hold at planning too, with what came while held (SPEC §9.2, §6.4).
+// At planning after a plan-review → planning move from before plan review
+// ended, the request that made it isn't among Inputs, as nothing sends a plan
+// back (SPEC §7.4): only what came after it, or while held, is.
 func TestInputsAtPlanning(t *testing.T) {
 	t.Parallel()
 	const (
@@ -234,11 +254,11 @@ func TestInputsAtPlanning(t *testing.T) {
 		s    *github.Snapshot
 		want []int64
 	}{
-		{"the request, then what came after it", snap("too long", false), []int64{2, 4}},
-		{"a /revise is the notes too", snap("/revise shorter", false), []int64{2, 4}},
+		{"what came after the request", snap("too long", false), []int64{4}},
+		{"nor is a /revise", snap("/revise shorter", false), []int64{4}},
 		{"while held, there's none", snap("too long", true), nil},
-		{"after /resume, the notes and what came while held", snap("too long", true, resume), []int64{2, 6}},
-		{"a /revise is the notes after a hold too", snap("/revise shorter", true, resume), []int64{2, 6}},
+		{"after /resume, what came while held", snap("too long", true, resume), []int64{6}},
+		{"nor is a /revise after a hold", snap("/revise shorter", true, resume), []int64{6}},
 		{"after a move out of held to plan-review, there's none", snap("too long", true, "from=held to=plan-review by=owner event=9 seen=2"), nil},
 		{"after the planner's round, the notes are gone", snap("too long", false, "from=planning to=planning round=1 questions=2 run=b seen=4"), nil},
 	} {

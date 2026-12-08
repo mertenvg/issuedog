@@ -25,6 +25,7 @@ func New(a *Applier, clone *repo.Repo, cfg *config.Config, tr github.Trust) *Dae
 	a.StoryBranches = clone.Branches
 	d := &Daemon{Clone: clone, Config: cfg, Digest: true, Assign: true, StoryMain: true}
 	d.Step = NewStep(a, tr, d.CurrentModels)
+	d.logObsolete(cfg)
 	return d
 }
 
@@ -50,11 +51,11 @@ func RegisterStages(d *Daemon) (map[state.Stage]Stage, Stage) {
 // revision, a 👍 on the latest interviewer or planner round and a 👍 on a
 // flag, each at its own stages, spec-review or plan-review for a spec or
 // plan revision, clarifying or planning for a round, and intake for a
-// flag, so at most one of them acts on an issue; then a 👍 on a follow-up,
-// or on its addendum on its story, which the story's snapshot the daemon holds gives
-// (Step.HeldSnap), at intake too, but with a stage label, so triage never
-// flagged it; then a 👍 on a human task itself, at needs-human, which a hold
-// the first ended may have returned it to; then a 👍 on a task's latest
+// flag, so at most one of them acts on an issue; then a follow-up's first
+// move, for one at intake with none (FollowUpStart), at intake too, but
+// with a stage label, so triage never flagged it, and with no 👍 read;
+// then a 👍 on a human task itself, at needs-human, which a hold the first
+// ended may have returned it to; then a 👍 on a task's latest
 // hand-off comment, at needs-human too, which acts on no human task, so at
 // most one of the two acts on an issue; then a 👍 on a state error, at any
 // stage. The loop's reloads replace its Trust and the daemon's Config, so the
@@ -74,7 +75,7 @@ func NewStep(a *Applier, tr github.Trust, models func() config.Models) *Step {
 	roundAnswer := AnswerByReaction(st.CurrentTrust())
 	errAck, resolved := ErrorByReaction(st.CurrentTrust()), ResolveByReaction(st.CurrentTrust())
 	done, handback := DoneByReaction(st.CurrentTrust()), HandoffByReaction(st.CurrentTrust())
-	followUp := FollowUpByReaction(st.CurrentTrust(), st.HeldSnap)
+	followUp := FollowUpStart(st)
 	st.Reactions = func(ctx context.Context, a *Applier, s *github.Snapshot, d Dirt) error {
 		if err := resolved(ctx, a, s, d); err != nil {
 			return fmt.Errorf("discussion hold resolved: %w", err)
@@ -89,7 +90,7 @@ func NewStep(a *Applier, tr github.Trust, models func() config.Models) *Step {
 			return fmt.Errorf("flag answer by 👍: %w", err)
 		}
 		if err := followUp(ctx, a, s, d); err != nil {
-			return fmt.Errorf("follow-up approval by 👍: %w", err)
+			return fmt.Errorf("follow-up start: %w", err)
 		}
 		if err := done(ctx, a, s, d); err != nil {
 			return fmt.Errorf("human task done by 👍: %w", err)

@@ -33,7 +33,7 @@ func TestParseRepoConfig(t *testing.T) {
 func TestParseEmptyGivesDefaults(t *testing.T) {
 	want := &Config{
 		Types: "issue-types",
-		Plan:  Plan{MaxTasks: 10, Review: true},
+		Plan:  Plan{MaxTasks: 10},
 		Verify: Verify{
 			CommandTimeout: 20 * time.Minute,
 			MaxDiffLines:   400,
@@ -61,12 +61,36 @@ func TestParseEmptyGivesDefaults(t *testing.T) {
 }
 
 func TestParseOverrides(t *testing.T) {
-	c, err := Parse([]byte("plan: {review: false}\nstages: {max_budget_usd: {planner: 2.5}}\nverify: {skip_markers: []}\n"))
+	c, err := Parse([]byte("plan: {max_tasks: 4}\nstages: {max_budget_usd: {planner: 2.5}}\nverify: {skip_markers: []}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Plan.Review || c.Plan.MaxTasks != 10 || c.Stages.MaxBudgetUSD.Planner != 2.5 || len(c.Verify.SkipMarkers) != 0 {
+	if c.Plan.MaxTasks != 4 || c.Stages.MaxBudgetUSD.Planner != 2.5 || len(c.Verify.SkipMarkers) != 0 {
 		t.Errorf("unexpected config: %+v", c)
+	}
+}
+
+// plan.review, from before plan review ended, parses whether true or false,
+// and Obsolete lists it; a config without it lists nothing.
+func TestParseObsoletePlanReview(t *testing.T) {
+	t.Parallel()
+	for _, in := range []string{"plan: {review: true}", "plan: {review: false}", "plan: {max_tasks: 4, review: true}"} {
+		c, err := Parse([]byte(in))
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", in, err)
+		}
+		if got := c.Obsolete(); !slices.Equal(got, []string{"plan.review"}) {
+			t.Errorf("Parse(%q).Obsolete() = %v, want [plan.review]", in, got)
+		}
+	}
+	for _, in := range []string{"", "plan: {max_tasks: 4}"} {
+		c, err := Parse([]byte(in))
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", in, err)
+		}
+		if got := c.Obsolete(); got != nil {
+			t.Errorf("Parse(%q).Obsolete() = %v, want none", in, got)
+		}
 	}
 }
 
@@ -202,6 +226,7 @@ func TestParseErrors(t *testing.T) {
 		{"typez: labels", "typez"},
 		{"verify: {command_timout: 5m}", "command_timout"},
 		{"stages: {timeouts: {reviewer: 5m}}", "reviewer"},
+		{"plan: {reviews: true}", "reviews"},
 		{"plan: {max_tasks: many}", `"many" is not an integer`},
 		{"plan: {max_tasks: [1]}", "!!seq"},
 		{"types: labels\n---\n[", "parse"},
