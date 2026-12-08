@@ -715,3 +715,15 @@ func TestDigestRenderBodyCutStories(t *testing.T) {
 		t.Errorf("story %d would fit too, at %d", j+1, next)
 	}
 }
+
+// A story with an overrule lists it above target.
+func TestDigestRenderBodyOverrules(t *testing.T) {
+	t.Parallel()
+	got := digestRenderBody("", nil, nil, []ownerStory{{Issue: 5, Title: "Refunds", Counts: ownerCount{ownerPRReview: 1, ownerOverrule: 1}}})
+	if !strings.Contains(got, "\n- #5: Refunds — direction rounds 0, go-ahead 0, PR review 1; above target: overrules 1\n") {
+		t.Errorf("the story's line doesn't mark the overrule above target:\n%s", got)
+	}
+	if n, c, ok := ownerKeptLine("- #5: Refunds — direction rounds 0, go-ahead 0, PR review 1; above target: overrules 1"); !ok || n != 5 || c[ownerOverrule] != 1 {
+		t.Errorf("the line reads back as #%d, %v, %v", n, c, ok)
+	}
+}

@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/mertenvg/issuedog/internal/github"
+	"github.com/mertenvg/issuedog/internal/state"
 )
 
 func TestOwnerReason(t *testing.T) {
@@ -125,5 +127,69 @@ func TestOwnerNeedsOfTestPlan(t *testing.T) {
 	want := ownerCount{ownerGoAhead: 2, ownerStateError: 2, ownerDirection: 1}
 	if fmt.Sprint(got) != fmt.Sprint(want) || got.total() != 5 {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// ownerOverruleBody is a body with a Decisions section of a run's decision
+// and lines, each an overrule's record as DecisionsVisit writes it.
+func ownerOverruleBody(lines ...string) string {
+	run := renderDecision(decision{Kind: decisionRun, Choice: "Overruled nothing", Reason: "why", By: waitSlug, Where: "implementer attempt 1"})
+	return sectionBody("The spec.\n\n## Context\n\nSome.", append([]string{run}, lines...))
+}
+
+// An overrule's record under the body's Decisions heading counts one
+// overrule, keyed by its line, so a line listed again counts once, and
+// only in a clean body that's the App's text.
+func TestOwnerNeedsOfOverrules(t *testing.T) {
+	t0 := waitT0.Add(48 * time.Hour)
+	by := github.Author{Login: "alice", Type: "User"}
+	o1 := renderDecision(overruleRecord(github.Comment{ID: 7, Author: by, CreatedAt: t0, Body: "I overrule D1.\nUse the other."}, 1))
+	o2 := renderDecision(overruleRecord(github.Comment{ID: 8, Author: by, CreatedAt: t0, Body: "Overruling D1 and D2: no."}, 2))
+	snap := func(body string, author github.Author, edit github.Edit) *github.Snapshot {
+		s := waitSnap(1, nil, waitRevision(1, "a"))
+		s.Body, s.Author, s.BodyEdit = body, author, edit
+		return s
+	}
+	appEdit := github.Edit{By: waitApp, At: t0}
+	cases := []struct {
+		name string
+		s    *github.Snapshot
+		d    Dirt
+		want []ownerNeed
+	}{
+		{"two records", snap(ownerOverruleBody(o1, o2), waitApp, github.Edit{}), nil,
+			[]ownerNeed{{ownerGoAhead, "rev-1"}, {ownerOverrule, "overrule-" + o1}, {ownerOverrule, "overrule-" + o2}}},
+		{"one record listed twice", snap(ownerOverruleBody(o1, o1), waitApp, appEdit), nil,
+			[]ownerNeed{{ownerGoAhead, "rev-1"}, {ownerOverrule, "overrule-" + o1}}},
+		{"the App's edit of the owner's body", snap(ownerOverruleBody(o1), waitOwner, appEdit), nil,
+			[]ownerNeed{{ownerGoAhead, "rev-1"}, {ownerOverrule, "overrule-" + o1}}},
+		{"no section", snap("The spec.", waitApp, github.Edit{}), nil, []ownerNeed{{ownerGoAhead, "rev-1"}}},
+		{"a dirty body", snap(ownerOverruleBody(o1, o2), waitApp, appEdit), Dirt{state.BodyID: "x"}, []ownerNeed{{ownerGoAhead, "rev-1"}}},
+		{"the owner's body", snap(ownerOverruleBody(o1, o2), waitOwner, github.Edit{}), nil, []ownerNeed{{ownerGoAhead, "rev-1"}}},
+		{"the owner's edit", snap(ownerOverruleBody(o1, o2), waitApp, github.Edit{By: waitOwner, At: t0}), nil,
+			[]ownerNeed{{ownerGoAhead, "rev-1"}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := ownerNeedsOf(c.s, waitSlug, c.d.Has); !slices.Equal(got, c.want) {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+	// The test plan's snapshots: two records give two overrules, the same
+	// record read twice one, and a dirty one or another author's none.
+	for _, c := range []struct {
+		s    *github.Snapshot
+		d    Dirt
+		want int
+	}{
+		{snap(ownerOverruleBody(o1, o2), waitApp, github.Edit{}), nil, 2},
+		{snap(ownerOverruleBody(o2, o2), waitApp, github.Edit{}), nil, 1},
+		{snap(ownerOverruleBody(o1), waitApp, github.Edit{}), Dirt{state.BodyID: "x"}, 0},
+		{snap(ownerOverruleBody(o1), waitOwner, github.Edit{}), nil, 0},
+	} {
+		if got := ownerCountOf(ownerNeedsOf(c.s, waitSlug, c.d.Has))[ownerOverrule]; got != c.want {
+			t.Errorf("%q, dirty %v: %d overrules, want %d", c.s.Body, c.d, got, c.want)
+		}
 	}
 }
