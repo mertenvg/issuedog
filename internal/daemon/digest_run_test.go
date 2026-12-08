@@ -187,10 +187,11 @@ func digestRunCommentID(t *testing.T, f *githubtest.Fake, n int, text string) in
 // gives them, in order, whose entries end in the cc line that mentions
 // login, a paragraph of its own after the entry's "Answer here" link (SPEC
 // §9.4, "Announcing new items"). It reports ok only if those cc lines are
-// the body's only mentions of login.
+// the body's only mentions of login. The owner-counts marker, on the line
+// before the identity marker, is passed over (digestNoCounts).
 func digestRunMentions(body, login string) (got []string, ok bool) {
 	cc := "\n\ncc @" + login + "\n\n"
-	listed, _, _ := strings.Cut(body, "<!-- issuedog:digest -->")
+	listed, _, _ := strings.Cut(digestNoCounts(body), "<!-- issuedog:digest -->")
 	items, locs := digestRunItems(listed), digestRunItemRE.FindAllStringIndex(listed, -1)
 	for i, loc := range locs {
 		end := len(listed)

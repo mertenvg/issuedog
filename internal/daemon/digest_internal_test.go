@@ -436,7 +436,9 @@ func TestDigestCacheGone(t *testing.T) {
 	if err := d.Iterate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := d.digestCache[n]; ok || f.State().Issues[0].Body != digestRenderBody("", nil, nil, nil, nil) {
+	// The item goes, while the gone issue keeps its counts (ownerCountLeave
+	// isn't called for a gone issue), so the marker still holds them.
+	if _, ok := d.digestCache[n]; ok || f.State().Issues[0].Body != digestRenderBody("", nil, nil, nil, d.ownerCounts) || d.ownerCounts[n].Counts[ownerStateError] != 1 {
 		t.Errorf("cache %+v, body %q; want the item gone", d.digestCache, f.State().Issues[0].Body)
 	}
 }
