@@ -46,12 +46,13 @@ func closingDropQuiet(f *githubtest.Fake, d *daemon.Daemon) error {
 }
 
 // closingDrop has d's next pass find the digest gone: a new error item on
-// issue 3 makes it announce the item, which answers 404 once, so d drops
-// the digest (digestDrop), and its next poll lists every issue again.
+// issue 3 makes it edit the digest's body to list the item, which answers
+// 404 once, so d drops the digest (digestDrop), and its next poll lists
+// every issue again.
 func closingDrop(t testing.TB, f *githubtest.Fake, d *daemon.Daemon) {
 	t.Helper()
 	digestError(f, "A", "5")
-	f.AnswerOnce(func(r githubtest.Request) bool { return r.Method == http.MethodPost && r.Path == "/issues/1/comments" }, http.StatusNotFound)
+	f.AnswerOnce(func(r githubtest.Request) bool { return r.Method == http.MethodPatch && r.Path == "/issues/1" }, http.StatusNotFound)
 	if err := d.Iterate(context.Background()); err == nil || !strings.Contains(err.Error(), "the digest is gone") {
 		t.Fatalf("Iterate = %v; want the digest gone", err)
 	}

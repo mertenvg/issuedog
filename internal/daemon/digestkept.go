@@ -51,7 +51,7 @@ import (
 // open issue, each of which gives an issue's created_at and its
 // issue_dependencies_summary with no request of its own. So the item
 // ranks where its own was, and the digest's body isn't edited for it. It
-// has no key, so it's never new (waitItem.news):
+// keeps the cc line the body showed under it, if any (waitKept.Mention):
 // the body listed it already. Assignment never takes one: it judges only
 // the issues step 1 succeeded on this pass, and step 1's success drops
 // the issue's kept items.
@@ -60,10 +60,12 @@ import (
 // (digestKeptParse): its heading's title and the lines under it, but for
 // the link, each as rendered. Blocking is how many open issues its issue
 // blocks, as the last listing of it showed (digestKeptListing), which
-// waitRank takes while no snapshot of the issue is held.
+// waitRank takes while no snapshot of the issue is held. Mention is whether
+// a cc line followed its lines, which digestRenderMentions gives it again.
 type waitKept struct {
 	Title    string
 	Lines    []string
+	Mention  bool
 	Blocking int
 }
 
@@ -103,7 +105,8 @@ func digestKeptApp(h []github.Edit, body, appSlug string) bool {
 // digestKeptParse reads the items back from body, a digest's body the App
 // wrote (digestRenderBody), by issue, in the body's order. Each is a
 // heading, the line with its kind and priority, and its lines, the last
-// of which is its link, as digestRenderItem writes them. Anything else is
+// of which is its link, as digestRenderItem writes them, then its cc
+// line, if any. Anything else is
 // passed over: the pin note, the count, the line on items cut to fit and
 // the identity marker, and an item in any other form.
 func digestKeptParse(body string) map[int][]waitItem {
@@ -114,8 +117,12 @@ func digestKeptParse(body string) map[int][]waitItem {
 		if !ok {
 			continue
 		}
-		kept[it.Issue] = append(kept[it.Issue], it)
 		i += 2
+		if i+1 < len(parts) && strings.HasPrefix(parts[i+1], "cc @") {
+			it.Kept.Mention = true
+			i++
+		}
+		kept[it.Issue] = append(kept[it.Issue], it)
 	}
 	return kept
 }

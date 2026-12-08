@@ -73,8 +73,9 @@ func followUpDigestQuiet(t *testing.T, f *githubtest.Fake, d *daemon.Daemon, wan
 
 // A follow-up with no parent, waiting at intake, is a digest item,
 // followup-1: it names verify #7, says a 👍 on the issue approves it and
-// closing drops it, and links the issue. It isn't announced, as its body's
-// cc line mentioned notify, and notify is assigned to it. A pass where
+// closing drops it, and links the issue. It has no cc line under it, and
+// the digest gets no comment, as its body's cc line mentioned notify, and
+// notify is assigned to it. A pass where
 // nothing changed sends only 304s, none for the item or its assignees, and
 // a restart writes nothing. Then owner's 👍 approves it, and the same pass
 // takes it off the digest and unassigns notify.
@@ -90,8 +91,8 @@ func TestFollowUpDigestItem(t *testing.T) {
 	if body, want := f.State().Issues[digestN-1].Body, followUpDigestItem(followUpDigestOnIssue, "https://github.com/o/r/issues/1"); !strings.Contains(body, want) {
 		t.Errorf("the digest =\n%s\nwant the item\n%s", body, want)
 	}
-	if n := digestRunNews(f, digestN); n != 0 {
-		t.Errorf("the digest has %d digest-new comments; want none, as the follow-up's own body mentions notify", n)
+	if n := digestEntryMentions(t, f, digestN); n != 0 {
+		t.Errorf("the digest has %d cc lines; want none, as the follow-up's own body mentions notify", n)
 	}
 	if got := assignees(f, 1); !slices.Equal(got, []string{"owner"}) {
 		t.Errorf("the follow-up's assignees = %q; want owner", got)
@@ -138,8 +139,8 @@ func TestFollowUpDigestStory(t *testing.T) {
 	if body := f.State().Issues[digestN-1].Body; !strings.Contains(body, item) {
 		t.Errorf("the digest =\n%s\nwant the item\n%s", body, item)
 	}
-	if n := digestRunNews(f, digestN); n != 0 {
-		t.Errorf("the digest has %d digest-new comments; want none", n)
+	if n := digestEntryMentions(t, f, digestN); n != 0 {
+		t.Errorf("the digest has %d cc lines; want none", n)
 	}
 	assignStep(t, f, d, "the pass that reads the issues written to again")
 	followUpDigestQuiet(t, f, d, "GET /issues", "GET /issues/comments", "GET /issues/1/timeline", "GET /issues/1/reactions",

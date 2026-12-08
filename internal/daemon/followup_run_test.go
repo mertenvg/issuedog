@@ -56,10 +56,10 @@ func filingFollowUps(f *githubtest.Fake) []githubtest.IssueState {
 // assigned to each, and with the record standing, the task's PR opens,
 // with its priority label, the head gets its check, and the task moves to
 // pr-open (pr_open.go). The pass after that reads those writes, and lists
-// the PR on the digest, announced, and assigns notify to it (prs.go). The
-// pass after that reads those, and writes nothing, and each unchanged
-// pass after makes no request but 304s,
-// writes nothing and starts no run. claude ran twice in
+// the PR on the digest, with the cc line under it, and assigns notify to
+// it (prs.go), with no comment on the digest. The pass after that reads
+// those, and writes nothing, and each unchanged pass after makes no
+// request but 304s, writes nothing and starts no run. claude ran twice in
 // all, the implementer and the verifier, so no other Stage ran, triage, the
 // Unlabeled stage, included, on the follow-ups or anything else.
 func TestFollowUpsWholeRun(t *testing.T) {
@@ -112,8 +112,8 @@ func TestFollowUpsWholeRun(t *testing.T) {
 	}
 
 	// The pass after reads the follow-ups, each waiting for its approval:
-	// the digest lists both, and notify is assigned to each, with no
-	// announcement, as each body's cc line mentioned notify (SPEC §9.4,
+	// the digest lists both, and notify is assigned to each, with no cc
+	// line under either, as each body's cc line mentioned notify (SPEC §9.4,
 	// §9.6). It reads the record too, so the task's PR opens, the next
 	// issue's number, with its priority label, then the head's check, and
 	// the task's move to pr-open.
@@ -134,17 +134,27 @@ func TestFollowUpsWholeRun(t *testing.T) {
 			t.Errorf("follow-up #%d's assignees = %q; want %s", fu, got, wholeRunOwner)
 		}
 	}
+	if strings.Contains(digest, "cc @") {
+		t.Errorf("the digest =\n%s\nwant no cc line under the follow-ups", digest)
+	}
 	// The pass after that reads the move to pr-open and the PR: the
-	// digest announces the PR's item, as the move has no cc line, and
-	// lists it, and notify is assigned to the PR, whose body gets the cc line
-	// (SPEC §9, §9.4, §9.6).
+	// digest lists the PR's item with the cc line under it, as the move
+	// has none, in the one edit, with no comment, and notify is assigned
+	// to the PR, whose body gets the cc line (SPEC §9, §9.4, §9.6).
 	writes = len(f.Writes())
 	v.pass()
-	if got, want := writesOf(f)[writes:], []string{"POST /issues/2/comments", "PATCH /issues/2", "PATCH /issues/" + strconv.Itoa(pr), "POST /issues/" + strconv.Itoa(pr) + "/assignees"}; !slices.Equal(got, want) {
+	if got, want := writesOf(f)[writes:], []string{"PATCH /issues/2", "PATCH /issues/" + strconv.Itoa(pr), "POST /issues/" + strconv.Itoa(pr) + "/assignees"}; !slices.Equal(got, want) {
 		t.Errorf("the pass that reads the move to pr-open wrote %q, want %q", got, want)
 	}
-	if items := digestRunItems(f.State().Issues[1].Body); !slices.Contains(items, "#1 Pull request p1 1") {
+	digest = f.State().Issues[1].Body
+	if items := digestRunItems(digest); !slices.Contains(items, "#1 Pull request p1 1") {
 		t.Errorf("the digest lists %q; want the task's PR among them", items)
+	}
+	if mention := "- Answer here: https://github.com/o/r/pull/" + strconv.Itoa(pr) + "\n\ncc @" + wholeRunOwner + "\n\n"; !strings.Contains(digest, mention) || strings.Count(digest, "cc @") != 1 {
+		t.Errorf("the digest =\n%s\nwant the cc line under the PR's item only", digest)
+	}
+	if n := len(digestComments(f, 2)); n != 0 {
+		t.Errorf("the digest has %d comments; want none", n)
 	}
 	if got := assignees(f, pr); !slices.Equal(got, []string{wholeRunOwner}) {
 		t.Errorf("the PR's assignees = %q; want %s", got, wholeRunOwner)

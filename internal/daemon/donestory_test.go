@@ -128,7 +128,6 @@ func TestDoneStory(t *testing.T) {
 	if got := doneListed(f, digestN); len(got) != 0 {
 		t.Errorf("with every child open, the digest lists %q; want no finished story", got)
 	}
-	news := digestRunNews(f, digestN)
 
 	f.CloseBy(2, "owner")
 	f.CloseBy(3, "owner")
@@ -144,17 +143,13 @@ func TestDoneStory(t *testing.T) {
 		t.Errorf("after the last child closed, the digest lists %q; want %q", got, want)
 	}
 	body := f.State().Issues[digestN-1].Body
-	for _, line := range []string{"- Its children: #2, #3, #4.", "- Answer here: https://github.com/o/r/issues/1\n"} {
+	for _, line := range []string{"- Its children: #2, #3, #4.", "- Answer here: https://github.com/o/r/issues/1\n\ncc @owner\n\n"} {
 		if !strings.Contains(body, line) {
 			t.Errorf("the digest has no line %q:\n%s", line, body)
 		}
 	}
-	if got := digestRunNews(f, digestN); got != news+1 {
-		t.Errorf("the digest has %d digest-new comments, %d before; want one more", got, news)
-	}
-	if c := digestComments(f, digestN); !strings.Contains(c[len(c)-1], "- **Finished story** on #1: Quotes expire. Answer here: https://github.com/o/r/issues/1") ||
-		!strings.Contains(c[len(c)-1], "<!-- issuedog:digest-new items=done-1 -->") {
-		t.Errorf("the announcement is\n%s\nwant the finished story, keyed done-1", c[len(c)-1])
+	if c := digestComments(f, digestN); len(c) != 0 {
+		t.Errorf("the digest has comments %q; want none, as its body mentions the owner", c)
 	}
 	doneFinished(t, f, 1, "after the last child closed")
 	if c := f.State().Issues[0].Comments; !strings.HasPrefix(c[len(c)-1].Body, "Every child of this story is closed, so it waits for story verification, "+
@@ -177,8 +172,8 @@ func TestDoneStory(t *testing.T) {
 	if got := doneListed(f, digestN); !slices.Equal(got, want) {
 		t.Errorf("after #4 closed again, the digest lists %q; want %q", got, want)
 	}
-	if got := digestRunNews(f, digestN); got != news+1 {
-		t.Errorf("the digest has %d digest-new comments after it came back; want %d, no second announcement", got, news+1)
+	if c := digestComments(f, digestN); len(c) != 0 {
+		t.Errorf("the digest has comments %q after it came back; want none", c)
 	}
 	doneFinished(t, f, 1, "after #4 closed again, with no new move into planned")
 

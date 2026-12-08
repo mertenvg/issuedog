@@ -775,8 +775,8 @@ func (d *Daemon) reload(ctx context.Context) {
 // newest updated_at GitHub returned. A list whose cursor moved is read once
 // more from there, so the next poll of an unchanged repo repeats that
 // request and gets a 304. Closed issues and pull requests are dropped from
-// the pipeline, and so are digests, which it records, with the App's
-// digest-new comments (digest.go). A pull request the App opened is kept,
+// the pipeline, and so are digests, which it records (digest.go). A pull
+// request the App opened is kept,
 // as listed (prKeep), for the digest, assignment, its priority label and
 // step 2, which reads one listed as changed (prPass), and a poll that
 // lists any pull request changed is counted (Daemon.prPolls). One only the

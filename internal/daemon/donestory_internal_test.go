@@ -440,7 +440,7 @@ func TestWaitDoneDigestGolden(t *testing.T) {
 	if got, want := doneKeys(items), []string{"flag-4-402", "done-50"}; !slices.Equal(got, want) {
 		t.Fatalf("ranked %q, want %q", got, want)
 	}
-	body := digestRenderBody("", items)
+	body := digestRenderBody("", items, nil)
 	digestRenderGolden(t, "done", body)
 	digestRenderCheck(t, body)
 	if !strings.Contains(body, "**Finished story**, priority p1, unblocks 1 open issue (itself included)") {
@@ -450,16 +450,8 @@ func TestWaitDoneDigestGolden(t *testing.T) {
 	if !digestRenderMentions(done) {
 		t.Error("digestRenderMentions = false for a finished story; want the digest's mention")
 	}
-	news, err := digestRenderNews(digestRenderNew([]waitItem{done}, nil), []string{"owner"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	digestRenderGolden(t, "done-news", news)
-	if ms := github.ParseMarkers(news); len(ms) != 1 || ms[0].Kind != "digest-new" || ms[0].Fields["items"] != "done-50" {
-		t.Errorf("the announcement's markers are %+v; want digest-new with items=done-50", ms)
-	}
-	if fresh := digestRenderNew([]waitItem{done}, map[string]bool{"done-50": true}); len(fresh) != 0 {
-		t.Errorf("digestRenderNew = %+v once done-50 is announced; want nothing new", fresh)
+	if cc := digestRenderBody("", items, []string{"owner"}); !strings.HasSuffix(cc, "/issues/50\n\ncc @owner\n\n"+digestRenderIdentity) || strings.Count(cc, "cc @") != 1 {
+		t.Errorf("the body with notify set:\n%s\nwant the cc line under the finished story alone", cc)
 	}
 	if digestRenderKindName(waitDone) != "Finished story" {
 		t.Errorf("the kind's name is %q; want Finished story", digestRenderKindName(waitDone))

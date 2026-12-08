@@ -23,12 +23,12 @@ const digestPinFailCheckNote = "I couldn't pin this issue yet: checking whether 
 
 // digestPinFailListed is the digest's list, under any pin note, with one
 // item: issue n's error from digestError keyed 5, the fake's second
-// comment.
+// comment, with its cc line for digestNotifyOrigin's notify.
 func digestPinFailListed(n int) string {
 	return fmt.Sprintf("1 item waits on you.\n\n### 1. #%d: A\n\n**State error**, priority p2, unblocks 1 open issue (itself included)\n\n"+
 		"- State error `disagreement`, keyed `5`.\n- The stage label disagreed with the marker, so I put it back.\n"+
 		"- React 👍 to the error comment to acknowledge it.\n- Answer here: https://github.com/o/r/issues/%d#issuecomment-1002\n\n"+
-		"<!-- issuedog:digest -->", n, n)
+		"cc @owner\n\n<!-- issuedog:digest -->", n, n)
 }
 
 // digestPinFailChecks counts the requests from the from'th on that
@@ -45,7 +45,8 @@ func digestPinFailChecks(f *githubtest.Fake, from int) int {
 }
 
 // With isPinned failing on every pass, the failure is logged and named in
-// the note, and a new item still updates the body and is announced once.
+// the note, and a new item still updates the body, which mentions it once,
+// with its cc line, and no comment is posted.
 // An unchanged pass makes no request about the digest, and a changed one
 // checks the pin once more, with no write of its own. The next start
 // checks again, and the same failure leaves the body as it is; once the
@@ -73,24 +74,22 @@ func TestDigestPinFailCheckEveryPass(t *testing.T) {
 	}
 	n := digestError(f, "A", "5")
 	reqs = len(f.Requests())
-	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"POST /issues/1/comments", "PATCH /issues/1"}) {
-		t.Fatalf("writes %q with a new item; want its announcement and the edit", got)
+	if got := digestPass(t, f, d); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) {
+		t.Fatalf("writes %q with a new item; want the edit alone", got)
 	}
 	if got := digestPinFailChecks(f, reqs); got != 1 {
 		t.Errorf("the changed pass checked the pin %d times; want once", got)
 	}
-	key := fmt.Sprintf("err-%d-disagreement-5", n)
-	if c := digestComments(f, 1); len(c) != 1 || !strings.HasSuffix(c[0], "<!-- issuedog:digest-new items="+key+" -->") {
-		t.Errorf("comments = %q; want one announcement of %s", c, key)
+	if c := digestComments(f, 1); len(c) != 0 {
+		t.Errorf("comments = %q; want none", c)
 	}
-	body := f.State().Issues[0].Body
-	if !strings.HasPrefix(body, digestPinFailCheckNote) || !strings.Contains(body, fmt.Sprintf("### 1. #%d: A\n", n)) || f.State().Issues[0].Pinned {
-		t.Errorf("body = %q; want the note, then the item listed, and no pin", body)
+	if is := f.State().Issues[0]; is.Body != digestPinFailCheckNote+digestPinFailListed(n) || is.Pinned {
+		t.Errorf("body = %q; want the note, then the item listed with its cc line, and no pin", is.Body)
 	}
 	reqs = len(f.Requests())
 	for range 2 {
 		if got := digestPass(t, f, d); len(got) != 0 {
-			t.Errorf("a later pass wrote %q; want nothing, and no second announcement", got)
+			t.Errorf("a later pass wrote %q; want nothing, and no second mention", got)
 		}
 	}
 	if got := digestPinFailChecks(f, reqs); got != 0 {
@@ -107,8 +106,8 @@ func TestDigestPinFailCheckEveryPass(t *testing.T) {
 	}
 }
 
-// Replay passes for the rewrite while the isPinned check fails: the
-// announcement and the edit that lists the item under the failure's note.
+// Replay passes for the rewrite while the isPinned check fails: the edit
+// that lists the item, with its cc line, under the failure's note.
 func TestDigestPinFailCheckReplay(t *testing.T) {
 	t.Parallel()
 	o := digestNotifyOrigin(t)
@@ -124,9 +123,9 @@ func TestDigestPinFailCheckReplay(t *testing.T) {
 	if err := pass(f); err != nil {
 		t.Fatal(err)
 	}
-	if got := digestWrites(f, 0); !reflect.DeepEqual(got, []string{"POST /issues/1/comments", "PATCH /issues/1"}) ||
-		!strings.HasPrefix(f.State().Issues[0].Body, digestPinFailCheckNote) {
-		t.Fatalf("writes %q, body %q; want the announcement, then the edit under the note", got, f.State().Issues[0].Body)
+	if got := digestWrites(f, 0); !reflect.DeepEqual(got, []string{"PATCH /issues/1"}) ||
+		f.State().Issues[0].Body != digestPinFailCheckNote+digestPinFailListed(2) {
+		t.Fatalf("writes %q, body %q; want the edit alone, under the note", got, f.State().Issues[0].Body)
 	}
 	githubtest.Replay(t, setup, pass)
 }
@@ -173,7 +172,7 @@ func TestDigestPinFailHTTPStatus(t *testing.T) {
 }
 
 // Replay passes for the rewrite when the pin is refused with a 403: the
-// pin, the edit with its note, then the announcement.
+// pin, then the edit with its note, which lists the item with its cc line.
 func TestDigestPinFail403Replay(t *testing.T) {
 	t.Parallel()
 	o := digestNotifyOrigin(t)
@@ -189,9 +188,10 @@ func TestDigestPinFail403Replay(t *testing.T) {
 	if err := pass(f); err != nil {
 		t.Fatal(err)
 	}
-	if got := digestWrites(f, 0); !reflect.DeepEqual(got, []string{"POST /graphql", "PATCH /issues/1", "POST /issues/1/comments"}) ||
-		!strings.HasPrefix(f.State().Issues[0].Body, "I couldn't pin this issue: `HTTP 403: Forbidden`. Pin it by hand.\n\n") {
-		t.Fatalf("writes %q, body %q; want the pin, the edit with its note, then the announcement", got, f.State().Issues[0].Body)
+	note := "I couldn't pin this issue: `HTTP 403: Forbidden`. Pin it by hand.\n\n"
+	if got := digestWrites(f, 0); !reflect.DeepEqual(got, []string{"POST /graphql", "PATCH /issues/1"}) ||
+		f.State().Issues[0].Body != note+digestPinFailListed(2) {
+		t.Fatalf("writes %q, body %q; want the pin, then the edit with its note", got, f.State().Issues[0].Body)
 	}
 	githubtest.Replay(t, setup, pass)
 }
@@ -226,8 +226,8 @@ func TestDigestPinFailNoteEditedOut(t *testing.T) {
 }
 
 // Replay passes for the rewrite when pinIssue fails with a 5xx, which
-// isn't a refusal: the pin, the announcement, then the edit that lists the
-// item under the failure's note.
+// isn't a refusal: the pin, then the edit that lists the item, with its cc
+// line, under the failure's note.
 func TestDigestPinFail5xxReplay(t *testing.T) {
 	t.Parallel()
 	o := digestNotifyOrigin(t)
@@ -244,16 +244,16 @@ func TestDigestPinFail5xxReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	note := "I couldn't pin this issue yet: pinning it failed (HTTP 500). I'll try again when the list changes, or pin it by hand.\n\n"
-	if got := digestWrites(f, 0); !reflect.DeepEqual(got, []string{"POST /graphql", "POST /issues/1/comments", "PATCH /issues/1"}) ||
+	if got := digestWrites(f, 0); !reflect.DeepEqual(got, []string{"POST /graphql", "PATCH /issues/1"}) ||
 		f.State().Issues[0].Body != note+digestPinFailListed(2) || f.State().Issues[0].Pinned {
-		t.Fatalf("writes %q, body %q; want the pin, the announcement, then the edit under the note, and no pin", got, f.State().Issues[0].Body)
+		t.Fatalf("writes %q, body %q; want the pin, then the edit under the note, and no pin", got, f.State().Issues[0].Body)
 	}
 	githubtest.Replay(t, setup, pass)
 }
 
 // Replay passes for a digest created while the isPinned check fails: the
-// create, the announcement, then the edit that swaps the create's note for
-// the failure's, with no pin.
+// create, which lists the item with its cc line, then the edit that swaps
+// the create's note for the failure's, with no pin.
 func TestDigestPinFailCheckCreateReplay(t *testing.T) {
 	t.Parallel()
 	o := digestNotifyOrigin(t)
@@ -268,9 +268,9 @@ func TestDigestPinFailCheckCreateReplay(t *testing.T) {
 	if err := pass(f); err != nil {
 		t.Fatal(err)
 	}
-	if got := digestWrites(f, 0); !reflect.DeepEqual(got, []string{"POST /issues", "POST /issues/2/comments", "PATCH /issues/2"}) ||
+	if got := digestWrites(f, 0); !reflect.DeepEqual(got, []string{"POST /issues", "PATCH /issues/2"}) ||
 		f.State().Issues[1].Body != digestPinFailCheckNote+digestPinFailListed(1) || f.State().Issues[1].Pinned {
-		t.Fatalf("writes %q, body %q; want the create, the announcement, then the edit under the note, and no pin", got, f.State().Issues[1].Body)
+		t.Fatalf("writes %q, body %q; want the create, then the edit under the note, and no pin", got, f.State().Issues[1].Body)
 	}
 	githubtest.Replay(t, setup, pass)
 }

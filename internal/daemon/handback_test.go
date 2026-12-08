@@ -370,8 +370,9 @@ func handbackListed(f *githubtest.Fake, n int) []string {
 
 // While a task waits on its hand-off, the digest lists it, with its Kind,
 // Goal and "Done when" copied from the hand-off comment, how to finish it and a
-// link to the comment, with no announcement, as the comment's cc line
-// mentioned notify, and notify is assigned. Both end on the pass whose 👍
+// link to the comment, with no cc line under it and no comment on the
+// digest, as the comment's cc line mentioned notify, and notify is
+// assigned. Both end on the pass whose 👍
 // sends the task back to ready.
 func TestHandoffItem(t *testing.T) {
 	t.Parallel()
@@ -397,8 +398,8 @@ func TestHandoffItem(t *testing.T) {
 			t.Errorf("the digest has no line %q:\n%s", line, body)
 		}
 	}
-	if n := digestRunNews(f, digestN); n != 0 {
-		t.Errorf("the digest has %d digest-new comments; want no announcement for a hand-off", n)
+	if n := digestEntryMentions(t, f, digestN); n != 0 {
+		t.Errorf("the digest has %d cc lines; want none under a hand-off", n)
 	}
 	if got := assignees(f, 1); !slices.Equal(got, []string{"owner"}) {
 		t.Errorf("the task's assignees = %q; want owner", got)

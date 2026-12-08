@@ -106,10 +106,10 @@ func TestDigestPinGraphQL404Replay(t *testing.T) {
 		note   string
 	}{
 		{"check", func(f *githubtest.Fake) { f.FailIsPinned(http.StatusNotFound) },
-			[]string{"POST /issues/1/comments", "PATCH /issues/1"},
+			[]string{"PATCH /issues/1"},
 			"I couldn't pin this issue yet: checking whether it's pinned failed (HTTP 404). "},
 		{"pin", func(f *githubtest.Fake) { f.FailPinStatus(http.StatusNotFound) },
-			[]string{"POST /graphql", "POST /issues/1/comments", "PATCH /issues/1"},
+			[]string{"POST /graphql", "PATCH /issues/1"},
 			"I couldn't pin this issue yet: pinning it failed (HTTP 404). "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -127,8 +127,9 @@ func TestDigestPinGraphQL404Replay(t *testing.T) {
 			if err := pass(f); err != nil {
 				t.Fatal(err)
 			}
-			if got := digestWrites(f, 0); !reflect.DeepEqual(got, tc.writes) || !strings.HasPrefix(f.State().Issues[0].Body, tc.note) || f.State().Issues[0].Pinned {
-				t.Fatalf("writes %q, body %q; want %q, under the note, and no pin", got, f.State().Issues[0].Body, tc.writes)
+			if got := digestWrites(f, 0); !reflect.DeepEqual(got, tc.writes) || !strings.HasPrefix(f.State().Issues[0].Body, tc.note) || f.State().Issues[0].Pinned ||
+				!strings.HasSuffix(f.State().Issues[0].Body, "\n\ncc @owner\n\n<!-- issuedog:digest -->") {
+				t.Fatalf("writes %q, body %q; want %q, under the note, the item with its cc line, and no pin", got, f.State().Issues[0].Body, tc.writes)
 			}
 			githubtest.Replay(t, setup, pass)
 		})

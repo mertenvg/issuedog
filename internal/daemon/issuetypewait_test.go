@@ -53,7 +53,7 @@ func TestIssueTypeWaitLateTrusted(t *testing.T) {
 	t.Parallel()
 	f := issueTypeRevertReady(nil)(t)
 	d := issueTypeRevertDaemon(t, f)
-	news := digestRunNews(f, 2)
+	news := digestEntryMentions(t, f, 2)
 	f.LagEvents(2 * time.Minute)
 	key := f.SetTypeBy(1, "owner", "Epic")
 	f.LagEvents(0)
@@ -77,9 +77,10 @@ func TestIssueTypeWaitLateTrusted(t *testing.T) {
 	}
 	issueTypeRevertCheck(t, f, "Epic")
 	f.Advance(2 * time.Minute) // due: five minutes since it was first found
-	// The type error, then the digest's announcement of it and its body: no
-	// PATCH of issue 1, which would be a revert.
-	if w := d.pass(t); !slices.Equal(w, []string{"POST /issues/1/comments", "POST /issues/2/comments", "PATCH /issues/2"}) {
+	// The type error, then the digest's body, which lists it with the cc
+	// line under it, and no comment on the digest: no PATCH of issue 1,
+	// which would be a revert.
+	if w := d.pass(t); !slices.Equal(w, []string{"POST /issues/1/comments", "PATCH /issues/2"}) {
 		t.Errorf("once due: writes %q; want the type error and the digest's", w)
 	}
 	if errs := errorMarkers(f, 1); !slices.Equal(errs, []string{fmt.Sprintf("<!-- issuedog:error kind=type key=%d -->", key)}) {
@@ -91,8 +92,8 @@ func TestIssueTypeWaitLateTrusted(t *testing.T) {
 	if w := d.pass(t); len(w) != 0 {
 		t.Errorf("after the type error: writes %q; want none", w)
 	}
-	if got := digestRunNews(f, 2); got != news+1 {
-		t.Errorf("%d digest announcements; want %d", got, news+1)
+	if got := digestEntryMentions(t, f, 2); got != news+1 {
+		t.Errorf("%d mentions in the digest; want %d", got, news+1)
 	}
 }
 
@@ -118,7 +119,7 @@ func TestIssueTypeWaitLateTrustedPoked(t *testing.T) {
 	}
 	f.Advance(time.Minute) // its event lands
 	f.AddComment(1, "owner", "poke")
-	if w := d.pass(t); !slices.Equal(w, []string{"POST /issues/1/comments", "POST /issues/2/comments", "PATCH /issues/2"}) {
+	if w := d.pass(t); !slices.Equal(w, []string{"POST /issues/1/comments", "PATCH /issues/2"}) {
 		t.Errorf("poked: writes %q; want the type error and the digest's", w)
 	}
 	if errs := errorMarkers(f, 1); !slices.Equal(errs, []string{fmt.Sprintf("<!-- issuedog:error kind=type key=%d -->", key)}) {
@@ -146,7 +147,7 @@ func TestIssueTypeWaitNeverLands(t *testing.T) {
 			t.Parallel()
 			f := issueTypeRevertReady(nil)(t)
 			d := issueTypeRevertDaemon(t, f)
-			news := digestRunNews(f, 2)
+			news := digestEntryMentions(t, f, 2)
 			f.LagEvents(time.Hour)
 			f.SetTypeBy(1, "mallory", tc.typ)
 			for _, wait := range []time.Duration{0, github.HoldBound / 2, github.HoldBound/2 + time.Second} {
@@ -175,8 +176,8 @@ func TestIssueTypeWaitNeverLands(t *testing.T) {
 			if w := d.pass(t); len(w) != 0 {
 				t.Errorf("after the revert: writes %q; want none", w)
 			}
-			if got := digestRunNews(f, 2); got != news {
-				t.Errorf("%d digest announcements; want %d", got, news)
+			if got := digestEntryMentions(t, f, 2); got != news {
+				t.Errorf("%d mentions in the digest; want %d", got, news)
 			}
 		})
 	}

@@ -90,9 +90,10 @@ func TestTypeGoneReport(t *testing.T) {
 	}
 }
 
-// The whole loop, with the digest: the error is posted once and announced
-// once, the owner is assigned, and stage work gets the issue with the type
-// that stands. An unchanged pass after the report writes nothing. The
+// The whole loop, with the digest: the error is posted once and listed
+// with the cc line under it, with no comment on the digest, the owner is
+// assigned, and stage work gets the issue with the type that stands. An
+// unchanged pass after the report writes nothing. The
 // owner's own change of the type ends the error: the digest drops it, and
 // the issue goes on with the owner's type.
 func TestTypeGoneLoop(t *testing.T) {
@@ -109,15 +110,15 @@ func TestTypeGoneLoop(t *testing.T) {
 		}
 		return nil
 	}
-	news := digestRunNews(f, 2)
+	news := digestEntryMentions(t, f, 2)
 	f.SetOrgIssueTypes(githubtest.OrgIssueType{Name: "Bug"}, githubtest.OrgIssueType{Name: "Epic"})
 	key := f.SetTypeBy(1, "mallory", "Epic")
 	d.pass(t)
 	if got, want := commentBodies(f, 1)[1:], []string{errCC(typeGoneWant("`Epic`", false, fmt.Sprint(key)), "owner")}; !slices.Equal(got, want) {
 		t.Errorf("comments %q; want %q", got, want)
 	}
-	if got := digestRunNews(f, 2); got != news+1 {
-		t.Errorf("%d digest announcements; want %d", got, news+1)
+	if got := digestEntryMentions(t, f, 2); got != news+1 {
+		t.Errorf("%d mentions in the digest; want %d", got, news+1)
 	}
 	item := fmt.Sprintf("State error `typegone`, keyed `%d`.", key)
 	if body := f.State().Issues[1].Body; !strings.Contains(body, item) {

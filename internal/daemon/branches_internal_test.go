@@ -9,7 +9,7 @@ import (
 )
 
 // A branches error's key is the names, sorted, each percent-encoded as a
-// digest-new marker's keys are, joined by commas, or none, then ":" and an
+// marker value is, joined by commas, or none, then ":" and an
 // ID for a new occurrence of the same set (SPEC §5.3). Its set is the key
 // up to the ":".
 func TestBranchesKey(t *testing.T) {

@@ -16,9 +16,9 @@ import (
 // disagreement and missing-transition digest items, through the whole
 // loop. TestDigestRunWhole lists both kinds' items, but from error comments
 // its fixture plants. Here the loop finds the cause itself, posts the state
-// error, then lists it in the digest and announces it, once, with one
-// mention, as daemon.NewStep wires step 1 (digestRunDaemon). A 👍 on the
-// error acknowledges it, and its item goes.
+// error, then lists it in the digest, with the cc line under its entry,
+// the body's one mention, and no comment, as daemon.NewStep wires step 1
+// (digestRunDaemon). A 👍 on the error acknowledges it, and its item goes.
 
 // phase1PinFake is o/r with mertenvg, digestRunOwner, an admin.
 func phase1PinFake(t testing.TB) *githubtest.Fake {
@@ -36,24 +36,23 @@ func phase1PinReady(f *githubtest.Fake, title string, labels ...string) int {
 	return n
 }
 
-// phase1PinAnnounced checks that the digest, issue digest, has exactly one
-// announcement, which names key and mentions mertenvg once, and that its
-// items are want, as digestRunItems gives them.
-func phase1PinAnnounced(t *testing.T, f *githubtest.Fake, digest int, key string, want ...string) {
+// phase1PinMentioned checks that the digest, issue digest, lists want, as
+// digestRunItems gives them, which is the state error kind keyed key
+// alone, that it has no comment, and that its body mentions mertenvg once,
+// in the cc line under the error's entry.
+func phase1PinMentioned(t *testing.T, f *githubtest.Fake, digest int, kind, key string, want ...string) {
 	t.Helper()
-	news := digestComments(f, digest)
-	if len(news) != 1 || strings.Count(news[0], "@"+digestRunOwner) != 1 ||
-		!strings.HasSuffix(news[0], "\n\ncc @"+digestRunOwner+"\n\n<!-- issuedog:digest-new items="+key+" -->") {
-		t.Errorf("the digest's comments = %q; want one announcement of %s, with one mention", news, key)
+	body := f.State().Issues[digest-1].Body
+	if got := digestRunItems(body); !slices.Equal(got, want) || !strings.Contains(body, "\n- State error `"+kind+"`, keyed `"+key+"`.\n") {
+		t.Errorf("items = %q, body %q; want %q, the %s error keyed %s", got, body, want, kind, key)
 	}
-	if got := digestRunItems(f.State().Issues[digest-1].Body); !slices.Equal(got, want) {
-		t.Errorf("items = %q; want %q", got, want)
-	}
+	digestRunMentioned(t, f, digest, "the error listed", want)
 }
 
 // phase1PinAck 👍s, as mertenvg, the state error kind with key on issue n,
 // and checks that the next pass posts the ack, then edits the digest,
-// whose item for it goes, and that the pass after writes nothing.
+// whose item for it goes, with its cc line, and that the pass after writes
+// nothing, and the digest still has no comment.
 func phase1PinAck(t *testing.T, f *githubtest.Fake, d *daemon.Daemon, n, digest int, kind, key string) {
 	t.Helper()
 	id := digestRunCommentID(t, f, n, fmt.Sprintf("<!-- issuedog:error kind=%s key=%s -->", kind, key))
@@ -66,15 +65,13 @@ func phase1PinAck(t *testing.T, f *githubtest.Fake, d *daemon.Daemon, n, digest 
 		t.Errorf("items after the ack = %q; want none", got)
 	}
 	digestRunStep(t, f, d, "an extra pass after the ack")
-	if n := digestRunNews(f, digest); n != 1 {
-		t.Errorf("%d announcements; want still one", n)
-	}
+	digestRunMentioned(t, f, digest, "the ack", nil)
 }
 
 // TestPhase1PinDigestDisagreement: mertenvg removes an issue's stage label
 // by hand. The next pass finds the disagreement, posts its state error
-// keyed by the removal's event, puts the label back, lists the error in
-// the digest and announces it.
+// keyed by the removal's event, puts the label back, and lists the error
+// in the digest, with its cc line, in one edit and no comment.
 func TestPhase1PinDigestDisagreement(t *testing.T) {
 	t.Parallel()
 	f := phase1PinFake(t)
@@ -87,7 +84,7 @@ func TestPhase1PinDigestDisagreement(t *testing.T) {
 	ev := f.RemoveLabel(n, digestRunOwner, "stage:ready")
 	key := strconv.FormatInt(ev, 10)
 	digestRunStep(t, f, d, "the removal", fmt.Sprintf("POST /issues/%d/comments", n), fmt.Sprintf("POST /issues/%d/labels", n),
-		fmt.Sprintf("POST /issues/%d/comments", digest), fmt.Sprintf("PATCH /issues/%d", digest))
+		fmt.Sprintf("PATCH /issues/%d", digest))
 	if got, want := newestComment(f, n), "The stage labels didn't match this issue's latest transition, to `ready`, so I've set them to match. "+
 		"They were: none.\n\ncc @"+digestRunOwner+"\n\n<!-- issuedog:error kind=disagreement key="+key+" -->"; got != want {
 		t.Errorf("newest comment on #%d = %q; want the disagreement, %q", n, got, want)
@@ -95,7 +92,7 @@ func TestPhase1PinDigestDisagreement(t *testing.T) {
 	if got := ivLabels(f, n); !slices.Equal(got, []string{"stage:ready"}) {
 		t.Errorf("labels %v; want stage:ready put back", got)
 	}
-	phase1PinAnnounced(t, f, digest, fmt.Sprintf("err-%d-disagreement-%s", n, key), fmt.Sprintf("#%d State error p2 1", n))
+	phase1PinMentioned(t, f, digest, "disagreement", key, fmt.Sprintf("#%d State error p2 1", n))
 	digestRunStep(t, f, d, "an extra pass after the removal")
 	phase1PinAck(t, f, d, n, digest, "disagreement", key)
 }
@@ -104,11 +101,11 @@ func TestPhase1PinDigestDisagreement(t *testing.T) {
 // then removes the child's type, and /resumes the parent. The table has no
 // row back for an untyped issue, so the /resume posts the child's state
 // error, keyed by the command, and the child stays held. The next pass
-// lists the error in the digest and announces it. That pass reads the
-// child again both because the command touched it and because its new
-// comment puts it in the poll, so this test doesn't show which. The
-// touch's own re-read is pinned by tests whose touched issue the poll
-// doesn't list.
+// lists the error in the digest, with its cc line, in one edit and no
+// comment. That pass reads the child again both because the command
+// touched it and because its new comment puts it in the poll, so this test
+// doesn't show which. The touch's own re-read is pinned by tests whose
+// touched issue the poll doesn't list.
 func TestPhase1PinDigestTransition(t *testing.T) {
 	t.Parallel()
 	f := phase1PinFake(t)
@@ -139,8 +136,8 @@ func TestPhase1PinDigestTransition(t *testing.T) {
 	if got := ivLabels(f, child); !slices.Equal(got, []string{"stage:held"}) {
 		t.Errorf("the child's labels %v; want it still held", got)
 	}
-	digestRunStep(t, f, d, "the pass after the /resume", fmt.Sprintf("POST /issues/%d/comments", digest), fmt.Sprintf("PATCH /issues/%d", digest))
-	phase1PinAnnounced(t, f, digest, fmt.Sprintf("err-%d-transition-%s", child, key), fmt.Sprintf("#%d State error p2 1", child))
+	digestRunStep(t, f, d, "the pass after the /resume", fmt.Sprintf("PATCH /issues/%d", digest))
+	phase1PinMentioned(t, f, digest, "transition", key, fmt.Sprintf("#%d State error p2 1", child))
 	digestRunStep(t, f, d, "an extra pass after the error")
 	phase1PinAck(t, f, d, child, digest, "transition", key)
 }
@@ -193,8 +190,8 @@ func phase1PinResumed(t testing.TB) (*githubtest.Fake, int64) {
 }
 
 // TestPhase1PinDigestDisagreementReplay: a new daemon's pass that finds
-// the disagreement, repairs it, and creates the digest that lists and
-// announces it is safe to replay after a crash at any write.
+// the disagreement, repairs it, and creates the digest that lists it,
+// with its cc line, is safe to replay after a crash at any write.
 func TestPhase1PinDigestDisagreementReplay(t *testing.T) {
 	t.Parallel()
 	f, ev := phase1PinDisagreed(t)
@@ -206,7 +203,7 @@ func TestPhase1PinDigestDisagreementReplay(t *testing.T) {
 		!strings.HasSuffix(newestComment(f, 1), "<!-- issuedog:error kind=disagreement key="+key+" -->") {
 		t.Fatalf("labels %v, newest comment %q; want the disagreement reported and repaired", got, newestComment(f, 1))
 	}
-	phase1PinAnnounced(t, f, 2, "err-1-disagreement-"+key, "#1 State error p2 1")
+	phase1PinMentioned(t, f, 2, "disagreement", key, "#1 State error p2 1")
 	githubtest.Replay(t, func(tb testing.TB) *githubtest.Fake {
 		f, _ := phase1PinDisagreed(tb)
 		return f
@@ -214,8 +211,8 @@ func TestPhase1PinDigestDisagreementReplay(t *testing.T) {
 }
 
 // TestPhase1PinDigestTransitionReplay: a new daemon's pass, in which the
-// /resume posts the child's transition error, then the digest lists and
-// announces it, is safe to replay after a crash at any write.
+// /resume posts the child's transition error, then the digest lists it,
+// with its cc line, is safe to replay after a crash at any write.
 func TestPhase1PinDigestTransitionReplay(t *testing.T) {
 	t.Parallel()
 	f, resume := phase1PinResumed(t)
@@ -227,7 +224,7 @@ func TestPhase1PinDigestTransitionReplay(t *testing.T) {
 		!strings.HasSuffix(newestComment(f, 2), "<!-- issuedog:error kind=transition key="+key+" -->") {
 		t.Fatalf("the child's labels %v, newest comment %q; want it held, with the /resume's transition error", got, newestComment(f, 2))
 	}
-	phase1PinAnnounced(t, f, 3, "err-2-transition-"+key, "#2 State error p2 1")
+	phase1PinMentioned(t, f, 3, "transition", key, "#2 State error p2 1")
 	githubtest.Replay(t, func(tb testing.TB) *githubtest.Fake {
 		f, _ := phase1PinResumed(tb)
 		return f

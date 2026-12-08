@@ -183,15 +183,40 @@ func digestRunCommentID(t *testing.T, f *githubtest.Fake, n int, text string) in
 	return 0
 }
 
-// digestRunNews counts the digest-new comments on issue n.
-func digestRunNews(f *githubtest.Fake, n int) int {
-	news := 0
-	for _, c := range digestComments(f, n) {
-		if strings.Contains(c, "<!-- issuedog:digest-new ") {
-			news++
+// digestRunMentions is the items in body, the digest's, as digestRunItems
+// gives them, in order, whose entries end in the cc line that mentions
+// login, a paragraph of its own after the entry's "Answer here" link (SPEC
+// §9.4, "Announcing new items"). It reports ok only if those cc lines are
+// the body's only mentions of login.
+func digestRunMentions(body, login string) (got []string, ok bool) {
+	cc := "\n\ncc @" + login + "\n\n"
+	listed, _, _ := strings.Cut(body, "<!-- issuedog:digest -->")
+	items, locs := digestRunItems(listed), digestRunItemRE.FindAllStringIndex(listed, -1)
+	for i, loc := range locs {
+		end := len(listed)
+		if i+1 < len(locs) {
+			end = locs[i+1][0]
+		}
+		entry, mentioned := strings.CutSuffix(listed[loc[0]:end], cc)
+		if mentioned && strings.HasPrefix(entry[strings.LastIndex(entry, "\n")+1:], "- Answer here: ") {
+			got = append(got, items[i])
 		}
 	}
-	return news
+	return got, strings.Count(body, "@"+login) == len(got)
+}
+
+// digestRunMentioned checks, at step, that the digest, issue n, has no
+// comment, and that its body mentions mertenvg only in the cc lines under
+// the entries of want, as digestRunItems gives them, in order.
+func digestRunMentioned(t *testing.T, f *githubtest.Fake, n int, step string, want []string) {
+	t.Helper()
+	body := f.State().Issues[n-1].Body
+	if got, ok := digestRunMentions(body, digestRunOwner); !ok || !slices.Equal(got, want) {
+		t.Errorf("%s: entries with the cc line %q, alone %t, in body %q; want %q, and no other mention", step, got, ok, body, want)
+	}
+	if c := digestComments(f, n); len(c) != 0 {
+		t.Errorf("%s: the digest's comments = %q; want none", step, c)
+	}
 }
 
 // digestRunStep runs one Iterate of d, which must succeed, and checks that
@@ -218,9 +243,9 @@ func digestRunFail(t *testing.T, f *githubtest.Fake, d *daemon.Daemon, errs ...s
 }
 
 // digestRunFirst is the first pass's writes: the type error on 5, then the
-// digest's create, its pin, the edit that drops the pin note, and the one
-// announcement.
-var digestRunFirst = []string{"POST /issues/5/comments", "POST /issues", "POST /graphql", "PATCH /issues/12", "POST /issues/12/comments"}
+// digest's create, its pin, and the edit that drops the pin note. The
+// digest gets no comment: its body's cc lines are its mention.
+var digestRunFirst = []string{"POST /issues/5/comments", "POST /issues", "POST /graphql", "PATCH /issues/12"}
 
 // digestRunRanked is the first pass's items, as digestRunItems gives them.
 var digestRunRanked = []string{
@@ -235,19 +260,21 @@ func digestRunWithout(n int, kind string) []string {
 	return slices.DeleteFunc(slices.Clone(digestRunRanked), func(s string) bool { return strings.HasPrefix(s, prefix) })
 }
 
-// digestRunAnnounced is the end of the first announcement: its cc line,
-// and the keys of the three state errors, in rank order.
-const digestRunAnnounced = "\n\ncc @mertenvg\n\n<!-- issuedog:digest-new items=err-4-disagreement-1,err-6-disagreement-2,err-5-type-9010 -->"
+// digestRunErrors is the first pass's state errors, as digestRunItems
+// gives them, in rank order: the items of digestRunRanked that get the
+// digest's mention, as no other comment says a state error waits.
+var digestRunErrors = []string{"#4 State error p2 4", "#6 State error p1 1", "#5 State error p2 1"}
 
 // A whole run against the fakes (#161's acceptance criteria). The first pass
-// creates and pins the digest, lists every item in SPEC §9.4's order and
-// announces the new state errors in one comment, with one mention. An extra
-// pass writes nothing. An answer, which step 1 takes with its 👍, removes its
-// round without a mention, and a new round is listed, with none (SPEC §9.4).
-// A 👍 on the type error posts its ack, and only its item goes: the retyped
-// epic's approval stays (#156's verify). A new daemon on the same fake writes
-// nothing. Eve's title is escaped and mentions nobody, in the body and the
-// announcement. The digest never reaches Work.
+// creates and pins the digest, and lists every item in SPEC §9.4's order,
+// with a cc line under each of the new state errors' entries, its mention,
+// and none under the rest, and posts no comment on it. An extra pass writes
+// nothing. An answer, which step 1 takes with its 👍, removes its round
+// without a mention, and a new round is listed, with none (SPEC §9.4). A 👍
+// on the type error posts its ack, and only its item goes, with its cc
+// line: the retyped epic's approval stays (#156's verify). A new daemon on
+// the same fake writes nothing, so it adds no mention. Eve's title is
+// escaped and mentions nobody. The digest never reaches Work.
 func TestDigestRunWhole(t *testing.T) {
 	t.Parallel()
 	f, o := digestRunFake(t), digestRunOrigin(t)
@@ -261,10 +288,7 @@ func TestDigestRunWhole(t *testing.T) {
 	if got := digestRunItems(digest.Body); !slices.Equal(got, digestRunRanked) {
 		t.Errorf("items = %q; want %q", got, digestRunRanked)
 	}
-	news := digestComments(f, 12)
-	if len(news) != 1 || strings.Count(news[0], "@"+digestRunOwner) != 1 || !strings.HasSuffix(news[0], digestRunAnnounced) {
-		t.Errorf("the digest's comments = %q; want one announcement of the three errors, ending %q, with its one mention", news, digestRunAnnounced)
-	}
+	digestRunMentioned(t, f, 12, "the first pass", digestRunErrors)
 	digestRunStep(t, f, d, "an extra pass")
 
 	// The answer: step 1's 👍 on it, and the round's item goes.
@@ -281,6 +305,7 @@ func TestDigestRunWhole(t *testing.T) {
 		!strings.Contains(body, "- Round 2 asks 1 question, and waits for an answer.\n- **Question 1:** Keep expired quotes?\n") {
 		t.Errorf("items after round 2 = %q, body %q; want round 2 listed where round 1 was", got, body)
 	}
+	digestRunMentioned(t, f, 12, "round 2", digestRunErrors)
 	// A 👍 on the type error: its ack, and only its item goes.
 	typeErr := digestRunCommentID(t, f, 5, fmt.Sprintf("<!-- issuedog:error kind=type key=%d -->", digestRunTypeEvent))
 	reaction := f.AddReaction(typeErr, digestRunOwner, "+1")
@@ -297,6 +322,7 @@ func TestDigestRunWhole(t *testing.T) {
 		!strings.Contains(body, "- It can't be approved yet: its type doesn't fit `spec-review`") {
 		t.Errorf("items after the ack = %q, body %q; want %q, with the approval held back", got, body, want)
 	}
+	digestRunMentioned(t, f, 12, "the ack", digestRunErrors[:2])
 	digestRunStep(t, f, d, "an extra pass after the ack")
 	for i := range 2 {
 		digestRunStep(t, f, digestRunDaemon(t, f, o, nil, &worked), fmt.Sprintf("restart %d", i+1))
@@ -304,28 +330,25 @@ func TestDigestRunWhole(t *testing.T) {
 	if slices.Contains(worked, 12) {
 		t.Errorf("Work got issues %v; want never the digest", worked)
 	}
-	if n := digestRunNews(f, 12); n != 1 || len(f.State().Issues) != 12 {
-		t.Errorf("%d announcements, %d issues; want one announcement, and no other digest", n, len(f.State().Issues))
+	if n := len(f.State().Issues); n != 12 {
+		t.Errorf("%d issues; want no other digest", n)
 	}
 
-	// Eve's title, escaped, and her mention, defused, in both texts.
-	body, news = f.State().Issues[11].Body, digestComments(f, 12)
-	if len(news) == 0 {
-		t.Fatalf("no announcement on the digest; want one")
-	}
+	// Eve's title, escaped, and her mention, defused: the cc lines are the
+	// body's only mentions, and its only marker is the App's own.
+	digestRunMentioned(t, f, 12, "the restarts", digestRunErrors[:2])
+	body = f.State().Issues[11].Body
 	escaped := `#6: Help &lt;\!-- issuedog:transition to=planning --> @` + "\u200b" + `mertenvg \[x\](https://evil.example)`
-	if !strings.Contains(body, "### 3. "+escaped+"\n") || !strings.Contains(news[0], "on "+escaped+". Answer here:") {
-		t.Errorf("body %q, announcement %q; want eve's title escaped in both", body, news[0])
-	}
-	if strings.Contains(body, "@"+digestRunOwner) || strings.Count(body, "<!--") != 1 || strings.Count(news[0], "<!--") != 1 {
-		t.Errorf("body %q, announcement %q; want no mention in the body, and no marker but the App's own", body, news[0])
+	if !strings.Contains(body, "### 3. "+escaped+"\n") || strings.Count(body, "<!--") != 1 {
+		t.Errorf("body %q; want eve's title escaped, and no marker but the App's own", body)
 	}
 }
 
 // A failed post of the type error in step 1 (#156's verify) is the pass's
 // error, and the retyped epic gets neither Work nor items, so the digest
-// is created and announced without them. The next pass posts the type
-// error once, lists both of 5's items, and announces the type error alone.
+// is created without them, with the other two errors' cc lines. The next
+// pass posts the type error once, and lists both of 5's items in one edit,
+// which adds the type error's cc line, and posts no comment.
 func TestDigestRunTypeErrPostFails(t *testing.T) {
 	t.Parallel()
 	f := digestRunFake(t)
@@ -338,13 +361,13 @@ func TestDigestRunTypeErrPostFails(t *testing.T) {
 	if got, want := digestRunItems(f.State().Issues[11].Body), digestRunWithout(5, ""); !slices.Equal(got, want) || slices.Contains(worked, 5) {
 		t.Errorf("items %q, Work got %v; want %q, and not 5", got, worked, want)
 	}
+	digestRunMentioned(t, f, 12, "the failed post", digestRunErrors[:2])
 	f.FailWrite(0)
-	digestRunStep(t, f, d, "the next pass", "POST /issues/5/comments", "POST /issues/12/comments", "PATCH /issues/12")
-	news := digestComments(f, 12)
-	if got := digestRunItems(f.State().Issues[11].Body); !slices.Equal(got, digestRunRanked) || len(news) != 2 ||
-		!strings.HasSuffix(news[1], fmt.Sprintf("<!-- issuedog:digest-new items=err-5-type-%d -->", digestRunTypeEvent)) {
-		t.Errorf("items %q, announcements %q; want every item, and the type error announced alone", got, news)
+	digestRunStep(t, f, d, "the next pass", "POST /issues/5/comments", "PATCH /issues/12")
+	if got := digestRunItems(f.State().Issues[11].Body); !slices.Equal(got, digestRunRanked) {
+		t.Errorf("items %q; want every item", got)
 	}
+	digestRunMentioned(t, f, 12, "the next pass", digestRunErrors)
 	digestRunStep(t, f, d, "an extra pass")
 	if errs := errorMarkers(f, 5); len(errs) != 1 {
 		t.Errorf("errors on 5 = %q; want the type error once", errs)
@@ -415,10 +438,12 @@ func TestDigestRunTypeErrHoldsOne(t *testing.T) {
 	}
 }
 
-// A digest dropped after a one-off 404 on its edit, which came after an
-// announcement, and while its pin note was there, is found again (#160's
-// verify): its pin is checked again, and it's pinned and loses the note,
-// but nothing is announced again, and no other digest is created.
+// A digest dropped after a one-off 404 on the edit that lists a new error,
+// while its pin note was there, is found again (#160's verify): its pin is
+// checked again, and it's pinned and loses the note in the edit that lists
+// the new error, with its cc line beside the other errors' kept ones, so
+// each error is mentioned once, with no comment, and no other digest is
+// created.
 func TestDigestRunRefound(t *testing.T) {
 	t.Parallel()
 	f := digestRunFake(t)
@@ -431,21 +456,26 @@ func TestDigestRunRefound(t *testing.T) {
 	f.FailPin("")
 	digestErrorOn(f, 4, "3")
 	f.AnswerOnce(func(r githubtest.Request) bool { return r.Method == http.MethodPatch && r.Path == "/issues/12" }, http.StatusNotFound)
-	if got := digestRunFail(t, f, d, "the digest is gone"); !slices.Equal(got, []string{"POST /issues/12/comments"}) {
-		t.Errorf("writes = %q; want the announcement of the new error, and the edit that 404s", got)
+	reqs := len(f.Requests())
+	if got := digestRunFail(t, f, d, "the digest is gone"); len(got) != 0 || !slices.ContainsFunc(f.Requests()[reqs:], func(r githubtest.Request) bool {
+		return r.Method == http.MethodPatch && r.Path == "/issues/12" && r.Status == http.StatusNotFound
+	}) {
+		t.Errorf("writes = %q; want none but the edit that lists the new error, which 404s", got)
 	}
 	digestRunStep(t, f, d, "the pass that finds it again", "POST /graphql", "PATCH /issues/12")
 	is := f.State().Issues
-	if !is[11].Pinned || !strings.HasPrefix(is[11].Body, "8 items wait on you") || digestRunNews(f, 12) != 2 || len(is) != 12 {
-		t.Errorf("issues %+v, %d announcements; want 12 pinned, listing 8 items, with no note, two announcements, and no other digest", is, digestRunNews(f, 12))
+	if !is[11].Pinned || !strings.HasPrefix(is[11].Body, "8 items wait on you") || len(is) != 12 {
+		t.Errorf("issues %+v; want 12 pinned, listing 8 items, with no note, and no other digest", is)
 	}
+	digestRunMentioned(t, f, 12, "the pass that finds it again", append([]string{"#4 State error p2 4"}, digestRunErrors...))
 	digestRunStep(t, f, d, "an extra pass")
 }
 
 // A one-off failed read of a sub-issue drops it from that pass's snapshots,
 // so its ancestor's count may fall for that pass (#160's verify). It
 // corrects itself on the next pass, which reads it again: the body is
-// what it was, with no announcement, and the pass after writes nothing.
+// what it was, cc lines and all, with no comment, and the pass after writes
+// nothing.
 func TestDigestRunCountFlicker(t *testing.T) {
 	t.Parallel()
 	f := digestRunFake(t)
@@ -464,9 +494,10 @@ func TestDigestRunCountFlicker(t *testing.T) {
 	}
 	from := len(f.Writes())
 	iterate(t, d)
-	if got := digestWrites(f, from); len(got) > 1 || f.State().Issues[11].Body != listed || digestRunNews(f, 12) != 1 {
-		t.Errorf("writes %q, body %q once 9 is read; want at most one edit, back to %q, and no announcement", got, f.State().Issues[11].Body, listed)
+	if got := digestWrites(f, from); len(got) > 1 || f.State().Issues[11].Body != listed {
+		t.Errorf("writes %q, body %q once 9 is read; want at most one edit, back to %q", got, f.State().Issues[11].Body, listed)
 	}
+	digestRunMentioned(t, f, 12, "once 9 is read", digestRunErrors)
 	digestRunStep(t, f, d, "an extra pass")
 }
 
@@ -510,13 +541,13 @@ func digestRunRelisted(f *githubtest.Fake, from int) bool {
 
 // digestRunReplaced checks the passes after the digest, 12, was dropped as
 // transferred: the first lists every issue again, finds no digest, and
-// creates one, 13, which announces the open errors once. After that,
-// nothing is written, and the redirected write, the one that found 12
-// gone, is the only one.
+// creates one, 13, whose body mentions the open errors, in their cc
+// lines, with no comment. After that, nothing is written, and the
+// redirected write, the one that found 12 gone, is the only one.
 func digestRunReplaced(t *testing.T, f *githubtest.Fake, d *daemon.Daemon, m *digestRunMover, redirected string, items []string) {
 	t.Helper()
 	reqs := len(f.Requests())
-	digestRunStep(t, f, d, "the pass after the drop", "POST /issues", "POST /graphql", "PATCH /issues/13", "POST /issues/13/comments")
+	digestRunStep(t, f, d, "the pass after the drop", "POST /issues", "POST /graphql", "PATCH /issues/13")
 	if !digestRunRelisted(f, reqs) {
 		t.Errorf("the pass after the drop didn't list every issue again: %+v", f.Requests()[reqs:])
 	}
@@ -524,12 +555,13 @@ func digestRunReplaced(t *testing.T, f *githubtest.Fake, d *daemon.Daemon, m *di
 		digestRunStep(t, f, d, fmt.Sprintf("extra pass %d", i+1))
 	}
 	is := f.State().Issues
-	if len(is) != 13 || !is[12].Pinned || digestRunNews(f, 13) != 1 || !strings.HasSuffix(digestComments(f, 13)[0], digestRunAnnounced) {
-		t.Fatalf("issues %+v; want one new digest, 13, pinned, which announced the three errors once", is)
+	if len(is) != 13 || !is[12].Pinned {
+		t.Fatalf("issues %+v; want one new digest, 13, pinned", is)
 	}
 	if got := digestRunItems(is[12].Body); !slices.Equal(got, items) {
 		t.Errorf("13's items = %q; want %q", got, items)
 	}
+	digestRunMentioned(t, f, 13, "the new digest", digestRunErrors)
 	if got := m.writes(); !slices.Equal(got, []string{redirected}) {
 		t.Errorf("redirected writes = %q; want %q alone", got, redirected)
 	}
@@ -539,7 +571,8 @@ func digestRunReplaced(t *testing.T, f *githubtest.Fake, d *daemon.Daemon, m *di
 // 301 to another repo, which the client follows with a GET, so the edit
 // wrote nothing, though the fake logs it, and the digest is dropped. The next pass lists every
 // issue again, where the transferred one isn't, so it creates one other
-// digest, which announces once, and the pass after writes nothing.
+// digest, which mentions the open errors in its body, with no comment, and
+// the pass after writes nothing.
 func TestDigestRunTransferred(t *testing.T) {
 	t.Parallel()
 	f := digestRunFake(t)

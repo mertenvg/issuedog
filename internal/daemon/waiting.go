@@ -137,7 +137,7 @@ type waitItem struct {
 	Issue int
 	Kind  waitKind
 	// Key names the item across passes and restarts (SPEC §9.4), so the
-	// digest can tell a new one (digestRenderNew): q-<n>-<round>,
+	// digest can order ties (waitRank): q-<n>-<round>,
 	// rev-<n>-<rev> (rev-<n>-0 when there's no revision yet),
 	// plan-<n>-<rev> for a plan's (plan-<n>-0 with no clean plan revision,
 	// #270), flag-<n>-<comment id>,
@@ -1348,7 +1348,7 @@ func holdItemMarkerID(m github.Marker) string {
 	return ""
 }
 
-// news returns the keys that announce it (digestRenderNew): its Key, or,
+// news returns the keys that announce it (digestRenderMentions): its Key, or,
 // for a hold, hold-<n>-<trigger key> for each open trigger that no App
 // comment mentioning notify names (holdItemTrigger.Mentioned), which may
 // be none (SPEC §9.4). Each such trigger is a discussion hold of its own
