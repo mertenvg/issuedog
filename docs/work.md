@@ -34,7 +34,8 @@ Any of these puts it right:
 
 While the leaf is stalled, a conversation turn keeps the people in `asked` assigned, and takes an approval of its revision though the leaf is past Plan.
 The first work pass that finds the leaf covered again clears `stalled`, unassigns the people in `asked` who are still assigned, and leaves anyone else.
-The leaf is then built as usual, on that pass when nobody else is assigned to it.
+The leaf then goes on from the step it stalled at, on that pass when nobody else is assigned to it.
+An approval doesn't move it back to Build or reset its attempts, so a leaf stalled at Verify is re-verified rather than rebuilt.
 The work loop changes `stalled` only when it says `unlisted`.
 
 ## A build pass
