@@ -58,7 +58,8 @@ type Review struct {
 }
 
 // PRComment is a comment on a pull request: on its conversation, or, with
-// Path set, on a line of its diff.
+// Path set, on a line of its diff. At is when it was written, or for one on
+// a line, when its review was submitted if that is later.
 type PRComment struct {
 	ID     int64
 	Author github.Author

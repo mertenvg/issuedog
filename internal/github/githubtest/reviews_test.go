@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	gogithub "github.com/google/go-github/v92/github"
 	"github.com/mertenvg/issuedog/internal/github"
@@ -228,5 +229,72 @@ func TestReviewPRFails(t *testing.T) {
 	}
 	if got := reviewTimeline(t, f, n); len(got) != 0 {
 		t.Errorf("timeline of #%d after refused reviews: %d events; want none", n, len(got))
+	}
+}
+
+// A drafted review is pending: neither it nor its line comments are served
+// in the reviews, the comments, the review's comments or the timeline, and
+// the pull request's updated_at stays. Submitted later, it's served with
+// its submitted_at, which moves updated_at, while its comments keep the
+// time they were drafted. Submitting a review that isn't pending fails the
+// test.
+func TestDraftReview(t *testing.T) {
+	t.Parallel()
+	tb := &fakeNumberTB{TB: t}
+	f, _ := pullFake(tb, "a")
+	n := pullOpen(t, f, "A", "a", "main", "")
+	updated := func() gogithub.Timestamp {
+		t.Helper()
+		var issues []*gogithub.Issue
+		pullDo(t, f, "GET", "repos/o/r/issues?state=all", nil, &issues)
+		return issues[0].GetUpdatedAt()
+	}
+	lists := func() (reviews []*gogithub.PullRequestReview, comments []*gogithub.PullRequestComment, timeline int) {
+		t.Helper()
+		pullDo(t, f, "GET", fmt.Sprintf("repos/o/r/pulls/%d/reviews", n), nil, &reviews)
+		pullDo(t, f, "GET", fmt.Sprintf("repos/o/r/pulls/%d/comments", n), nil, &comments)
+		return reviews, comments, len(reviewTimeline(t, f, n))
+	}
+	before := updated()
+	id := f.DraftReview(n, "owner", []ReviewLine{{Path: "a.go", Line: 2, Body: "here"}})
+	if reviews, comments, timeline := lists(); len(reviews) != 0 || len(comments) != 0 || timeline != 0 {
+		t.Errorf("pending: %d reviews, %d comments, %d timeline events; want none", len(reviews), len(comments), timeline)
+	}
+	if got, status := reviewCommentsAt(t, f, n, id, ""); status != http.StatusNotFound {
+		t.Errorf("a pending review's comments: %d %q; want 404", status, got)
+	}
+	if got := updated(); !got.Equal(before) {
+		t.Errorf("updated_at %s after a draft; want %s, unmoved", got, before)
+	}
+
+	f.Advance(time.Hour)
+	f.SubmitReview(n, id, github.ReviewChangesRequested, "Fix it.")
+	reviews, comments, timeline := lists()
+	if len(reviews) != 1 || len(comments) != 1 || timeline != 1 {
+		t.Fatalf("submitted: %d reviews, %d comments, %d timeline events; want one each", len(reviews), len(comments), timeline)
+	}
+	r, cm := reviews[0], comments[0]
+	if r.GetID() != id || r.GetState() != "CHANGES_REQUESTED" || r.GetBody() != "Fix it." || r.GetCommitID() == "" {
+		t.Errorf("review %+v; want #%d, CHANGES_REQUESTED, its body and the head", r, id)
+	}
+	if got := r.GetSubmittedAt().Sub(cm.GetCreatedAt().Time); got <= time.Hour {
+		t.Errorf("submitted %s after its comment was created; want over the hour advanced", got)
+	}
+	if cm.GetPullRequestReviewID() != id || cm.GetBody() != "here" || cm.GetLine() != 2 {
+		t.Errorf("comment %+v; want the drafted one, on review #%d", cm, id)
+	}
+	if got := updated(); !got.Equal(r.GetSubmittedAt()) {
+		t.Errorf("updated_at %s; want the review's submitted_at, %s", got, r.GetSubmittedAt())
+	}
+
+	for _, tc := range []struct {
+		name string
+		id   int64
+	}{{"submitted already", id}, {"never drafted", id + 100}} {
+		fatal, panicked := fakeNumberFatal(tb, func() { f.SubmitReview(n, tc.id, github.ReviewApproved, "") })
+		want := fmt.Sprintf("githubtest: submit review %d on #%d: it has no such pending review", tc.id, n)
+		if panicked != nil || len(fatal) != 1 || fatal[0] != want {
+			t.Errorf("%s: Fatalf %q, panicked with %v; want %q", tc.name, fatal, panicked, want)
+		}
 	}
 }

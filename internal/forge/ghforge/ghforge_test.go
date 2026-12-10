@@ -11,6 +11,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/is"
+	"github.com/mertenvg/issuedog/internal/node"
 )
 
 // The adapter against the in-memory GitHub: every call the loops make
@@ -172,4 +173,45 @@ func TestSnapshotsAreKeptUntilTheIssueChanges(t *testing.T) {
 	is.NoErr(t, err)
 	gh.Advance(time.Minute)
 	is.True(t, read() > 0, "the daemon's own write drops the copy")
+}
+
+// A line comment drafted in a pending review before a turn and submitted
+// after it is read by the next turn, timed at the review's submission, not
+// left behind the record's seen by its draft time.
+func TestALineCommentIsTimedByItsReviewsSubmission(t *testing.T) {
+	ctx := context.Background()
+	gh := githubtest.New(t, "acme/app", "issuedog")
+	f := &Forge{Client: gh.Client(t), Owner: "acme", Repo: "app"}
+	gh.SetGitRemote(remote(t, "issuedog/3-sign-in"))
+	pr := gh.OpenPRAs("issuedog[bot]", "issuedog/3-sign-in", "main", "feat: add sign-in", "Closes #3")
+	events := func() []node.Event {
+		t.Helper()
+		comments, err := f.PRComments(ctx, pr)
+		is.NoErr(t, err)
+		var out []node.Event
+		for _, c := range comments {
+			out = append(out, node.Event{ID: node.CommentID(c.ID), Time: c.At, Text: c.Body})
+			if c.Path != "" {
+				out[len(out)-1].ID = node.ReviewCommentID(c.ID)
+			}
+		}
+		return out
+	}
+
+	review := gh.DraftReview(pr, "olga", []githubtest.ReviewLine{{Path: "a.go", Line: 1, Body: "Rename it."}})
+	gh.Advance(time.Minute)
+	gh.AddComment(pr, "olga", "Looks close.")
+	seen := events()
+	is.Len(t, 1, seen, "a pending review's comments aren't listed")
+	rec := node.Record{}.Saw(seen)
+
+	gh.Advance(time.Minute)
+	gh.SubmitReview(pr, review, "commented", "")
+	revs, err := f.Reviews(ctx, pr)
+	is.NoErr(t, err)
+	is.Len(t, 1, revs)
+	unseen := rec.Unseen(events())
+	is.Len(t, 1, unseen)
+	is.Equal(t, "Rename it.", unseen[0].Text)
+	is.Equal(t, revs[0].At, unseen[0].Time)
 }
