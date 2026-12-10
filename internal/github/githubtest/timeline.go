@@ -124,7 +124,7 @@ func (f *Fake) labelEvent(is *issue, event, login, name string, at *gogithub.Tim
 
 // timeline serves an issue's labeled, unlabeled, renamed, closed, reopened,
 // issue-type (with their types, issueTypeRevertServe)
-// and commented events, and a pull request's reviewed events (reviews.go),
+// and commented events, and a pull request's submitted reviews (reviews.go),
 // oldest first, but for label events not written yet
 // (LagEvents). As on GitHub, a
 // commented event has its comment's ID, user and current body, and a deleted
@@ -139,7 +139,7 @@ func (f *Fake) timeline(c *call) (int, any) {
 		}
 	}
 	if c.issue.pr != nil {
-		for _, r := range c.issue.pr.reviews {
+		for _, r := range c.issue.pr.submitted() {
 			events = append(events, r.event)
 		}
 	}

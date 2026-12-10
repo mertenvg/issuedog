@@ -72,6 +72,8 @@ That way no text in the agreement can be mistaken for a section or a marker.
 - An event is new when its time is after `seen`, or equal to `seen` and not listed in `seen_ids`.
   An edited comment counts as a new event at the time of its edit.
   Its words are then its editor's, not its first author's: anyone with write access can edit another's comment.
+  A comment on a line of a pull request's diff counts at the time its review was submitted, never earlier.
+  One drafted in a pending review before a turn and submitted after it is then read by the next turn.
 - Any other comment of the daemon's that someone else edited is no longer its word: a marker in it isn't read.
   What Claude writes is escaped before it is posted, so quoted text can't become a marker.
 - A summary comment that someone other than the daemon edited last is not read.
