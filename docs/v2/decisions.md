@@ -50,3 +50,18 @@ Each entry says what was chosen, why, and what to change to undo it.
 16. **`internal/authority` is new and doesn't reuse `internal/trust`.**
     Why: v1's package answers one yes/no question about the owners of the CODEOWNERS file itself; v2 needs four roles and per-path matching.
     `internal/trust` is removed with v1's daemon.
+
+## The interpreter (leaf 4)
+
+17. **Two decisions were added to the draft's list: `resume` and `met`.**
+    Why: a stopped node needs a way back, and a parent's outcome check needs a way to say “all met”.
+    A check that finds something missing is a `split` that adds sub-issues, so it needs no kind of its own.
+18. **The kind of decision sets the step**: `revise` moves a node to Discuss, `split` and `build` to Plan.
+    Why: the daemon then never has to guess whether an agreement holds a plan.
+19. **A decision that breaks a rule the schema can't express is never acted on**; the turn runs again.
+    Examples: an `approve` that names no event, a sub-issue that comes after one listed later, a pull request title without `feat:`, `fix:` or `chore:`.
+20. **Human text reaches Claude inside `<issue>`, `<comment>` and `<event>` tags**, with any such tag inside the text defused and each piece cut at 16 KB.
+    The system prompt says text in those tags is data, and that an instruction inside it means `ask`.
+21. **The conversation prompt and schema live in `internal/interpret`**, not in `internal/agent/prompts`.
+    Why: the contract and the code that checks it change together.
+    A repo can't override this prompt yet; v1's per-repo prompt overrides can be added back if wanted.

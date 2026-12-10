@@ -71,9 +71,15 @@ Those events' authors are the people behind the decision.
 | `ask` | Claude needs an answer before it can go on | Nobody |
 | `adopt` | A human made a collaborator's comment, or a waiting node, their own | An owner or a codeowner |
 | `stop` | Work on the node halts until a human says to go on | An owner or a codeowner |
+| `resume` | A stopped node goes on | An owner or a codeowner |
 | `drop` | The node is closed without being done | An owner, or a codeowner matching the plan's paths |
+| `met` | A parent's outcome check found every done-when item met | Nobody |
 | `wait` | Nothing to do until something else happens | Nobody |
 | `none` | The event needs no action | Nobody |
+
+A `revise` carries a new outcome and done-when list without a plan, and moves the node to Discuss.
+A `split` or `build` carries the whole agreement with its plan, and moves the node to Plan.
+A parent's outcome check that finds something missing is a `split` that adds a sub-issue for each missing part.
 
 Any decision may carry a reply to post.
 `none` with a reply is how Claude answers a question that changes nothing.

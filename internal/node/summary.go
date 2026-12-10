@@ -26,19 +26,25 @@ type Summary struct {
 	Record    Record
 }
 
+// Text is the summary as humans read it, without the hidden markers.
+func (s Summary) Text() string {
+	var b strings.Builder
+	a := s.Agreement
+	section(&b, "Outcome", orNone(a.Outcome, "_Not agreed yet._"))
+	section(&b, "Done when", list(a.DoneWhen, "_Not agreed yet._"))
+	section(&b, "Plan", s.plan())
+	section(&b, "Open questions", list(a.Questions, "_None._"))
+	b.WriteString("---\n" + s.status() + "\n")
+	return b.String()
+}
+
 // Render is the summary comment's body. The visible text is written from
 // the agreement and the record, which follow it as hidden markers, so the
 // two never disagree.
 func (s Summary) Render() (string, error) {
 	var b strings.Builder
-	a := s.Agreement
-	b.WriteString("## Summary\n\n")
-	section(&b, "Outcome", orNone(a.Outcome, "_Not agreed yet._"))
-	section(&b, "Done when", list(a.DoneWhen, "_Not agreed yet._"))
-	section(&b, "Plan", s.plan())
-	section(&b, "Open questions", list(a.Questions, "_None._"))
-	b.WriteString("---\n" + s.status() + "\n\n")
-	for _, f := range []func() (string, error){a.marker, s.Record.Marker} {
+	b.WriteString("## Summary\n\n" + s.Text() + "\n")
+	for _, f := range []func() (string, error){s.Agreement.marker, s.Record.Marker} {
 		m, err := f()
 		if err != nil {
 			return "", fmt.Errorf("render summary: %w", err)
