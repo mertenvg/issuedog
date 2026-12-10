@@ -79,7 +79,7 @@ func (p *pass) apply(ctx context.Context, j *job, c *change, t interpret.Turn, d
 		}
 
 	case interpret.Stop:
-		rec.Stopped, c.stop = true, true
+		rec.Stopped = true
 
 	case interpret.Resume:
 		rec.Stopped = false

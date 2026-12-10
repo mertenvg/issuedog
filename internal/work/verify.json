@@ -1,0 +1,48 @@
+{
+  "title": "verify",
+  "type": "object",
+  "required": ["pass"],
+  "additionalProperties": false,
+  "properties": {
+    "pass": { "type": "boolean" },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["item", "met"],
+        "additionalProperties": false,
+        "properties": {
+          "item": { "type": "string" },
+          "met": { "type": "boolean" },
+          "note": { "type": "string" }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["text", "blocking"],
+        "additionalProperties": false,
+        "properties": {
+          "text": { "type": "string", "pattern": "\\S" },
+          "blocking": { "type": "boolean" }
+        }
+      }
+    },
+    "followups": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["title", "outcome"],
+        "additionalProperties": false,
+        "properties": {
+          "title": { "type": "string", "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$" },
+          "outcome": { "type": "string", "pattern": "\\S" },
+          "done_when": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

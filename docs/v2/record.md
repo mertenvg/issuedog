@@ -48,6 +48,7 @@ That way no text in the agreement can be mistaken for a section or a marker.
 | `seen` | The time of the newest event the daemon has handled on this node |
 | `seen_ids` | The handled events that carry exactly the `seen` time |
 | `pr` | A leaf's pull request number, once opened |
+| `passed` | The commit of a leaf's branch that last passed the verify commands and the verifier |
 | `attempt` | The number of build passes made for the current revision |
 | `fails` | The number of runs that failed in a row on this node |
 | `urgent` | `1` when an owner or codeowner said the node is urgent |

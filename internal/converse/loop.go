@@ -17,6 +17,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/interpret"
 	"github.com/mertenvg/issuedog/internal/node"
+	"github.com/mertenvg/issuedog/internal/nodelock"
 )
 
 // ErrUsageLimit is what an Asker's error wraps when the run hit the usage
@@ -39,15 +40,6 @@ type Roles interface {
 	Approvers(ctx context.Context, paths []string) ([]string, error)
 }
 
-// Builds is the work loop's hold on nodes (docs/v2/turns.md, Two loops).
-type Builds interface {
-	// Held reports whether a build pass is running on the node.
-	Held(number int) bool
-	// Cancel stops the build pass on the node, if one is running, and
-	// returns once the node is free.
-	Cancel(number int)
-}
-
 // EarlierShown is how many comments before the new events a turn carries
 // for context.
 const EarlierShown = 6
@@ -62,8 +54,8 @@ type Loop struct {
 	// MaxAttempts is loop.max_attempts: the failed runs in a row on one
 	// node before the owners are assigned.
 	MaxAttempts int
-	// Builds is the work loop's hold, or nil when no work loop runs.
-	Builds Builds
+	// Locks are the per-node locks shared with the work loop.
+	Locks *nodelock.Locks
 
 	// heldAsked remembers, for a node a build holds, the newest event
 	// Claude was already asked about, so a long build costs one run per
@@ -87,31 +79,14 @@ func (l *Loop) Pass(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("conversation pass: %w", err)
 	}
-	numbers, err := l.Forge.OpenIssues(ctx)
+	nodes, numbers, err := forge.Nodes(ctx, l.Forge, l.AppSlug)
 	if err != nil {
 		return 0, fmt.Errorf("conversation pass: %w", err)
 	}
-	p := &pass{Loop: l, roles: roles, nodes: map[int]*node.Node{}}
-	for _, num := range numbers {
-		snap, err := l.Forge.Snapshot(ctx, num)
-		if err != nil {
-			logr.Errorf("conversation pass: read #%d: %v", num, err)
-			continue
-		}
-		n, err := node.FromSnapshot(snap, l.AppSlug)
-		if err != nil {
-			logr.Errorf("conversation pass: %v", err)
-			continue
-		}
-		p.nodes[num] = &n
-	}
+	p := &pass{Loop: l, roles: roles, nodes: nodes}
 	var work []*job
 	for _, num := range numbers {
-		n, ok := p.nodes[num]
-		if !ok {
-			continue
-		}
-		j, err := p.prepare(ctx, n)
+		j, err := p.prepare(ctx, p.nodes[num])
 		if err != nil {
 			logr.Errorf("conversation pass: prepare #%d: %v", num, err)
 			continue

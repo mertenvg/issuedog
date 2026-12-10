@@ -15,9 +15,6 @@ import (
 // events new and the turn is taken again (docs/v2/turns.md, A turn).
 func (p *pass) write(ctx context.Context, n *node.Node, c *change) error {
 	rec := &c.sum.Record
-	if c.stop && p.Builds != nil {
-		p.Builds.Cancel(n.Number)
-	}
 	if c.split {
 		if err := p.split(ctx, n, c); err != nil {
 			return err
