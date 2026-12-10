@@ -195,3 +195,18 @@ Each entry says what was chosen, why, and what to change to undo it.
     They are small and local; the cleanup of decision 62 can sweep them.
 73. **The sandbox script (`make sandbox-test`, `make image-test`) wasn't run for this leaf**: this session has no Docker.
     The Go tests cover the same paths with the test's own uid; the owner should run both before cutover.
+
+## The shadow run (leaf 11)
+
+74. **A shadow run is a flag of the daemon, `-shadow`**, not a separate program: the same startup, the same turns, on a forge that writes nothing (`internal/forge/shadow`).
+75. **The shadow remembers its own writes in memory.**
+    Why: without them the daemon would take the same first turn on every pass, and the owner would never see a second turn or a child's plan.
+    They are lost when it stops, so a restarted shadow run starts over.
+76. **A shadow run makes real runs of Claude**, and `-issues` limits which issues it looks at.
+    On this repo every open issue is new to v2, so an unlimited shadow run takes a turn on each of them.
+77. **A shadow run builds and merges nothing**: the work loop and the merge queue don't start.
+    Their decisions are plain code with tests; the judgement worth reviewing is Claude's, in the turns.
+78. **I did not make a shadow run against the live repo.**
+    The standing rule of this session is that I never run the daemon against the real repo or handle its credentials.
+    The owner runs it: `issuedog -shadow -issues <a few numbers>`, with the daemon's usual settings.
+    What exists instead: the replay results of leaf 5 (24 of 24 seed cases, 31 of 31 imported v1 comments, no false approval).

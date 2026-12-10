@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -341,6 +342,82 @@ func TestRunDaemon(t *testing.T) {
 	if err != nil || len(left) != 0 {
 		t.Errorf("runs left %v, %v; want none", left, err)
 	}
+}
+
+// A shadow run takes the same turn, and writes nothing to GitHub: it needs
+// no ruleset, and looks only at the issues named.
+func TestRunShadow(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output.
+	f := fakeGitHub(t, thisRepo(t))
+	f.SetRulesets()
+	n := f.AddIssue("mertenvg", "Accounts", "Users need accounts.")
+	other := f.AddIssue("mertenvg", "Billing", "Users need invoices.")
+	f.ForgetWrites()
+	bin := t.TempDir()
+	oldClaude := claudePath
+	t.Cleanup(func() { claudePath = oldClaude })
+	claudePath = filepath.Join(bin, "claude")
+	if err := os.WriteFile(claudePath, []byte(decide), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeEgress(t, nil, nil)
+	cancel, _ := cancelOnCall(t)
+	var logs syncBuffer
+	stop := logtest.CaptureTo(t, &logs, logr.All)
+	defer stop()
+	done := make(chan int, 1)
+	go func() { done <- run([]string{"-shadow", "-issues", fmt.Sprintf("#%d", n)}, daemonEnv, nil, io.Discard) }()
+	for deadline := time.Now().Add(20 * time.Second); !strings.Contains(logs.String(), "shadow: would add the labels node:discuss"); {
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatalf("the shadow run took no turn; logs:\n%s", logs.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	logr.Wait()
+	for _, want := range []string{"this is a shadow run", fmt.Sprintf("shadow: would comment on #%d:", n), "Which sign-in methods?"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs lack %q:\n%s", want, logs.String())
+		}
+	}
+	if strings.Contains(logs.String(), fmt.Sprintf("on #%d", other)) {
+		t.Errorf("it looked at #%d, which -issues left out:\n%s", other, logs.String())
+	}
+	if w := f.Writes(); len(w) != 0 {
+		t.Errorf("it wrote to GitHub: %+v", w)
+	}
+	if st := f.State(); len(st.Issues[n-1].Comments) != 0 || len(st.Issues[n-1].Labels) != 0 {
+		t.Errorf("#%d changed: %+v", n, st.Issues[n-1])
+	}
+
+	for _, args := range [][]string{{"-issues", "3"}, {"-shadow", "-issues", "x"}} {
+		if code, logs := runLogged(t, args, daemonEnv); code != 2 || !strings.Contains(logs, "-issues") {
+			t.Errorf("%q: exit code %d, logs %q; want 2 and the reason", args, code, logs)
+		}
+	}
+}
+
+// syncBuffer is a bytes.Buffer a test may read while logr writes to it.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 func TestRunStartupFailures(t *testing.T) {
