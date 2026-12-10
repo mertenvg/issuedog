@@ -1,40 +1,21 @@
-# issuedog configuration for this repo (SPEC section 13). Read from main only.
-types: labels
-scopes: [daemon, github, sandbox, agents, verify, tooling, docs]
-notify: [mertenvg]
-plan:
-  max_tasks: 10
-  review: true
+# issuedog configuration for this repo (docs/config.md).
+# The daemon reads it from the default branch only.
+base_branch: main
 verify:
   commands:
     - go vet ./...
     - golangci-lint run
     - go test -timeout 18m ./...
   command_timeout: 20m
-  max_diff_lines: 400
-  skip_markers: ["t.Skip(", ".skip(", "xit(", "#[ignore]"]
-  test_globs: ["**/*_test.go"]
-  source_globs: ["**/*.go"]
-  config_paths: [".golangci.yml", ".golangci.yaml"]
-  tooling_scope: tooling
-  binary_allow: []
-  protected_paths: []
-escalate:
-  paths: ["go.mod", "Dockerfile", "**/firewall/**"]
-stages:
-  model: { planner: fable, implementer: opus, verifier: fable }
-  effort: { implementer: high, verifier: medium }
-  timeouts: { interviewer: 10m, planner: 20m, implementer: 60m, verifier: 30m }
-  max_turns: { interviewer: 30, planner: 60, implementer: 200, verifier: 80 }
-  max_budget_usd: {}
-  max_effort: xhigh
+runs:
+  model: { converse: fable, build: opus, verify: fable }
+  effort: { build: high, verify: medium }
+  timeouts: { converse: 20m, build: 60m, verify: 30m }
+  max_turns: { converse: 60, build: 200, verify: 80 }
 loop:
   idle_sleep: 60s
   max_attempts: 5
-  max_questions_per_round: 7
 network:
   allow: [api.anthropic.com, proxy.golang.org, sum.golang.org]
 usage_limit:
   pattern: "(?i)((usage|session|weekly|opus|sonnet|fable) limit|you('|’)?ve (hit|reached) your [a-z ]*limit|you have (hit|reached) your [a-z ]*limit)"
-models:
-  allowed: [fable, opus, sonnet]

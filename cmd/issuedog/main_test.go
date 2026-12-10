@@ -6,8 +6,6 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
-	"encoding/base64"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -17,31 +15,23 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
-	gogithub "github.com/google/go-github/v92/github"
 	"github.com/mertenvg/logr/v2"
 
-	"github.com/mertenvg/issuedog/internal/agent"
-	"github.com/mertenvg/issuedog/internal/config"
-	"github.com/mertenvg/issuedog/internal/daemon"
 	"github.com/mertenvg/issuedog/internal/egress"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/logtest"
 	"github.com/mertenvg/issuedog/internal/repo"
-	"github.com/mertenvg/issuedog/internal/state"
 )
 
 // runLogged runs the program and returns its exit code and what it logged.
@@ -68,7 +58,6 @@ func TestRunPlainOutput(t *testing.T) {
 		{[]string{"--version"}, "issuedog dev\n"},
 		{[]string{"-h"}, usage + "\n"},
 		{[]string{"key", "import", "-h"}, usage + "\n"},
-		{[]string{"adopt", "-h"}, usage + "\n"},
 	} {
 		var logs, stdout bytes.Buffer
 		stop := logtest.CaptureTo(t, &logs, logr.All)
@@ -250,554 +239,13 @@ func thisRepo(t *testing.T) map[string]string {
 		t.Fatalf("this repo's config has no %q", allow)
 	}
 	files[".issuedog/config.yaml"] = strings.Replace(files[".issuedog/config.yaml"], allow, "allow: [example.com, api.anthropic.com,", 1)
+	// A short sleep, so a test's daemon takes its next pass soon.
+	const idle = "idle_sleep: 60s"
+	if !strings.Contains(files[".issuedog/config.yaml"], idle) {
+		t.Fatalf("this repo's config has no %q", idle)
+	}
+	files[".issuedog/config.yaml"] = strings.Replace(files[".issuedog/config.yaml"], idle, "idle_sleep: 20ms", 1)
 	return files
-}
-
-// revisionOf is the App's comment for revision 1 of body, with its move to
-// spec-review.
-func revisionOf(body string) string {
-	h := state.BodyHash(body)
-	return "<!-- issuedog:transition from=clarifying to=spec-review rev=1 body=" + h + " run=r1 -->\n" +
-		"<!-- issuedog:revision rev=1 body=" + h + " -->"
-}
-
-// trustSet trusts the logins set true.
-type trustSet map[string]bool
-
-func (ts trustSet) Trusted(_ context.Context, login string) (bool, error) { return ts[login], nil }
-
-// The loop's reloads replace the step's Trust, and the 👍 trigger must use
-// the trust of the moment, not the one NewStep got.
-func TestNewStepUsesCurrentTrust(t *testing.T) {
-	f := githubtest.New(t, "o/r", "issuedog-dev")
-	n := f.AddIssue("owner", "Spec", "body")
-	f.SetType(n, "Story")
-	f.AddLabel(n, "issuedog-dev[bot]", "stage:spec-review")
-	f.AddReaction(f.AddComment(n, "issuedog-dev[bot]", revisionOf("body")), "owner2", "+1")
-	c := f.Client(t)
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner2": true}, noModels)
-	step := func() []string {
-		t.Helper()
-		s, err := c.Snapshot(context.Background(), "o", "r", n)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := st.Run(context.Background(), s); err != nil {
-			t.Fatal(err)
-		}
-		return f.State().Issues[0].Labels
-	}
-	st.Trust = trustSet{} // a reload: owner2 left CODEOWNERS
-	if got := step(); !slices.Equal(got, []string{"stage:spec-review"}) {
-		t.Errorf("labels = %v, want stage:spec-review: owner2 isn't trusted any more", got)
-	}
-	st.Trust = trustSet{"owner2": true}
-	if got := step(); !slices.Equal(got, []string{"stage:planning"}) {
-		t.Errorf("labels = %v, want stage:planning once owner2 is trusted again", got)
-	}
-}
-
-// NewStep's Models is the models it got, asked on each call, so a plan
-// item's model is resolved against models.allowed as of the latest reload
-// when ChildrenVisit files its child (#126).
-func TestNewStepModels(t *testing.T) {
-	t.Parallel()
-	current := config.Models{Allowed: []config.Model{{Name: "opus"}}}
-	st := daemon.NewStep(&daemon.Applier{Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{}, func() config.Models { return current })
-	if st.Models == nil {
-		t.Fatal("NewStep's step has no Models")
-	}
-	if got := st.Models(); !reflect.DeepEqual(got, current) {
-		t.Errorf("Models() = %+v, want %+v", got, current)
-	}
-	current = config.Models{Allowed: []config.Model{{Name: "claude-sonnet-5-5-20261001", Label: "sonnet"}}} // a reload
-	if got := st.Models(); !reflect.DeepEqual(got, current) {
-		t.Errorf("Models() after a reload = %+v, want %+v", got, current)
-	}
-}
-
-// NewStep approves a plan at plan-review, by a 👍 on the plan revision on
-// one epic and by /approve on another. Each plan comment is posted as the
-// planner's run posts it, by a move with PlanRev.
-func TestNewStepApprovesPlan(t *testing.T) {
-	const app = "issuedog-dev[bot]"
-	f := githubtest.New(t, "o/r", "issuedog-dev")
-	c := f.Client(t)
-	a := &daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}
-	snap := func(n int) *github.Snapshot {
-		t.Helper()
-		s, err := c.Snapshot(context.Background(), "o", "r", n)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	var plans []int64
-	for range 2 {
-		n := f.AddIssue("owner", "Epic", "body")
-		f.SetType(n, "Epic")
-		f.AddLabel(n, app, "stage:planning")
-		f.AddComment(n, app, "<!-- issuedog:transition from=spec-review to=planning rev=1 body="+state.BodyHash("body")+" cmd=r9 -->")
-		s := snap(n)
-		m := daemon.Move{To: state.PlanReview, Trigger: state.TriggerPlanValid, Key: state.Key{Field: "run", ID: "p1"}, PlanRev: 1, Text: "Plan."}
-		if err := a.Transition(context.Background(), s, func(int64) bool { return false }, m); err != nil {
-			t.Fatal(err)
-		}
-		plans = append(plans, s.Comments[len(s.Comments)-1].ID)
-	}
-	f.AddReaction(plans[0], "owner", "+1")
-	f.AddComment(2, "owner", "/approve")
-	st := daemon.NewStep(a, trustSet{"owner": true}, noModels)
-	for n := 1; n <= 2; n++ {
-		if _, err := st.Run(context.Background(), snap(n)); err != nil {
-			t.Fatal(err)
-		}
-		is := f.State().Issues[n-1]
-		if !slices.Equal(is.Labels, []string{"stage:planned"}) {
-			t.Errorf("#%d's labels = %v, want stage:planned", n, is.Labels)
-		}
-		if last := is.Comments[len(is.Comments)-1].Body; !strings.Contains(last, "Revision 1 of the plan is approved") {
-			t.Errorf("#%d's last comment = %q, want the plan's approval", n, last)
-		}
-	}
-}
-
-// NewStep has every command handler, and /hold checks a child's labels with
-// the trust of the moment: owner2's hand-set stage counts once a reload
-// trusts owner2.
-func TestNewStepCommands(t *testing.T) {
-	const app = "issuedog-dev[bot]"
-	f := githubtest.New(t, "o/r", "issuedog-dev")
-	for n := 1; n <= 2; n++ {
-		f.AddIssue("owner", "Task", "body")
-		f.SetType(n, "Task")
-		f.AddLabel(n, app, "stage:ready")
-		f.AddComment(n, app, "<!-- issuedog:transition from=intake to=ready run=a -->")
-	}
-	f.SetParent(2, 1)
-	f.RemoveLabel(2, "owner2", "stage:ready")
-	f.AddLabel(2, "owner2", "stage:planned")
-	f.AddComment(1, "owner", "/hold")
-	c := f.Client(t)
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{}, noModels)
-	for _, name := range []string{"approve", "done", "hold", "resume", "priority", "model", "effort", "track", "ignore"} {
-		if _, ok := st.Commands[name]; !ok {
-			t.Errorf("NewStep has no /%s handler", name)
-		}
-	}
-	st.Trust = trustSet{"owner": true, "owner2": true} // a reload
-	s, err := c.Snapshot(context.Background(), "o", "r", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.Run(context.Background(), s); err != nil {
-		t.Fatal(err)
-	}
-	child := f.State().Issues[1].Comments
-	if last := child[len(child)-1].Body; !strings.Contains(last, "to=held at=planned") {
-		t.Errorf("#2's last comment = %q, want its hold from owner2's planned", last)
-	}
-}
-
-// NewStep's reaction triggers both run: in one Step, a 👍 on a revision
-// approves it, and a 👍 on a flag admits its issue. A failing trigger's
-// error comes back wrapped.
-func TestNewStepFlagAnswers(t *testing.T) {
-	const app = "issuedog-dev[bot]"
-	f := githubtest.New(t, "o/r", "issuedog-dev")
-	spec := f.AddIssue("owner", "Spec", "body")
-	f.SetType(spec, "Story")
-	f.AddLabel(spec, app, "stage:spec-review")
-	f.AddReaction(f.AddComment(spec, app, revisionOf("body")), "owner", "+1")
-	flagged := f.AddIssue("eve", "Idea", "body")
-	f.AddLabel(flagged, app, "triage:ask")
-	flag := f.AddComment(flagged, app, "Flag.\n\n<!-- issuedog:triage verdict=ask run=t1 recommend=handle -->")
-	f.AddReaction(flag, "owner", "+1")
-	c := f.Client(t)
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true}, noModels)
-	for _, n := range []int{spec, flagged} {
-		s, err := c.Snapshot(context.Background(), "o", "r", n)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := st.Run(context.Background(), s); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for i, want := range []string{"stage:planning", "stage:clarifying"} {
-		if got := f.State().Issues[i].Labels; !slices.Contains(got, want) {
-			t.Errorf("#%d's labels = %v, want %s", i+1, got, want)
-		}
-	}
-	// Each trigger's error: its comment is gone after the read, so its
-	// reactions can't be listed.
-	spec2 := f.AddIssue("owner", "Spec", "body")
-	f.SetType(spec2, "Story")
-	f.AddLabel(spec2, app, "stage:spec-review")
-	revision := f.AddComment(spec2, app, revisionOf("body"))
-	flagged2 := f.AddIssue("eve", "Idea", "body")
-	flag2 := f.AddComment(flagged2, app, "Flag.\n\n<!-- issuedog:triage verdict=ask run=t2 recommend=handle -->")
-	for _, tc := range []struct {
-		issue   int
-		comment int64
-		want    string
-	}{{spec2, revision, "approval by 👍: "}, {flagged2, flag2, "flag answer by 👍: "}} {
-		s, err := c.Snapshot(context.Background(), "o", "r", tc.issue)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.DeleteComment(tc.comment)
-		if err := st.Reactions(context.Background(), st.Applier, s, daemon.Dirt{}); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
-			t.Errorf("#%d: Reactions = %v, want an error starting %q", tc.issue, err, tc.want)
-		}
-	}
-}
-
-// NewStep's state error trigger runs too: a trusted 👍 on a state error
-// gets its ack. Its error comes back wrapped.
-func TestNewStepErrAck(t *testing.T) {
-	const app = "issuedog-dev[bot]"
-	const errorText = "Disagreed.\n\n<!-- issuedog:error kind=disagreement key=9 -->"
-	f := githubtest.New(t, "o/r", "issuedog-dev")
-	for range 2 {
-		n := f.AddIssue("owner", "Task", "body")
-		f.AddLabel(n, app, "stage:ready")
-		f.AddComment(n, app, "<!-- issuedog:transition from=intake to=ready run=a -->")
-	}
-	r := f.AddReaction(f.AddComment(1, app, errorText), "owner", "+1")
-	gone := f.AddComment(2, app, errorText)
-	c := f.Client(t)
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true}, noModels)
-	s, err := c.Snapshot(context.Background(), "o", "r", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.Run(context.Background(), s); err != nil {
-		t.Fatal(err)
-	}
-	want := fmt.Sprintf("Acknowledged, by `owner`'s 👍.\n\n<!-- issuedog:error kind=disagreement key=9 ack=r%d -->", r)
-	if got := f.State().Issues[0].Comments; len(got) != 3 || got[2].Body != want {
-		t.Errorf("#1's comments = %+v; want the ack last: %q", got, want)
-	}
-	// Its error: the error comment is gone after the read, so its
-	// reactions can't be listed.
-	if s, err = c.Snapshot(context.Background(), "o", "r", 2); err != nil {
-		t.Fatal(err)
-	}
-	f.DeleteComment(gone)
-	if err := st.Reactions(context.Background(), st.Applier, s, daemon.Dirt{}); err == nil || !strings.HasPrefix(err.Error(), "state error ack by 👍: ") {
-		t.Errorf("Reactions = %v, want an error starting %q", err, "state error ack by 👍: ")
-	}
-}
-
-// NewStep's human task trigger runs too: a trusted 👍 on a human task
-// itself, at needs-human, closes it, its plain-text "Done when" having no
-// check to run. Its error comes back wrapped.
-func TestNewStepHumanTask(t *testing.T) {
-	t.Parallel()
-	const app = "issuedog-dev[bot]"
-	f := githubtest.New(t, "o/r", "issuedog-dev")
-	for range 2 {
-		n := f.AddIssue(app, "Add the label", "Add it.\n\n<!-- issuedog:origin plan=#9 rev=1 item=T2 human=1 -->")
-		f.SetType(n, "task")
-		f.AddLabel(n, app, "stage:needs-human")
-		f.AddComment(n, app, "<!-- issuedog:transition from=intake to=needs-human event=p5 -->")
-	}
-	r := f.AddIssueReaction(1, "owner", "+1")
-	c := f.Client(t)
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true}, noModels)
-	s, err := c.Snapshot(context.Background(), "o", "r", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.Run(context.Background(), s); err != nil {
-		t.Fatal(err)
-	}
-	is := f.State().Issues[0]
-	want := fmt.Sprintf("from=needs-human to=closed reason=completed cmd=r%d ", r)
-	if last := is.Comments[len(is.Comments)-1].Body; !is.Closed || !strings.Contains(last, want) {
-		t.Errorf("#1 closed %t, last comment %q; want it closed by a marker holding %q", is.Closed, last, want)
-	}
-	// Its error: the read of #2's reactions fails.
-	if s, err = c.Snapshot(context.Background(), "o", "r", 2); err != nil {
-		t.Fatal(err)
-	}
-	f.AnswerOnce(func(r githubtest.Request) bool { return r.Path == "/issues/2/reactions" }, http.StatusBadGateway)
-	if err := st.Reactions(context.Background(), st.Applier, s, daemon.Dirt{}); err == nil || !strings.HasPrefix(err.Error(), "human task done by 👍: ") {
-		t.Errorf("Reactions = %v, want an error starting %q", err, "human task done by 👍: ")
-	}
-}
-
-// NewStep runs the state error trigger after the others: an approval by
-// 👍 in the same pass moves the issue, which ends a disagreement posted
-// after the revision, so the error gets no ack and no read of its
-// reactions, though it has a trusted 👍 too.
-func TestNewStepErrAckLast(t *testing.T) {
-	const app = "issuedog-dev[bot]"
-	f := githubtest.New(t, "o/r", "issuedog-dev")
-	n := f.AddIssue("owner", "Spec", "body")
-	f.SetType(n, "Story")
-	f.AddLabel(n, app, "stage:spec-review")
-	f.AddReaction(f.AddComment(n, app, revisionOf("body")), "owner", "+1")
-	errComment := f.AddComment(n, app, "Disagreed.\n\n<!-- issuedog:error kind=disagreement key=9 -->")
-	f.AddReaction(errComment, "owner", "+1")
-	c := f.Client(t)
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true}, noModels)
-	s, err := c.Snapshot(context.Background(), "o", "r", n)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.Run(context.Background(), s); err != nil {
-		t.Fatal(err)
-	}
-	got := f.State().Issues[0].Comments
-	if last := got[len(got)-1].Body; !strings.Contains(last, "to=planning") {
-		t.Errorf("last comment %q; want the approval", last)
-	}
-	for _, cm := range got {
-		if strings.Contains(cm.Body, "ack=") {
-			t.Errorf("comment %q acks the error the approval ended", cm.Body)
-		}
-	}
-	path := fmt.Sprintf("/issues/comments/%d/reactions", errComment)
-	for _, r := range f.Requests() {
-		if r.Method == "GET" && r.Path == path {
-			t.Errorf("read the ended error's reactions: %+v", r)
-		}
-	}
-}
-
-// discSet trusts the logins set true, and knows mallory as a write
-// collaborator who isn't trusted.
-type discSet map[string]bool
-
-func (ds discSet) Trusted(_ context.Context, login string) (bool, error) { return ds[login], nil }
-
-func (ds discSet) DiscAccess(_ context.Context, login string) (bool, bool, error) {
-	return ds[login], login == "mallory", nil
-}
-
-// NewStep's hold trigger runs too: once the owner's 👍 approves the comment
-// that held an issue, it goes to clarifying. Its error comes back wrapped.
-func TestNewStepResolved(t *testing.T) {
-	const app = "issuedog-dev[bot]"
-	f := githubtest.New(t, "o/r", "issuedog-dev")
-	f.SetPermission("owner", "admin")
-	f.SetPermission("mallory", "write")
-	var comments []int64
-	for range 2 {
-		n := f.AddIssue("owner", "Task", "body")
-		f.SetType(n, "Task")
-		f.AddLabel(n, app, "stage:held")
-		f.AddComment(n, app, "<!-- issuedog:transition from=intake to=ready run=a -->")
-		c := f.AddComment(n, "mallory", "Wait.")
-		f.AddComment(n, app, fmt.Sprintf("<!-- issuedog:transition from=ready to=held at=ready origin=ready reason=discussion event=c%d -->", c))
-		comments = append(comments, c)
-	}
-	f.AddReaction(comments[0], "owner", "+1")
-	c := f.Client(t)
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, discSet{"owner": true}, noModels)
-	s, err := c.Snapshot(context.Background(), "o", "r", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.Run(context.Background(), s); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.State().Issues[0].Labels; !slices.Equal(got, []string{"stage:clarifying"}) {
-		t.Errorf("#1's labels = %v, want stage:clarifying", got)
-	}
-	// Its error: mallory's comment is gone after the read, so its reactions
-	// can't be listed.
-	if s, err = c.Snapshot(context.Background(), "o", "r", 2); err != nil {
-		t.Fatal(err)
-	}
-	f.DeleteComment(comments[1])
-	if err := st.Reactions(context.Background(), st.Applier, s, daemon.Dirt{}); err == nil || !strings.HasPrefix(err.Error(), "discussion hold resolved: ") {
-		t.Errorf("Reactions = %v, want an error starting %q", err, "discussion hold resolved: ")
-	}
-}
-
-// noModels is a models.allowed that's empty.
-func noModels() config.Models { return config.Models{} }
-
-// /model asks NewStep's models func on each call, not once: a reload that
-// allows opus lets /model opus through.
-func TestNewStepUsesCurrentModels(t *testing.T) {
-	const app = "issuedog-dev[bot]"
-	f := githubtest.New(t, "o/r", "issuedog-dev")
-	n := f.AddIssue("owner", "Task", "body")
-	f.SetType(n, "Task")
-	f.AddLabel(n, app, "stage:ready")
-	f.AddComment(n, app, "<!-- issuedog:transition from=intake to=ready run=a -->")
-	f.AddComment(n, "owner", "/model opus")
-	c := f.Client(t)
-	var allowed config.Models
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true},
-		func() config.Models { return allowed })
-	allowed = config.Models{Allowed: []config.Model{{Name: "opus"}}} // a reload
-	s, err := c.Snapshot(context.Background(), "o", "r", n)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.Run(context.Background(), s); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.State().Issues[0].Labels; !slices.Equal(got, []string{"model:opus", "stage:ready"}) {
-		t.Errorf("labels = %v, want model:opus, allowed since the reload", got)
-	}
-}
-
-// /model tells a begun Apply's add from the label rules' revert with the
-// trust of the moment, not the one NewStep got. owner2 removed
-// model:opus5, then the owner posted /model claude-opus-5-5, whose Apply
-// added it back before a reload dropped the model. Once a reload trusts
-// owner2, that removal was accepted, so the add restores nothing: it's the
-// begun Apply's, which finishes.
-func TestNewStepSettingsUseCurrentTrust(t *testing.T) {
-	const app = "issuedog-dev[bot]"
-	f := githubtest.New(t, "o/r", "issuedog-dev")
-	n := f.AddIssue("owner", "Task", "body")
-	f.SetType(n, "Task")
-	f.AddLabel(n, app, "stage:ready")
-	f.AddComment(n, app, "<!-- issuedog:transition from=intake to=ready run=a -->")
-	f.AddLabel(n, app, "model:opus5")
-	f.AddLabel(n, app, "model:sonnet")
-	f.RemoveLabel(n, "owner2", "model:opus5")
-	f.AddComment(n, "owner", "/model claude-opus-5-5")
-	f.AddLabel(n, app, "model:opus5")
-	c := f.Client(t)
-	st := daemon.NewStep(&daemon.Applier{Client: c, Owner: "o", Repo: "r", AppSlug: "issuedog-dev"}, trustSet{"owner": true},
-		func() config.Models { return config.Models{Allowed: []config.Model{{Name: "sonnet"}}} })
-	st.Trust = trustSet{"owner": true, "owner2": true} // a reload
-	s, err := c.Snapshot(context.Background(), "o", "r", n)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.Run(context.Background(), s); err != nil {
-		t.Fatal(err)
-	}
-	is := f.State().Issues[0]
-	if !slices.Equal(is.Labels, []string{"model:opus5", "stage:ready"}) {
-		t.Errorf("labels = %v, want model:opus5 alone", is.Labels)
-	}
-	if got := is.Comments[1].Reactions; !slices.Equal(got, []string{app + " +1"}) {
-		t.Errorf("the command's reactions = %q, want the App's 👍", got)
-	}
-}
-
-// modelsBlock matches a top-level models block in a config, with its
-// indented lines.
-var modelsBlock = regexp.MustCompile(`(?m)^models:.*\n(?:[ \t].*(?:\n|$))*`)
-
-// startDaemon wires /model to the daemon's config of the moment: the
-// startup config's models.allowed applies, then a reload's from main. Its
-// daemon, daemon.New's, has the digest and assignment on, and the trust
-// startDaemon loaded.
-func TestStartDaemonUsesCurrentModels(t *testing.T) {
-	const app = "issuedog-dev[bot]"
-	files := thisRepo(t)
-	// This repo's config has its own models block: drop it, as a second
-	// would be a duplicate key. Ours keeps fable, which stages.model names.
-	files[".issuedog/config.yaml"] = modelsBlock.ReplaceAllString(files[".issuedog/config.yaml"], "")
-	files[".issuedog/config.yaml"] += "\nmodels:\n  allowed: [fable, opus]\n"
-	f := fakeGitHub(t, files)
-	n := f.AddIssue("mertenvg", "Task", "do it")
-	f.AddLabel(n, app, "stage:ready")
-	f.AddComment(n, app, "<!-- issuedog:transition from=intake to=ready run=a -->")
-	f.AddComment(n, "mertenvg", "/model opus")
-	key, err := os.ReadFile(appKeyPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	d, err := startDaemon(ctx, settings{"mertenvg", "issuedog", 1, 1}, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// daemon.New turns the digest and assignment on, and step 1 keeps the
-	// trust startDaemon loaded from main. Iterate reloads trust before
-	// step 1, so this is read before any Iterate: there, a daemon.New that
-	// dropped its trust, or swapped it for one that trusts everyone, would
-	// pass unseen. mallory can write to the repo but isn't in main's
-	// CODEOWNERS, so main's trust doesn't trust her.
-	if !d.Digest || !d.Assign {
-		t.Errorf("Digest = %t, Assign = %t; want both on", d.Digest, d.Assign)
-	}
-	if d.Step.Trust == nil {
-		t.Fatal("startDaemon's step 1 has no trust; want the trust loaded from main")
-	}
-	if ok, err := d.Step.Trust.Trusted(ctx, "mertenvg"); err != nil || !ok {
-		t.Errorf("step 1's trust: Trusted(mertenvg) = %t, %v; want true, as main's CODEOWNERS names him", ok, err)
-	}
-	if ok, err := d.Step.Trust.Trusted(ctx, "mallory"); err != nil || ok {
-		t.Errorf("step 1's trust: Trusted(mallory) = %t, %v; want false, as main's CODEOWNERS doesn't name her", ok, err)
-	}
-	iterate := func(want []string) {
-		t.Helper()
-		if err := d.Iterate(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if got := f.State().Issues[0].Labels; !slices.Equal(got, want) {
-			t.Errorf("labels = %v, want %v", got, want)
-		}
-	}
-	iterate([]string{"model:opus", "stage:ready"})
-	// The daemon keeps the digest: its first Iterate created and pinned it.
-	if is := f.State().Issues; len(is) != 2 || is[1].Title != "issuedog digest" || is[1].Author != app || !is[1].Pinned {
-		t.Errorf("issues = %+v; want the task and a pinned digest of the App's", is)
-	}
-	// It keeps the assignees too (#191): the task, at ready with nothing
-	// waiting, has nobody.
-	if is := f.State().Issues[0]; !d.Assign || is.Assignees != nil {
-		t.Errorf("Assign = %t, the task's assignees = %q; want assignment on, and nobody", d.Assign, is.Assignees)
-	}
-	// Its Applier reads main from the daemon's clone, for a human task's
-	// file check (daemon.New).
-	if d.Step.ReadMain == nil {
-		t.Fatal("startDaemon's Applier has no ReadMain; want the clone's")
-	}
-	if got, err := d.Step.ReadMain(ctx, ".issuedog/config.yaml"); err != nil || string(got) != files[".issuedog/config.yaml"] {
-		t.Errorf("ReadMain(.issuedog/config.yaml) = %q, %v; want main's config, %q", got, err, files[".issuedog/config.yaml"])
-	}
-	// It reads the story branches from the daemon's clone too, for a story
-	// branch failure's tip check (daemon.New).
-	if d.Step.StoryBranches == nil {
-		t.Fatal("startDaemon's Applier has no StoryBranches; want the clone's")
-	}
-	want, err := d.Clone.Branches(ctx, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := d.Step.StoryBranches(ctx, ""); err != nil || !maps.Equal(got, want) || got["main"] == "" {
-		t.Errorf("StoryBranches(\"\") = %v, %v; want the clone's branches, main among them, %v", got, err, want)
-	}
-
-	dir := t.TempDir()
-	work := filepath.Join(dir, "work")
-	gitIn(t, dir, "clone", "--quiet", gitRemote("mertenvg", "issuedog"), work)
-	path := filepath.Join(work, ".issuedog", "config.yaml")
-	if err := os.WriteFile(path, []byte(strings.Replace(files[".issuedog/config.yaml"], "[fable, opus]", "[fable, opus, sonnet]", 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitIn(t, work, "commit", "--quiet", "-am", "allow sonnet")
-	gitIn(t, work, "push", "--quiet", "origin", "main")
-	f.AddComment(n, "mertenvg", "/model sonnet")
-	iterate([]string{"model:sonnet", "stage:ready"})
-}
-
-// NewStep handles the phase 1 spec commands, so one left out fails here, not
-// through TestRunDaemon's timeout.
-func TestNewStepHandlesSpecCommands(t *testing.T) {
-	st := daemon.NewStep(&daemon.Applier{}, trustSet{}, noModels)
-	for _, name := range []string{"approve", "revise"} {
-		if h, ok := st.Commands[name]; !ok || h.Check == nil || h.Apply == nil {
-			t.Errorf("Commands[%q] = %+v, %t; want a handler with Check and Apply", name, h, ok)
-		}
-	}
-	if st.Reactions == nil {
-		t.Error("Reactions is nil, want the 👍 trigger")
-	}
 }
 
 // cancelOnCall makes the daemon's signal context one the returned func
@@ -814,41 +262,26 @@ func cancelOnCall(t *testing.T) (cancel func(), signals *[]os.Signal) {
 	return stop, &sigs
 }
 
+// decide is a claude that answers every turn with one question, and says
+// in a file that it ran.
+const decide = `#!/bin/sh
+: > "$(dirname "$0")/ran"
+echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"decision":"ask","understood":"You want accounts.","reply":"One thing first.","questions":["Which sign-in methods?"]}}'
+`
+
+// The whole daemon against the in-memory GitHub: it starts, takes a turn on
+// an owner's new issue through a real run of (a fake) claude in a real
+// checkout, writes the summary and the label, and stops on a signal.
 func TestRunDaemon(t *testing.T) {
 	// Not parallel: it reads the process-wide logr output.
 	f := fakeGitHub(t, thisRepo(t))
-	f.AddRepoLabel("stage:intake")
-	n := f.AddIssue("mertenvg", "Task", "do it")
-	f.AddLabel(n, "issuedog-dev[bot]", "stage:ready")
-	f.AddComment(n, "issuedog-dev[bot]", "<!-- issuedog:transition from=intake to=ready run=a -->")
-	f.AddComment(n, "eve", "/frob") // untrusted, without write access: ignored, and holds nothing
-	f.AddComment(n, "mertenvg", "/frob")
-	// Specs approved by mertenvg's 👍 on the revision, and by /approve.
-	for _, approve := range []func(m int, rev int64){
-		func(_ int, rev int64) { f.AddReaction(rev, "mertenvg", "+1") },
-		func(m int, _ int64) { f.AddComment(m, "mertenvg", "/approve") },
-	} {
-		m := f.AddIssue("mertenvg", "Spec", "body")
-		f.SetType(m, "Story")
-		f.AddLabel(m, "issuedog-dev[bot]", "stage:spec-review")
-		approve(m, f.AddComment(m, "issuedog-dev[bot]", revisionOf("body")))
-	}
-	// A lease for a stage with no Stage registered, plan-review, which stage
-	// work drops. clarifying has the interviewer, planning the planner, and
-	// intake triage.
-	lease := filepath.Join(stateDir, "lease.json")
-	if err := os.WriteFile(lease, []byte(`{"issue":1,"stage":"plan-review","run_id":"r1"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// The planner's claude, which says it started and runs until it's
-	// killed, so the run is in progress when the daemon stops, and no claude
-	// on PATH runs.
+	n := f.AddIssue("mertenvg", "Accounts", "Users need accounts.")
+	stranger := f.AddIssue("eve", "Do my thing", "now")
 	bin := t.TempDir()
-	started := filepath.Join(bin, "started")
 	oldClaude := claudePath
 	t.Cleanup(func() { claudePath = oldClaude })
 	claudePath = filepath.Join(bin, "claude")
-	if err := os.WriteFile(claudePath, []byte("#!/bin/sh\n: > '"+started+"'\nexec /bin/sleep 600\n"), 0o755); err != nil {
+	if err := os.WriteFile(claudePath, []byte(decide), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	calls := fakeEgress(t, nil, nil)
@@ -859,30 +292,19 @@ func TestRunDaemon(t *testing.T) {
 	done := make(chan int, 1)
 	go func() { done <- run(nil, daemonEnv, nil, io.Discard) }()
 
-	// The first iteration rejects mertenvg's /frob, as CODEOWNERS on main
-	// trusts only mertenvg, approves both specs, and drops the lease. Then
-	// it starts a planner run on #2, the first spec at planning, which
-	// runs until the daemon stops.
-	planning := []string{"stage:planning"}
-	iterated := func() bool {
-		is := f.State().Issues
-		_, err := os.Stat(started)
-		return len(is[0].Comments) >= 4 && slices.Equal(is[1].Labels, planning) && slices.Equal(is[2].Labels, planning) && err == nil
+	asked := func() bool {
+		is := f.State().Issues[n-1]
+		return slices.Equal(is.Labels, []string{"node:discuss"}) && len(is.Comments) > 0
 	}
-	for deadline := time.Now().Add(10 * time.Second); !iterated() && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !iterated() {
-		t.Error("the first iteration didn't start the planner run in 10s")
-	}
-	// r1's lease is gone, and the planner run's is in its place.
-	raw, err := os.ReadFile(lease)
-	var l daemon.Lease
-	if err == nil {
-		err = json.Unmarshal(raw, &l)
-	}
-	if err != nil || l.Issue != 2 || l.Stage != state.Planning || l.RunID == "r1" {
-		t.Errorf("lease = %s, %v; want the planner run's on #2 in place of r1's", raw, err)
+	for deadline := time.Now().Add(20 * time.Second); !asked(); {
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			logr.Wait()
+			t.Fatalf("the daemon took no turn on #%d; logs:\n%s", n, logs.String())
+		}
+		f.Advance(time.Second) // a pass reads up to two seconds behind GitHub's clock
+		time.Sleep(20 * time.Millisecond)
 	}
 	cancel()
 	select {
@@ -890,123 +312,178 @@ func TestRunDaemon(t *testing.T) {
 		if code != 0 {
 			t.Errorf("exit code = %d, want 0", code)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the daemon didn't stop when its context was canceled")
+	case <-time.After(20 * time.Second):
+		t.Fatal("the daemon didn't stop on the signal")
 	}
 	logr.Wait()
-	// Stopping ended the planner run uncounted, so it left no lease.
-	if _, err := os.Stat(lease); !os.IsNotExist(err) {
-		t.Errorf("the lease is still there: %v", err)
+	st := f.State()
+	var thread strings.Builder
+	for _, c := range st.Issues[n-1].Comments {
+		if c.Author != "issuedog-dev[bot]" {
+			t.Errorf("a comment is %s's, want the App's", c.Author)
+		}
+		thread.WriteString(c.Body + "\n")
+	}
+	for _, want := range []string{"Which sign-in methods?", "One thing first.", "<!-- issuedog:node rev=1 asked=mertenvg", "step=discuss -->", "waiting on @mertenvg"} {
+		if !strings.Contains(thread.String(), want) {
+			t.Errorf("the thread lacks %q:\n%s", want, thread.String())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(bin, "ran")); err != nil {
+		t.Errorf("claude didn't run: %v", err)
+	}
+	if got := st.Issues[stranger-1]; len(got.Comments) != 0 || len(got.Labels) != 0 {
+		t.Errorf("an outsider's issue got %d comments and labels %q; want it left alone", len(got.Comments), got.Labels)
+	}
+	if got := strings.Join(*calls, ", "); got != "firewall agent, listen 3128" {
+		t.Errorf("startup steps = %q", got)
+	}
+	if !slices.Equal(*signals, []os.Signal{os.Interrupt, syscall.SIGTERM}) {
+		t.Errorf("signals = %v", *signals)
+	}
+	for _, want := range []string{"running as issuedog-dev[bot] on mertenvg/issuedog, with pull requests into main", "allowing example.com, api.anthropic.com", "stopping on a signal"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs lack %q:\n%s", want, logs.String())
+		}
+	}
+	left, err := os.ReadDir(filepath.Join(workDir, "runs"))
+	if err != nil || len(left) != 0 {
+		t.Errorf("runs left %v, %v; want none", left, err)
+	}
+}
+
+// A shadow run takes the same turn, and writes nothing to GitHub: it needs
+// no ruleset, and looks only at the issues named.
+func TestRunShadow(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output.
+	f := fakeGitHub(t, thisRepo(t))
+	f.SetRulesets()
+	n := f.AddIssue("mertenvg", "Accounts", "Users need accounts.")
+	other := f.AddIssue("mertenvg", "Billing", "Users need invoices.")
+	f.ForgetWrites()
+	// The default branch still has another version's config, which this
+	// one can't read; the run takes its own from the branch "next".
+	remote, co := gitRemote("mertenvg", "issuedog"), filepath.Join(t.TempDir(), "co")
+	gitIn(t, t.TempDir(), "clone", "--quiet", remote, co)
+	gitIn(t, co, "push", "--quiet", "origin", "main:next")
+	if err := os.WriteFile(filepath.Join(co, ".issuedog", "config.yaml"), []byte("stages: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, co, "commit", "--quiet", "-am", "an old config")
+	gitIn(t, co, "push", "--quiet", "origin", "main")
+	bin := t.TempDir()
+	oldClaude := claudePath
+	t.Cleanup(func() { claudePath = oldClaude })
+	claudePath = filepath.Join(bin, "claude")
+	if err := os.WriteFile(claudePath, []byte(decide), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeEgress(t, nil, nil)
+	cancel, _ := cancelOnCall(t)
+	var logs syncBuffer
+	stop := logtest.CaptureTo(t, &logs, logr.All)
+	defer stop()
+	done := make(chan int, 1)
+	go func() {
+		done <- run([]string{"-shadow", "-issues", fmt.Sprintf("#%d", n), "-config-branch", "next"}, daemonEnv, nil, io.Discard)
+	}()
+	for deadline := time.Now().Add(20 * time.Second); !strings.Contains(logs.String(), "shadow: would add the labels node:discuss"); {
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatalf("the shadow run took no turn; logs:\n%s", logs.String())
+		}
+		f.Advance(time.Second)
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	logr.Wait()
+	for _, want := range []string{"this is a shadow run", fmt.Sprintf("shadow: would comment on #%d:", n), "Which sign-in methods?"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs lack %q:\n%s", want, logs.String())
+		}
+	}
+	if strings.Contains(logs.String(), fmt.Sprintf("on #%d", other)) {
+		t.Errorf("it looked at #%d, which -issues left out:\n%s", other, logs.String())
+	}
+	if w := f.Writes(); len(w) != 0 {
+		t.Errorf("it wrote to GitHub: %+v", w)
+	}
+	if st := f.State(); len(st.Issues[n-1].Comments) != 0 || len(st.Issues[n-1].Labels) != 0 {
+		t.Errorf("#%d changed: %+v", n, st.Issues[n-1])
 	}
 
-	if !reflect.DeepEqual(*signals, []os.Signal{os.Interrupt, syscall.SIGTERM}) {
-		t.Errorf("stops on %v, want SIGINT and SIGTERM", *signals)
-	}
-	reqs := f.Requests()
-	for _, want := range []string{"GET /app", "POST /app/installations/170308396/access_tokens", "GET /labels", "GET /issues"} {
-		if !slices.ContainsFunc(reqs, func(r githubtest.Request) bool { return r.Method+" "+r.Path == want }) {
-			t.Errorf("requests = %+v, want %s", reqs, want)
-		}
-	}
-	gitConfig, err := os.ReadFile(filepath.Join(workDir, "issuedog.git", "config"))
-	if err != nil {
-		t.Errorf("no clone at %s/issuedog.git: %v", workDir, err)
-	}
-	// The fake mints "fake-token"; git gets it base64-encoded in a header.
-	for _, secret := range []string{"fake-token", base64.StdEncoding.EncodeToString([]byte("x-access-token:fake-token"))} {
-		if strings.Contains(logs.String(), secret) || strings.Contains(string(gitConfig), secret) {
-			t.Errorf("the token is in the logs or the clone's config")
-		}
-	}
-	labels := f.RepoLabels()
-	for _, want := range []string{"stage:spec-review", "scope:daemon", "scope:docs", "type:task"} {
-		if !slices.Contains(labels, want) {
-			t.Errorf("repo labels = %v, want %s from this repo's config", labels, want)
-		}
-	}
-	if len(slices.DeleteFunc(slices.Clone(labels), func(l string) bool { return l != "stage:intake" })) != 1 {
-		t.Errorf("repo labels = %v, want stage:intake, which existed, once", labels)
-	}
-	// Issue 4 is the digest, which the loop created after the specs.
-	for i, is := range f.State().Issues[1:3] {
-		if !slices.Equal(is.Labels, planning) {
-			t.Errorf("spec %d labels = %v, want %v: approved by %s", i+2, is.Labels, planning, []string{"👍", "/approve"}[i])
-		}
-	}
-	comments := f.State().Issues[0].Comments
-	if len(comments) != 4 || len(comments[1].Reactions) != 0 || !reflect.DeepEqual(comments[2].Reactions, []string{"issuedog-dev[bot] -1"}) {
-		t.Errorf("comments = %+v, want mertenvg's /frob alone 👎'd and replied to", comments)
-	}
-	if got, want := strings.Join(*calls, ", "), "firewall agent, listen 3128"; got != want {
-		t.Errorf("startup steps = %q, want %q", got, want)
-	}
-	for _, want := range []string{"egress proxy listening on http://127.0.0.1:", "allowing example.com, api.anthropic.com",
-		"running as issuedog-dev[bot] on mertenvg/issuedog", "stopping on a signal",
-		"dropping the lease of run r1 on #1: no Stage is registered for plan-review"} {
-		if !strings.Contains(logs.String(), want) {
-			t.Errorf("logs = %q, want %q", logs.String(), want)
+	for _, args := range [][]string{{"-issues", "3"}, {"-shadow", "-issues", "x"}} {
+		if code, logs := runLogged(t, args, daemonEnv); code != 2 || !strings.Contains(logs, "-issues") {
+			t.Errorf("%q: exit code %d, logs %q; want 2 and the reason", args, code, logs)
 		}
 	}
 }
 
+// syncBuffer is a bytes.Buffer a test may read while logr writes to it.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
 func TestRunStartupFailures(t *testing.T) {
 	// Not parallel: it reads the process-wide logr output.
-	without := func(key string) []string {
-		return slices.DeleteFunc(slices.Clone(daemonEnv), func(kv string) bool { return strings.HasPrefix(kv, key+"=") })
-	}
+	// GitHub being down is tried again a few times; the test doesn't wait.
+	oldWaits := github.RetryWaits
+	t.Cleanup(func() { github.RetryWaits = oldWaits })
+	github.RetryWaits = []time.Duration{time.Millisecond}
 	for name, tt := range map[string]struct {
-		environ   []string
-		files     func(t *testing.T) map[string]string // main's, else this repo's
-		setup     func(t *testing.T, f *githubtest.Fake)
-		failWrite int // the write to fail
-		code      int
-		want      string
-		cause     string // also in the logs, past the part of want's error that varies
+		environ []string
+		files   func(files map[string]string)
+		setup   func(t *testing.T, f *githubtest.Fake)
+		want    string
 	}{
-		"no repo": {environ: without("ISSUEDOG_REPO"), code: 1, want: `reading the settings: ISSUEDOG_REPO is "", not owner/name`},
+		"no repo": {environ: slices.DeleteFunc(slices.Clone(daemonEnv), func(kv string) bool { return strings.HasPrefix(kv, "ISSUEDOG_REPO=") }),
+			want: `reading the settings: ISSUEDOG_REPO is "", not owner/name`},
 		"slug": {setup: func(t *testing.T, _ *githubtest.Fake) {
-			// A GitHub that stays up and fails every request, so the slug
-			// read fails on purpose. A closed server's port could be taken
-			// by another test binary's fake, which would answer GET /app.
 			down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				http.Error(w, `{"message":"down on purpose"}`, http.StatusServiceUnavailable)
 			}))
 			t.Cleanup(down.Close)
 			apiURL = down.URL
-		}, code: 1, want: "starting the daemon: connecting: reading the App's slug: github app: GET ", cause: "/app: 503 down on purpose"},
-		"token": {setup: func(t *testing.T, f *githubtest.Fake) {
-			target, err := url.Parse(f.URL())
-			if err != nil {
-				t.Fatal(err)
-			}
-			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if strings.HasSuffix(r.URL.Path, "/access_tokens") {
-					http.Error(w, `{"message":"boom"}`, http.StatusInternalServerError)
-					return
-				}
-				httputil.NewSingleHostReverseProxy(target).ServeHTTP(w, r)
-			}))
-			t.Cleanup(front.Close)
-			apiURL = front.URL
-		}, code: 1, want: "starting the daemon: connecting: minting a token: github installation token: "},
+		}, want: "starting the daemon: reading the App's slug: github app: GET "},
 		"clone": {setup: func(t *testing.T, _ *githubtest.Fake) {
-			gitRemote = func(string, string) string { return filepath.Join(t.TempDir(), "none.git") }
-		}, code: 1, want: "starting the daemon: connecting: syncing the clone: fetch "},
-		"config": {files: func(*testing.T) map[string]string { return map[string]string{} }, code: 1,
+			none := filepath.Join(t.TempDir(), "none.git")
+			gitRemote = func(string, string) string { return none }
+		}, want: "starting the daemon: syncing the clone: "},
+		"no config": {files: func(files map[string]string) { delete(files, ".issuedog/config.yaml") },
 			want: "starting the daemon: loading the config from main: load config: read main:.issuedog/config.yaml: not found"},
-		"labels": {failWrite: 1, code: 1, want: "starting the daemon: creating the labels: create label stage:intake"},
-		"signal": {setup: func(t *testing.T, _ *githubtest.Fake) {
-			cancel, _ := cancelOnCall(t)
-			cancel()
-		}, code: 0, want: "stopping on a signal during startup: "},
+		"a v1 config": {files: func(files map[string]string) { files[".issuedog/config.yaml"] = "plan: { max_tasks: 10 }\n" },
+			want: "field plan not found"},
+		"no ruleset": {setup: func(_ *testing.T, f *githubtest.Fake) { f.SetRulesets() },
+			want: "starting the daemon: checking the issuedog branches ruleset: the active rules on issuedog/ruleset-check lack creation, deletion, non_fast_forward, which the daemon's branches rely on"},
+		"a ruleset without deletion": {setup: func(_ *testing.T, f *githubtest.Fake) {
+			f.SetRulesets(githubtest.Ruleset{Pattern: "issuedog/*", Rules: []string{"creation", "non_fast_forward"}})
+		}, want: "lack deletion, which"},
+		"no agent user": {setup: func(t *testing.T, _ *githubtest.Fake) { fakeAgent(t, errors.New("no such user")) },
+			want: "starting the daemon: looking up agent: no such user"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			files := thisRepo
+			files := thisRepo(t)
 			if tt.files != nil {
-				files = tt.files
+				tt.files(files)
 			}
-			f := fakeGitHub(t, files(t))
-			f.FailWrite(tt.failWrite)
+			f := fakeGitHub(t, files)
 			if tt.setup != nil {
 				tt.setup(t, f)
 			}
@@ -1016,90 +493,14 @@ func TestRunStartupFailures(t *testing.T) {
 				environ = daemonEnv
 			}
 			code, logs := runBounded(t, environ)
-			if code != tt.code || !strings.Contains(logs, tt.want) || !strings.Contains(logs, tt.cause) {
-				t.Errorf("exit code %d, logs %q; want %d, %q and %q", code, logs, tt.code, tt.want, tt.cause)
+			if code != 1 || !strings.Contains(logs, tt.want) {
+				t.Errorf("exit code %d, logs %q; want 1 and %q", code, logs, tt.want)
 			}
 			if len(*calls) != 0 {
-				t.Errorf("startup steps = %q, want none of egress", *calls)
+				t.Errorf("startup steps = %q; want it to stop before egress", *calls)
 			}
-		})
-	}
-}
-
-// Startup reads the rules on issuedog/ruleset-check after the labels, and
-// stops with exit code 1, before egress and the loop, unless the active
-// ones, org rulesets' included, have creation, deletion and
-// non_fast_forward, logging each one missing, or when the read fails. A
-// signal during the read doesn't cancel it, as for the steps after it: a
-// check that passes goes on and stops in the loop, with exit code 0, and
-// one that fails still exits 1.
-func TestRunChecksBranchRules(t *testing.T) {
-	// Not parallel: it reads the process-wide logr output.
-	const rulesPath = "/rules/branches/issuedog/ruleset-check"
-	lack := "checking the issuedog branches ruleset: the active rules on issuedog/ruleset-check lack "
-	rules := func(types ...string) githubtest.Ruleset {
-		return githubtest.Ruleset{Pattern: "issuedog/*", Rules: types}
-	}
-	for name, tt := range map[string]struct {
-		rulesets []githubtest.Ruleset
-		status   int  // the rules read's answer, if not 0
-		signal   bool // a signal comes in as the rules are read
-		code     int
-		want     string
-	}{
-		"all three": {rulesets: []githubtest.Ruleset{fakeBranchesRuleset}, signal: true, code: 0, want: "stopping on a signal"},
-		"split, one the org's": {rulesets: []githubtest.Ruleset{
-			{Pattern: "issuedog/*", Rules: []string{"creation", "non_fast_forward"}, Org: true},
-			{Pattern: "*/*", Rules: []string{"deletion", "update"}},
-		}, signal: true, code: 0, want: "stopping on a signal"},
-		"no creation":         {rulesets: []githubtest.Ruleset{rules("deletion", "non_fast_forward")}, code: 1, want: lack + "creation, which story and task branches rely on (SPEC §15, step 4)"},
-		"no deletion":         {rulesets: []githubtest.Ruleset{rules("creation", "non_fast_forward")}, code: 1, want: lack + "deletion, which "},
-		"no non_fast_forward": {rulesets: []githubtest.Ruleset{rules("creation", "deletion", "update")}, code: 1, want: lack + "non_fast_forward, which "},
-		"evaluate": {rulesets: []githubtest.Ruleset{
-			{Pattern: "issuedog/*", Rules: []string{"creation", "deletion", "non_fast_forward"}, Enforcement: gogithub.RulesetEnforcementEvaluate},
-			rules("deletion"),
-		}, code: 1, want: lack + "creation, non_fast_forward, which "},
-		"other branches": {rulesets: []githubtest.Ruleset{{Pattern: "main", Rules: []string{"creation", "deletion", "non_fast_forward"}}},
-			code: 1, want: lack + "creation, deletion, non_fast_forward, which "},
-		"none": {code: 1, want: lack + "creation, deletion, non_fast_forward, which "},
-		"failed": {rulesets: []githubtest.Ruleset{fakeBranchesRuleset}, status: http.StatusInternalServerError, code: 1,
-			want: "checking the issuedog branches ruleset: reading the rules on issuedog/ruleset-check: rule types on issuedog/ruleset-check in mertenvg/issuedog: GET "},
-		"failing, then a signal": {rulesets: []githubtest.Ruleset{rules("creation", "deletion")}, signal: true, code: 1, want: lack + "non_fast_forward, which "},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := fakeGitHub(t, thisRepo(t))
-			f.SetRulesets(tt.rulesets...)
-			if tt.status != 0 {
-				f.AnswerOnce(func(r githubtest.Request) bool { return r.Path == rulesPath }, tt.status)
-			}
-			if tt.signal {
-				cancel, _ := cancelOnCall(t)
-				f.BeforeRequest(func(r githubtest.Request) bool { return r.Path == rulesPath }, cancel)
-			}
-			calls := fakeEgress(t, nil, nil)
-			code, logs := runBounded(t, daemonEnv)
-			if code != tt.code || !strings.Contains(logs, tt.want) {
-				t.Errorf("exit code %d, logs %q; want %d and %q", code, logs, tt.code, tt.want)
-			}
-			if strings.Contains(logs, "stopping on a signal during startup") {
-				t.Errorf("logs %q; want no stop during startup, as the check doesn't watch for a signal", logs)
-			}
-			// The read comes once, after the labels, and before egress and
-			// the loop.
-			reqs := f.Requests()
-			read := slices.IndexFunc(reqs, func(r githubtest.Request) bool { return r.Method == http.MethodGet && r.Path == rulesPath })
-			labels := slices.IndexFunc(reqs, func(r githubtest.Request) bool { return r.Method == http.MethodPost && r.Path == "/labels" })
-			loop := slices.IndexFunc(reqs, func(r githubtest.Request) bool { return r.Path == "/issues" })
-			reads := len(slices.DeleteFunc(slices.Clone(reqs), func(r githubtest.Request) bool { return r.Path != rulesPath }))
-			if reads != 1 || labels < 0 || read < labels || (loop >= 0 && loop < read) {
-				t.Errorf("requests = %+v; want one rules read, after the labels and before the loop", reqs)
-			}
-			wantCalls := ""
-			if tt.code == 0 {
-				wantCalls = "firewall agent, listen 3128"
-			}
-			if got := strings.Join(*calls, ", "); got != wantCalls || (tt.code != 0 && loop >= 0) {
-				t.Errorf("startup steps = %q, loop read at %d; want %q, and the loop only on a pass", got, loop, wantCalls)
+			if slices.ContainsFunc(f.Requests(), func(r githubtest.Request) bool { return r.Path == "/issues" }) {
+				t.Error("it read the issues; want startup to stop before the loops")
 			}
 		})
 	}
@@ -1124,23 +525,6 @@ func TestReadSettings(t *testing.T) {
 		if _, err := readSettings(append(slices.Clone(daemonEnv), kv)); err == nil || err.Error() != want {
 			t.Errorf("%s: err = %v, want %q", kv, err, want)
 		}
-	}
-}
-
-// A trust that can't load, with CODEOWNERS on main a directory, stops
-// startup. Called directly, since run would go on into the loop if it didn't.
-func TestStartDaemonFailsOnTrust(t *testing.T) {
-	files := thisRepo(t)
-	delete(files, ".github/CODEOWNERS")
-	files[".github/CODEOWNERS/README"] = "not a file\n"
-	fakeGitHub(t, files)
-	key, err := os.ReadFile(appKeyPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := startDaemon(context.Background(), settings{"mertenvg", "issuedog", 1, 1}, key)
-	if d != nil || err == nil || !strings.Contains(err.Error(), "loading trust from main: load trust for mertenvg/issuedog: find CODEOWNERS: ") {
-		t.Errorf("startDaemon = %v, %v; want the trust error", d, err)
 	}
 }
 
@@ -1177,7 +561,7 @@ func TestEgressCommandStopsOnSignal(t *testing.T) {
 		return egress.Listen(0)
 	}
 	done := make(chan int, 1)
-	go func() { done <- command([]string{"egress"}, nil, nil, io.Discard) }()
+	go func() { done <- command([]string{"egress"}, nil, io.Discard) }()
 	<-listening
 	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 		t.Fatal(err)
@@ -1233,7 +617,7 @@ func TestRunLogsLoadedAppKey(t *testing.T) {
 		t.Errorf("exit code = %d, want 1", code)
 	}
 	line := strings.Index(logs, "loaded the App key from "+path)
-	client := strings.Index(logs, "starting the daemon: connecting: creating the GitHub client: ")
+	client := strings.Index(logs, "starting the daemon: creating the GitHub client: ")
 	if line < 0 || client < 0 || line > client {
 		t.Errorf("logs = %q, want the key line naming %s, then the client's error", logs, path)
 	}
@@ -1541,7 +925,7 @@ func TestHandoffUsesAgentCredential(t *testing.T) {
 		return &syscall.Credential{Uid: math.MaxUint32, Gid: uint32(os.Getgid()), NoSetGroups: true}, nil
 	}
 	code, logs := runLogged(t, []string{"handoff", clone, start, bare, "r1"}, nil)
-	if want := "handing off run r1 from " + clone + ": bundling as agent and fetching into " + bare + ": bundle the clone: bundle run clone-r1: count commits past " + start + ": git -C: fork/exec "; code != 1 ||
+	if want := "handing off run r1 from " + clone + ": bundling as agent and fetching into " + bare + ": bundle the checkout: bundle run clone-r1: count commits past " + start + ": git -C: fork/exec "; code != 1 ||
 		!strings.Contains(logs, want) || !strings.Contains(logs, syscall.EINVAL.Error()) {
 		t.Errorf("exit code %d, logs %q; want 1, %q and the switch's %v", code, logs, want, syscall.EINVAL)
 	}
@@ -1584,8 +968,8 @@ func TestHandoffFailures(t *testing.T) {
 		lookupErr                      error
 	}{
 		{"lookup", start, bare, "r1", "handing off run r1 from " + clone + ": looking up agent: no such user", errors.New("no such user")},
-		{"start not a SHA", "main", bare, "r1", "handing off run r1 from " + clone + ": bundling as agent and fetching into " + bare + ": bundle the clone: bundle run clone-r1: invalid start SHA \"main\"", nil},
-		{"start not in the clone", missing, bare, "r1", "handing off run r1 from " + clone + ": bundling as agent and fetching into " + bare + ": bundle the clone: bundle run clone-r1: count commits past " + missing + ": ", nil},
+		{"start not a SHA", "main", bare, "r1", "handing off run r1 from " + clone + ": bundling as agent and fetching into " + bare + ": bundle the checkout: bundle run clone-r1: invalid start SHA \"main\"", nil},
+		{"start not in the clone", missing, bare, "r1", "handing off run r1 from " + clone + ": bundling as agent and fetching into " + bare + ": bundle the checkout: bundle run clone-r1: count commits past " + missing + ": ", nil},
 		{"bad run ID", start, bare, "../r1", "handing off run ../r1 from " + clone + ": bundling as agent and fetching into " + bare + ": fetch the bundle: fetch bundle: invalid run ID \"../r1\"", nil},
 		{"no bare repo", start, bare + "-missing", "r1", "handing off run r1 from " + clone + ": bundling as agent and fetching into " + bare + "-missing: fetch the bundle: ", nil},
 	} {
@@ -1713,215 +1097,5 @@ func TestRunKeyCommands(t *testing.T) {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("logs = %q, want %q", logs.String(), want)
 		}
-	}
-}
-
-// adoptEnv is the daemon's settings with no Claude credential, which adopt
-// doesn't need.
-var adoptEnv = slices.DeleteFunc(slices.Clone(daemonEnv), func(kv string) bool { return strings.HasPrefix(kv, "ANTHROPIC_API_KEY=") })
-
-// adopt reads the settings and the App key, syncs the clone and loads
-// trust from main, with no Claude credential, then reposts the login's
-// markers, or with -n lists them. It exits 0 once done, 1 on a failed step,
-// a login it refuses or an issue it refuses, and 2 on bad usage. It creates
-// no labels, runs no loop and posts no check run: its only writes are its
-// comments.
-func TestRunAdopt(t *testing.T) {
-	// Not parallel: it reads the process-wide logr output.
-	planned := func(t *testing.T, f *githubtest.Fake) {
-		n := f.AddIssue("mertenvg", "Planned", "An epic.")
-		f.AddLabel(n, "mertenvg", "stage:planned")
-		f.AddComment(n, "mertenvg", "<!-- issuedog:transition from=plan-review to=planned rev=1 cmd=r1 -->")
-	}
-	for name, tt := range map[string]struct {
-		args    []string
-		environ []string // adoptEnv if nil
-		setup   func(t *testing.T, f *githubtest.Fake)
-		code    int
-		want    string
-		writes  []string // "METHOD /path"
-	}{
-		"no login":        {args: []string{"adopt"}, code: 2, want: "issuedog adopt: -login is required\nusage:"},
-		"empty login":     {args: []string{"adopt", "-login", ""}, code: 2, want: "issuedog adopt: -login is required\nusage:"},
-		"extra arguments": {args: []string{"adopt", "-login", "mertenvg", "more"}, code: 2, want: `issuedog adopt: unexpected arguments ["more"]`},
-		"unknown flag":    {args: []string{"adopt", "-nope"}, code: 2, want: "issuedog adopt: flag provided but not defined: -nope"},
-		"bad settings": {args: []string{"adopt", "-login", "mertenvg"}, environ: []string{"ISSUEDOG_REPO=mertenvg"}, code: 1,
-			want: `reading the settings: ISSUEDOG_REPO is "mertenvg", not owner/name`},
-		"missing key": {args: []string{"adopt", "-login", "mertenvg"}, setup: func(t *testing.T, _ *githubtest.Fake) {
-			fakeAppKey(t, 0)
-		}, code: 1, want: "loading the App key: "},
-		"clone": {args: []string{"adopt", "-login", "mertenvg"}, setup: func(t *testing.T, _ *githubtest.Fake) {
-			gitRemote = func(string, string) string { return filepath.Join(t.TempDir(), "none.git") }
-		}, code: 1, want: "connecting: syncing the clone: fetch "},
-		"untrusted": {args: []string{"adopt", "-login", "mallory"}, setup: planned, code: 1,
-			want: "adopting: adopt mallory's markers: mallory isn't a trusted user (SPEC §6.1)"},
-		"the App": {args: []string{"adopt", "-login", "issuedog-dev[bot]"}, setup: planned, code: 1,
-			want: "adopting: adopt issuedog-dev[bot]'s markers: a bot's, the App's included, are never adopted"},
-		"refused": {args: []string{"adopt", "-login", "mertenvg"}, setup: func(t *testing.T, f *githubtest.Fake) {
-			planned(t, f)
-			n := f.AddIssue("mertenvg", "Planning", "A plan.")
-			f.AddLabel(n, "mertenvg", "stage:plan-review")
-			f.AddComment(n, "mertenvg", "<!-- issuedog:transition from=planning to=plan-review run=p1 -->")
-		}, code: 1, want: "mertenvg/issuedog#2: adopt refuses it until it's fixed: stage:plan-review: "},
-		"posts": {args: []string{"adopt", "-login", "mertenvg"}, setup: planned, code: 0,
-			want: "adopt posted 1 comment, and found 0 sources reposted already", writes: []string{"POST /issues/1/comments"}},
-		"lists": {args: []string{"adopt", "-n", "-login", "mertenvg"}, setup: planned, code: 0,
-			want: "mertenvg/issuedog#1: adopt would post the transition markers of mertenvg's comment "},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := fakeGitHub(t, thisRepo(t))
-			if tt.setup != nil {
-				tt.setup(t, f)
-			}
-			environ := tt.environ
-			if environ == nil {
-				environ = adoptEnv
-			}
-			code, logs := runLogged(t, tt.args, environ)
-			if code != tt.code || !strings.Contains(logs, tt.want) {
-				t.Errorf("exit code %d, logs %q; want %d and %q", code, logs, tt.code, tt.want)
-			}
-			var writes []string
-			for _, w := range f.Writes() {
-				writes = append(writes, w.Method+" "+w.Path)
-			}
-			if !slices.Equal(writes, tt.writes) {
-				t.Errorf("writes = %q, want %q", writes, tt.writes)
-			}
-			if runs := f.State().CheckRuns; len(runs) != 0 {
-				t.Errorf("check runs = %+v, want none", runs)
-			}
-		})
-	}
-}
-
-// Stage runs are agent's, workspace and claude both, with the Claude
-// credential and the egress proxy as the only way out, in the repo's clone,
-// and the gate matches the config's usage_limit.pattern.
-func TestStageWork(t *testing.T) {
-	fakeAgent(t, nil)
-	oldWork, oldState, oldRun := workDir, stateDir, runDir
-	t.Cleanup(func() { workDir, stateDir, runDir = oldWork, oldState, oldRun })
-	workDir, stateDir, runDir = t.TempDir(), t.TempDir(), t.TempDir()
-	cfg := config.Defaults()
-	cfg.UsageLimit.Pattern = "frobnicated"
-	cred := agent.Cred{Name: agent.APIKeyVar, Value: "key"}
-	// The clone is outside workDir, so only d.Clone can name it.
-	clone := filepath.Join(t.TempDir(), "clone.git")
-	d := &daemon.Daemon{Config: cfg, Clone: repo.New("https://example.com/o/r.git", clone)}
-	runs, err := stageWork(d, cred)
-	if err != nil {
-		t.Fatal(err)
-	}
-	uid := uint32(os.Getuid())
-	if c := runs.Runner.Credential; c == nil || c.Uid != uid {
-		t.Errorf("claude runs as %+v, want agent's credential", c)
-	}
-	if c := runs.Workspace.Credential; c == nil || c.Uid != uid {
-		t.Errorf("the workspace's git runs as %+v, want agent's credential", c)
-	}
-	wantEnv := []string{"ANTHROPIC_API_KEY=key", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "HTTPS_PROXY=http://127.0.0.1:3128", "HTTP_PROXY=http://127.0.0.1:3128",
-		"HOME=/home/agent", "PATH=/usr/local/bin:/usr/bin:/bin"}
-	if !slices.Equal(runs.Env, wantEnv) {
-		t.Errorf("the agent's environment = %q, want %q", runs.Env, wantEnv)
-	}
-	ws := runs.Workspace
-	if ws.Bare != clone || ws.RunsDir != filepath.Join(workDir, "runs") || ws.ContextDir != runDir ||
-		runs.Runner.StateDir != stateDir || runs.Runner.Claude != "claude" {
-		t.Errorf("workspace %+v, runner %+v; want the clone, runs and context dirs, and the state dir", ws, runs.Runner)
-	}
-	// The checks' commands run in the runs' workspace, as agent, through
-	// the proxy, under verify.command_timeout as d's config has it when a
-	// command starts, so a reload's new timeout counts.
-	if c := runs.Commands; c == nil || c.Workspace != ws || c.Credential == nil || c.Credential.Uid != uid || c.Proxy != "http://127.0.0.1:3128" {
-		t.Errorf("the commands = %+v, want them in the runs' workspace, as agent, through the proxy", c)
-	} else {
-		d.Config = &config.Config{Verify: config.Verify{CommandTimeout: 7 * time.Minute}}
-		if got := c.Timeout(); got != 7*time.Minute {
-			t.Errorf("the commands' timeout = %s, want the config's 7m0s", got)
-		}
-		d.Config = cfg
-	}
-	// The interviewer at clarifying, the planner at planning, the
-	// implementer at in-progress, the verifier at verifying and triage as
-	// Unlabeled, all on d, and nothing else: a Stage at intake beside
-	// triage fails CheckRegistered.
-	if iv, ok := runs.Stages[state.Clarifying].(*daemon.Interviewer); len(runs.Stages) != 4 || !ok || iv.Daemon != d {
-		t.Errorf("stages = %v, want the interviewer on d at clarifying, the planner at planning, the implementer at in-progress and the verifier at verifying", runs.Stages)
-	}
-	if pl, ok := runs.Stages[state.Planning].(*daemon.Planner); !ok || pl.Daemon != d {
-		t.Errorf("the stage at planning = %#v, want the planner on d", runs.Stages[state.Planning])
-	}
-	if im, ok := runs.Stages[state.InProgress].(*daemon.Implementer); !ok || im.Daemon != d {
-		t.Errorf("the stage at in-progress = %#v, want the implementer on d", runs.Stages[state.InProgress])
-	}
-	if v, ok := runs.Stages[state.Verifying].(*daemon.Verifier); !ok || v.Daemon != d {
-		t.Errorf("the stage at verifying = %#v, want the verifier on d", runs.Stages[state.Verifying])
-	}
-	if tr, ok := runs.Unlabeled.(*daemon.Triage); !ok || tr.Daemon != d {
-		t.Errorf("Unlabeled = %#v, want triage on d", runs.Unlabeled)
-	}
-	if err := runs.CheckRegistered(); err != nil {
-		t.Errorf("CheckRegistered = %v, want nil", err)
-	}
-	now := time.Now()
-	if runs.Gate.Observe(now, true, "usage limit reached") || !runs.Gate.Observe(now, true, "frobnicated") {
-		t.Error("the gate doesn't match by the config's usage_limit.pattern")
-	}
-
-	fakeAgent(t, errors.New("no such user"))
-	if _, err := stageWork(&daemon.Daemon{Config: cfg, Clone: d.Clone}, cred); err == nil || !strings.Contains(err.Error(), "looking up agent: no such user") {
-		t.Errorf("stageWork = %v, want the lookup error", err)
-	}
-}
-
-// A Stage registered at intake while Unlabeled is set fails startup, with
-// the reason, before egress and the loop: every result of that Stage would
-// be dropped (#130's verify).
-func TestRegisterStagesChecked(t *testing.T) {
-	// Not parallel: it reads the process-wide logr output.
-	f := fakeGitHub(t, thisRepo(t))
-	calls := fakeEgress(t, nil, nil)
-	old := registerStages
-	t.Cleanup(func() { registerStages = old })
-	// The real stages, the planner at planning among them, pass; the
-	// interviewer added at intake is what fails.
-	planner := false
-	registerStages = func(d *daemon.Daemon) (map[state.Stage]daemon.Stage, daemon.Stage) {
-		stages, unlabeled := old(d)
-		_, planner = stages[state.Planning].(*daemon.Planner)
-		stages[state.Intake] = &daemon.Interviewer{Daemon: d}
-		return stages, unlabeled
-	}
-	// Startup that passes the check would run the loop until canceled, so
-	// it gets 10s, then a cancel, and fails rather than hangs.
-	cancel, _ := cancelOnCall(t)
-	var buf bytes.Buffer
-	stop := logtest.CaptureTo(t, &buf, logr.All)
-	defer stop()
-	done := make(chan int, 1)
-	go func() { done <- run(nil, daemonEnv, nil, io.Discard) }()
-	var code int
-	select {
-	case code = <-done:
-	case <-time.After(10 * time.Second):
-		cancel()
-		<-done
-		t.Fatal("startup passed the check and ran the loop")
-	}
-	logr.Wait()
-	logs := buf.String()
-	if code != 1 {
-		t.Errorf("exit code = %d, want 1", code)
-	}
-	if !planner {
-		t.Error("registerStages has no planner at planning")
-	}
-	if want := "setting up stage runs: registering the stages: a Stage (*daemon.Interviewer) is registered at intake while Unlabeled (*daemon.Triage) is set: " +
-		"Unlabeled's leases record intake, so every result of the Stage at intake would be dropped"; !strings.Contains(logs, want) {
-		t.Errorf("logs = %q, want %q", logs, want)
-	}
-	if len(*calls) != 0 || slices.ContainsFunc(f.Requests(), func(r githubtest.Request) bool { return r.Path == "/issues" }) {
-		t.Errorf("startup steps %q, requests %+v; want startup to stop before egress and the loop", *calls, f.Requests())
 	}
 }

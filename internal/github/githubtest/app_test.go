@@ -9,15 +9,9 @@ import (
 	"time"
 
 	gogithub "github.com/google/go-github/v92/github"
+	"github.com/mertenvg/issuedog/internal/authority"
 	"github.com/mertenvg/issuedog/internal/github"
-	"github.com/mertenvg/issuedog/internal/repo"
-	"github.com/mertenvg/issuedog/internal/trust"
 )
-
-// noFiles is a main with no CODEOWNERS, so trust goes by role.
-type noFiles struct{}
-
-func (noFiles) ReadFile(context.Context, string) ([]byte, error) { return nil, repo.ErrNotFound }
 
 func TestSnapshotOfTransferredIssue(t *testing.T) {
 	f := New(t, "o/r", "issuedog")
@@ -92,13 +86,10 @@ func TestPermission(t *testing.T) {
 	f := New(t, "o/r", "issuedog")
 	f.SetPermission("Owner", "admin")
 	f.SetPermission("reader", "read")
-	set, err := trust.Load(context.Background(), noFiles{}, f.Client(t).Client, "o", "r")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for login, want := range map[string]bool{"owner": true, "reader": false, "stranger": false} {
-		if got, err := set.Trusted(context.Background(), login); err != nil || got != want {
-			t.Errorf("Trusted(%s) = %t, %v; want %t", login, got, err, want)
+	access := authority.GitHub{API: f.Client(t).Client, Owner: "o", Repo: "r"}
+	for login, want := range map[string]string{"owner": "admin", "reader": "read", "stranger": "none"} {
+		if got, _, err := access.Permission(context.Background(), login); err != nil || got != want {
+			t.Errorf("Permission(%s) = %q, %v; want %q", login, got, err, want)
 		}
 	}
 }

@@ -1,0 +1,334 @@
+package mergequeue
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/mertenvg/issuedog/internal/forge"
+	"github.com/mertenvg/issuedog/internal/forge/forgetest"
+	"github.com/mertenvg/issuedog/internal/is"
+	"github.com/mertenvg/issuedog/internal/node"
+	"github.com/mertenvg/issuedog/internal/nodelock"
+)
+
+const slug = "issuedog"
+
+type people struct{}
+
+func (people) MayApprove(_ context.Context, login string, paths []string) (bool, error) {
+	switch login {
+	case "olga":
+		return true, nil
+	case "carl":
+		for _, p := range paths {
+			if strings.HasPrefix(p, "internal/auth") {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// git is a fake repo: a commit's name lists what it holds, so "m2+a" holds
+// m2, and merging base m2 into head "m1+a" gives "m2+a".
+type git struct {
+	tips      map[string]string
+	changed   map[string][]string // by head's own part, such as "a"
+	conflicts map[string][]string
+	pushes    []string
+}
+
+func own(head string) string { return head[strings.Index(head, "+")+1:] }
+
+func (g *git) Sync(context.Context) error { return nil }
+func (g *git) Tip(_ context.Context, b string) (string, bool, error) {
+	s, ok := g.tips[b]
+	return s, ok, nil
+}
+func (g *git) Contains(_ context.Context, sha, ancestor string) (bool, error) {
+	return strings.HasPrefix(sha, ancestor), nil
+}
+func (g *git) Merge(_ context.Context, _ int, base, head string) (string, []string, error) {
+	if c := g.conflicts[own(head)]; c != nil {
+		return "", c, nil
+	}
+	return base + "+" + own(head), nil, nil
+}
+func (g *git) Changed(_ context.Context, _, head string) ([]string, error) {
+	return g.changed[own(head)], nil
+}
+func (g *git) Push(_ context.Context, sha, branch, old string) error {
+	if g.tips[branch] != old {
+		return errors.New("stale")
+	}
+	g.tips[branch] = sha
+	g.pushes = append(g.pushes, branch+"="+sha)
+	return nil
+}
+
+type world struct {
+	t *testing.T
+	f *forgetest.Fake
+	g *git
+	q *Queue
+}
+
+func newWorld(t *testing.T) *world {
+	w := &world{t: t, f: forgetest.New(slug), g: &git{tips: map[string]string{"main": "m1"}, changed: map[string][]string{}, conflicts: map[string][]string{}}}
+	w.q = &Queue{
+		Forge: w.f, Git: w.g, Locks: &nodelock.Locks{}, AppSlug: slug,
+		Roles:      func(context.Context) (Roles, error) { return people{}, nil },
+		BaseBranch: func(context.Context) (string, error) { return "main", nil },
+	}
+	return w
+}
+
+// leaf files a leaf at Review with an open pull request whose head is
+// "m1+<name>", already checked, touching paths.
+func (w *world) leaf(name string, urgent bool, paths ...string) (issue, pr int) {
+	w.t.Helper()
+	ctx := context.Background()
+	issue = w.f.Open("olga", name, "body")
+	branch, head := "issuedog/"+name, "m1+"+name
+	w.g.tips[branch], w.g.changed[name] = head, paths
+	pr, err := w.f.OpenPR(ctx, branch, "main", "feat: "+name, "Closes")
+	is.NoErr(w.t, err)
+	w.f.SetPR(pr, func(p *forge.PR) { p.HeadSHA = head })
+	sum := node.Summary{Record: node.Record{Step: node.Review, Kind: node.Leaf, Rev: 1, Approved: 1, Scope: node.ScopeOwn,
+		PR: pr, Passed: head, Urgent: urgent}}
+	body, err := sum.Render()
+	is.NoErr(w.t, err)
+	_, err = w.f.Comment(ctx, issue, body)
+	is.NoErr(w.t, err)
+	is.NoErr(w.t, w.f.Label(ctx, issue, []string{"node:review"}, nil))
+	return issue, pr
+}
+
+func (w *world) pass() bool {
+	w.t.Helper()
+	merged, err := w.q.Pass(context.Background())
+	is.NoErr(w.t, err)
+	return merged
+}
+
+func (w *world) rec(n int) node.Record {
+	w.t.Helper()
+	nd, err := forge.Node(context.Background(), w.f, slug, n)
+	is.NoErr(w.t, err)
+	return nd.Summary.Record
+}
+
+func (w *world) pr(n int) forge.PR {
+	w.t.Helper()
+	pr, err := w.f.PR(context.Background(), n)
+	is.NoErr(w.t, err)
+	return pr
+}
+
+func TestMergesOnlyWithAStandingApproval(t *testing.T) {
+	w := newWorld(t)
+	n, pr := w.leaf("a", false, "internal/web/a.go")
+
+	is.False(t, w.pass(), "no review yet")
+	w.f.Review(pr, "wes", forge.Approved, "")
+	w.f.Review(pr, "carl", forge.Approved, "")
+	is.False(t, w.pass(), "neither may approve these files")
+	is.Equal(t, "", w.rec(n).Covers)
+
+	w.f.Review(pr, "olga", forge.Approved, "")
+	w.f.Review(pr, "olga", forge.Commented, "one more thought")
+	is.True(t, w.pass(), "a later comment doesn't undo an approval")
+	is.True(t, w.pr(pr).Merged)
+	is.True(t, w.f.Issue(n).Closed)
+	is.False(t, w.f.Issue(n).NotPlanned)
+	is.Len(t, 0, w.f.Issue(n).Labels)
+	is.Equal(t, []string{"issuedog/a"}, w.f.Deleted)
+	is.False(t, w.pass())
+}
+
+func TestChangesRequestedAndAMovedHead(t *testing.T) {
+	w := newWorld(t)
+	n, pr := w.leaf("a", false, "internal/auth/a.go")
+	w.f.Review(pr, "carl", forge.Approved, "")
+	w.f.Review(pr, "olga", forge.ChangesRequested, "rename it")
+	is.False(t, w.pass(), "an owner asks for changes")
+	w.f.Review(pr, "olga", forge.Approved, "")
+	w.f.Refuse[pr] = true
+	is.False(t, w.pass(), "GitHub refuses: a required check is running")
+	is.Equal(t, "m1+a", w.rec(n).Covers)
+	is.False(t, w.f.Issue(n).Closed)
+
+	// The implementer pushes after the approval: it no longer covers the head.
+	w.f.Refuse[pr] = false
+	w.g.tips["issuedog/a"], w.g.changed["a2"] = "m1+a2", []string{"internal/auth/a.go"}
+	w.f.SetPR(pr, func(p *forge.PR) { p.HeadSHA = "m1+a2" })
+	is.False(t, w.pass())
+	is.Equal(t, "", w.rec(n).Covers)
+	notes := w.f.AppComments(pr)
+	is.Len(t, 1, notes)
+	is.Contains(t, notes[0], "needs approval again")
+	is.False(t, w.pass())
+	is.Len(t, 1, w.f.AppComments(pr), "said once")
+
+	w.f.Review(pr, "carl", forge.Approved, "")
+	is.False(t, w.pass(), "approved again, but the new head isn't checked yet")
+	is.Equal(t, "m1+a2", w.rec(n).Covers)
+}
+
+func TestACleanUpdateKeepsTheApprovalAndAConflictLosesIt(t *testing.T) {
+	w := newWorld(t)
+	a, prA := w.leaf("a", false, "x.go")
+	b, prB := w.leaf("b", false, "y.go")
+	c, prC := w.leaf("c", false, "z.go")
+	for _, pr := range []int{prA, prB, prC} {
+		w.f.Review(pr, "olga", forge.Approved, "")
+	}
+	is.True(t, w.pass())
+	is.True(t, w.pr(prA).Merged, "the oldest approval first")
+	is.True(t, w.f.Issue(a).Closed)
+
+	// main moved: b is brought up to date and keeps its approval, but
+	// waits for its check; c isn't touched until b is through.
+	w.g.tips["main"] = "m2"
+	is.False(t, w.pass())
+	is.Equal(t, []string{"issuedog/b=m2+b"}, w.g.pushes)
+	w.f.SetPR(prB, func(p *forge.PR) { p.HeadSHA = "m2+b" })
+	rb := w.rec(b)
+	is.Equal(t, "m2+b", rb.Covers)
+	is.Equal(t, "m1+b", rb.Passed)
+	is.Equal(t, node.Review, rb.Step)
+	is.False(t, w.pass(), "not merged before the work loop checked the new head")
+	is.Len(t, 1, w.g.pushes)
+
+	// The work loop checks it; then it merges.
+	nd, err := forge.Node(context.Background(), w.f, slug, b)
+	is.NoErr(t, err)
+	nd.Summary.Record.Passed = "m2+b"
+	body, err := nd.Summary.Render()
+	is.NoErr(t, err)
+	is.NoErr(t, w.f.EditComment(context.Background(), nd.SummaryID, body))
+	is.True(t, w.pass())
+	is.True(t, w.pr(prB).Merged)
+
+	// c conflicts with the new main: back to Build, approval lost.
+	w.g.tips["main"] = "m3"
+	w.g.conflicts["c"] = []string{"z.go"}
+	is.False(t, w.pass())
+	rc := w.rec(c)
+	is.Equal(t, node.Build, rc.Step)
+	is.Equal(t, "", rc.Covers)
+	is.Contains(t, w.f.AppComments(prC)[0], "conflicts with this change in `z.go`")
+	is.Equal(t, []string{"node:build"}, w.f.Issue(c).Labels)
+	is.False(t, w.pass())
+}
+
+func TestTheMergeOrder(t *testing.T) {
+	w := newWorld(t)
+	_, prA := w.leaf("a", false, "shared.go", "a.go")
+	_, prB := w.leaf("b", false, "b.go")
+	_, prU := w.leaf("u", true, "shared.go")
+	_, prD := w.leaf("d", false, "shared.go") // open, not approved: still counts as overlap
+	for _, pr := range []int{prA, prB, prU} {
+		w.f.Review(pr, "olga", forge.Approved, "")
+	}
+	var order []int
+	for range 3 {
+		is.True(t, w.pass())
+		for _, pr := range []int{prA, prB, prU} {
+			if w.pr(pr).Merged && !contains(order, pr) {
+				order = append(order, pr)
+			}
+		}
+	}
+	is.Equal(t, []int{prU, prB, prA}, order, "urgent, then the least overlap, then the rest")
+	is.False(t, w.pr(prD).Merged)
+}
+
+func contains(s []int, v int) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func TestAPullRequestMergedByHandIsFinished(t *testing.T) {
+	w := newWorld(t)
+	n, pr := w.leaf("a", false, "a.go")
+	w.f.SetPR(pr, func(p *forge.PR) { p.Open, p.Merged = false, true })
+	is.False(t, w.pass())
+	is.True(t, w.f.Issue(n).Closed)
+	is.Equal(t, []string{"issuedog/a"}, w.f.Deleted)
+
+	// One closed without merging is left for a turn.
+	m, pr2 := w.leaf("b", false, "b.go")
+	w.f.SetPR(pr2, func(p *forge.PR) { p.Open = false })
+	is.False(t, w.pass())
+	is.False(t, w.f.Issue(m).Closed)
+}
+
+func TestAStoppedLeafIsNotMerged(t *testing.T) {
+	w := newWorld(t)
+	n, pr := w.leaf("a", false, "a.go")
+	w.f.Review(pr, "olga", forge.Approved, "")
+	set := func(stopped bool) {
+		nd, err := forge.Node(context.Background(), w.f, slug, n)
+		is.NoErr(t, err)
+		nd.Summary.Record.Stopped = stopped
+		body, err := nd.Summary.Render()
+		is.NoErr(t, err)
+		is.NoErr(t, w.f.EditComment(context.Background(), nd.SummaryID, body))
+	}
+	set(true)
+	w.g.tips["main"] = "m2"
+	is.False(t, w.pass())
+	is.False(t, w.pr(pr).Merged)
+	is.Len(t, 0, w.g.pushes, "nor brought up to date")
+	set(false)
+	w.g.tips["main"] = "m1"
+	is.True(t, w.pass())
+}
+
+func TestADismissedReviewAndAMovedPullRequest(t *testing.T) {
+	w := newWorld(t)
+	n, pr := w.leaf("a", false, "a.go")
+	// An approval, then the same person asks for changes, and someone
+	// dismisses that: the older approval doesn't come back.
+	w.f.Review(pr, "olga", forge.Approved, "")
+	w.f.Review(pr, "olga", forge.Dismissed, "")
+	is.False(t, w.pass())
+	is.False(t, w.pr(pr).Merged)
+
+	// Approved again, but pointed at another branch: left alone, merged
+	// there or not.
+	w.f.Review(pr, "olga", forge.Approved, "")
+	w.f.SetPR(pr, func(p *forge.PR) { p.Base = "scratch" })
+	is.False(t, w.pass())
+	is.False(t, w.pr(pr).Merged)
+	w.f.SetPR(pr, func(p *forge.PR) { p.Merged, p.Open = true, false })
+	is.False(t, w.pass())
+	is.False(t, w.f.Issue(n).Closed)
+}
+
+// A stop written after the pass read the leaf, and before its merge, wins.
+func TestAStopWrittenDuringThePassWins(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	n, pr := w.leaf("a", false, "a.go")
+	w.f.Review(pr, "olga", forge.Approved, "")
+	read, err := forge.Node(ctx, w.f, slug, n)
+	is.NoErr(t, err)
+	stopped := *read
+	stopped.Summary.Record.Stopped = true
+	body, err := stopped.Summary.Render()
+	is.NoErr(t, err)
+	is.NoErr(t, w.f.EditComment(ctx, read.SummaryID, body))
+
+	merged, err := w.q.merge(ctx, &cand{n: read, pr: w.pr(pr)})
+	is.NoErr(t, err)
+	is.False(t, merged)
+	is.False(t, w.pr(pr).Merged)
+}

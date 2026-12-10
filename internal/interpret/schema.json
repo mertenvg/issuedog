@@ -1,0 +1,68 @@
+{
+  "title": "decision",
+  "description": "One turn's decision on one node. Set decision, then the fields that go with it.",
+  "type": "object",
+  "required": ["decision"],
+  "additionalProperties": false,
+  "properties": {
+    "decision": {
+      "enum": ["approve", "revise", "split", "build", "ask", "adopt", "stop", "resume", "drop", "met", "wait", "none"]
+    },
+    "based_on": {
+      "description": "The IDs of the events the decision rests on.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][0-9.]+$" }
+    },
+    "understood": {
+      "description": "One sentence on how you read the events.",
+      "type": "string"
+    },
+    "reply": {
+      "description": "Markdown to post on the thread, or empty to stay quiet.",
+      "type": "string"
+    },
+    "questions": {
+      "description": "Every question still open after this turn, each on one line.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$" }
+    },
+    "agreement": {
+      "description": "With revise, split or build: the whole new agreement.",
+      "type": "object",
+      "required": ["outcome"],
+      "additionalProperties": false,
+      "properties": {
+        "outcome": { "type": "string", "pattern": "\\S" },
+        "done_when": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$" }
+        },
+        "approach": { "type": "string" },
+        "paths": { "type": "array", "items": { "type": "string", "pattern": "^\\S+$" } },
+        "pr_title": { "type": "string" },
+        "children": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["title", "outcome"],
+            "additionalProperties": false,
+            "properties": {
+              "number": { "description": "The sub-issue's number, when it exists already.", "type": "integer" },
+              "title": { "type": "string", "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$" },
+              "outcome": { "type": "string", "pattern": "\\S" },
+              "done_when": {
+                "type": "array",
+                "items": { "type": "string", "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$" }
+              },
+              "paths": { "type": "array", "items": { "type": "string", "pattern": "^\\S+$" } },
+              "after": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "scope_change": { "type": "boolean" },
+    "urgent": { "type": "boolean" },
+    "parent_note": { "type": "string" }
+  }
+}

@@ -1,0 +1,136 @@
+# The turn loop
+
+Claude interprets each new event, and plain code carries out the result.
+Claude never calls GitHub to change state.
+It returns one structured decision per turn.
+The daemon checks that decision against the role of the people behind it and against the action's trust level before acting.
+
+## Two loops
+
+The daemon runs two loops as separate goroutines.
+
+- **The conversation loop** handles every thread: interpreting, replying, planning and splitting into sub-issues.
+  It takes one turn at a time, on the node whose unhandled event is oldest.
+- **The work loop** builds and verifies one leaf at a time, or waits for new work, as [work.md](work.md) describes.
+
+A long build therefore never holds up a reply or a plan.
+The loops keep no state of their own, and both read GitHub.
+A per-node lock stops them writing the same node at once.
+A revision to a node that is being built waits until that build pass ends.
+A stop cancels the build at once.
+While a build holds a node, Claude is asked once about each new event, to see whether it is a stop; any other decision is thrown away and taken again when the build ends.
+
+## Events
+
+A turn starts when one of these lands on a node:
+
+- the node is opened, or has no summary comment yet;
+- a human writes or edits a comment on the node;
+- a human adds a 👍 to the node's body, its summary comment, a comment in which Claude asks for approval, or a collaborator's comment;
+- a review, a review comment or a comment lands on the node's pull request;
+- the node's pull request closes without merging.
+
+An outsider's events start no turn.
+The end of a build pass and a merge start no turn either: plain code handles both.
+When the last open sub-issue of a parent closes, plain code starts the parent's outcome check.
+
+A turn also starts without a new event when the record says Claude owes one: a sub-issue's first turn, and the plan after an adoption or a revision.
+An issue's `updated_at` doesn't move for a reaction, so the daemon reads the reactions of every node that waits for an approval or an adoption on each pass.
+
+## A turn
+
+1. **Gather.**
+   The daemon collects the node's title and body, its summary comment, the new events, and the parent's summary comment.
+   It adds the comments just before the new events, up to a bound, for context.
+   Each event carries its author's role, as the daemon read it.
+2. **Interpret.**
+   Claude runs in a read-only checkout of the base branch and returns one decision.
+3. **Check authority.**
+   The daemon drops what the people behind the decision have no right to decide.
+4. **Say what it understood.**
+   Before anything that is hard to undo, the daemon posts Claude's reading of the event.
+   For example: “I read this as approval of steps 1–2; step 3 needs your answer below.”
+5. **Act or ask.**
+   Ambiguous or conflicting input means asking and assigning the human, never guessing.
+6. **Update the summary.**
+   The daemon edits the summary comment to show the current agreement, and moves `seen` past the handled events.
+7. **Pass decisions on.**
+   A decision that affects the parent or a sibling is posted as a note on the parent.
+
+Steps 4 to 7 are at most one new comment and one edit: the reading, the reply and the questions go in the same comment.
+Claude stays quiet when an event needs no reply.
+
+## Decisions
+
+A decision names the events it rests on.
+Those events' authors are the people behind the decision.
+
+| Decision | Meaning | Who must be behind it |
+|---|---|---|
+| `approve` | A human approved the current revision | An owner, or a codeowner matching the plan's paths |
+| `revise` | The outcome, the done-when list or the plan changes | Anyone the daemon shows to Claude; see below |
+| `split` | The plan: the node becomes a parent with the listed sub-issues | Nobody; it is Claude's proposal |
+| `build` | The plan: the node is a leaf, ready to build | Nobody; it is Claude's proposal |
+| `ask` | Claude needs an answer before it can go on | Nobody |
+| `adopt` | A human took on a waiting node, in words | An owner or a codeowner |
+| `stop` | Work on the node halts until a human says to go on | An owner or a codeowner |
+| `resume` | A stopped node goes on | An owner or a codeowner |
+| `drop` | The node is closed without being done | An owner, or a codeowner matching the plan's paths |
+| `met` | A parent's outcome check found every done-when item met | Nobody |
+| `wait` | Nothing to do until something else happens | Nobody |
+| `none` | The event needs no action | Nobody |
+
+A `revise` carries a new outcome and done-when list without a plan, and moves the node to Discuss.
+A `split` or `build` carries the whole agreement with its plan, and moves the node to Plan.
+A parent's outcome check that finds something missing is a `split` that adds a sub-issue for each missing part.
+
+Any decision may carry a reply to post.
+`none` with a reply is how Claude answers a question that changes nothing.
+Any decision may set or clear the urgent flag, which needs an owner or a codeowner behind it.
+
+A 👍 on the summary, on an approval request or on a waiting node's body needs no interpretation, so the daemon acts on it itself.
+A 👍 on a collaborator's comment is shown to Claude as that comment, said by the person who gave the 👍.
+Agreement in words with a collaborator's comment is the speaker's own input, and needs no decision of its own.
+
+### What a revision needs
+
+A `revise`, `split` or `build` only rewrites the summary comment, which is easy to undo.
+The new revision then needs approval when any of these holds:
+
+- the node is a root;
+- Claude marks the revision as a change of scope against what the parent's approved plan says;
+- one of the events behind it comes from a collaborator and isn't adopted;
+- the revision leaves a question open.
+
+Otherwise the parent's approval covers it, and the node goes on without waiting for a human.
+
+### Reading rules for Claude
+
+- “Do not approve” is never approval.
+- A hedge, a condition or a question is never approval.
+- “Approve part, change the rest” is a `revise` for the changed part plus a question on whether the rest stands; it is not an `approve`.
+- Approval of an older revision is not approval of the current one.
+- When two humans disagree, the decision is `ask`, with both positions set out, and the owners are assigned.
+- When unsure which decision fits, the decision is `ask`.
+
+## Trust levels
+
+| Trust level | Examples | Needs |
+|---|---|---|
+| Easy to undo | Summary edits, sub-issues, plans, branches, opening a leaf's pull request | Nothing; the daemon acts |
+| Changes scope | Approving a plan, dropping or adding work, closing a node that isn't done | An owner's or codeowner's approval |
+| Reaches the base branch | Every pull request into it | A human's approving review on the pull request; the daemon then merges |
+
+Closing a parent whose outcome was checked and met changes no scope, so the daemon does it without asking.
+
+## What each step expects from a turn
+
+| Step | A turn usually ends in |
+|---|---|
+| Discuss | `ask` while the outcome is unclear; `revise` once it can be written down; then `split` or `build` |
+| Plan | `approve`, or `revise`, `split` or `build` again after feedback |
+| Build | `none` or `wait`; `revise` or `stop` when a human steps in |
+| Verify | `none` or `wait`; for a parent, the result of the outcome check |
+| Review | `revise` when a review asks for changes; `none` otherwise |
+
+Claude may go from Discuss straight to a plan in one turn when nothing needs asking.

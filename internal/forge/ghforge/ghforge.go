@@ -1,0 +1,355 @@
+// Package ghforge is the forge port over the GitHub App's client, for one
+// repo (docs/README.md, Rules that hold everywhere).
+package ghforge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	gogithub "github.com/google/go-github/v92/github"
+
+	"github.com/mertenvg/issuedog/internal/forge"
+	"github.com/mertenvg/issuedog/internal/github"
+)
+
+// Forge is one repo on GitHub, written to as the App.
+type Forge struct {
+	Client *github.Client
+	Owner  string
+	Repo   string
+
+	// A snapshot is kept until its issue's updated_at moves, as the list
+	// of open issues gives it, or the daemon writes to the issue. Reading
+	// every thread again on every pass would use up GitHub's rate limit
+	// on a repo with many open issues.
+	mu      sync.Mutex
+	updated map[int]time.Time // by issue, as of the last OpenIssues
+	kept    map[int]*github.Snapshot
+	// writes counts the daemon's writes. A snapshot read while one was
+	// made may be from before it, so it isn't kept.
+	writes int
+}
+
+// settle is how old an issue's last update must be before its snapshot is
+// kept. updated_at counts in seconds, so a second change within the same
+// second as a read wouldn't move it.
+const settle = 10 * time.Second
+
+// forget drops the kept snapshots of the issues named, or all of them.
+func (f *Forge) forget(numbers ...int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.writes++
+	if len(numbers) == 0 {
+		f.kept = nil
+	}
+	for _, n := range numbers {
+		delete(f.kept, n)
+	}
+}
+
+var _ forge.Forge = (*Forge)(nil)
+
+func (f *Forge) at(number int) string { return fmt.Sprintf("%s/%s#%d", f.Owner, f.Repo, number) }
+
+func (f *Forge) Now() time.Time { return f.Client.Now() }
+
+func (f *Forge) OpenIssues(ctx context.Context) ([]int, error) {
+	opts := &gogithub.IssueListByRepoOptions{State: "open", Sort: "created", Direction: "asc"}
+	opts.ListOptions.PerPage = 100
+	var numbers []int
+	updated := map[int]time.Time{}
+	for is, err := range f.Client.Issues.ListByRepoIter(ctx, f.Owner, f.Repo, opts) {
+		if err != nil {
+			return nil, fmt.Errorf("list the open issues of %s/%s: %w", f.Owner, f.Repo, err)
+		}
+		if !is.IsPullRequest() {
+			numbers = append(numbers, is.GetNumber())
+			updated[is.GetNumber()] = is.GetUpdatedAt().Time
+		}
+	}
+	f.mu.Lock()
+	f.updated = updated
+	f.mu.Unlock()
+	return numbers, nil
+}
+
+func (f *Forge) Snapshot(ctx context.Context, number int) (*github.Snapshot, error) {
+	f.mu.Lock()
+	listed, ok := f.updated[number]
+	have := f.kept[number]
+	writes := f.writes
+	f.mu.Unlock()
+	if ok && have != nil && have.UpdatedAt.Equal(listed) {
+		return clone(have), nil
+	}
+	read := f.Client.Now()
+	snap, err := f.Client.Snapshot(ctx, f.Owner, f.Repo, number)
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if read.Sub(snap.UpdatedAt) > settle && f.writes == writes {
+		if f.kept == nil {
+			f.kept = map[int]*github.Snapshot{}
+		}
+		f.kept[number] = clone(snap)
+	} else {
+		delete(f.kept, number)
+	}
+	return snap, nil
+}
+
+// clone copies a snapshot far enough that a caller may change its copy.
+func clone(s *github.Snapshot) *github.Snapshot {
+	c := *s
+	c.Labels, c.Assignees, c.Comments = slices.Clone(s.Labels), slices.Clone(s.Assignees), slices.Clone(s.Comments)
+	return &c
+}
+
+func (f *Forge) BodyReactions(ctx context.Context, number int) ([]github.Reaction, error) {
+	return f.Client.IssueReactions(ctx, f.Owner, f.Repo, number)
+}
+
+func (f *Forge) CommentReactions(ctx context.Context, comment int64) ([]github.Reaction, error) {
+	return f.Client.Reactions(ctx, f.Owner, f.Repo, comment)
+}
+
+func (f *Forge) Children(ctx context.Context, number int) ([]forge.Child, error) {
+	subs, err := f.Client.SubIssues(ctx, f.Owner, f.Repo, number)
+	if err != nil {
+		return nil, err
+	}
+	var kids []forge.Child
+	for _, s := range subs {
+		// A sub-issue in another repo isn't a node of this one.
+		if url := s.GetRepositoryURL(); url != "" && !strings.HasSuffix(strings.ToLower(url), strings.ToLower("/"+f.Owner+"/"+f.Repo)) {
+			continue
+		}
+		kids = append(kids, forge.Child{Number: s.GetNumber(), Title: s.GetTitle(), Closed: s.GetState() == "closed"})
+	}
+	return kids, nil
+}
+
+func (f *Forge) Comment(ctx context.Context, number int, body string) (int64, error) {
+	defer f.forget(number)
+	c, _, err := f.Client.Issues.CreateComment(ctx, f.Owner, f.Repo, number, gogithub.IssueCommentRequest{Body: body})
+	if err != nil {
+		return 0, fmt.Errorf("comment on %s: %w", f.at(number), err)
+	}
+	return c.GetID(), nil
+}
+
+func (f *Forge) EditComment(ctx context.Context, comment int64, body string) error {
+	defer f.forget() // the comment's issue isn't named here
+	if _, _, err := f.Client.Issues.UpdateComment(ctx, f.Owner, f.Repo, comment, gogithub.IssueCommentRequest{Body: body}); err != nil {
+		return fmt.Errorf("edit comment %d of %s/%s: %w", comment, f.Owner, f.Repo, err)
+	}
+	return nil
+}
+
+func (f *Forge) OpenChild(ctx context.Context, parent int, title, body string) (int, error) {
+	defer f.forget(parent)
+	is, err := f.Client.CreateChild(ctx, f.Owner, f.Repo, github.NewChild{Title: title, Body: body})
+	if err != nil {
+		return 0, err
+	}
+	if err := f.Client.AddSubIssue(ctx, f.Owner, f.Repo, parent, is.GetID()); err != nil {
+		return 0, err
+	}
+	return is.GetNumber(), nil
+}
+
+func (f *Forge) Block(ctx context.Context, number, by int) error {
+	defer f.forget(number, by)
+	have, err := f.Client.Blockers(ctx, f.Owner, f.Repo, number)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(have, func(b github.Blocker) bool { return b.Number == by }) {
+		return nil
+	}
+	is, _, err := f.Client.Issues.Get(ctx, f.Owner, f.Repo, by)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", f.at(by), err)
+	}
+	return f.Client.AddBlockedBy(ctx, f.Owner, f.Repo, number, is.GetID())
+}
+
+func (f *Forge) Assign(ctx context.Context, number int, add, remove []string) error {
+	defer f.forget(number)
+	if len(add) > 0 {
+		if _, err := f.Client.AddAssignees(ctx, f.Owner, f.Repo, number, add); err != nil {
+			return err
+		}
+	}
+	if len(remove) > 0 {
+		if _, err := f.Client.RemoveAssignees(ctx, f.Owner, f.Repo, number, remove); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *Forge) Label(ctx context.Context, number int, add, remove []string) error {
+	defer f.forget(number)
+	if len(add) > 0 {
+		if _, _, err := f.Client.Issues.AddLabelsToIssue(ctx, f.Owner, f.Repo, number, add); err != nil {
+			return fmt.Errorf("label %s: %w", f.at(number), err)
+		}
+	}
+	for _, l := range remove {
+		resp, err := f.Client.Issues.RemoveLabelForIssue(ctx, f.Owner, f.Repo, number, l)
+		if err != nil && (resp == nil || resp.StatusCode != http.StatusNotFound) {
+			return fmt.Errorf("remove the label %s from %s: %w", l, f.at(number), err)
+		}
+	}
+	return nil
+}
+
+func (f *Forge) Close(ctx context.Context, number int, done bool) error {
+	defer f.forget(number)
+	reason := "not_planned"
+	if done {
+		reason = "completed"
+	}
+	state := "closed"
+	req := gogithub.UpdateIssueRequest{State: &state, StateReason: &reason}
+	if _, _, err := f.Client.Issues.Update(ctx, f.Owner, f.Repo, number, req); err != nil {
+		return fmt.Errorf("close %s: %w", f.at(number), err)
+	}
+	return nil
+}
+
+func (f *Forge) BlockersOpen(ctx context.Context, number int) (bool, error) {
+	blockers, err := f.Client.Blockers(ctx, f.Owner, f.Repo, number)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(blockers, func(b github.Blocker) bool { return !b.Closed }), nil
+}
+
+// OpenPR opens the pull request, or returns the open one that head has
+// into base already, as after a crash between opening it and recording it.
+func (f *Forge) OpenPR(ctx context.Context, head, base, title, body string) (int, error) {
+	pr, err := f.Client.CreatePullRequest(ctx, f.Owner, f.Repo, github.NewPullRequest{Title: title, Head: head, Base: base, Body: body})
+	if err == nil {
+		return pr.Number, nil
+	}
+	if !errors.Is(err, github.ErrPullRequestExists) {
+		return 0, err
+	}
+	prs, lerr := f.Client.PullRequestsByHead(ctx, f.Owner, f.Repo, head)
+	if lerr != nil {
+		return 0, lerr
+	}
+	for _, p := range prs {
+		if p.State == "open" && p.Base == base {
+			return p.Number, f.EditPR(ctx, p.Number, title, body)
+		}
+	}
+	return 0, err
+}
+
+func (f *Forge) PR(ctx context.Context, number int) (forge.PR, error) {
+	p, err := f.Client.PullRequest(ctx, f.Owner, f.Repo, number)
+	if err != nil {
+		return forge.PR{}, err
+	}
+	return forge.PR{Number: p.Number, Head: p.Head, HeadSHA: p.HeadSHA, Base: p.Base, Title: p.Title, Body: p.Body,
+		Open: p.State == "open", Merged: p.Merged, ClosedAt: p.ClosedAt}, nil
+}
+
+func (f *Forge) EditPR(ctx context.Context, number int, title, body string) error {
+	_, err := f.Client.UpdatePullRequest(ctx, f.Owner, f.Repo, number, &title, &body, nil)
+	return err
+}
+
+func (f *Forge) ClosePR(ctx context.Context, number int) error {
+	state := "closed"
+	_, err := f.Client.UpdatePullRequest(ctx, f.Owner, f.Repo, number, nil, nil, &state)
+	return err
+}
+
+func author(u *gogithub.User) github.Author {
+	return github.Author{Login: u.GetLogin(), Type: u.GetType()}
+}
+
+func (f *Forge) Reviews(ctx context.Context, number int) ([]forge.Review, error) {
+	var out []forge.Review
+	for r, err := range f.Client.PullRequests.ListReviewsIter(ctx, f.Owner, f.Repo, number, &gogithub.ListOptions{PerPage: 100}) {
+		if err != nil {
+			return nil, fmt.Errorf("list the reviews of %s: %w", f.at(number), err)
+		}
+		state := strings.ToLower(r.GetState())
+		if state == "pending" {
+			continue // not submitted yet
+		}
+		out = append(out, forge.Review{ID: r.GetID(), Author: author(r.GetUser()), State: state,
+			Commit: r.GetCommitID(), At: r.GetSubmittedAt().Time, Body: r.GetBody()})
+	}
+	slices.SortStableFunc(out, func(a, b forge.Review) int { return a.At.Compare(b.At) })
+	return out, nil
+}
+
+func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, error) {
+	var out []forge.PRComment
+	iopts := &gogithub.IssueListCommentsOptions{}
+	iopts.PerPage = 100
+	for c, err := range f.Client.Issues.ListCommentsIter(ctx, f.Owner, f.Repo, number, iopts) {
+		if err != nil {
+			return nil, fmt.Errorf("list the comments of %s: %w", f.at(number), err)
+		}
+		out = append(out, forge.PRComment{ID: c.GetID(), Author: author(c.GetUser()), Body: c.GetBody(), At: c.GetCreatedAt().Time})
+	}
+	popts := &gogithub.PullRequestListCommentsOptions{}
+	popts.PerPage = 100
+	for c, err := range f.Client.PullRequests.ListCommentsIter(ctx, f.Owner, f.Repo, number, popts) {
+		if err != nil {
+			return nil, fmt.Errorf("list the review comments of %s: %w", f.at(number), err)
+		}
+		out = append(out, forge.PRComment{ID: c.GetID(), Author: author(c.GetUser()), Body: c.GetBody(), At: c.GetCreatedAt().Time, Path: c.GetPath()})
+	}
+	slices.SortStableFunc(out, func(a, b forge.PRComment) int { return a.At.Compare(b.At) })
+	return out, nil
+}
+
+func (f *Forge) Merge(ctx context.Context, number int, sha string) error {
+	pr, err := f.Client.PullRequest(ctx, f.Owner, f.Repo, number)
+	if err != nil {
+		return err
+	}
+	// The pull request's body is its What, Why and Checks: the squashed
+	// commit's message.
+	_, err = f.Client.MergePullRequest(ctx, f.Owner, f.Repo, number, sha, fmt.Sprintf("%s (#%d)", pr.Title, number), pr.Body)
+	return err
+}
+
+func (f *Forge) DeleteBranch(ctx context.Context, branch string) error {
+	return f.Client.DeleteBranch(ctx, f.Owner, f.Repo, branch)
+}
+
+// Passed posts the issuedog/verify check as a success on sha, unless the
+// commit has one from this App already.
+func (f *Forge) Passed(ctx context.Context, sha, summary string) error {
+	have, err := f.Client.VerifyChecks(ctx, f.Owner, f.Repo, sha)
+	if err != nil {
+		return err
+	}
+	for _, c := range have {
+		if c.Conclusion == "success" {
+			return nil
+		}
+	}
+	_, err = f.Client.PostVerifyCheck(ctx, f.Owner, f.Repo, github.NewCheckRun{
+		HeadSHA: sha, Conclusion: "success", Title: "Verified", Summary: summary,
+	})
+	return err
+}

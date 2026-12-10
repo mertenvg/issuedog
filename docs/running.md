@@ -1,0 +1,128 @@
+# Running the daemon
+
+One daemon serves one repo.
+It runs in the image the `Dockerfile` builds, as the `issuedog` user, and runs Claude and the verify commands as the `agent` user, behind a firewall and an egress proxy.
+
+## What the daemon needs
+
+| Setting | Meaning |
+|---|---|
+| `ISSUEDOG_REPO` | The repo, as `owner/name` |
+| `ISSUEDOG_APP_ID`, `ISSUEDOG_INSTALLATION_ID` | The GitHub App and its installation on the repo's owner |
+| `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` | Claude's credential; exactly one |
+| `/state/app-key.pem` | The App's private key, stored once with `issuedog key import < app-key.pem` |
+
+The key and the token are never written to a checkout and never reach a run's environment, except Claude's credential, which a run of Claude needs.
+
+## Running the image
+
+The `Makefile` has a recipe for each step. They need Docker.
+
+1. Write the settings above to `.env` in the checkout, one `NAME=value` per line with no quotes.
+   Git and the image's build context both leave that file out.
+   `ENV_FILE=path` names another file.
+2. Store the App's key in the state volume, once, then delete the downloaded file:
+   `docker run --rm -i --cap-add NET_ADMIN -v issuedog-state:/state issuedog key import < app-key.pem`
+3. `make image` builds the image as `issuedog`.
+4. `make shadow ISSUES=12,15` builds it and makes a [shadow run](#a-shadow-run) in the foreground.
+   Without `ISSUES` it takes every open issue.
+   `CONFIG_BRANCH=name` takes the config from that branch.
+5. `make run` builds it and starts the daemon in the background, as the container `issuedog`.
+   Docker starts it again when it stops with an error.
+   A daemon that is running already is stopped and replaced.
+   `docker logs -f issuedog` follows it, and `docker stop issuedog` stops it.
+
+The daemon keeps its clone and its runs in the volume `issuedog-work`.
+A shadow run has its own, `issuedog-shadow-work`, so it can run beside the daemon.
+Both read the key from `issuedog-state`.
+
+## Startup
+
+The daemon stops with an error when a step fails:
+
+1. It reads the settings and the App's key.
+2. It reads the App's name and the repo's default branch from GitHub.
+3. It clones the repo, or fetches into the clone it has.
+4. It reads `.issuedog/config.yaml` from the default branch, and CODEOWNERS from the base branch.
+5. It checks the rules on `issuedog/*` branches.
+6. It removes what a crashed run left behind.
+7. It starts the firewall and the egress proxy, which allows the hosts in `network.allow`.
+
+Then it runs two loops until it gets SIGINT or SIGTERM:
+
+- the conversation loop, which also runs the merge queue after each pass;
+- the work loop.
+
+A loop that found nothing to do sleeps for `loop.idle_sleep`.
+A change to `network.allow` or `usage_limit.pattern` takes effect on a restart; every other key is read again on each pass.
+
+## A shadow run
+
+`issuedog -shadow` reads the repo and logs what the daemon would do, and writes nothing to GitHub.
+It is for looking at v2's decisions on a live repo before trusting it with one.
+
+- Only the conversation loop runs: nothing is built, pushed or merged.
+- Every comment, label, assignment, sub-issue and close it would make is logged, on a line that starts with `shadow: would`.
+- It remembers those writes until it stops, so a conversation goes on as it would have: the daemon sees its own summary, and plans the sub-issues it “opened”.
+- A conversation stops where it needs a human's answer or approval, since nobody can answer a comment that was never posted.
+- Each turn is a real run of Claude, so it costs what a turn costs.
+  `-issues 12,15` limits the run to those issues.
+- It needs the same settings as the daemon, but not the ruleset on `issuedog/*`.
+- `-config-branch name` reads `.issuedog/config.yaml` from that branch in place of the default branch.
+  It is for trying a config before it is merged, and only a shadow run takes it: the daemon itself reads the default branch only.
+  CODEOWNERS still comes from the base branch.
+
+## Rate limits and outages
+
+A read that GitHub answers with 502, 503 or 504 is tried again after 1, 3 and 8 seconds.
+A write is never sent twice: a pass that fails on one is taken again from what GitHub then shows.
+
+Each pass lists the open issues in one request.
+A thread is read again only when its issue's `updated_at` moved, or the daemon wrote to it.
+Reactions don't move `updated_at`, so the daemon asks for them on every pass; GitHub answers an unchanged list without counting it against the rate limit.
+
+## GitHub setup
+
+1. **The App** needs these repository permissions: Contents, Issues, Pull requests and Checks read and write, and Metadata read.
+   With CODEOWNERS teams it also needs the organization permission Members read.
+   It needs no admin permission.
+2. **CODEOWNERS** names who may approve which files.
+   The App is never a code owner.
+3. **A ruleset on the base branch** should:
+   - require a pull request with a code owner's approval;
+   - not dismiss approvals when new commits are pushed, or a clean update by the daemon would lose them ([merging.md](merging.md));
+   - require the `issuedog/verify` check, with the App as its source, so nothing merges that the daemon didn't verify;
+   - allow squash merges only, and block force pushes.
+   The App is not on its bypass list: GitHub itself refuses a merge that lacks the approval.
+4. **A ruleset on `issuedog/*`**, with the App and the repo admins on its bypass list, must restrict creations, restrict deletions and block force pushes.
+   The daemon won't start without those three rules.
+   So only the daemon creates and deletes its branches, and nobody rewrites them.
+5. **Labels.**
+   The `node:*` labels need no setup: GitHub creates each one the first time the daemon adds it.
+
+## Cutover from v1
+
+v1 kept an issue's state in a `stage:*` label and in markers that v2 doesn't read.
+So v2 leaves alone every open issue that still carries a `stage:*` label.
+To hand such an issue to v2, remove that label: v2 then reads its thread and takes a first turn on it, as on a new issue.
+An issue that is no longer wanted is closed instead.
+
+Before `v2` merges into `main`, the owner:
+
+1. runs `make sandbox-test` and `make image-test`, which need Docker;
+2. makes a shadow run on a few issues, with `make shadow ISSUES=… CONFIG_BRANCH=v2`, and reads its log.
+   `main` still has v1's config, which v2 refuses, so the run takes its config from `v2`;
+3. turns off “dismiss stale approvals” in the ruleset on `main`, and checks the rest of [GitHub setup](#github-setup);
+4. merges `v2` into `main` with a merge commit, and builds the image from it.
+
+The v1 daemon must stay stopped: v1 and v2 can't serve the same repo.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `issuedog` | Runs the daemon |
+| `issuedog -shadow [-issues 12,15] [-config-branch name]` | Makes a shadow run |
+| `issuedog -version` | Prints the version |
+| `issuedog key import [-path file]` | Stores the App's key from stdin |
+| `issuedog key check [-path file]` | Checks that the stored key is usable |

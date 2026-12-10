@@ -14,10 +14,7 @@ import (
 	"github.com/mertenvg/logr/v2"
 
 	"github.com/mertenvg/issuedog/internal/logtest"
-	"github.com/mertenvg/issuedog/internal/trust"
 )
-
-var _ Trust = (*trust.Set)(nil)
 
 type fakeTrust map[string]bool
 

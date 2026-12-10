@@ -1,0 +1,87 @@
+# Merging
+
+Each leaf's pull request goes straight into the base branch.
+There are no parent branches to keep in step.
+A human approves the pull request, and the daemon merges it when it is next in the merge order.
+Every leaf can be released on its own, so the base branch never holds half a feature.
+
+## The pull request
+
+The title is the one the plan named, starting with `feat:`, `fix:` or `chore:`.
+The body is a short summary, so a reviewer can take it in at a glance:
+
+```markdown
+**What:** Adds the `conversation.v2` feature flag, off by default.
+**Why:** Lets the conversation loop ship dark (part of #NNN).
+**Checks:** go vet ✓ · golangci-lint ✓ · go test ✓ · verifier review ✓
+
+Closes #NNN
+```
+
+- One line each for what, why and checks.
+- Details stay in the linked issue and the check logs, not in the body.
+- The daemon assigns the pull request to the people who can approve it, and not the issue.
+
+## Approval
+
+- A pull request needs one approving review from an owner, or from a codeowner matching the files it changes.
+- The repo's branch protection should require one approval too, so nothing merges around the daemon.
+  The daemon merges as the App, without an admin bypass.
+- A review that asks for changes or says something, a review comment or a comment on the pull request is an event on the node, handled by a turn.
+  Claude answers on the node's thread.
+- A bare approval is read by the merge queue alone.
+- An approval covers the commit it was given on.
+
+## Keeping an approval through an update
+
+A pull request merges only when its branch holds the base branch's tip.
+The squashed commit then has exactly the tree that was checked, so the base branch stays green by construction.
+
+When the next pull request to merge is behind the base branch, the daemon merges the base branch into its branch.
+
+- If the merge is clean, the approval stands.
+  The daemon made the merge itself, mechanically, so it records the merge commit as the commit the approval covers.
+  The work loop then runs the verify commands on the new head, and posts the `issuedog/verify` check on it when they pass; the verifier doesn't run again, since the change is the one it saw.
+- If the merge conflicts, the node moves back to Build, and the implementer resolves the conflict.
+  The result needs approval again, because the approval no longer covers what changed.
+- If anyone else pushes to the branch after the approval, the approval no longer covers the head, and the daemon says so on the pull request.
+
+Only one pull request is brought up to date at a time, and none while another is being checked.
+That way no check runs on a head that another merge would move again.
+
+The repo must not dismiss approvals when new commits are pushed, or a clean update would lose them.
+
+## The merge order
+
+A pull request can merge when all of these hold:
+
+- an owner, or a codeowner matching its changed files, approved it, and none of them asks for changes in a newer review of their own;
+- the approval covers its head;
+- its branch holds the base branch's tip;
+- the verify commands passed on its head;
+- GitHub accepts the merge, which includes the repo's required checks.
+- the leaf isn't stopped, and its pull request still targets the base branch.
+
+The daemon reads the leaf's record once more just before it merges, so a stop written during the pass wins.
+A review that was dismissed leaves its author with no review that counts.
+
+Among those, the daemon merges one per pass, in this order:
+
+1. an urgent node's pull request;
+2. the pull request least likely to conflict: the one that shares the fewest changed files with the other open pull requests;
+3. the oldest approval.
+
+A pull request that others are blocked by needs no rule of its own: a blocked leaf isn't built until its blockers are closed.
+
+The daemon squash-merges, with the pull request's title as the commit's subject.
+
+## After the merge
+
+- GitHub closes the leaf through `Closes #NNN` when the base branch is the default branch.
+  On any other base branch the daemon closes the leaf itself.
+- The daemon deletes the leaf's branch.
+- A pull request that a human merged by hand is finished the same way.
+
+## A dropped leaf
+
+When a leaf is dropped, alone or with its parent, the daemon closes its open pull request without merging it, says why on it, and deletes its branch.

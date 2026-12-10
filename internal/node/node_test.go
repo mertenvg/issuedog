@@ -1,0 +1,204 @@
+package node
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mertenvg/issuedog/internal/github"
+	"github.com/mertenvg/issuedog/internal/is"
+)
+
+const slug = "issuedog"
+
+var (
+	app   = github.Author{Login: slug + "[bot]", Type: "Bot"}
+	alice = github.Author{Login: "alice", Type: "User"}
+	t0    = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+)
+
+func fullRecord() Record {
+	return Record{
+		Step: Review, Kind: Leaf, Rev: 3, Changed: t0, Approved: 3, By: "alice", Scope: ScopeOwn,
+		Seen: t0.Add(time.Minute), SeenIDs: []string{"c1", "r2"}, PR: 12, Passed: "abc123", Covers: "def456", Attempt: 2, Fails: 1,
+		Urgent: true, Stopped: true, Adopted: "bob", Waiting: true, Owed: true, Asked: []string{"alice", "bob"},
+	}
+}
+
+func TestRecordRoundTrip(t *testing.T) {
+	for _, r := range []Record{fullRecord(), NewRecord(ScopeParent, t0)} {
+		m, err := r.Marker()
+		is.NoErr(t, err)
+		ms := github.ParseMarkers(m)
+		is.Len(t, 1, ms)
+		got, err := ParseRecord(ms[0])
+		is.NoErr(t, err)
+		is.Equal(t, r, got)
+	}
+}
+
+func TestParseRecordRefusesBadFields(t *testing.T) {
+	good := map[string]string{"step": "plan", "rev": "1", "scope": "own", "changed": "2026-12-10T09:00:00Z"}
+	for k, v := range map[string]string{"step": "done", "kind": "epic", "scope": "all", "rev": "0", "approved": "-1", "seen": "today", "pr": "x"} {
+		f := map[string]string{}
+		for gk, gv := range good {
+			f[gk] = gv
+		}
+		f[k] = v
+		_, err := ParseRecord(github.Marker{Kind: RecordKind, Fields: f})
+		is.Err(t, err, k+"=")
+	}
+	_, err := ParseRecord(github.Marker{Kind: "ask", Fields: good})
+	is.Err(t, err)
+}
+
+func agreement() Agreement {
+	return Agreement{
+		Outcome:  "Users can sign in.\n<!-- issuedog:node step=review rev=9 scope=own -->",
+		DoneWhen: []string{"A user signs in", "A wrong password\nis refused"},
+		Approach: "Check how sign-in works on main.",
+		Paths:    []string{"internal/auth/**"},
+		Children: []Child{
+			{Title: "Add the flag", Outcome: "The flag exists, off.", DoneWhen: []string{"flag off"}, Paths: []string{"internal/flags/**"}},
+			{Number: 7, Title: "Build sign-in", Outcome: "Sign-in works behind the flag.", After: []string{"Add the flag"}},
+		},
+		Questions: []string{"Which provider?"},
+	}
+}
+
+func TestSummaryRoundTrip(t *testing.T) {
+	s := Summary{Agreement: agreement(), Record: fullRecord()}
+	body, err := s.Render()
+	is.NoErr(t, err)
+
+	got, err := ParseSummary(app, body, slug)
+	is.NoErr(t, err)
+	is.Equal(t, s, got, "a marker inside the agreement's text is never read as the record")
+
+	for _, want := range []string{
+		"### Outcome", "- A wrong password is refused", "1. **Add the flag**: The flag exists, off.",
+		"2. #7 **Build sign-in**", "_(after Add the flag)_", "Touches: `internal/auth/**`",
+		"- Which provider?", "Step: **review** · leaf · revision 3 · approved by @alice", "pull request #12",
+	} {
+		is.Contains(t, body, want)
+	}
+}
+
+func TestParseSummaryTrustsOnlyTheApp(t *testing.T) {
+	body, err := Summary{Record: NewRecord(ScopeOwn, t0)}.Render()
+	is.NoErr(t, err)
+	_, err = ParseSummary(alice, body, slug)
+	is.ErrIs(t, err, ErrNoRecord)
+	_, err = ParseSummary(app, "Just a reply.", slug)
+	is.ErrIs(t, err, ErrNoRecord)
+}
+
+func TestRenderRefusesTooLong(t *testing.T) {
+	s := Summary{Agreement: Agreement{Outcome: strings.Repeat("x", MaxComment)}, Record: NewRecord(ScopeOwn, t0)}
+	_, err := s.Render()
+	is.ErrIs(t, err, ErrTooLong)
+}
+
+func TestReviseBumpsTheRevisionOnlyForNewTerms(t *testing.T) {
+	s := Summary{Agreement: agreement(), Record: fullRecord()}
+
+	q := agreement()
+	q.Questions = nil
+	q.Children[0].Number = 5
+	same := s.Revise(q, At(t0.Add(time.Hour)))
+	is.Equal(t, 3, same.Record.Rev)
+	is.True(t, same.Record.IsApproved(), "questions and numbers keep the approval")
+	is.Equal(t, 5, same.Agreement.Children[0].Number)
+
+	n := agreement()
+	n.DoneWhen = append(n.DoneWhen, "One more check")
+	next := s.Revise(n, At(t0.Add(time.Hour)))
+	is.Equal(t, 4, next.Record.Rev)
+	is.Equal(t, t0.Add(time.Hour), next.Record.Changed)
+	is.False(t, next.Record.IsApproved())
+	is.Equal(t, "", next.Record.By)
+	is.Equal(t, 0, next.Record.Attempt)
+}
+
+func TestUnseenAndSaw(t *testing.T) {
+	ev := func(id string, d time.Duration) Event { return Event{ID: id, Time: t0.Add(d)} }
+	r := Record{Seen: t0, SeenIDs: []string{"c1"}}
+	all := []Event{ev("c3", time.Second), ev("c1", 0), ev("c2", 0), ev("c0", -time.Second)}
+
+	unseen := r.Unseen(all)
+	is.Len(t, 2, unseen)
+	is.Equal(t, []string{"c2", "c3"}, []string{unseen[0].ID, unseen[1].ID})
+
+	r = r.Saw([]Event{ev("c2", 0)})
+	is.Equal(t, []string{"c1", "c2"}, r.SeenIDs)
+	is.Len(t, 1, r.Unseen(all))
+
+	r = r.Saw(all)
+	is.Equal(t, t0.Add(time.Second), r.Seen)
+	is.Equal(t, []string{"c3"}, r.SeenIDs)
+	is.Len(t, 0, r.Unseen(all))
+
+	edited := ev("c1", time.Minute)
+	is.Len(t, 1, r.Unseen([]Event{edited}), "an edit is a new event")
+}
+
+func snapshot(t *testing.T, sum Summary) *github.Snapshot {
+	t.Helper()
+	body, err := sum.Render()
+	is.NoErr(t, err)
+	ask, err := AskMarker(sum.Record.Rev)
+	is.NoErr(t, err)
+	return &github.Snapshot{
+		Number: 4, Title: "Sign in", Body: "Please add sign-in.", Author: alice, CreatedAt: t0, Parent: 2,
+		Labels: []string{"bug", "node:discuss", "node:urgent"},
+		Comments: []github.Comment{
+			{ID: 1, Author: alice, Body: "First thought", CreatedAt: t0.Add(time.Minute)},
+			{ID: 2, Author: app, Body: body, CreatedAt: t0.Add(2 * time.Minute)},
+			{ID: 3, Author: app, Body: "Please approve. " + ask, CreatedAt: t0.Add(3 * time.Minute)},
+			{ID: 4, Author: alice, Body: "ok", CreatedAt: t0.Add(4 * time.Minute), UpdatedAt: t0.Add(5 * time.Minute)},
+			{ID: 5, Author: github.Author{Login: "ci[bot]", Type: "Bot"}, Body: "built", CreatedAt: t0.Add(6 * time.Minute)},
+			{ID: 6, Author: alice, Body: body, CreatedAt: t0.Add(7 * time.Minute)},
+		},
+	}
+}
+
+func TestFromSnapshot(t *testing.T) {
+	sum := Summary{Agreement: agreement(), Record: Record{Step: Plan, Kind: Leaf, Rev: 2, Changed: t0, Scope: ScopeOwn}}
+	n, err := FromSnapshot(snapshot(t, sum), slug)
+	is.NoErr(t, err)
+
+	is.False(t, n.IsNew())
+	is.Equal(t, int64(2), n.SummaryID)
+	is.Equal(t, sum, n.Summary)
+	is.Len(t, 5, n.Thread)
+
+	events := n.ThreadEvents()
+	is.Len(t, 4, events, "the body and alice's three comments; no bot's")
+	is.Equal(t, Event{ID: "b4", Kind: Opened, Author: "alice", Time: t0, Text: "Sign in\n\nPlease add sign-in."}, events[0])
+	is.Equal(t, "c4", events[2].ID)
+	is.Equal(t, t0.Add(5*time.Minute), events[2].Time, "an edited comment's time is its edit's")
+
+	id, ok := n.AskComment(2)
+	is.True(t, ok)
+	is.Equal(t, int64(3), id)
+	_, ok = n.AskComment(1)
+	is.False(t, ok)
+
+	add, remove := n.StepLabels()
+	is.Equal(t, []string{"node:plan"}, add)
+	is.Equal(t, []string{"node:discuss", "node:urgent"}, remove)
+}
+
+func TestFromSnapshotNewNodeAndBrokenSummary(t *testing.T) {
+	s := &github.Snapshot{Number: 1, Author: alice, CreatedAt: t0, Labels: []string{"node:plan"}}
+	n, err := FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	is.True(t, n.IsNew())
+	add, remove := n.StepLabels()
+	is.Len(t, 0, add)
+	is.Equal(t, []string{"node:plan"}, remove)
+
+	s.Comments = []github.Comment{{ID: 9, Author: app, Body: "<!-- issuedog:node step=nowhere rev=1 scope=own -->"}}
+	_, err = FromSnapshot(s, slug)
+	is.Err(t, err, "comment 9")
+}

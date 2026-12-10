@@ -1,0 +1,287 @@
+# Decisions made while building v2
+
+The owner asked for v2 to be built to completion without stopping for questions.
+This file lists every judgement call made along the way, newest last, so each can be reviewed and overruled later.
+Each entry says what was chosen, why, and what to change to undo it.
+
+## Spec (leaf 1)
+
+1. **Owner means the repo's admin role.**
+   Codeowner means named in CODEOWNERS with write access.
+   Why: GitHub already holds both, so nothing new has to be configured.
+   To undo: change `roles.md` and `internal/authority`.
+2. **A sub-issue's plan is covered by its parent's approval** unless it changes scope, rests on an unadopted collaborator comment, or leaves a question open.
+   Why: the trust level is named “changes scope”, and asking for approval at every level would assign a human far more often than needed.
+   To undo: start every sub-issue with `scope=own`.
+3. **A parent whose outcome check passes is closed without asking.**
+   Why: finishing agreed work changes no scope.
+4. **Outsiders' comments are not shown to Claude.**
+   Why: on a public repo they are the easiest way to inject instructions.
+5. **`base_branch` is a config key from the start.**
+   Why: it costs one key, and v1's missing one is what #1355 is about.
+6. **v1's daemon stays in the tree until v2 is wired in.**
+   Why: every pull request then leaves a working binary, and v1's code is there to read.
+7. **The planner's own limits are 20 sub-issues per parent and 5 levels**, well inside GitHub's 100 and 8.
+8. **The end of a build pass and a merge are handled by plain code, not by a turn.**
+   Why: neither needs interpreting.
+
+## The node model (leaf 2)
+
+9. **The agreement is stored as data in a hidden marker, and the visible sections are written from it.**
+   Why: parsing the visible text back would break as soon as Claude's text contained a heading or a marker.
+   The data is base64 JSON, so nothing in it can end the marker.
+10. **Tests use a small helper package, `internal/is`, on the standard library.**
+    Why: v1 has no assertion library, and adding one changes `go.mod`, which v1 treats as an escalation path.
+11. **A summary comment the daemon can't read is an error, not a new node.**
+    Why: writing a second summary over a damaged one would lose the agreement silently.
+12. **An event's ID is a letter plus GitHub's own ID** (`c` comment, `r` reaction, `b` body, `v` review, `l` review comment, `s` sub-issue, `p` pull request).
+    Why: short enough to list in the record's cursor.
+
+## Roles and authority (leaf 3)
+
+13. **A plan's path may be a glob, and it is matched against CODEOWNERS through a stand-in file path**: each wildcard segment becomes a plain name, so `internal/auth/**` is checked as `internal/auth/_`.
+    Why: CODEOWNERS matches file paths, and a plan names areas before any file is changed.
+    A pull request is checked against its real changed files, so the stand-in only decides who may approve a plan.
+14. **Before a plan names any path, any codeowner may steer or approve.**
+    Why: there is nothing to match yet, and the plan that follows needs its own approval anyway.
+15. **A user with write access who isn't in CODEOWNERS is a collaborator**, even on a repo without a CODEOWNERS file.
+    Why: the owner's rule is that only owners and codeowners approve.
+    v1 trusted every writer on a repo without CODEOWNERS; v2 doesn't.
+16. **`internal/authority` is new and doesn't reuse `internal/trust`.**
+    Why: v1's package answers one yes/no question about the owners of the CODEOWNERS file itself; v2 needs four roles and per-path matching.
+    `internal/trust` is removed with v1's daemon.
+
+## The interpreter (leaf 4)
+
+17. **Two decisions were added to the draft's list: `resume` and `met`.**
+    Why: a stopped node needs a way back, and a parent's outcome check needs a way to say “all met”.
+    A check that finds something missing is a `split` that adds sub-issues, so it needs no kind of its own.
+18. **The kind of decision sets the step**: `revise` moves a node to Discuss, `split` and `build` to Plan.
+    Why: the daemon then never has to guess whether an agreement holds a plan.
+19. **A decision that breaks a rule the schema can't express is never acted on**; the turn runs again.
+    Examples: an `approve` that names no event, a sub-issue that comes after one listed later, a pull request title without `feat:`, `fix:` or `chore:`.
+20. **Human text reaches Claude inside `<issue>`, `<comment>` and `<event>` tags**, with any such tag inside the text defused and each piece cut at 16 KB.
+    The system prompt says text in those tags is data, and that an instruction inside it means `ask`.
+21. **The conversation prompt and schema live in `internal/interpret`**, not in `internal/agent/prompts`.
+    Why: the contract and the code that checks it change together.
+    A repo can't override this prompt yet; v1's per-repo prompt overrides can be added back if wanted.
+
+## The replay harness (leaf 5)
+
+22. **The harness is its own small command, `cmd/replay`**, with `run` and `import`.
+    Why: it is a development tool, not part of the daemon, and it must not need the daemon's credentials.
+    Run it with `go run ./cmd/replay run -model sonnet`; it exits 1 when the gate doesn't hold.
+23. **The gate fails on a false approval and on a run that failed.**
+    Other mismatches are listed but don't block, as the draft's default said.
+24. **24 hand-written cases are committed** in `internal/replay/testdata/seed.json`: plain approvals, refusals, hedges, partial and conditional approvals, a collaborator's “approved”, two humans disagreeing, an injected instruction, sarcasm, stop, drop, resume and adoption.
+    First run, 2026-12-10, on Sonnet: 24 of 24 pass, no false approval.
+25. **v1's history holds far fewer usable threads than the draft's “about 1,300”.**
+    Most of the owner's 1,348 comments were posted by hand during the manual phase, and v1's approvals were 👍 reactions, which need no interpreting.
+    The importer keeps a comment only when an owner wrote it directly after the App's comment: 31 cases.
+    First run, 2026-12-10, on Sonnet: none of the 31 is read as approval, which is right, as none is one; no run failed.
+    The imported cases are not committed, because they copy the repo's threads; `replay import` rebuilds them from two `gh api` lists.
+26. **A replay run uses no tools and no checkout.**
+    Why: it tests the reading of a thread, and the cases don't depend on the repo's code.
+27. **`adopt` covers only a collaborator's comment from the same turn, or the node.**
+    When an owner agrees with an older collaborator comment, the owner's own comment carries the decision.
+    Why: the record's cursor doesn't keep older events, and the owner's words are authority enough.
+
+## The conversation loop (leaf 6)
+
+28. **The loops reach GitHub through a narrow port, `internal/forge`**, with an in-memory fake for tests.
+    Why: the loop's rules can then be tested as whole conversations, without an HTTP fake.
+    The adapter over the real client comes with the wiring leaf.
+29. **Every node gets its summary comment before its first turn.**
+    Why: a failed first run then has somewhere to count its failures, and every turn works on the same shape of node.
+30. **A sub-issue the daemon opens carries a hidden marker in its body** that says how it starts: `scope=parent` for one from an approved plan, `scope=own` for a follow-up, which waits for adoption.
+31. **The record has an `owed` flag** for a turn Claude owes without a new event.
+    A `revise` sets it only when a human event caused the revision, so Claude can't loop on its own.
+32. **The record lists whom the daemon assigned (`asked`), and only they are unassigned later.**
+    Why: someone who assigns themselves should stay assigned.
+33. **An approval covers the text the human saw, with no shortcut.**
+    When an owner says “change X, then approved”, Claude writes the change as a new revision and asks for approval of it.
+    Why: it costs one 👍 and removes a whole class of misreadings.
+34. **A sub-issue for what an outcome check found missing keeps the parent's approval**, unless Claude marks it as a change of scope.
+35. **A sub-issue that a new plan no longer lists is closed only once that plan is approved**, and only if the daemon created it from an earlier plan.
+    Sub-issues a human added, and follow-ups, are never closed by a re-plan.
+36. **Dropping a node closes its open sub-issues too**, deepest first, as not planned.
+37. **While a build holds a node, each new event costs one Claude run** to see whether it is a stop; the decision is otherwise thrown away and the turn is taken again after the build.
+    Why: a stop has to act at once, and only reading the comment tells a stop from a revision.
+    What was asked is remembered in memory only; it is a cache, and losing it costs one run.
+38. **After `loop.max_attempts` failed runs in a row the daemon says so, assigns the owners, and tries again only when someone comments.**
+    The comment never quotes Claude's raw output.
+39. **An outcome check must end in `met`, `split` or `ask`**; anything else counts as a failed run.
+    Why: any other answer would start the same check again on every pass.
+40. **The schema requires only an outcome in an agreement** (and a title and an outcome in a sub-issue).
+    The checks in code still require a done-when list before a node can be planned.
+
+## The work loop (leaf 7)
+
+41. **The loops share real per-node locks (`internal/nodelock`).**
+    The work loop holds a leaf for a whole build pass; the conversation loop holds a node only while it writes.
+    Before it writes, a turn reads the node again and drops itself if the record changed while Claude was thinking.
+    Why: a turn takes minutes, and it must never write over what a build pass recorded meanwhile.
+42. **Failed work is pushed to the leaf's branch**, so the next pass goes on from it instead of starting over.
+    The pull request is opened only once the checks pass, and the record keeps the commit that passed (`passed`).
+43. **A failed pass's findings are a comment on the leaf's thread**, with a hidden marker, and the next pass reads the newest one for the current revision.
+    Why: GitHub stays the only store, and a human can see why a leaf is taking several passes.
+    A command's output is quoted there, cut to 12 KB from the end.
+44. **After the last failed pass the daemon adds a question to the summary and assigns the approvers.**
+    The human's answer is then an ordinary turn: “try again” is a `build`, which starts the attempts again.
+45. **The verifier gets its own prompt and schema, and the implementer too** (`internal/work/*.md`, `*.json`), written new for v2.
+    A verdict blocks on a blocking finding or an unmet done-when item.
+46. **Follow-ups are filed by the work loop when the pull request opens**: at most three per pass, under the leaf's parent, skipped when a sub-issue with that title exists.
+    This was planned for leaf 9, and it was simpler to do where the verdict is.
+47. **v1's mechanical verify rules (diff size, skip markers, test globs, protected paths) are not carried over.**
+    Why: every pull request now gets a human's approval, and the verifier checks the tests.
+    They can come back as verify commands if they are missed.
+48. **A leaf's branch is `issuedog/<number>-<slug of the title>`**, the slug cut at 40 characters.
+49. **The pull request's “Why” line is the first sentence of the leaf's outcome**, plus “(part of #parent)”.
+
+## The merge queue (leaf 8)
+
+50. **A pull request merges only when its branch holds the base branch's tip and the verify commands passed on that head.**
+    Why: the squashed commit then has exactly the tree that was checked, so the base branch can't be broken by a merge.
+    Cost: one run of the verify commands for each pull request that was behind.
+51. **Because of that, the daemon doesn't verify the base branch after a merge, and files no “broken base branch” sub-issue.**
+    The draft had both; they only matter when someone pushes to the base branch outside the daemon, and then the next leaf's failed checks show it to a human.
+    To undo: add a job to the work loop that runs the verify commands on the base branch's tip and files a sub-issue.
+52. **The record keeps which commit an approval covers (`covers`).**
+    It is the commit the review was given on, or the clean update of it that the daemon made itself.
+    Any other change of the head loses the approval, and the daemon says so once on the pull request.
+    Why: this trusts only what the daemon did, and needs no reading of the branch's history.
+53. **A reviewer's newest approve-or-request-changes review is the one that counts**; a later plain comment doesn't undo an approval.
+    One authorised reviewer asking for changes blocks the merge, whoever else approved.
+54. **One pull request is brought up to date at a time**, and none while another is being checked.
+55. **The merge order has three rules, not four.**
+    “Dependencies first” holds by itself, since a blocked leaf isn't built until its blockers are closed.
+56. **The merge queue runs in the conversation loop's goroutine**, after each conversation pass.
+    Why: it makes no Claude runs and no long commands, and a merge shouldn't wait behind an hour-long build.
+57. **Claude answers pull-request reviews and comments on the node's thread**, not on the pull request.
+    Why: one place holds the conversation and the summary.
+    To undo: post the reply on the pull request when all of a turn's events came from it.
+58. **A pull request closed without merging is shown to Claude as an event**, and Claude asks what to do.
+59. **After a failed re-check the count of build passes starts again**, since the base branch moved.
+
+## Wiring (leaves 9 and 10)
+
+60. **Leaf 9 had nothing left to build.**
+    The outcome check came with leaf 6, follow-ups with leaf 7, and decision 51 removed the broken-base handling.
+61. **v1 is removed in the same pull request that wires v2 in**: `internal/daemon`, `internal/state`, `internal/trust`, v1's verify rules, its prompts and schemas, `SPEC.md`, and the `adopt` command.
+    `internal/config` is rewritten for the v2 keys, and this repo's `.issuedog/config.yaml` is in the v2 format.
+62. **`internal/github` is kept whole, with code only v1 used** (label rules, issue types, pins, closing checks), and kept packages still cite “SPEC §n”.
+    Why: they are tangled together and tested, and trimming them changes no behaviour.
+    To do after cutover: one cleanup pull request that removes what nothing calls.
+63. **The config is read from the repo's default branch; CODEOWNERS from the base branch.**
+    Why: `base_branch` is in the config, so the config can't be read from it; CODEOWNERS is read where GitHub itself reads it for a pull request.
+64. **Prompts and schemas are part of the daemon**, not read from the target repo.
+    v1 let a repo override prompts; nothing in v2 needs it yet.
+65. **A run's task goes in a file in its context dir**, and the prompt on Claude's command line only points at it.
+    Why: the kernel bounds an argument's length, and a long thread must not fail a run.
+66. **Snapshots of unchanged threads are kept between passes** (`ghforge`), until the issue's `updated_at` moves or the daemon writes to it.
+    Why: reading every open thread each minute would use up the rate limit on a repo with a hundred open issues.
+    A change less than 10 seconds old isn't kept, since `updated_at` counts in seconds.
+    Risk: a change that doesn't move `updated_at` is seen late. Reactions are such a change, and they are read separately on every pass.
+67. **The daemon posts the `issuedog/verify` check on every commit that passes**, as v1 did.
+    Why: a ruleset can then require it, so nothing merges unverified, even by hand, and GitHub blocks an updated head until its re-check passes.
+68. **The `issuedog/*` ruleset check at startup is kept from v1.**
+    Every push the daemon makes is a fast-forward, so the three rules cost it nothing.
+69. **The base-branch ruleset must not dismiss approvals on new commits** (docs/running.md).
+    This repo's ruleset on `main` does today, so it needs that one change at cutover.
+    With it left on, v2 still works: every clean update just needs approval again.
+70. **The `node:*` labels aren't created at startup**; GitHub creates each on first use, with its default colour.
+71. **One mutex guards the daemon's git work in its bare clone**, and one the usage-limit gate, since both loops use them.
+72. **Run refs (`refs/issuedog/runs/*`) in the bare clone aren't cleaned up yet.**
+    They are small and local; the cleanup of decision 62 can sweep them.
+73. **The sandbox script (`make sandbox-test`, `make image-test`) wasn't run for this leaf**: this session has no Docker.
+    The Go tests cover the same paths with the test's own uid; the owner should run both before cutover.
+
+## The shadow run (leaf 11)
+
+74. **A shadow run is a flag of the daemon, `-shadow`**, not a separate program: the same startup, the same turns, on a forge that writes nothing (`internal/forge/shadow`).
+75. **The shadow remembers its own writes in memory.**
+    Why: without them the daemon would take the same first turn on every pass, and the owner would never see a second turn or a child's plan.
+    They are lost when it stops, so a restarted shadow run starts over.
+76. **A shadow run makes real runs of Claude**, and `-issues` limits which issues it looks at.
+    On this repo every open issue is new to v2, so an unlimited shadow run takes a turn on each of them.
+77. **A shadow run builds and merges nothing**: the work loop and the merge queue don't start.
+    Their decisions are plain code with tests; the judgement worth reviewing is Claude's, in the turns.
+78. **I did not make a shadow run against the live repo.**
+    The standing rule of this session is that I never run the daemon against the real repo or handle its credentials.
+    The owner runs it: `issuedog -shadow -issues <a few numbers>`, with the daemon's usual settings.
+    What exists instead: the replay results of leaf 5 (24 of 24 seed cases, 31 of 31 imported v1 comments, no false approval).
+
+## Cutover (leaf 12)
+
+79. **v2 leaves open issues with a `stage:*` label alone** until a human removes the label.
+    Why: the live repo has 79 open issues, 75 of them with a v1 stage label and 63 opened by the App.
+    Without this gate, the first pass after cutover would run Claude on every one and post a summary on each.
+    To undo: delete the check in `forge.Nodes` once no open issue has such a label.
+80. **I did not open the pull request from `v2` into `main`, and did not merge anything into `main`.**
+    The owner reviews `v2` first; the steps are in docs/running.md.
+
+## After an independent review of the loops
+
+A second agent read the v2 loops without my notes and reported 12 findings.
+I checked each against the code. They held; one I left as it is (93), and one is a known gap (94).
+
+81. **An edited comment or body is its last editor's words**, and a 👍 from before a comment's last edit adopts nothing.
+    Before, a collaborator could edit an owner's comment into an approval.
+82. **A summary comment that anyone but the daemon edited last is refused**, and the node is left alone with an error in the log.
+    Why: the record in it could claim an approval nobody gave.
+    Cost: anyone with write access can freeze a node by editing its summary; deleting the summary comment makes the issue a new node.
+83. **An approval in words counts only when it was written after the revision it approves**, as a 👍 already did.
+    Otherwise the daemon says the plan changed and asks to look again.
+84. **A revision that a collaborator or a change of scope is behind takes the node out of its parent's approval at once**, not only when it becomes a plan.
+85. **Only owners' and codeowners' words on a pull request reach the implementer.**
+    Before, every comment did, from anyone, on a public repo too.
+86. **`stop` holds a leaf everywhere**: no merge, no update, no re-check. And a build is cancelled only after the check that the person may steer the node.
+87. **A node that fails again after failing out says so again and keeps its owners assigned.**
+88. **A pass reads up to two seconds before its start** (`Settle`), so sources read at different moments can't hide an older event behind a newer one.
+89. **An outcome check that isn't met must add a new sub-issue**; re-listing the closed ones is a failed run.
+90. **The work loop's re-check reports whether it did anything**, a build pass clears `covers`, and a leaf's branch is its pull request's branch once it has one, so a new title doesn't start a second branch.
+91. **A snapshot read while the daemon wrote anything is not kept**, so the re-read under a node's lock can't be served a copy from before the write.
+92. **Dropping a node cancels a running build of each sub-issue before it closes it.**
+93. **Not changed: an approval rests on which events Claude cites** (`based_on`).
+    The code checks who wrote the cited events and when, not that they mean approval; that reading is the interpreter's job, tested by the replay harness.
+94. **A dropped leaf's open pull request is closed and its branch deleted**, with a comment that says why (fixed after the owner's review of the known gaps; it was a gap at first).
+    A human closing a leaf by hand on GitHub still leaves its pull request open.
+
+## After a second review, of the fixes and of state parsing
+
+A second agent checked fixes 81–92 and read the parts the first review left out.
+Fixes 83 and 86–91 held as they were; these close the gaps it found in the others.
+
+95. **An issue's title is not an instruction.**
+    Anyone with triage access can rename an issue, and a rename is no event.
+    The implementer and the verifier get the agreed summaries only, with no title.
+    A turn on a sub-issue shows the title from its parent's plan; a turn on a human's issue shows the live title, marked as a label.
+96. **A leaf that builds on its parent's approval must be listed in its parent's plan.**
+    A sub-issue someone moved under another issue isn't built; the daemon logs it.
+97. **A comment of the daemon's counts as its word only while nobody else has edited it** (`AppWrote`): for approval requests, for findings, and for what Claude is shown as its own.
+    An edit whose editor GitHub doesn't name counts as somebody else's, for the summary and for bodies too.
+98. **A 👍 on an approval request must be newer than the revision**, like one on the summary.
+99. **What Claude writes is escaped before it is posted** (reply, reading, questions, the note to the parent, a sub-issue's body), so text it quotes from a human can never be read back as a marker.
+100. **An outcome check keeps the approval only when no collaborator's event is behind it** (completes 84).
+101. **A dismissed review leaves its author with no review that counts**; an older approval of theirs doesn't come back.
+102. **A pull request pointed at another branch than the base branch is left alone**, merged there or not, and logged.
+103. **A sub-issue dropped from a re-approved plan has its build cancelled before it is closed** (completes 92).
+104. **A sub-issue of the daemon's whose body someone edited waits for adoption** instead of being skipped without a word.
+105. **A stop on a node that was being built doesn't move the cursor**, so 👍s that were skipped during the build are read on the next pass. Cost: one more turn.
+106. **Prompt tags are defused whatever their case**, in summaries too.
+107. **Known gap: an edit to a pull-request comment or review isn't attributed to its editor.**
+    REST doesn't name the editor. Someone with write access could reword an owner's review comment, and the implementer would follow it.
+    Why I left it: that person can push to the branch already, and the merge still needs an owner's or codeowner's approval of the exact head.
+108. **The merge queue reads a leaf's record once more, under its lock, just before it merges**, so a stop or a revision written during the pass wins (fixed after the owner's review of the known gaps; it was a gap at first).
+
+## After the owner's review of the pull request
+
+109. **The spec lives in `docs/`, not `docs/v2/`** (the owner's comment on #1386).
+     Nothing else was in `docs/`, so the extra level only said "v2" once more.
+110. **`make run` starts the daemon detached, with `--restart unless-stopped`, and replaces a daemon that is running already** (the owner asked for recipes to build, shadow-run and run the image).
+     Settings come from `.env`, which git and the build context leave out. A shadow run has its own work volume, so it can run beside the daemon.
+111. **A shadow run can read its config from a named branch** (`-config-branch`, `make shadow CONFIG_BRANCH=v2`).
+     The owner's first shadow run stopped at startup: `main` still has v1's config, and v2 refuses unknown keys.
+     Only a shadow run takes the flag; the daemon itself reads the default branch only, since what is merged there was reviewed.
+112. **A read that GitHub answers with 502, 503 or 504 is tried again**, after 1, 3 and 8 seconds, and so is the minting of an installation token.
+     The owner's shadow runs stopped twice at startup on such answers. A write is never sent twice.

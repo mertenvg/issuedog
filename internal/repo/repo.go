@@ -94,25 +94,41 @@ func (r *Repo) Sync(ctx context.Context, token string) error {
 	return nil
 }
 
-// ReadFile returns the contents of path on main. It reads the blob with
-// cat-file, so no textconv or other driver runs, and a directory is an
-// error, matching ErrNotFile. A path main doesn't have gives an error
-// matching ErrNotFound.
+// ReadFile returns the contents of path on main, as ReadFileOn does.
 func (r *Repo) ReadFile(ctx context.Context, path string) ([]byte, error) {
-	if path == "" {
-		return nil, errors.New("read main: empty path")
+	return r.ReadFileOn(ctx, "main", path)
+}
+
+// ReadFileOn returns the contents of path on branch, as of the last Sync.
+// It reads the blob with cat-file, so no textconv or other driver runs, and
+// a directory is an error, matching ErrNotFile. A path the branch doesn't
+// have gives an error matching ErrNotFound.
+func (r *Repo) ReadFileOn(ctx context.Context, branch, path string) ([]byte, error) {
+	if path == "" || branch == "" || strings.ContainsAny(branch, ": ") || strings.HasPrefix(branch, "-") {
+		return nil, fmt.Errorf("read %s: empty path or bad branch", branch)
 	}
-	out, err := r.git(ctx, "", "cat-file", "blob", "main:"+path)
+	out, err := r.git(ctx, "", "cat-file", "blob", branch+":"+path)
 	if err != nil {
-		if strings.Contains(err.Error(), "does not exist in 'main'") {
-			return nil, fmt.Errorf("read main:%s: %w", path, ErrNotFound)
+		if strings.Contains(err.Error(), "does not exist in '"+branch+"'") {
+			return nil, fmt.Errorf("read %s:%s: %w", branch, path, ErrNotFound)
 		}
 		if strings.HasSuffix(err.Error(), ": bad file") {
-			return nil, fmt.Errorf("read main:%s: %w: %w", path, ErrNotFile, err)
+			return nil, fmt.Errorf("read %s:%s: %w: %w", branch, path, ErrNotFile, err)
 		}
-		return nil, fmt.Errorf("read main:%s: %w", path, err)
+		return nil, fmt.Errorf("read %s:%s: %w", branch, path, err)
 	}
 	return out, nil
+}
+
+// On reads files from one branch of r.
+type On struct {
+	Repo   *Repo
+	Branch string
+}
+
+// ReadFile is Repo.ReadFileOn for the branch.
+func (o On) ReadFile(ctx context.Context, path string) ([]byte, error) {
+	return o.Repo.ReadFileOn(ctx, o.Branch, path)
 }
 
 // Dir returns the bare repo's path.

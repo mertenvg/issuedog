@@ -1,0 +1,175 @@
+package ghforge
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mertenvg/issuedog/internal/forge"
+	"github.com/mertenvg/issuedog/internal/github/githubtest"
+	"github.com/mertenvg/issuedog/internal/is"
+)
+
+// The adapter against the in-memory GitHub: every call the loops make
+// reaches an endpoint that exists and reads back what it wrote.
+func TestAgainstTheFakeGitHub(t *testing.T) {
+	ctx := context.Background()
+	gh := githubtest.New(t, "acme/app", "issuedog")
+	f := &Forge{Client: gh.Client(t), Owner: "acme", Repo: "app"}
+
+	parent := gh.AddIssue("olga", "Accounts", "Users need accounts.")
+	other := gh.AddIssue("olga", "Other", "x")
+	gh.AddComment(parent, "olga", "Go ahead.")
+	gh.AddIssueReaction(parent, "olga", "+1")
+
+	open, err := f.OpenIssues(ctx)
+	is.NoErr(t, err)
+	is.Equal(t, []int{parent, other}, open)
+
+	id, err := f.Comment(ctx, parent, "first")
+	is.NoErr(t, err)
+	is.NoErr(t, f.EditComment(ctx, id, "second"))
+	gh.AddReaction(id, "olga", "+1")
+	rs, err := f.CommentReactions(ctx, id)
+	is.NoErr(t, err)
+	is.Len(t, 1, rs)
+	rs, err = f.BodyReactions(ctx, parent)
+	is.NoErr(t, err)
+	is.Len(t, 1, rs)
+
+	kid, err := f.OpenChild(ctx, parent, "Sign in", "body")
+	is.NoErr(t, err)
+	kids, err := f.Children(ctx, parent)
+	is.NoErr(t, err)
+	is.Equal(t, []forge.Child{{Number: kid, Title: "Sign in"}}, kids)
+
+	is.NoErr(t, f.Block(ctx, kid, other))
+	is.NoErr(t, f.Block(ctx, kid, other), "a link that exists is no error")
+	blocked, err := f.BlockersOpen(ctx, kid)
+	is.NoErr(t, err)
+	is.True(t, blocked)
+
+	gh.SetPermission("olga", "admin")
+	is.NoErr(t, f.Assign(ctx, kid, []string{"olga"}, nil))
+	is.NoErr(t, f.Label(ctx, kid, []string{"node:build"}, []string{"node:plan"}))
+	is.NoErr(t, f.Close(ctx, other, false))
+	blocked, err = f.BlockersOpen(ctx, kid)
+	is.NoErr(t, err)
+	is.False(t, blocked)
+
+	n, err := forge.Node(ctx, f, "issuedog", kid)
+	is.NoErr(t, err)
+	is.Equal(t, parent, n.Parent)
+	is.Equal(t, []string{"olga"}, n.Assignees)
+	is.Equal(t, []string{"node:build"}, n.Labels)
+	is.True(t, n.IsNew())
+	snap, err := f.Snapshot(ctx, parent)
+	is.NoErr(t, err)
+	is.Equal(t, "second", snap.Comments[len(snap.Comments)-1].Body)
+
+	// A pull request, reviewed and merged.
+	gh.SetGitRemote(remote(t, "issuedog/3-sign-in"))
+	pr := gh.OpenPRAs("issuedog[bot]", "issuedog/3-sign-in", "main", "feat: add sign-in", "Closes #3")
+	is.NoErr(t, f.EditPR(ctx, pr, "feat: sign in", "Closes #3\n"))
+	gh.ReviewPR(pr, "olga", "approved", "", nil)
+	gh.ReviewPR(pr, "olga", "changes_requested", "Rename it.", []githubtest.ReviewLine{{Path: "a.go", Line: 1, Body: "here"}})
+	revs, err := f.Reviews(ctx, pr)
+	is.NoErr(t, err)
+	is.Len(t, 2, revs)
+	is.Equal(t, forge.Approved, revs[0].State)
+	is.Equal(t, forge.ChangesRequested, revs[1].State)
+	is.Equal(t, "olga", revs[1].Author.Login)
+	_, err = f.Comment(ctx, pr, "note")
+	is.NoErr(t, err)
+	notes, err := f.PRComments(ctx, pr)
+	is.NoErr(t, err)
+	is.Len(t, 2, notes)
+	got, err := f.PR(ctx, pr)
+	is.NoErr(t, err)
+	is.Equal(t, "feat: sign in", got.Title)
+	is.True(t, got.Open)
+	is.Equal(t, got.HeadSHA, revs[0].Commit)
+	is.NoErr(t, f.Passed(ctx, got.HeadSHA, "ok"))
+	is.NoErr(t, f.Passed(ctx, got.HeadSHA, "ok"))
+	checks, err := f.Client.VerifyChecks(ctx, "acme", "app", got.HeadSHA)
+	is.NoErr(t, err)
+	is.Len(t, 1, checks, "posted once")
+	is.NoErr(t, f.Merge(ctx, pr, got.HeadSHA))
+	got, err = f.PR(ctx, pr)
+	is.NoErr(t, err)
+	is.True(t, got.Merged)
+	is.NoErr(t, f.DeleteBranch(ctx, "issuedog/3-sign-in"))
+
+	// A pull request closed without merging; twice is no error.
+	gh.SetGitRemote(remote(t, "issuedog/4-dropped"))
+	dropped := gh.OpenPRAs("issuedog[bot]", "issuedog/4-dropped", "main", "feat: dropped", "Closes #4")
+	is.NoErr(t, f.ClosePR(ctx, dropped))
+	is.NoErr(t, f.ClosePR(ctx, dropped))
+	got, err = f.PR(ctx, dropped)
+	is.NoErr(t, err)
+	is.False(t, got.Open)
+	is.False(t, got.Merged)
+}
+
+// remote is a bare repo with main and the branch named, one commit past it.
+func remote(t *testing.T, branch string) string {
+	t.Helper()
+	work, bare := filepath.Join(t.TempDir(), "work"), filepath.Join(t.TempDir(), "remote.git")
+	git := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+		out, err := cmd.CombinedOutput()
+		is.NoErr(t, err, string(out))
+	}
+	git(".", "init", "-q", "-b", "main", work)
+	git(work, "commit", "-q", "--allow-empty", "-m", "one")
+	git(work, "checkout", "-q", "-b", branch)
+	git(work, "commit", "-q", "--allow-empty", "-m", "two")
+	git(".", "clone", "-q", "--bare", work, bare)
+	return bare
+}
+
+// A thread is read again only once its issue's updated_at moves or the
+// daemon writes to it.
+func TestSnapshotsAreKeptUntilTheIssueChanges(t *testing.T) {
+	ctx := context.Background()
+	gh := githubtest.New(t, "acme/app", "issuedog")
+	f := &Forge{Client: gh.Client(t), Owner: "acme", Repo: "app"}
+	n := gh.AddIssue("olga", "Accounts", "Users need accounts.")
+	reads := func() int {
+		count := 0
+		for _, r := range gh.Requests() {
+			if r.Path == "/graphql" {
+				count++
+			}
+		}
+		return count
+	}
+	read := func() int {
+		t.Helper()
+		_, err := f.OpenIssues(ctx)
+		is.NoErr(t, err)
+		before := reads()
+		snap, err := f.Snapshot(ctx, n)
+		is.NoErr(t, err)
+		is.Equal(t, "Accounts", snap.Title)
+		return reads() - before
+	}
+	is.True(t, read() > 0, "a fresh change isn't kept: another could share its second")
+	gh.Advance(time.Minute)
+	is.True(t, read() > 0)
+	is.Equal(t, 0, read(), "unchanged: served from the kept copy")
+	gh.AddComment(n, "olga", "More.")
+	gh.Advance(time.Minute)
+	is.True(t, read() > 0, "a new comment moves updated_at")
+	is.Equal(t, 0, read())
+	_, err := f.Comment(ctx, n, "mine")
+	is.NoErr(t, err)
+	gh.Advance(time.Minute)
+	is.True(t, read() > 0, "the daemon's own write drops the copy")
+}
