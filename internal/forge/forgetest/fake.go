@@ -121,6 +121,16 @@ func (f *Fake) Rewrite(comment int64, login, body string) {
 	}
 }
 
+// Delete deletes a comment, as a human would.
+func (f *Fake) Delete(comment int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, is := range f.issues {
+		is.Comments = slices.DeleteFunc(is.Comments, func(c github.Comment) bool { return c.ID == comment })
+	}
+	f.tick()
+}
+
 // ThumbBody and ThumbComment add a 👍 as login.
 func (f *Fake) ThumbBody(number int, login string) { f.react(fmt.Sprintf("body:%d", number), login) }
 func (f *Fake) ThumbComment(comment int64, login string) {
@@ -465,6 +475,33 @@ func (f *Fake) Note(pr int, login, path, body string) int64 {
 	f.nextID++
 	f.prNotes[pr] = append(f.prNotes[pr], forge.PRComment{ID: f.nextID, Author: user(login), Body: body, At: f.tick(), Path: path})
 	return f.nextID
+}
+
+// EditReview edits review id on a pull request as login, as anyone with
+// write access can; "" is an editor GitHub doesn't name.
+func (f *Fake) EditReview(pr int, id int64, login, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i := slices.IndexFunc(f.reviews[pr], func(r forge.Review) bool { return r.ID == id })
+	f.reviews[pr][i].Body, f.reviews[pr][i].Edit = body, f.edit(login)
+}
+
+// EditNote edits comment id on a pull request as login, as anyone with
+// write access can; "" is an editor GitHub doesn't name.
+func (f *Fake) EditNote(pr int, id int64, login, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i := slices.IndexFunc(f.prNotes[pr], func(c forge.PRComment) bool { return c.ID == id })
+	f.prNotes[pr][i].Body, f.prNotes[pr][i].Edit = body, f.edit(login)
+}
+
+// edit is an edit made now by login, or by nobody GitHub names for "".
+func (f *Fake) edit(login string) github.Edit {
+	e := github.Edit{At: f.tick()}
+	if login != "" {
+		e.By = user(login)
+	}
+	return e
 }
 
 func (f *Fake) Reviews(_ context.Context, number int) ([]forge.Review, error) {

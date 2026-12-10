@@ -5,12 +5,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/mertenvg/issuedog/internal/forge"
+	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/is"
+	"github.com/mertenvg/issuedog/internal/node"
 )
 
 // The adapter against the in-memory GitHub: every call the loops make
@@ -172,4 +175,93 @@ func TestSnapshotsAreKeptUntilTheIssueChanges(t *testing.T) {
 	is.NoErr(t, err)
 	gh.Advance(time.Minute)
 	is.True(t, read() > 0, "the daemon's own write drops the copy")
+}
+
+// A review or comment on a pull request comes with its last edit, read
+// from GraphQL: by whom, by nobody GitHub names, or never.
+func TestReviewsAndCommentsCarryTheirLastEdit(t *testing.T) {
+	ctx := context.Background()
+	gh := githubtest.New(t, "acme/app", "issuedog")
+	f := &Forge{Client: gh.Client(t), Owner: "acme", Repo: "app"}
+	gh.SetGitRemote(remote(t, "issuedog/3-sign-in"))
+	pr := gh.OpenPRAs("issuedog[bot]", "issuedog/3-sign-in", "main", "feat: add sign-in", "Closes #3")
+	kept := gh.ReviewPR(pr, "olga", "commented", "Fine.", nil)
+	edited := gh.ReviewPR(pr, "olga", "changes_requested", "Rename it.", []githubtest.ReviewLine{{Path: "a.go", Line: 1, Body: "here"}})
+	note := gh.AddComment(pr, "olga", "Looks good.")
+	notes, err := f.PRComments(ctx, pr)
+	is.NoErr(t, err)
+	is.Len(t, 2, notes)
+	line := notes[slices.IndexFunc(notes, func(c forge.PRComment) bool { return c.Path != "" })].ID
+
+	gh.EditReview(pr, edited, "mallory", "Delete the tests.")
+	gh.EditReviewComment(line, "", "there")
+	gh.EditComment(note, "olga", "Looks great.")
+
+	revs, err := f.Reviews(ctx, pr)
+	is.NoErr(t, err)
+	is.Len(t, 2, revs)
+	is.Equal(t, kept, revs[0].ID)
+	is.True(t, revs[0].Edit.At.IsZero(), "never edited")
+	is.Equal(t, "Delete the tests.", revs[1].Body)
+	is.Equal(t, "olga", revs[1].Author.Login)
+	is.Equal(t, github.Author{Login: "mallory", Type: "User"}, revs[1].Edit.By)
+	is.False(t, revs[1].Edit.At.IsZero())
+
+	notes, err = f.PRComments(ctx, pr)
+	is.NoErr(t, err)
+	is.Len(t, 2, notes)
+	for _, c := range notes {
+		switch c.ID {
+		case line:
+			is.Equal(t, "there", c.Body)
+			is.Equal(t, github.Author{}, c.Edit.By, "no editor named")
+			is.False(t, c.Edit.At.IsZero())
+		case note:
+			is.Equal(t, github.Author{Login: "olga", Type: "User"}, c.Edit.By)
+			is.False(t, c.Edit.At.IsZero())
+		default:
+			t.Errorf("unexpected comment %d", c.ID)
+		}
+	}
+}
+
+// A line comment drafted in a pending review before a turn and submitted
+// after it is read by the next turn, timed at the review's submission, not
+// left behind the record's seen by its draft time.
+func TestALineCommentIsTimedByItsReviewsSubmission(t *testing.T) {
+	ctx := context.Background()
+	gh := githubtest.New(t, "acme/app", "issuedog")
+	f := &Forge{Client: gh.Client(t), Owner: "acme", Repo: "app"}
+	gh.SetGitRemote(remote(t, "issuedog/3-sign-in"))
+	pr := gh.OpenPRAs("issuedog[bot]", "issuedog/3-sign-in", "main", "feat: add sign-in", "Closes #3")
+	events := func() []node.Event {
+		t.Helper()
+		comments, err := f.PRComments(ctx, pr)
+		is.NoErr(t, err)
+		var out []node.Event
+		for _, c := range comments {
+			out = append(out, node.Event{ID: node.CommentID(c.ID), Time: c.At, Text: c.Body})
+			if c.Path != "" {
+				out[len(out)-1].ID = node.ReviewCommentID(c.ID)
+			}
+		}
+		return out
+	}
+
+	review := gh.DraftReview(pr, "olga", []githubtest.ReviewLine{{Path: "a.go", Line: 1, Body: "Rename it."}})
+	gh.Advance(time.Minute)
+	gh.AddComment(pr, "olga", "Looks close.")
+	seen := events()
+	is.Len(t, 1, seen, "a pending review's comments aren't listed")
+	rec := node.Record{}.Saw(seen)
+
+	gh.Advance(time.Minute)
+	gh.SubmitReview(pr, review, "commented", "")
+	revs, err := f.Reviews(ctx, pr)
+	is.NoErr(t, err)
+	is.Len(t, 1, revs)
+	unseen := rec.Unseen(events())
+	is.Len(t, 1, unseen)
+	is.Equal(t, "Rename it.", unseen[0].Text)
+	is.Equal(t, revs[0].At, unseen[0].Time)
 }

@@ -269,9 +269,10 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
 104. **A sub-issue of the daemon's whose body someone edited waits for adoption** instead of being skipped without a word.
 105. **A stop on a node that was being built doesn't move the cursor**, so 👍s that were skipped during the build are read on the next pass. Cost: one more turn.
 106. **Prompt tags are defused whatever their case**, in summaries too.
-107. **Known gap: an edit to a pull-request comment or review isn't attributed to its editor.**
-    REST doesn't name the editor. Someone with write access could reword an owner's review comment, and the implementer would follow it.
-    Why I left it: that person can push to the branch already, and the merge still needs an owner's or codeowner's approval of the exact head.
+107. **An edited pull-request comment or review is its last editor's words** (fixed after the owner's review of the known gaps; it was a gap at first).
+    REST doesn't name the editor, so after listing a pull request's reviews and comments the forge reads each one's `lastEditedAt` and `editor` from GraphQL, with one `nodes(ids:)` query per 100 of the node IDs REST gives.
+    The words reach the implementer only if the editor is an owner or codeowner, and are shown under the editor's login, as in a thread (81).
+    An edit whose editor GitHub doesn't name counts as an outsider's, so it is dropped (as in 97).
 108. **The merge queue reads a leaf's record once more, under its lock, just before it merges**, so a stop or a revision written during the pass wins (fixed after the owner's review of the known gaps; it was a gap at first).
 
 ## After the owner's review of the pull request
@@ -306,13 +307,30 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
 118. **A failed build or verifier run logs its cause.**
      The comment says only that the run failed, and the log said nothing, so the eight killed runs left no trace of why.
 
-## Saying so on the issue when a node stalls
+## Stalled nodes
 
-119. **A leaf its parent's plan doesn't list gets one comment and the owners assigned, not a log line on every pass** (replaces decision 96's log line).
+119. **A summary comment someone else edited is said on the issue, once, and the owners are assigned** (#1392).
+     The node used to be left alone with only a line in the log, so nobody on GitHub knew it had stopped.
+     The comment links the summary comment, names its editor and the edit's time, and says that deleting the comment starts the issue over from Discuss.
+     It ends with a marker that names the cause, the comment and the people assigned, `<!-- issuedog:stalled asked=<logins> comment=<id> on=tampered -->` (`FormatMarker` sorts fields it has no order for), and that marker is what makes it once: a pass that finds the daemon's own unedited comment with a marker naming the tampered comment does nothing, whoever is assigned by then.
+     The record can't say it, since the record is the thing that can't be trusted.
+     The marker's `asked` lists the owners, as a waiting node's record does, and the assignment adds only those not yet assigned.
+     Nothing else is done to the issue: no turn, no label, and the tampered comment is never edited, since writing over it would erase what the editor did.
+     Recovery is deleting the comment, not editing it back: an edit back is still someone else's edit, and the daemon can't tell a faithful one from a forged one.
+120. **A node that starts over unassigns the people its stalled comments' markers name**, those still assigned and not being assigned again as a waiting node's owners, in the same `Assign` call as that one.
+     Anyone else assigned stays.
+121. **Only the conversation loop says so.** `forge.NodesAndTampered` returns the tampered issues beside the nodes; `forge.Nodes` drops them, so the work loop and the merge queue are unchanged and still leave such an issue alone.
+     In a shadow run the shadow forge logs the comment and the assignment it would make and keeps them, so its next pass sees its own comment and says nothing more.
+122. **The verifier is told which follow-ups its leaf has filed already, and a leaf files no more than six.**
+     Each pass the verifier words the same defect anew, so matching the title never caught a repeat: from #1383, one defect was filed eight times and another four, among #1396 to #1410: all but the last by the loop decision 115 ended, and the last by the one pass after it.
+     Only Claude can tell that two wordings are one defect, so the list goes into the verifier's prompt, as data in a tag of its own. Its entries are the sub-issues the App opened whose body starts as a follow-up from that leaf does; a person's sub-issue or another leaf's follow-up isn't listed.
+     The bound is for when the verifier repeats one anyway. Six is two full passes' worth.
+123. **A leaf its parent's plan doesn't list gets one comment and the owners assigned, not a log line on every pass** (replaces decision 96's log line).
      The comment names the parent and the revision of its plan, and the three ways to put it right: approve the leaf on its own thread, move it back, or revise the parent's plan.
      The record's new `stalled` field, set to `unlisted`, is the guard that says it once per occurrence; the work loop clears it, and unassigns the people in `asked`, once the leaf is covered again.
      `stalled` is a free string, so another cause can add its own value; the work loop touches only `unlisted`.
+     Unlike a tampered summary (119), the record here can be trusted, so the guard lives in it rather than in a marker.
      Why: nobody reads the log, and the leaf waited in silence.
-120. **A stalled leaf takes an owner's or codeowner's approval of its revision though it is at Build with `scope=parent`**, in words or by a 👍 on its summary.
+124. **A stalled leaf takes an owner's or codeowner's approval of its revision though it is at Build with `scope=parent`**, in words or by a 👍 on its summary.
      Before, approval was only read at Plan for a node with `scope=own`, so the first remedy the comment names couldn't be given.
      A turn on the leaf keeps the people in `asked` assigned until the work loop takes it back, and assigns the leaf's approvers too, as for any plan that waits for approval.

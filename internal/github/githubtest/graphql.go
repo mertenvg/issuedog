@@ -54,8 +54,9 @@ func (f *Fake) serveGraphQL(w http.ResponseWriter, r *http.Request) {
 
 // answered is every field graphql answers for the comments query, which a
 // query must name, with the one argument it checks (eventsFilter), so it
-// can be sent as a query itself. answeredHistory, answeredPinned and answeredPin are the
-// same for the history query, the isPinned query and the pinIssue mutation.
+// can be sent as a query itself. answeredHistory, answeredEdits,
+// answeredPinned and answeredPin are the same for the history query, the
+// last edits query, the isPinned query and the pinIssue mutation.
 const (
 	answered = `query { repository { issue { id body lastEditedAt editor { login __typename }
 	comments { pageInfo { hasNextPage endCursor } nodes { id fullDatabaseId body createdAt updatedAt authorAssociation
@@ -66,6 +67,7 @@ const (
 	answeredHistory = `query { nodes { id ... on Comment { userContentEdits {
 	pageInfo { hasNextPage endCursor } nodes { editedAt editor { login __typename } } } }
 	... on Issue { userContentEdits { nodes { diff } } } } }`
+	answeredEdits  = `query { nodes { id ... on Comment { lastEditedAt editor { login __typename } } } }`
 	answeredPinned = `query { repository { issue { isPinned } } }`
 	answeredPin    = `mutation { pinIssue { issue { isPinned } } }`
 	answeredCloser = `query { repository { nameWithOwner defaultBranchRef { name } } node { ... on ClosedEvent { stateReason
@@ -75,6 +77,7 @@ const (
 
 var (
 	answeredFields, historyFields = fields(answered), fields(answeredHistory)
+	editsFields                   = fields(answeredEdits)
 	pinnedFields, pinFields       = fields(answeredPinned), fields(answeredPin)
 	closerFields                  = fields(answeredCloser)
 )
@@ -88,11 +91,13 @@ func (f *Fake) HistoryQueries() int {
 
 // graphql answers internal/github's comments query for the fake's repo,
 // paging comments by 100 and, as its timelineItems, CommentDeletedEvents
-// and SubIssueRemovedEvents by 100 (gqlEventsPage), its history query (see history), its isPinned
-// query and its pinIssue mutation (see pinIssue), each of which answers
-// an HTTP status alone under FailIsPinned or FailPinStatus. It refuses a query that
-// doesn't name every field in answered, or answeredHistory for a query of
-// nodes, answeredPinned for one of isPinned, or answeredPin for a mutation.
+// and SubIssueRemovedEvents by 100 (gqlEventsPage), its history query (see
+// history), its last edits query (see lastEdits), its isPinned query and
+// its pinIssue mutation (see pinIssue), each of which answers an HTTP
+// status alone under FailIsPinned or FailPinStatus. It refuses a query
+// that doesn't name every field in answered, or answeredEdits for a query
+// of nodes' lastEditedAt, answeredHistory for another query of nodes,
+// answeredPinned for one of isPinned, or answeredPin for a mutation.
 // As on GitHub, a Bot's login has no "[bot]", IDs are BigInt strings, a
 // missing issue or a pull request is a NOT_FOUND error, and errors come
 // with data.
@@ -130,6 +135,8 @@ func (f *Fake) graphql(c *call) (int, any) {
 	switch {
 	case named["mutation"]:
 		want = pinFields
+	case named["query.nodes.... on Comment.lastEditedAt"]:
+		want = editsFields
 	case named["query.nodes"]:
 		want = historyFields
 	case named["query.repository.issue.isPinned"]:
@@ -160,6 +167,11 @@ func (f *Fake) graphql(c *call) (int, any) {
 		}
 		errs = append(errs, map[string]any{"message": "githubtest: the query " + strings.Join(msg, " and ")})
 		return reply(nil)
+	}
+	if named["query.nodes.... on Comment.lastEditedAt"] {
+		nodes, notFound := f.lastEdits(v.IDs)
+		errs = append(errs, notFound...)
+		return reply(map[string]any{"nodes": nodes})
 	}
 	if named["query.nodes"] {
 		f.histories++
@@ -326,6 +338,44 @@ func (f *Fake) history(ids []string, cursor *string) ([]any, []map[string]any, s
 			"pageInfo": map[string]any{"hasNextPage": end > 0, "endCursor": endCursor}, "nodes": page}})
 	}
 	return nodes, errs, ""
+}
+
+// lastEdits answers the last edits query: each node's lastEditedAt and
+// editor, for an issue body, an issue or pull-request comment, a review
+// and a review's line comment. As on GitHub, an unknown ID's node is null,
+// with a NOT_FOUND error whose path names it.
+func (f *Fake) lastEdits(ids []string) ([]any, []map[string]any) {
+	edits := map[string]lastEdit{}
+	for _, is := range f.issues {
+		edits[issueNode(is.GetNumber())] = is.lastEdit
+		if is.pr == nil {
+			continue
+		}
+		for _, r := range is.pr.reviews {
+			edits[reviewNode(r.event.GetID())] = r.lastEdit
+			for _, cm := range r.comments {
+				edits[reviewCommentNode(cm.GetID())] = r.lineEdits[cm.GetID()]
+			}
+		}
+	}
+	for _, c := range f.comments {
+		edits[commentNode(c.GetID())] = c.lastEdit
+	}
+	nodes, errs := []any{}, []map[string]any{}
+	for i, id := range ids {
+		e, ok := edits[id]
+		if !ok {
+			nodes = append(nodes, nil)
+			errs = append(errs, map[string]any{"type": "NOT_FOUND", "path": []any{"nodes", i},
+				"message": fmt.Sprintf("Could not resolve to a node with the global id of '%s'", id)})
+			continue
+		}
+		n := e.graphql("")
+		delete(n, "body")
+		n["id"] = id
+		nodes = append(nodes, n)
+	}
+	return nodes, errs
 }
 
 // graphql returns the body, lastEditedAt and editor fields of a body last edited as e.

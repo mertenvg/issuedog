@@ -295,6 +295,7 @@ func author(u *gogithub.User) github.Author {
 
 func (f *Forge) Reviews(ctx context.Context, number int) ([]forge.Review, error) {
 	var out []forge.Review
+	var nodes []string
 	for r, err := range f.Client.PullRequests.ListReviewsIter(ctx, f.Owner, f.Repo, number, &gogithub.ListOptions{PerPage: 100}) {
 		if err != nil {
 			return nil, fmt.Errorf("list the reviews of %s: %w", f.at(number), err)
@@ -305,13 +306,34 @@ func (f *Forge) Reviews(ctx context.Context, number int) ([]forge.Review, error)
 		}
 		out = append(out, forge.Review{ID: r.GetID(), Author: author(r.GetUser()), State: state,
 			Commit: r.GetCommitID(), At: r.GetSubmittedAt().Time, Body: r.GetBody()})
+		nodes = append(nodes, r.GetNodeID())
+	}
+	edits, err := f.lastEdits(ctx, number, nodes)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Edit = edits[nodes[i]]
 	}
 	slices.SortStableFunc(out, func(a, b forge.Review) int { return a.At.Compare(b.At) })
 	return out, nil
 }
 
+// PRComments times a line comment by its review's submission when that is
+// later than its created_at: a comment drafted in a pending review is
+// created when drafted but seen only once the review is submitted, so
+// timed by its draft it could fall behind a record's seen
+// (docs/record.md, Rules).
 func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, error) {
+	submitted := map[int64]time.Time{}
+	for r, err := range f.Client.PullRequests.ListReviewsIter(ctx, f.Owner, f.Repo, number, &gogithub.ListOptions{PerPage: 100}) {
+		if err != nil {
+			return nil, fmt.Errorf("list the reviews of %s: %w", f.at(number), err)
+		}
+		submitted[r.GetID()] = r.GetSubmittedAt().Time
+	}
 	var out []forge.PRComment
+	var nodes []string
 	iopts := &gogithub.IssueListCommentsOptions{}
 	iopts.PerPage = 100
 	for c, err := range f.Client.Issues.ListCommentsIter(ctx, f.Owner, f.Repo, number, iopts) {
@@ -319,6 +341,7 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 			return nil, fmt.Errorf("list the comments of %s: %w", f.at(number), err)
 		}
 		out = append(out, forge.PRComment{ID: c.GetID(), Author: author(c.GetUser()), Body: c.GetBody(), At: c.GetCreatedAt().Time})
+		nodes = append(nodes, c.GetNodeID())
 	}
 	popts := &gogithub.PullRequestListCommentsOptions{}
 	popts.PerPage = 100
@@ -326,10 +349,40 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 		if err != nil {
 			return nil, fmt.Errorf("list the review comments of %s: %w", f.at(number), err)
 		}
-		out = append(out, forge.PRComment{ID: c.GetID(), Author: author(c.GetUser()), Body: c.GetBody(), At: c.GetCreatedAt().Time, Path: c.GetPath()})
+		at := c.GetCreatedAt().Time
+		if s := submitted[c.GetPullRequestReviewID()]; s.After(at) {
+			at = s
+		}
+		out = append(out, forge.PRComment{ID: c.GetID(), Author: author(c.GetUser()), Body: c.GetBody(), At: at, Path: c.GetPath()})
+		nodes = append(nodes, c.GetNodeID())
+	}
+	edits, err := f.lastEdits(ctx, number, nodes)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Edit = edits[nodes[i]]
 	}
 	slices.SortStableFunc(out, func(a, b forge.PRComment) int { return a.At.Compare(b.At) })
 	return out, nil
+}
+
+// lastEdits reads the last edit of each review or comment of pull request
+// number, by the node IDs REST listed. REST says when one was edited but
+// not who edited it, which GraphQL says. A node ID REST left out would
+// leave the words with their author's, so it fails the read.
+func (f *Forge) lastEdits(ctx context.Context, number int, nodes []string) (map[string]github.Edit, error) {
+	if slices.Contains(nodes, "") {
+		return nil, fmt.Errorf("the edits of %s: a review or comment with no node ID", f.at(number))
+	}
+	if len(nodes) == 0 {
+		return nil, nil
+	}
+	edits, err := f.Client.LastEdits(ctx, nodes)
+	if err != nil {
+		return nil, fmt.Errorf("the edits of %s: %w", f.at(number), err)
+	}
+	return edits, nil
 }
 
 func (f *Forge) Merge(ctx context.Context, number int, sha string) error {

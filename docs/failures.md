@@ -8,19 +8,6 @@ A failure or a follow-up becomes a sub-issue of the conversation that caused it.
 When a leaf fails its checks `loop.max_attempts` times on one revision, the daemon files nothing.
 It sets out what failed on the leaf's own thread, assigns a human, and waits for their answer.
 
-## A leaf its parent's plan doesn't list
-
-A leaf that builds on its parent's approval but isn't in its parent's plan, such as a sub-issue someone moved under another issue, isn't built.
-The work loop assigns the owners and says so on the leaf once, with `stalled=unlisted` in its record so it doesn't say it again.
-Any of three things puts it right:
-
-- an owner, or a codeowner of what the leaf touches, approves the leaf's current revision on its own thread, in words or with a 👍 on its summary;
-- someone moves the leaf back under the issue whose plan lists it;
-- the parent's plan is revised to list it.
-
-The next work pass then clears `stalled`, unassigns the people it assigned, and builds the leaf as usual.
-[work.md](work.md) has the details.
-
 ## A parent whose outcome isn't met
 
 When a parent's outcome check finds something missing, the daemon opens a sub-issue for it under that parent.
@@ -43,9 +30,48 @@ A follow-up is a node that waits.
 Claude plans nothing for it until an owner or a codeowner adopts it with a 👍, and the daemon assigns the owners until then.
 Follow-ups under a parent don't hold up the parent: its outcome check ignores sub-issues that still wait for adoption.
 
+A leaf can be built and verified more than once, as after a change asked for on its pull request.
+The verifier is then told which follow-ups were filed from the leaf already, open and closed, and asked not to return those defects again.
+No more than six follow-ups are filed from one leaf over all its passes; one past that is logged and not filed.
+
 ## A failing run
 
 - A Claude run that fails or returns something the daemon can't read is tried again on the next pass.
 - After `loop.max_attempts` failures in a row on one node, the daemon says so on the thread and assigns the owners.
 - A usage limit is not a failure.
   Both loops wait until it lifts.
+
+## Stalled nodes
+
+A node the daemon can't go on with doesn't wait in silence.
+The daemon assigns the repo's owners and says on the issue what is wrong and how to put it right, once.
+
+### A summary comment someone else edited
+
+Anyone with write access can edit the summary comment, and a record someone else touched may claim an approval nobody gave.
+So when the summary comment was last edited by someone other than the daemon, the conversation loop stops working on the node.
+On the first pass that finds it, it assigns the owners and posts one comment.
+The comment links the summary comment, names its editor and when they edited it, and says the daemon can't trust its record.
+It ends with a hidden marker, `<!-- issuedog:stalled asked=<logins> comment=<id> on=tampered -->`, that names the summary comment and the owners.
+A later pass that finds that marker in the daemon's own words posts nothing and assigns nobody, whoever is assigned by then.
+The daemon takes no turn on the node, changes none of its labels, and never edits the tampered comment.
+
+To put it right, delete the summary comment.
+On the next pass the node is new: the daemon writes a new summary at step Discuss and reads the whole thread again.
+In the same pass it unassigns the people the marker names who are still assigned, and nobody else.
+Editing the comment back doesn't put it right, since that edit is someone else's too.
+
+In a shadow run the same pass logs the comment and the assignment as `shadow: would` lines and writes nothing.
+
+### A leaf its parent's plan doesn't list
+
+A leaf that builds on its parent's approval but isn't in its parent's plan, such as a sub-issue someone moved under another issue, isn't built.
+The work loop assigns the owners and says so on the leaf once, with `stalled=unlisted` in its record so it doesn't say it again.
+Any of three things puts it right:
+
+- an owner, or a codeowner of what the leaf touches, approves the leaf's current revision on its own thread, in words or with a 👍 on its summary;
+- someone moves the leaf back under the issue whose plan lists it;
+- the parent's plan is revised to list it.
+
+The next work pass then clears `stalled`, unassigns the people it assigned, and builds the leaf as usual.
+[work.md](work.md) has the details.
