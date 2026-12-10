@@ -1,4 +1,4 @@
-.PHONY: vet lint test test-log image-test sandbox-test image shadow run
+.PHONY: vet lint test test-log image-test sandbox-test image shadow run logs
 
 vet:
 	go vet ./...
