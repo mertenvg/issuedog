@@ -28,10 +28,10 @@ A turn starts when one of these lands on a node:
 - a human adds a 👍 to the node's body, its summary comment, a comment in which Claude asks for approval, or a collaborator's comment;
 - a review, a review comment or a comment lands on the node's pull request;
 - a sub-issue of the node closes or reopens;
-- the work loop ends a build pass on the node;
-- the node's pull request merges or closes.
+- the node's pull request closes without merging.
 
 An outsider's events start no turn.
+The end of a build pass and a merge start no turn either: plain code handles both.
 An issue's `updated_at` doesn't move for a reaction, so the daemon reads the reactions of every node that waits for an approval or an adoption on each pass.
 
 ## A turn

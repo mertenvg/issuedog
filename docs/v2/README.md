@@ -23,6 +23,7 @@ Each file covers one area, and each sentence sits on its own line, so parallel c
 | [failures.md](failures.md) | Where failures and follow-ups go |
 | [config.md](config.md) | The keys of `.issuedog/config.yaml` |
 | [build-order.md](build-order.md) | The order v2 is built in, and what carries over from v1 |
+| [decisions.md](decisions.md) | Judgement calls made while building, for the owner to review |
 
 ## Rules that hold everywhere
 
