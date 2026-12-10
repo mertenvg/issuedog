@@ -25,11 +25,16 @@ The summary is rewritten in place on every change, so it always shows the curren
 
 ## The state record
 
-The summary comment ends with a hidden marker that holds the record:
+The summary comment ends with two hidden markers.
+The first holds the agreement as data, and the second holds the record:
 
 ```
-<!-- issuedog:node step=plan kind=leaf rev=3 changed=2026-12-10T09:00:00Z approved=3 by=octocat seen=2026-12-10T09:05:12Z -->
+<!-- issuedog:agreement data=eyJvdXRjb21lIjoi… -->
+<!-- issuedog:node step=plan kind=leaf rev=3 changed=2026-12-10T09:00:00Z approved=3 by=octocat scope=own seen=2026-12-10T09:05:12Z -->
 ```
+
+The visible sections are written from the agreement marker and are never read back.
+That way no text in the agreement can be mistaken for a section or a marker.
 
 | Field | Meaning |
 |---|---|
@@ -44,9 +49,11 @@ The summary comment ends with a hidden marker that holds the record:
 | `seen_ids` | The handled events that carry exactly the `seen` time |
 | `pr` | A leaf's pull request number, once opened |
 | `attempt` | The number of build passes made for the current revision |
+| `fails` | The number of runs that failed in a row on this node |
 | `urgent` | `1` when an owner or codeowner said the node is urgent |
-| `adopted` | Who adopted a waiting node; absent on a node that never waited |
-| `paths` | The paths the plan expects to touch, encoded |
+| `stopped` | `1` while a human's stop holds the node |
+| `waiting` | `1` on a node that needs adopting and hasn't been |
+| `adopted` | Who adopted a waiting node |
 
 ## Rules
 
@@ -55,8 +62,9 @@ The summary comment ends with a hidden marker that holds the record:
 - The first such comment on a node is its summary comment.
   A node without one is new, and its first turn creates it.
 - The revision goes up by one whenever the outcome, the done-when list or the plan changes.
+  The plan includes its sub-issues, its paths and the pull request's title.
   A change of revision clears the approval.
-- A change that touches only the open questions, the status line or the record keeps the revision.
+- A change that touches only the open questions, a sub-issue's number, the status line or the record keeps the revision.
 - An event is new when its time is after `seen`, or equal to `seen` and not listed in `seen_ids`.
   An edited comment counts as a new event at the time of its edit.
 - The daemon writes the record and the visible text in one edit, so they never disagree.

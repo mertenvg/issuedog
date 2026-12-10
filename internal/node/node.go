@@ -1,0 +1,166 @@
+package node
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/mertenvg/issuedog/internal/github"
+)
+
+// AskKind is the kind of the marker in a comment in which the daemon asks
+// for the approval of a revision: <!-- issuedog:ask rev=3 -->. A 👍 on
+// that comment approves that revision (docs/v2/roles.md, Approval).
+const AskKind = "ask"
+
+// Node is one issue as the v2 loops see it.
+type Node struct {
+	Number    int
+	Title     string
+	Body      string
+	Author    github.Author
+	Closed    bool
+	Parent    int
+	Assignees []string
+	Labels    []string
+	CreatedAt time.Time
+	// BodyAt is when the body was written or last edited.
+	BodyAt time.Time
+	// SummaryID is the summary comment's ID, or 0 for a node that has none
+	// yet: a new node.
+	SummaryID int64
+	Summary   Summary
+	// Thread are the node's other comments, oldest first, the daemon's own
+	// included.
+	Thread []github.Comment
+
+	appSlug string
+}
+
+// FromSnapshot reads a node from an issue's snapshot. The first comment by
+// the App that holds a record is the summary comment. A summary comment the
+// daemon can't read is an error rather than a new node, so a second one is
+// never written over it.
+func FromSnapshot(s *github.Snapshot, appSlug string) (Node, error) {
+	n := Node{
+		Number:    s.Number,
+		Title:     s.Title,
+		Body:      s.Body,
+		Author:    s.Author,
+		Closed:    s.Closed,
+		Parent:    s.Parent,
+		Assignees: s.Assignees,
+		Labels:    s.Labels,
+		CreatedAt: s.CreatedAt,
+		BodyAt:    s.CreatedAt,
+		appSlug:   appSlug,
+	}
+	if s.BodyEdit.At.After(n.BodyAt) {
+		n.BodyAt = s.BodyEdit.At
+	}
+	for _, c := range s.Comments {
+		if n.SummaryID == 0 {
+			sum, err := ParseSummary(c.Author, c.Body, appSlug)
+			switch {
+			case err == nil:
+				n.SummaryID, n.Summary = c.ID, sum
+				continue
+			case !errors.Is(err, ErrNoRecord):
+				return Node{}, fmt.Errorf("read node #%d: comment %d: %w", s.Number, c.ID, err)
+			}
+		}
+		n.Thread = append(n.Thread, c)
+	}
+	return n, nil
+}
+
+// IsNew reports whether the node has had no turn yet.
+func (n Node) IsNew() bool { return n.SummaryID == 0 }
+
+// ThreadEvents are the events the node's own thread holds: its body and
+// each comment a human wrote. A comment's time is its last edit's, so an
+// edit is a new event. The daemon's own comments and other bots' are no
+// events (docs/v2/roles.md, Who is who).
+func (n Node) ThreadEvents() []Event {
+	var events []Event
+	if human(n.Author) {
+		events = append(events, Event{
+			ID: BodyID(n.Number), Kind: Opened, Author: n.Author.Login, Time: n.BodyAt,
+			Text: n.Title + "\n\n" + n.Body,
+		})
+	}
+	for _, c := range n.Thread {
+		if !human(c.Author) {
+			continue
+		}
+		at := c.CreatedAt
+		if c.UpdatedAt.After(at) {
+			at = c.UpdatedAt
+		}
+		events = append(events, Event{
+			ID: CommentID(c.ID), Kind: Commented, Author: c.Author.Login, Time: at, Text: c.Body,
+		})
+	}
+	return events
+}
+
+// AskComment returns the ID of the newest comment in which the daemon asked
+// for the approval of revision rev, or false.
+func (n Node) AskComment(rev int) (int64, bool) {
+	for i := len(n.Thread) - 1; i >= 0; i-- {
+		c := n.Thread[i]
+		for _, m := range github.TrustedMarkers(c.Author, c.Body, n.appSlug) {
+			if m.Kind == AskKind && m.Fields["rev"] == strconv.Itoa(rev) {
+				return c.ID, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// AskMarker is the marker for a comment that asks for the approval of
+// revision rev.
+func AskMarker(rev int) (string, error) {
+	m, err := github.FormatMarker(github.Marker{Kind: AskKind, Fields: map[string]string{"rev": strconv.Itoa(rev)}})
+	if err != nil {
+		return "", fmt.Errorf("format ask marker: %w", err)
+	}
+	return m, nil
+}
+
+// StepLabels returns the labels to add to and remove from the node so that
+// it carries exactly its step's label, and the urgent label when it is
+// urgent (docs/v2/nodes.md, Labels). A closed node carries none.
+func (n Node) StepLabels() (add, remove []string) {
+	want := map[string]bool{}
+	if !n.Closed && !n.IsNew() {
+		want[n.Summary.Record.Step.Label()] = true
+		if n.Summary.Record.Urgent {
+			want[UrgentLabel] = true
+		}
+	}
+	have := map[string]bool{}
+	for _, l := range n.Labels {
+		have[l] = true
+	}
+	for _, s := range Steps {
+		if l := s.Label(); have[l] && !want[l] {
+			remove = append(remove, l)
+		}
+	}
+	if have[UrgentLabel] && !want[UrgentLabel] {
+		remove = append(remove, UrgentLabel)
+	}
+	for _, s := range Steps {
+		if l := s.Label(); want[l] && !have[l] {
+			add = append(add, l)
+		}
+	}
+	if want[UrgentLabel] && !have[UrgentLabel] {
+		add = append(add, UrgentLabel)
+	}
+	return add, remove
+}
+
+func human(a github.Author) bool { return a.Type == "User" && a.Login != "" }
