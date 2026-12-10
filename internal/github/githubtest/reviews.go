@@ -18,29 +18,38 @@ import (
 // a created_at, and its state lower case. The review's ID is its event's.
 // Its line comments are served on GET /pulls/{n}/reviews/{review}/comments,
 // oldest first, paged. A review moves the pull request's updated_at, as
-// GitHub is believed to (SPEC §16), so a poll lists it. A review and its
-// line comments carry node IDs (reviewNode, reviewCommentNode), by which
-// the GraphQL nodes query answers their last edits (EditReview,
-// EditReviewComment).
+// GitHub is believed to (SPEC §16), so a poll lists it. DraftReview starts
+// a pending review instead, whose line comments carry the time they were
+// drafted; neither it nor its comments are served until SubmitReview
+// submits it. A review and its line comments carry node IDs (reviewNode,
+// reviewCommentNode), by which the GraphQL nodes query answers their last
+// edits (EditReview, EditReviewComment).
 
 // review is one review on a pull request: its `reviewed` timeline event,
 // and its line comments, oldest first, with the last edit of its body and
-// of each line comment, by the comment's ID.
+// of each line comment, by the comment's ID. A pending one isn't submitted
+// yet: its event has no state, body or submitted_at.
 type review struct {
 	event     *gogithub.Timeline
 	comments  []*gogithub.PullRequestComment
 	commit    string // the pull request's head when it was submitted
+	pending   bool
 	lastEdit  lastEdit
 	lineEdits map[int64]lastEdit
+}
+
+// submitted is a pull request's submitted reviews, oldest first.
+func (p *pullRequest) submitted() []*review {
+	return slices.DeleteFunc(slices.Clone(p.reviews), func(r *review) bool { return r.pending })
 }
 
 // reviewNode and reviewCommentNode are a review's and a line comment's node IDs.
 func reviewNode(id int64) string        { return fmt.Sprintf("PRR_%d", id) }
 func reviewCommentNode(id int64) string { return fmt.Sprintf("PRRC_%d", id) }
 
-// ReviewLine is one line comment of a review ReviewPR submits: the file
-// it's on, its line in that file, or 0 for a comment on the whole file, and
-// its text.
+// ReviewLine is one line comment of a review ReviewPR or DraftReview makes:
+// the file it's on, its line in that file, or 0 for a comment on the whole
+// file, and its text.
 type ReviewLine struct {
 	Path string
 	Line int
@@ -62,15 +71,15 @@ func (f *Fake) handleReviews() {
 	f.handle("GET /pulls/{n}/comments", f.listReviewComments)
 }
 
-// listReviews serves pull request {n}'s reviews, oldest first, paged, as
-// GitHub's list does: each with its state in upper case and the commit it
-// was submitted on.
+// listReviews serves pull request {n}'s submitted reviews, oldest first,
+// paged, as GitHub's list does: each with its state in upper case and the
+// commit it was submitted on.
 func (f *Fake) listReviews(c *call) (int, any) {
 	if c.issue.pr == nil {
 		return http.StatusNotFound, message("Not Found")
 	}
 	var out []*gogithub.PullRequestReview
-	for _, r := range c.issue.pr.reviews {
+	for _, r := range c.issue.pr.submitted() {
 		e := r.event
 		out = append(out, &gogithub.PullRequestReview{ID: e.ID, NodeID: new(reviewNode(e.GetID())), User: e.User, Body: e.Body, SubmittedAt: e.SubmittedAt,
 			State: new(strings.ToUpper(e.GetState())), CommitID: new(r.commit)})
@@ -79,13 +88,13 @@ func (f *Fake) listReviews(c *call) (int, any) {
 }
 
 // listReviewComments serves every line comment on pull request {n}, of all
-// its reviews, oldest first, paged.
+// its submitted reviews, oldest first, paged.
 func (f *Fake) listReviewComments(c *call) (int, any) {
 	if c.issue.pr == nil {
 		return http.StatusNotFound, message("Not Found")
 	}
 	var out []*gogithub.PullRequestComment
-	for _, r := range c.issue.pr.reviews {
+	for _, r := range c.issue.pr.submitted() {
 		out = append(out, r.comments...)
 	}
 	return page(c, out)
@@ -101,6 +110,47 @@ func (f *Fake) ReviewPR(number int, login, state, body string, comments []Review
 	f.t.Helper()
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	is := f.reviewable(number, state)
+	now := f.tick()
+	r := f.draft(is, login, comments, now)
+	f.submit(is, r, state, body, now)
+	return r.event.GetID()
+}
+
+// DraftReview starts a pending review on open pull request number as
+// login, with comments as its line comments, created now, and returns the
+// review's ID. Until SubmitReview submits it, neither the review nor its
+// comments are served, and the pull request's updated_at stays. A pull
+// request the fake didn't open and a closed one fail the test.
+func (f *Fake) DraftReview(number int, login string, comments []ReviewLine) int64 {
+	f.t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is := f.reviewable(number, github.ReviewCommented)
+	return f.draft(is, login, comments, f.tick()).event.GetID()
+}
+
+// SubmitReview submits pending review id on pull request number now, with
+// state and body, as ReviewPR does: its submitted_at is now and moves the
+// pull request's updated_at, while its comments keep the time they were
+// drafted. A review the pull request hasn't got pending, a closed pull
+// request and a state GitHub's event doesn't give fail the test.
+func (f *Fake) SubmitReview(number int, id int64, state, body string) {
+	f.t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is := f.reviewable(number, state)
+	i := slices.IndexFunc(is.pr.reviews, func(r *review) bool { return r.pending && r.event.GetID() == id })
+	if i < 0 {
+		f.fakeFail("githubtest: submit review %d on #%d: it has no such pending review", id, number)
+	}
+	f.submit(is, is.pr.reviews[i], state, body, f.tick())
+}
+
+// reviewable is open pull request number, which the fake opened, to review
+// with state, or fails the test naming why it can't be.
+func (f *Fake) reviewable(number int, state string) *issue {
+	f.t.Helper()
 	is := f.fakePull(number)
 	if is.GetState() != "open" {
 		f.fakeFail("githubtest: review #%d: it's %s, and only an open pull request is reviewed here", number, is.GetState())
@@ -108,9 +158,13 @@ func (f *Fake) ReviewPR(number int, login, state, body string, comments []Review
 	if !slices.Contains(reviewStates, state) {
 		f.fakeFail("githubtest: review #%d: state %q is none of %q", number, state, reviewStates)
 	}
-	now := f.tick()
+	return is
+}
+
+// draft adds a pending review on is as login, with comments created at now.
+func (f *Fake) draft(is *issue, login string, comments []ReviewLine, now *gogithub.Timestamp) *review {
 	id := f.nextID()
-	r := &review{commit: is.pr.headSHA, event: &gogithub.Timeline{ID: &id, Event: new("reviewed"), User: user(login), State: &state, Body: &body, SubmittedAt: now}}
+	r := &review{pending: true, event: &gogithub.Timeline{ID: &id, Event: new("reviewed"), User: user(login)}}
 	for _, l := range comments {
 		cid := f.nextID()
 		cm := &gogithub.PullRequestComment{ID: &cid, NodeID: new(reviewCommentNode(cid)), PullRequestReviewID: &id, User: user(login), Path: new(l.Path),
@@ -121,23 +175,32 @@ func (f *Fake) ReviewPR(number int, login, state, body string, comments []Review
 		r.comments = append(r.comments, cm)
 	}
 	is.pr.reviews = append(is.pr.reviews, r)
+	return r
+}
+
+// submit submits pending review r on is at now, with state and body, on the
+// pull request's head, and moves its updated_at to now.
+func (f *Fake) submit(is *issue, r *review, state, body string, now *gogithub.Timestamp) {
+	r.pending, r.commit = false, is.pr.headSHA
+	r.event.State, r.event.Body, r.event.SubmittedAt = &state, &body, now
 	is.UpdatedAt = now
-	return id
 }
 
 // reviewComments serves the line comments of review {review} on pull
 // request {n}, oldest first, paged, or a 404 for an issue the fake didn't
-// open as a pull request and for a review that pull request hasn't got.
+// open as a pull request and for a review that pull request hasn't got
+// submitted.
 func (f *Fake) reviewComments(c *call) (int, any) {
 	id, err := strconv.ParseInt(c.r.PathValue("review"), 10, 64)
 	if c.issue.pr == nil || err != nil {
 		return http.StatusNotFound, message("Not Found")
 	}
-	i := slices.IndexFunc(c.issue.pr.reviews, func(r *review) bool { return r.event.GetID() == id })
+	reviews := c.issue.pr.submitted()
+	i := slices.IndexFunc(reviews, func(r *review) bool { return r.event.GetID() == id })
 	if i < 0 {
 		return http.StatusNotFound, message("Not Found")
 	}
-	return page(c, c.issue.pr.reviews[i].comments)
+	return page(c, reviews[i].comments)
 }
 
 // EditReview edits the body of review id on pull request number as login,

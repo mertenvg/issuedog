@@ -102,8 +102,7 @@ func FromSnapshot(s *github.Snapshot, appSlug string) (Node, error) {
 				// Anyone with write access can edit a comment. A record
 				// someone else touched is not the daemon's any more, and
 				// may claim an approval nobody gave.
-				return Node{}, fmt.Errorf("read node #%d: its summary comment %d was last edited by @%s, not by the daemon: %w",
-					s.Number, c.ID, c.Edit.By.Login, ErrTampered)
+				return Node{}, &TamperedError{Issue: s.Number, Comment: c.ID, Editor: c.Edit.By.Login, At: c.Edit.At}
 			case err == nil:
 				n.SummaryID, n.Summary = c.ID, sum
 				continue
@@ -117,9 +116,38 @@ func FromSnapshot(s *github.Snapshot, appSlug string) (Node, error) {
 }
 
 // ErrTampered is the error for a summary comment someone other than the
-// daemon edited last. The node is left alone until the comment is put right
-// or deleted; deleting it makes the issue a new node.
+// daemon edited last. The node is left alone until the comment is deleted,
+// which makes the issue a new node (docs/failures.md, Stalled nodes).
 var ErrTampered = errors.New("the state record can't be trusted")
+
+// TamperedError is FromSnapshot's error for a summary comment someone other
+// than the daemon edited last: which comment, and who edited it when. It
+// matches ErrTampered.
+type TamperedError struct {
+	Issue   int
+	Comment int64
+	// Editor is the last editor's login, empty when GitHub doesn't name
+	// them.
+	Editor string
+	At     time.Time
+}
+
+func (e *TamperedError) Error() string {
+	return fmt.Sprintf("read node #%d: its summary comment %d was last edited by %s at %s, not by the daemon: %v",
+		e.Issue, e.Comment, e.By(), stamp(e.At), ErrTampered)
+}
+
+// Is makes the error match ErrTampered.
+func (e *TamperedError) Is(target error) bool { return target == ErrTampered }
+
+// By names the editor for a comment: their @login, or words for an editor
+// GitHub doesn't name.
+func (e *TamperedError) By() string {
+	if e.Editor == "" {
+		return "someone GitHub doesn't name"
+	}
+	return "@" + e.Editor
+}
 
 // AppWrote reports whether the comment is the daemon's own words: written
 // by the App, and edited by nobody else since. An edit whose editor GitHub

@@ -5,6 +5,7 @@ package forge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -60,7 +61,8 @@ type Review struct {
 }
 
 // PRComment is a comment on a pull request: on its conversation, or, with
-// Path set, on a line of its diff.
+// Path set, on a line of its diff. At is when it was written, or for one on
+// a line, when its review was submitted if that is later.
 type PRComment struct {
 	ID     int64
 	Author github.Author
@@ -147,25 +149,52 @@ const V1Label = "stage:"
 // left out, so one bad thread doesn't stop a pass. An issue with a v1 stage
 // label is left out too.
 func Nodes(ctx context.Context, f Forge, appSlug string) (map[int]*node.Node, []int, error) {
+	nodes, order, _, err := NodesAndTampered(ctx, f, appSlug)
+	return nodes, order, err
+}
+
+// Tampered is an open issue whose summary comment someone other than the
+// daemon edited last: FromSnapshot's error for it, and the snapshot it read.
+type Tampered struct {
+	Err  *node.TamperedError
+	Snap *github.Snapshot
+}
+
+// NodesAndTampered reads the open issues as Nodes does, and also returns,
+// in GitHub's order, those it left out because their summary comment was
+// edited by someone else, for the conversation loop to say so on
+// (docs/failures.md, Stalled nodes).
+func NodesAndTampered(ctx context.Context, f Forge, appSlug string) (map[int]*node.Node, []int, []Tampered, error) {
 	numbers, err := f.OpenIssues(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list the open issues: %w", err)
+		return nil, nil, nil, fmt.Errorf("list the open issues: %w", err)
 	}
 	nodes := map[int]*node.Node{}
 	var order []int
+	var tampered []Tampered
 	for _, num := range numbers {
-		n, err := Node(ctx, f, appSlug, num)
+		snap, err := f.Snapshot(ctx, num)
+		if err != nil {
+			logr.Errorf("read #%d: %v", num, err)
+			continue
+		}
+		v1 := slices.ContainsFunc(snap.Labels, func(l string) bool { return strings.HasPrefix(l, V1Label) })
+		n, err := node.FromSnapshot(snap, appSlug)
 		if err != nil {
 			logr.Errorf("%v", err)
+			var te *node.TamperedError
+			if errors.As(err, &te) && !v1 {
+				tampered = append(tampered, Tampered{Err: te, Snap: snap})
+			}
 			continue
 		}
-		if slices.ContainsFunc(n.Labels, func(l string) bool { return strings.HasPrefix(l, V1Label) }) {
+		if v1 {
 			continue
 		}
-		nodes[num] = n
+		nodes[num] = &n
 		order = append(order, num)
 	}
-	return nodes, order, nil
+	return nodes, order, tampered, nil
 }
 
 // Node reads one issue as a node.

@@ -319,7 +319,19 @@ func (f *Forge) Reviews(ctx context.Context, number int) ([]forge.Review, error)
 	return out, nil
 }
 
+// PRComments times a line comment by its review's submission when that is
+// later than its created_at: a comment drafted in a pending review is
+// created when drafted but seen only once the review is submitted, so
+// timed by its draft it could fall behind a record's seen
+// (docs/record.md, Rules).
 func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, error) {
+	submitted := map[int64]time.Time{}
+	for r, err := range f.Client.PullRequests.ListReviewsIter(ctx, f.Owner, f.Repo, number, &gogithub.ListOptions{PerPage: 100}) {
+		if err != nil {
+			return nil, fmt.Errorf("list the reviews of %s: %w", f.at(number), err)
+		}
+		submitted[r.GetID()] = r.GetSubmittedAt().Time
+	}
 	var out []forge.PRComment
 	var nodes []string
 	iopts := &gogithub.IssueListCommentsOptions{}
@@ -337,7 +349,11 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 		if err != nil {
 			return nil, fmt.Errorf("list the review comments of %s: %w", f.at(number), err)
 		}
-		out = append(out, forge.PRComment{ID: c.GetID(), Author: author(c.GetUser()), Body: c.GetBody(), At: c.GetCreatedAt().Time, Path: c.GetPath()})
+		at := c.GetCreatedAt().Time
+		if s := submitted[c.GetPullRequestReviewID()]; s.After(at) {
+			at = s
+		}
+		out = append(out, forge.PRComment{ID: c.GetID(), Author: author(c.GetUser()), Body: c.GetBody(), At: at, Path: c.GetPath()})
 		nodes = append(nodes, c.GetNodeID())
 	}
 	edits, err := f.lastEdits(ctx, number, nodes)

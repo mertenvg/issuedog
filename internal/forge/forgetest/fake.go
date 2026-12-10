@@ -121,6 +121,16 @@ func (f *Fake) Rewrite(comment int64, login, body string) {
 	}
 }
 
+// Delete deletes a comment, as a human would.
+func (f *Fake) Delete(comment int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, is := range f.issues {
+		is.Comments = slices.DeleteFunc(is.Comments, func(c github.Comment) bool { return c.ID == comment })
+	}
+	f.tick()
+}
+
 // ThumbBody and ThumbComment add a 👍 as login.
 func (f *Fake) ThumbBody(number int, login string) { f.react(fmt.Sprintf("body:%d", number), login) }
 func (f *Fake) ThumbComment(comment int64, login string) {
