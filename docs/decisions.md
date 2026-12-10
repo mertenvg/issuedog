@@ -349,3 +349,11 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      A pull request merged into the other branch stays stalled: the leaf's change isn't on the base branch, so finishing the leaf would claim what isn't so.
      One that was merged there before a pass saw it open is left alone without a word, as one closed there is.
      Why: nobody reads the log, and the leaf waited in silence.
+
+## Retries
+
+128. **A GraphQL query that GitHub answers with 502, 503 or 504 is tried again**, with the same waits as a REST read (extends decision 112).
+     GitHub answered #1362's snapshot with a 504 on the live run, and `forge.NodesAndTampered` skipped the issue for that pass, though the query reads only.
+     A mutation is never sent twice. All GraphQL goes to one path with POST, so the retry transport tells them apart by the operation at the start of the request's document: `query`, or `{` for the shorthand form, after white space and comments. Anything else, a body it can't read or decode included, is sent once.
+     The body is read again for each try, so a repeated query sends what the first did. A query that still fails after the last wait returns its error as before, and the issue is skipped for that pass.
+     To undo: drop the `/graphql` case from `repeatable` in `internal/github/retry.go`.

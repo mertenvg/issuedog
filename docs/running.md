@@ -74,8 +74,8 @@ It is for looking at v2's decisions on a live repo before trusting it with one.
 
 ## Rate limits and outages
 
-A read that GitHub answers with 502, 503 or 504 is tried again after 1, 3 and 8 seconds.
-A write is never sent twice: a pass that fails on one is taken again from what GitHub then shows.
+A REST read, a GraphQL query and the minting of an installation token that GitHub answers with 502, 503 or 504 are tried again after 1, 3 and 8 seconds.
+A write and a GraphQL mutation are never sent twice: a pass that fails on one is taken again from what GitHub then shows.
 
 Each pass lists the open issues in one request.
 A thread is read again only when its issue's `updated_at` moved, or the daemon wrote to it.
