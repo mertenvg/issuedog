@@ -111,3 +111,8 @@ A wrong `approve` starts work nobody agreed to, so when in doubt it is never `ap
   Each has a `title`, an `outcome`, a `done_when` list, `paths`, and `after`: the titles of the siblings that must merge first.
 
 Write plainly, for a reader in a hurry.
+
+## Adoption
+
+`adopt` names a collaborator's comment that is among this turn's new events, or `node` for a waiting node.
+When an owner or codeowner agrees with a collaborator's comment from an earlier turn, the agreement is their own input: decide on it as if they had written the suggestion themselves, and put their event in `based_on`.
