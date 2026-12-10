@@ -1,6 +1,7 @@
 package node
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -201,4 +202,59 @@ func TestFromSnapshotNewNodeAndBrokenSummary(t *testing.T) {
 	s.Comments = []github.Comment{{ID: 9, Author: app, Body: "<!-- issuedog:node step=nowhere rev=1 scope=own -->"}}
 	_, err = FromSnapshot(s, slug)
 	is.Err(t, err, "comment 9")
+}
+
+func TestFromSnapshotTamperedSummary(t *testing.T) {
+	s := snapshot(t, Summary{Record: NewRecord(ScopeOwn, t0)})
+	at := t0.Add(8 * time.Minute)
+	s.Comments[1].Edit = github.Edit{By: alice, At: at}
+	_, err := FromSnapshot(s, slug)
+	is.ErrIs(t, err, ErrTampered)
+	var te *TamperedError
+	is.True(t, errors.As(err, &te))
+	is.Equal(t, TamperedError{Issue: 4, Comment: 2, Editor: "alice", At: at}, *te)
+	is.Err(t, err, "#4", "summary comment 2", "@alice", "2026-12-10T09:08:00Z")
+
+	s.Comments[1].Edit = github.Edit{At: at}
+	_, err = FromSnapshot(s, slug)
+	is.ErrIs(t, err, ErrTampered)
+	is.Err(t, err, "someone GitHub doesn't name")
+
+	s.Comments[1].Edit = github.Edit{By: app, At: at}
+	_, err = FromSnapshot(s, slug)
+	is.NoErr(t, err, "the daemon's own edit is no tampering")
+}
+
+func TestStalledMarkers(t *testing.T) {
+	m, err := StalledMarker(OnTampered, 42, []string{"olga", "carl"})
+	is.NoErr(t, err)
+	is.Equal(t, "<!-- issuedog:stalled asked=olga,carl comment=42 on=tampered -->", m)
+	other, err := StalledMarker(OnTampered, 7, []string{"bob"})
+	is.NoErr(t, err)
+	none, err := StalledMarker(OnTampered, 8, nil)
+	is.NoErr(t, err)
+
+	comments := []github.Comment{
+		{ID: 1, Author: alice, Body: "Forged. " + other},
+		{ID: 2, Author: app, Body: "Stopped. " + m},
+		{ID: 3, Author: app, Body: "Stopped. " + none},
+	}
+	asked, ok := Stalled(comments, slug, OnTampered, 42)
+	is.True(t, ok)
+	is.Equal(t, []string{"olga", "carl"}, asked)
+	asked, ok = Stalled(comments, slug, OnTampered, 8)
+	is.True(t, ok)
+	is.Len(t, 0, asked)
+	_, ok = Stalled(comments, slug, OnTampered, 7)
+	is.False(t, ok, "a marker anyone else wrote isn't read")
+	_, ok = Stalled(comments, slug, "unlisted", 42)
+	is.False(t, ok)
+
+	comments[1].Edit = github.Edit{By: alice, At: t0}
+	_, ok = Stalled(comments, slug, OnTampered, 42)
+	is.False(t, ok, "nor one in a comment of the daemon's that someone else edited")
+
+	comments[1].Edit = github.Edit{}
+	n := Node{Thread: append(comments, github.Comment{ID: 4, Author: app, Body: other}), appSlug: slug}
+	is.Equal(t, []string{"olga", "carl", "bob"}, n.TamperedAsked())
 }

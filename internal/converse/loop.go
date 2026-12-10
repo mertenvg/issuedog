@@ -89,11 +89,16 @@ func (l *Loop) Pass(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("conversation pass: %w", err)
 	}
 	upTo := l.Forge.Now().Add(-l.Settle)
-	nodes, numbers, err := forge.Nodes(ctx, l.Forge, l.AppSlug)
+	nodes, numbers, tampered, err := forge.NodesAndTampered(ctx, l.Forge, l.AppSlug)
 	if err != nil {
 		return 0, fmt.Errorf("conversation pass: %w", err)
 	}
 	p := &pass{Loop: l, roles: roles, nodes: nodes, upTo: upTo}
+	for _, t := range tampered {
+		if err := p.stallTampered(ctx, t); err != nil {
+			logr.Errorf("conversation pass: #%d: %v", t.Snap.Number, err)
+		}
+	}
 	var work []*job
 	for _, num := range numbers {
 		j, err := p.prepare(ctx, p.nodes[num])
@@ -179,6 +184,7 @@ func (p *pass) prepare(ctx context.Context, n *node.Node) (*job, error) {
 		if err != nil || !ok {
 			return nil, err
 		}
+		var add, remove []string
 		if rec.Waiting {
 			// A node that waits needs an owner, and gets no turn of its
 			// own to say so.
@@ -186,12 +192,23 @@ func (p *pass) prepare(ctx context.Context, n *node.Node) (*job, error) {
 			if err != nil {
 				return nil, err
 			}
-			if err := p.Forge.Assign(ctx, n.Number, owners, nil); err != nil {
+			add = owners
+		}
+		// A node that starts over because its tampered summary comment was
+		// deleted lets go of the people the daemon assigned for that.
+		for _, l := range n.TamperedAsked() {
+			if slices.Contains(n.Assignees, l) && !slices.Contains(add, l) {
+				remove = append(remove, l)
+			}
+		}
+		if len(add)+len(remove) > 0 {
+			if err := p.Forge.Assign(ctx, n.Number, add, remove); err != nil {
 				return nil, fmt.Errorf("assign: %w", err)
 			}
-			rec.Asked = owners
-			n.Assignees = append(n.Assignees, owners...)
+			n.Assignees = slices.DeleteFunc(n.Assignees, func(l string) bool { return slices.Contains(remove, l) })
+			n.Assignees = append(n.Assignees, add...)
 		}
+		rec.Asked = add
 		n.Summary = node.Summary{Record: rec}
 		body, err := n.Summary.Render()
 		if err != nil {
@@ -267,6 +284,44 @@ func (p *pass) tidy(ctx context.Context, n *node.Node) error {
 	}
 	if err := p.Forge.Label(ctx, n.Number, add, remove); err != nil {
 		return fmt.Errorf("label: %w", err)
+	}
+	return nil
+}
+
+// stallTampered says on an issue whose summary comment someone else edited
+// last that the daemon has stopped working on it, and assigns the owners:
+// once per tampered comment, which the comment's marker names. Nothing else
+// is done to the issue, and the tampered comment is never edited
+// (docs/failures.md, Stalled nodes).
+func (p *pass) stallTampered(ctx context.Context, t forge.Tampered) error {
+	if _, ok := node.Stalled(t.Snap.Comments, p.AppSlug, node.OnTampered, t.Err.Comment); ok {
+		return nil
+	}
+	owners, err := p.roles.Owners(ctx)
+	if err != nil {
+		return err
+	}
+	owners = slices.Sorted(slices.Values(owners))
+	var add []string
+	for _, l := range owners {
+		if !slices.Contains(t.Snap.Assignees, l) {
+			add = append(add, l)
+		}
+	}
+	if len(add) > 0 {
+		if err := p.Forge.Assign(ctx, t.Snap.Number, add, nil); err != nil {
+			return fmt.Errorf("assign: %w", err)
+		}
+	}
+	m, err := node.StalledMarker(node.OnTampered, t.Err.Comment, owners)
+	if err != nil {
+		return err
+	}
+	body := fmt.Sprintf("I've stopped working on this issue. My [summary comment](#issuecomment-%d) was last edited by %s on %s, not by me, so I can't trust the record it holds.\n\n"+
+		"To put it right, delete that comment. I'll then write a new summary and start this issue over from Discuss, reading the whole thread again.\n\n%s",
+		t.Err.Comment, t.Err.By(), t.Err.At.UTC().Format("2006-01-02 15:04 UTC"), m)
+	if _, err := p.Forge.Comment(ctx, t.Snap.Number, body); err != nil {
+		return fmt.Errorf("comment: %w", err)
 	}
 	return nil
 }
