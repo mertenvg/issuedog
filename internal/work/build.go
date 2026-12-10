@@ -11,6 +11,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/node"
+	"github.com/mertenvg/issuedog/internal/verify"
 )
 
 // build is one build pass on a leaf, under the node's lock: implement,
@@ -57,9 +58,13 @@ func (l *Loop) build(ctx context.Context, number int, nodes map[int]*node.Node) 
 	parent := parentView(n, nodes)
 	id := l.NewID()
 
+	review, err := l.reviewText(ctx, rec.PR)
+	if err != nil {
+		return err
+	}
 	raw, head, err := l.Bench.Run(ctx, Run{
 		ID: id + "-build", Kind: BuildRun, Start: start, Target: base,
-		Prompt: buildPrompt(n, parent, set.Commands, lastFindings(n), "", merge),
+		Prompt: buildPrompt(n, parent, set.Commands, lastFindings(n), review, merge),
 		System: BuildSystem, Schema: BuildSchema,
 	})
 	if stop, err := halted(ctx, err); stop {
@@ -97,13 +102,7 @@ func (l *Loop) build(ctx context.Context, number int, nodes map[int]*node.Node) 
 	if err != nil {
 		return fmt.Errorf("verify commands: %w", err)
 	}
-	var failed []string
-	for _, r := range results {
-		if f := r.Failure(); f != "" {
-			out := strings.ReplaceAll(strings.TrimSpace(r.Output), "```", "'''")
-			failed = append(failed, fmt.Sprintf("`%s`: %s\n\n```\n%s\n```", r.Command, f, out))
-		}
-	}
+	failed := failures(results)
 	if len(failed) > 0 {
 		return l.fail(ctx, n, set, "The verify commands failed:\n\n"+strings.Join(failed, "\n\n"))
 	}
@@ -127,6 +126,94 @@ func (l *Loop) build(ctx context.Context, number int, nodes map[int]*node.Node) 
 	}
 
 	return l.open(ctx, n, nodes, set, base, head, branch, report, verdict)
+}
+
+// reviewText is what humans said on the leaf's pull request, oldest first,
+// for the implementer of a rebuild; "" when it has none.
+func (l *Loop) reviewText(ctx context.Context, pr int) (string, error) {
+	if pr == 0 {
+		return "", nil
+	}
+	reviews, err := l.Forge.Reviews(ctx, pr)
+	if err != nil {
+		return "", fmt.Errorf("read the reviews of #%d: %w", pr, err)
+	}
+	comments, err := l.Forge.PRComments(ctx, pr)
+	if err != nil {
+		return "", fmt.Errorf("read the comments of #%d: %w", pr, err)
+	}
+	var parts []string
+	for _, r := range reviews {
+		if r.Author.Type == "User" && strings.TrimSpace(r.Body) != "" {
+			parts = append(parts, fmt.Sprintf("@%s (%s): %s", r.Author.Login, r.State, strings.TrimSpace(r.Body)))
+		}
+	}
+	for _, c := range comments {
+		if c.Author.Type != "User" {
+			continue
+		}
+		where := ""
+		if c.Path != "" {
+			where = " on `" + c.Path + "`"
+		}
+		parts = append(parts, fmt.Sprintf("@%s%s: %s", c.Author.Login, where, strings.TrimSpace(c.Body)))
+	}
+	return clip(strings.Join(parts, "\n\n")), nil
+}
+
+// recheck runs the verify commands on a pull request's head after the merge
+// queue merged the base branch into it. The change itself is the one the
+// verifier and the human saw, so only the commands run again.
+func (l *Loop) recheck(ctx context.Context, number int) error {
+	n, err := forge.Node(ctx, l.Forge, l.AppSlug, number)
+	if err != nil {
+		return err
+	}
+	rec := &n.Summary.Record
+	if rec.Step != node.Review || rec.Covers == "" || rec.Covers == rec.Passed {
+		return nil
+	}
+	set, err := l.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	if err := l.Bench.Sync(ctx); err != nil {
+		return fmt.Errorf("sync: %w", err)
+	}
+	branch := Branch(n.Number, n.Title)
+	tip, ok, err := l.Bench.Tip(ctx, branch)
+	if err != nil {
+		return fmt.Errorf("the branch %s: %w", branch, err)
+	}
+	if !ok || tip != rec.Covers {
+		return nil // the branch moved again; the merge queue sorts it out
+	}
+	results, err := l.Bench.Check(ctx, l.NewID()+"-check", tip, set.Commands)
+	if stop, err := halted(ctx, err); stop {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("verify commands: %w", err)
+	}
+	if failed := failures(results); len(failed) > 0 {
+		// The base branch moved, so the count of passes starts again.
+		rec.Attempt = 1
+		return l.fail(ctx, n, set, "After the base branch was merged in, the verify commands failed:\n\n"+strings.Join(failed, "\n\n"))
+	}
+	rec.Passed = tip
+	return l.save(ctx, n)
+}
+
+// failures are the failed commands' reports, each with its output.
+func failures(results []verify.CommandResult) []string {
+	var failed []string
+	for _, r := range results {
+		if f := r.Failure(); f != "" {
+			out := strings.ReplaceAll(strings.TrimSpace(r.Output), "```", "'''")
+			failed = append(failed, fmt.Sprintf("`%s`: %s\n\n```\n%s\n```", r.Command, f, out))
+		}
+	}
+	return failed
 }
 
 // halted reports whether a pass must end without writing: it was cancelled,

@@ -16,15 +16,12 @@ Its plan is covered by the parent's approval, since it adds no scope.
 
 ## A broken base branch
 
-When the verify commands fail on the base branch after a merge, the daemon:
+The daemon merges a pull request only when its branch holds the base branch's tip and the verify commands passed on that head.
+The merge therefore can't break the base branch: the commit it writes has the tree that was checked.
 
-1. stops merging;
-2. opens a sub-issue under the parent of the leaf whose merge broke it, or reopens that leaf when it is a root;
-3. marks the sub-issue urgent, so it is built and merged first;
-4. starts merging again once the verify commands pass on the base branch.
-
-If the base branch was already broken before that merge, the sub-issue goes under the conversation whose merge first broke it, as far back as the daemon can tell.
-If it can't tell, the daemon opens the sub-issue under the latest merged leaf's parent and says so.
+The base branch can still break when someone pushes to it or merges into it outside the daemon.
+The next leaf to be built or brought up to date then fails its verify commands, and its findings show the failure.
+The daemon doesn't look for the push that caused it; the human who is assigned after the failed passes decides what to do.
 
 ## Follow-ups
 

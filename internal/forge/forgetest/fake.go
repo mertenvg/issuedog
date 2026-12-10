@@ -39,6 +39,12 @@ type Fake struct {
 	nextID    int64
 	reactions map[string][]github.Reaction // by "body:N" or "comment:ID"
 	prs       map[int]*forge.PR
+	reviews   map[int][]forge.Review
+	prNotes   map[int][]forge.PRComment
+	// Refuse makes Merge refuse a pull request, as branch protection would.
+	Refuse map[int]bool
+	// Deleted are the branches DeleteBranch removed.
+	Deleted []string
 	// Log lists the writes made through the Forge, such as "comment #3".
 	Log []string
 	// Fail, when set, fails the write whose log line it returns an error
@@ -50,7 +56,7 @@ type Fake struct {
 func New(appSlug string) *Fake {
 	return &Fake{
 		App: appSlug, Clock: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC),
-		issues: map[int]*Issue{}, prs: map[int]*forge.PR{}, reactions: map[string][]github.Reaction{}, nextID: 100,
+		issues: map[int]*Issue{}, prs: map[int]*forge.PR{}, reviews: map[int][]forge.Review{}, prNotes: map[int][]forge.PRComment{}, Refuse: map[int]bool{}, reactions: map[string][]github.Reaction{}, nextID: 100,
 	}
 }
 
@@ -402,4 +408,67 @@ func (f *Fake) SetPR(number int, change func(*forge.PR)) {
 	defer f.mu.Unlock()
 	change(f.prs[number])
 	f.tick()
+}
+
+// Review submits a review as login, a human, on the pull request's current
+// head, and returns its ID.
+func (f *Fake) Review(pr int, login, state, body string) int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextID++
+	f.reviews[pr] = append(f.reviews[pr], forge.Review{
+		ID: f.nextID, Author: user(login), State: state, Commit: f.prs[pr].HeadSHA, At: f.tick(), Body: body,
+	})
+	return f.nextID
+}
+
+// Note comments on a pull request as login, a human: on a line of path, or
+// on the conversation when path is "".
+func (f *Fake) Note(pr int, login, path, body string) int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextID++
+	f.prNotes[pr] = append(f.prNotes[pr], forge.PRComment{ID: f.nextID, Author: user(login), Body: body, At: f.tick(), Path: path})
+	return f.nextID
+}
+
+func (f *Fake) Reviews(_ context.Context, number int) ([]forge.Review, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.reviews[number]), nil
+}
+
+func (f *Fake) PRComments(_ context.Context, number int) ([]forge.PRComment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.prNotes[number]), nil
+}
+
+func (f *Fake) Merge(_ context.Context, number int, sha string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pr, ok := f.prs[number]
+	switch {
+	case !ok:
+		return fmt.Errorf("pull request #%d: not found", number)
+	case f.Refuse[number] || !pr.Open:
+		return fmt.Errorf("merge #%d: %w", number, github.ErrNotMergeable)
+	case pr.HeadSHA != sha:
+		return fmt.Errorf("merge #%d: %w", number, github.ErrHeadMoved)
+	}
+	if err := f.write("merge #%d at %s", number, sha); err != nil {
+		return err
+	}
+	pr.Open, pr.Merged, pr.ClosedAt = false, true, f.tick()
+	return nil
+}
+
+func (f *Fake) DeleteBranch(_ context.Context, branch string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.write("delete branch %s", branch); err != nil {
+		return err
+	}
+	f.Deleted = append(f.Deleted, branch)
+	return nil
 }

@@ -31,6 +31,36 @@ type PR struct {
 	Body    string
 	Open    bool
 	Merged  bool
+	// ClosedAt is when it closed or merged; zero while it is open.
+	ClosedAt time.Time
+}
+
+// Review states, as GitHub names them, in lower case.
+const (
+	Approved         = "approved"
+	ChangesRequested = "changes_requested"
+	Commented        = "commented"
+)
+
+// Review is one submitted review of a pull request.
+type Review struct {
+	ID     int64
+	Author github.Author
+	State  string
+	// Commit is the commit the review was given on.
+	Commit string
+	At     time.Time
+	Body   string
+}
+
+// PRComment is a comment on a pull request: on its conversation, or, with
+// Path set, on a line of its diff.
+type PRComment struct {
+	ID     int64
+	Author github.Author
+	Body   string
+	At     time.Time
+	Path   string
 }
 
 // Forge reads and writes one repo's issues. Every write is the daemon's own
@@ -76,6 +106,17 @@ type Forge interface {
 	OpenPR(ctx context.Context, head, base, title, body string) (int, error)
 	PR(ctx context.Context, number int) (PR, error)
 	EditPR(ctx context.Context, number int, title, body string) error
+	// Reviews lists a pull request's submitted reviews, oldest first, and
+	// PRComments its comments, both kinds, oldest first.
+	Reviews(ctx context.Context, number int) ([]Review, error)
+	PRComments(ctx context.Context, number int) ([]PRComment, error)
+	// Merge squash-merges a pull request whose head is still sha, with the
+	// pull request's title as the commit's subject. GitHub refusing it,
+	// as for a missing approval or a failing required check, is an error
+	// matching github.ErrNotMergeable.
+	Merge(ctx context.Context, number int, sha string) error
+	// DeleteBranch deletes a branch; one that is gone already is no error.
+	DeleteBranch(ctx context.Context, branch string) error
 }
 
 // Nodes reads every open issue as a node, and returns them by number with

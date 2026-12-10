@@ -3,8 +3,10 @@ package converse
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/mertenvg/issuedog/internal/authority"
+	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/interpret"
 	"github.com/mertenvg/issuedog/internal/node"
@@ -86,6 +88,11 @@ func (p *pass) gather(ctx context.Context, n *node.Node) ([]interpret.Said, erro
 			}
 		}
 	}
+	if rec.PR != 0 {
+		if err := p.pullRequest(ctx, rec.PR, add, &out); err != nil {
+			return nil, err
+		}
+	}
 	// The newest collaborator comments, for an adoption by 👍.
 	shown := 0
 	for i := len(thread) - 1; i >= 0 && shown < AdoptableShown; i-- {
@@ -141,4 +148,53 @@ func (p *pass) childrenDone(ctx context.Context, n *node.Node) (bool, error) {
 		return false, nil
 	}
 	return closed > 0, nil
+}
+
+// pullRequest adds what happened on a leaf's pull request: each review that
+// says something or asks for changes, each comment, and its closing without
+// a merge. A bare approval is the merge queue's to read, not Claude's
+// (docs/v2/merging.md, Approval).
+func (p *pass) pullRequest(ctx context.Context, number int, add func(node.Event) error, out *[]interpret.Said) error {
+	pr, err := p.Forge.PR(ctx, number)
+	if err != nil {
+		return fmt.Errorf("read pull request #%d: %w", number, err)
+	}
+	reviews, err := p.Forge.Reviews(ctx, number)
+	if err != nil {
+		return fmt.Errorf("read the reviews of #%d: %w", number, err)
+	}
+	for _, r := range reviews {
+		if r.Author.Type != "User" || (strings.TrimSpace(r.Body) == "" && r.State != forge.ChangesRequested) {
+			continue
+		}
+		e := node.Event{ID: node.ReviewID(r.ID), Kind: node.Reviewed, Author: r.Author.Login, Time: r.At, Text: r.Body, State: r.State}
+		if err := add(e); err != nil {
+			return err
+		}
+	}
+	comments, err := p.Forge.PRComments(ctx, number)
+	if err != nil {
+		return fmt.Errorf("read the comments of #%d: %w", number, err)
+	}
+	for _, c := range comments {
+		if c.Author.Type != "User" {
+			continue
+		}
+		e := node.Event{ID: node.CommentID(c.ID), Kind: node.Commented, Author: c.Author.Login, Time: c.At, Text: c.Body}
+		if c.Path != "" {
+			e.ID, e.Kind, e.Text = node.ReviewCommentID(c.ID), node.ReviewCommented, "On `"+c.Path+"`: "+c.Body
+		}
+		if err := add(e); err != nil {
+			return err
+		}
+	}
+	if !pr.Open && !pr.Merged {
+		// GitHub doesn't say here who closed it, and it needs no authority:
+		// Claude is only told, and asks what to do.
+		*out = append(*out, interpret.Said{Role: authority.Collaborator, Event: node.Event{
+			ID: node.PRID(number), Kind: node.PRClosed, Author: "someone", Time: pr.ClosedAt,
+			Text: fmt.Sprintf("Pull request #%d was closed without being merged.", number),
+		}})
+	}
+	return nil
 }

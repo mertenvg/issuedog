@@ -76,6 +76,10 @@ type Record struct {
 	// branch that last passed the verify commands and the verifier.
 	PR     int
 	Passed string
+	// Covers is the commit of the leaf's branch that the pull request's
+	// approval covers: the one it was given on, or the clean update of it
+	// that the daemon made since (docs/v2/merging.md).
+	Covers string
 	// Attempt counts the build passes made for the current revision, and
 	// Fails the runs that failed in a row.
 	Attempt int
@@ -134,6 +138,7 @@ func (r Record) Marker() (string, error) {
 	set("seen_ids", strings.Join(r.SeenIDs, ","))
 	num("pr", r.PR)
 	set("passed", r.Passed)
+	set("covers", r.Covers)
 	num("attempt", r.Attempt)
 	num("fails", r.Fails)
 	flag("urgent", r.Urgent)
@@ -222,6 +227,7 @@ func ParseRecord(m github.Marker) (Record, error) {
 		return Record{}, err
 	}
 	r.Passed = m.Fields["passed"]
+	r.Covers = m.Fields["covers"]
 	if r.Attempt, err = num("attempt"); err != nil {
 		return Record{}, err
 	}
