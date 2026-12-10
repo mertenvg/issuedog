@@ -69,9 +69,17 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 # the daemon. NET_ADMIN is for the firewall the daemon puts around its runs.
 DOCKER_RUN = docker run --cap-add NET_ADMIN --env-file $(ENV_FILE) -v issuedog-state:/state
 
-define need_env
-	@test -f $(ENV_FILE) || { echo "$(ENV_FILE) is missing: it holds the daemon's settings (docs/running.md, Running the image)"; exit 1; }
-endef
+# Fails before anything is built when the settings file is missing.
+.PHONY: need-env
+need-env:
+	@test -f $(ENV_FILE) || { \
+		echo "$(ENV_FILE) is missing. Create it with the daemon's settings, one NAME=value per line, no quotes:"; \
+		echo "  ISSUEDOG_REPO=owner/name"; \
+		echo "  ISSUEDOG_APP_ID=..."; \
+		echo "  ISSUEDOG_INSTALLATION_ID=..."; \
+		echo "  CLAUDE_CODE_OAUTH_TOKEN=...   (or ANTHROPIC_API_KEY=...)"; \
+		echo "See docs/running.md, Running the image."; \
+		exit 1; }
 
 # Builds the image as $(RUN_IMAGE), with this checkout's version in it.
 image:
@@ -80,8 +88,7 @@ image:
 # Builds the image and makes a shadow run in the foreground: it logs what the
 # daemon would do and writes nothing to GitHub. Ctrl-C ends it. Each turn is a
 # real run of Claude, so limit it: make shadow ISSUES=12,15
-shadow: image
-	$(need_env)
+shadow: need-env image
 	$(DOCKER_RUN) --rm --name issuedog-shadow -v issuedog-shadow-work:/work $(RUN_IMAGE) \
 		-shadow $(if $(ISSUES),-issues $(ISSUES))
 
@@ -90,8 +97,7 @@ shadow: image
 # when Docker itself starts. A daemon that is running already is stopped
 # first and replaced. Follow it with: docker logs -f issuedog
 # Stop it with: docker stop issuedog
-run: image
-	$(need_env)
+run: need-env image
 	@if docker container inspect issuedog >/dev/null 2>&1; then \
 		echo "replacing the running issuedog container"; \
 		docker stop issuedog >/dev/null && docker rm issuedog >/dev/null; \
