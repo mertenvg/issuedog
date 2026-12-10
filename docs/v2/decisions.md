@@ -244,8 +244,8 @@ I checked each against the code. They held; one I left as it is (93), and one is
 92. **Dropping a node cancels a running build of each sub-issue before it closes it.**
 93. **Not changed: an approval rests on which events Claude cites** (`based_on`).
     The code checks who wrote the cited events and when, not that they mean approval; that reading is the interpreter's job, tested by the replay harness.
-94. **Known gap: a dropped leaf's open pull request stays open.**
-    The daemon never merges it, since the leaf is closed; a human closes it.
+94. **A dropped leaf's open pull request is closed and its branch deleted**, with a comment that says why (fixed after the owner's review of the known gaps; it was a gap at first).
+    A human closing a leaf by hand on GitHub still leaves its pull request open.
 
 ## After a second review, of the fixes and of state parsing
 
@@ -272,4 +272,4 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
 107. **Known gap: an edit to a pull-request comment or review isn't attributed to its editor.**
     REST doesn't name the editor. Someone with write access could reword an owner's review comment, and the implementer would follow it.
     Why I left it: that person can push to the branch already, and the merge still needs an owner's or codeowner's approval of the exact head.
-108. **Known gap: a stop written while the merge queue is merging the same leaf can lose by seconds**; the merge call isn't preceded by a re-read of the record.
+108. **The merge queue reads a leaf's record once more, under its lock, just before it merges**, so a stop or a revision written during the pass wins (fixed after the owner's review of the known gaps; it was a gap at first).

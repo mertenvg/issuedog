@@ -362,7 +362,22 @@ func (q *Queue) merge(ctx context.Context, c *cand) (bool, error) {
 		return false, nil
 	}
 	defer q.Locks.Unlock(c.n.Number)
-	err := q.Forge.Merge(ctx, c.pr.Number, c.pr.HeadSHA)
+	// A merge can't be taken back, so the record is read once more under
+	// the lock: a stop or a revision written since the pass read the leaf
+	// wins, and the next pass decides again.
+	now, err := forge.Node(ctx, q.Forge, q.AppSlug, c.n.Number)
+	if err != nil {
+		return false, err
+	}
+	was, err1 := c.n.Summary.Record.Marker()
+	is, err2 := now.Summary.Record.Marker()
+	if err := errors.Join(err1, err2); err != nil {
+		return false, err
+	}
+	if was != is || now.Closed {
+		return false, nil
+	}
+	err = q.Forge.Merge(ctx, c.pr.Number, c.pr.HeadSHA)
 	if errors.Is(err, github.ErrNotMergeable) || errors.Is(err, github.ErrHeadMoved) {
 		logr.Infof("merge pass: GitHub won't merge #%d for #%d yet: %v", c.pr.Number, c.n.Number, err)
 		return false, nil

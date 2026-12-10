@@ -109,6 +109,9 @@ type Forge interface {
 	OpenPR(ctx context.Context, head, base, title, body string) (int, error)
 	PR(ctx context.Context, number int) (PR, error)
 	EditPR(ctx context.Context, number int, title, body string) error
+	// ClosePR closes a pull request without merging it. One that is
+	// closed already is no error.
+	ClosePR(ctx context.Context, number int) error
 	// Reviews lists a pull request's submitted reviews, oldest first, and
 	// PRComments its comments, both kinds, oldest first.
 	Reviews(ctx context.Context, number int) ([]Review, error)

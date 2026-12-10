@@ -272,6 +272,12 @@ func (f *Forge) EditPR(ctx context.Context, number int, title, body string) erro
 	return err
 }
 
+func (f *Forge) ClosePR(ctx context.Context, number int) error {
+	state := "closed"
+	_, err := f.Client.UpdatePullRequest(ctx, f.Owner, f.Repo, number, nil, nil, &state)
+	return err
+}
+
 func author(u *gogithub.User) github.Author {
 	return github.Author{Login: u.GetLogin(), Type: u.GetType()}
 }

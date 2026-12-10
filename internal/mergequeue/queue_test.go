@@ -312,3 +312,23 @@ func TestADismissedReviewAndAMovedPullRequest(t *testing.T) {
 	is.False(t, w.pass())
 	is.False(t, w.f.Issue(n).Closed)
 }
+
+// A stop written after the pass read the leaf, and before its merge, wins.
+func TestAStopWrittenDuringThePassWins(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	n, pr := w.leaf("a", false, "a.go")
+	w.f.Review(pr, "olga", forge.Approved, "")
+	read, err := forge.Node(ctx, w.f, slug, n)
+	is.NoErr(t, err)
+	stopped := *read
+	stopped.Summary.Record.Stopped = true
+	body, err := stopped.Summary.Render()
+	is.NoErr(t, err)
+	is.NoErr(t, w.f.EditComment(ctx, read.SummaryID, body))
+
+	merged, err := w.q.merge(ctx, &cand{n: read, pr: w.pr(pr)})
+	is.NoErr(t, err)
+	is.False(t, merged)
+	is.False(t, w.pr(pr).Merged)
+}

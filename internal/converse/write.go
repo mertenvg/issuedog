@@ -115,6 +115,9 @@ func (p *pass) write(ctx context.Context, n *node.Node, c *change) error {
 			if err := p.closeDescendants(ctx, n.Number); err != nil {
 				return err
 			}
+			if err := p.retire(ctx, n); err != nil {
+				return err
+			}
 		}
 		n.Closed = true
 		if err := p.tidy(ctx, n); err != nil {
@@ -225,10 +228,40 @@ func (p *pass) dropChild(ctx context.Context, n *node.Node, number int) error {
 	if err := p.closeDescendants(ctx, number); err != nil {
 		return err
 	}
+	if err := p.retire(ctx, child); err != nil {
+		return err
+	}
 	if err := p.Forge.Close(ctx, number, false); err != nil {
 		return fmt.Errorf("close #%d: %w", number, err)
 	}
 	child.Closed = true
+	return nil
+}
+
+// retire closes the open pull request of a node that is being dropped, and
+// deletes its branch, so cancelled work can't be merged by mistake. The
+// caller has ended the node's build already.
+func (p *pass) retire(ctx context.Context, n *node.Node) error {
+	if n.IsNew() || n.Summary.Record.PR == 0 {
+		return nil
+	}
+	pr, err := p.Forge.PR(ctx, n.Summary.Record.PR)
+	if err != nil {
+		return fmt.Errorf("read pull request #%d: %w", n.Summary.Record.PR, err)
+	}
+	if !pr.Open {
+		return nil // merged or closed already; a merged branch is the merge queue's to delete
+	}
+	note := fmt.Sprintf("#%d was dropped, so I'm closing this without merging it.", n.Number)
+	if _, err := p.Forge.Comment(ctx, pr.Number, note); err != nil {
+		return fmt.Errorf("comment on pull request #%d: %w", pr.Number, err)
+	}
+	if err := p.Forge.ClosePR(ctx, pr.Number); err != nil {
+		return fmt.Errorf("close pull request #%d: %w", pr.Number, err)
+	}
+	if err := p.Forge.DeleteBranch(ctx, pr.Head); err != nil {
+		return fmt.Errorf("delete %s: %w", pr.Head, err)
+	}
 	return nil
 }
 
@@ -250,10 +283,16 @@ func (p *pass) closeDescendants(ctx context.Context, number int) error {
 		// request for an issue that is closed. Cancel returns once the
 		// build pass has let go of the node.
 		p.Locks.Cancel(c.Number)
+		child, known := p.nodes[c.Number]
+		if known {
+			if err := p.retire(ctx, child); err != nil {
+				return err
+			}
+		}
 		if err := p.Forge.Close(ctx, c.Number, false); err != nil {
 			return fmt.Errorf("close #%d: %w", c.Number, err)
 		}
-		if child, ok := p.nodes[c.Number]; ok {
+		if known {
 			child.Closed = true
 		}
 	}

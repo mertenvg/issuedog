@@ -419,6 +419,23 @@ func (f *Fake) EditPR(_ context.Context, number int, title, body string) error {
 	return nil
 }
 
+func (f *Fake) ClosePR(_ context.Context, number int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pr, ok := f.prs[number]
+	if !ok {
+		return fmt.Errorf("pull request #%d: not found", number)
+	}
+	if !pr.Open {
+		return nil
+	}
+	if err := f.write("close pull request #%d", number); err != nil {
+		return err
+	}
+	pr.Open, pr.ClosedAt = false, f.tick()
+	return nil
+}
+
 // SetPR changes a pull request as GitHub or a human would: its head's
 // commit, or whether it is open or merged.
 func (f *Fake) SetPR(number int, change func(*forge.PR)) {

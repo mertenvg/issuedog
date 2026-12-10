@@ -224,3 +224,28 @@ func TestAnOutcomeCheckACollaboratorIsBehindNeedsApproval(t *testing.T) {
 	is.Equal(t, node.Plan, r.Step)
 	is.Equal(t, 0, w.node(n).Summary.Agreement.Children[1].Number, "no sub-issue is opened yet")
 }
+
+// Dropping a node closes the open pull request of each leaf under it and
+// deletes its branch.
+func TestDroppingClosesTheLeafsPullRequest(t *testing.T) {
+	w, n := child(t)
+	ctx := context.Background()
+	pr, err := w.f.OpenPR(ctx, "issuedog/2-a", "main", "feat: a", "Closes #2")
+	is.NoErr(t, err)
+	nd := w.node(2)
+	nd.Summary.Record.PR = pr
+	body, err := nd.Summary.Render()
+	is.NoErr(t, err)
+	is.NoErr(t, w.f.EditComment(ctx, nd.SummaryID, body))
+
+	w.f.Say(n, "olga", "Close this, not needed.")
+	w.script(n, basedOnAll(interpret.Drop))
+	w.script(2, interpret.Decision{Decision: interpret.None})
+	w.pass()
+	is.True(t, w.f.Issue(2).Closed && w.f.Issue(2).NotPlanned)
+	got, err := w.f.PR(ctx, pr)
+	is.NoErr(t, err)
+	is.False(t, got.Open)
+	is.False(t, got.Merged)
+	is.Equal(t, []string{"issuedog/2-a"}, w.f.Deleted)
+}
