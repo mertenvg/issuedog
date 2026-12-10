@@ -63,6 +63,7 @@ func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	shadowRun := fs.Bool("shadow", false, "read the repo and log what the daemon would do, and write nothing")
 	only := fs.String("issues", "", "with -shadow: the only issues to look at, as numbers with commas between")
+	configBranch := fs.String("config-branch", "", "with -shadow: the branch to read .issuedog/config.yaml from, in place of the default branch")
 	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return printOut(stdout, usage+"\n")
 	} else if err != nil {
@@ -79,6 +80,11 @@ func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 	issues, err := parseIssues(*only)
 	if err == nil && len(issues) > 0 && !*shadowRun {
 		err = errors.New("-issues needs -shadow")
+	}
+	if err == nil && *configBranch != "" && !*shadowRun {
+		// The daemon itself takes its config from the default branch
+		// only: what is merged there was reviewed.
+		err = errors.New("-config-branch needs -shadow")
 	}
 	if err != nil {
 		logr.Errorf("issuedog: %v\n%s", err, usage)
@@ -103,7 +109,7 @@ func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 	logr.Infof("loaded the App key from %s", appKeyPath)
 	ctx, stop := notifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	d, err := startDaemon(ctx, set, key, cred, mode{shadow: *shadowRun, issues: issues})
+	d, err := startDaemon(ctx, set, key, cred, mode{shadow: *shadowRun, issues: issues, configBranch: *configBranch})
 	if err != nil && ctx.Err() != nil {
 		logr.Infof("stopping on a signal during startup: %v", err)
 		return 0
@@ -223,7 +229,8 @@ func parseIssues(list string) ([]int, error) {
 
 const usage = `usage:
   issuedog [-version]
-  issuedog -shadow [-issues 12,15]    log what the daemon would do; write nothing
+  issuedog -shadow [-issues 12,15] [-config-branch name]
+                                      log what the daemon would do; write nothing
   issuedog key import [-path file] < app-key.pem
   issuedog key check [-path file]     the file defaults to ` + appkey.DefaultPath
 

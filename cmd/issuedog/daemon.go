@@ -34,7 +34,10 @@ import (
 type daemon struct {
 	clone         *repo.Repo
 	defaultBranch string
-	access        authority.GitHub
+	// configBranch is the branch the config is read from: the default
+	// branch, except in a shadow run that names another.
+	configBranch string
+	access       authority.GitHub
 	// allow is network.allow as of startup.
 	allow []string
 
@@ -49,9 +52,10 @@ type daemon struct {
 }
 
 // config reads the config from the repo's default branch, as of the last
-// sync. base_branch defaults to that branch.
+// sync; a shadow run can name another branch. base_branch defaults to the
+// default branch.
 func (d *daemon) config(ctx context.Context) (*config.Config, error) {
-	cfg, err := config.Load(ctx, repo.On{Repo: d.clone, Branch: d.defaultBranch})
+	cfg, err := config.Load(ctx, repo.On{Repo: d.clone, Branch: d.configBranch})
 	if err != nil {
 		return nil, err
 	}
@@ -77,6 +81,10 @@ func (d *daemon) roster(ctx context.Context) (*authority.Roster, error) {
 type mode struct {
 	shadow bool
 	issues []int
+	// configBranch, in a shadow run, is the branch to read the config
+	// from in place of the default branch: for trying a config, such as a
+	// new version's, before it is merged.
+	configBranch string
 }
 
 // startDaemon runs the startup steps after the key check: the client, the
@@ -104,6 +112,10 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 	if d.defaultBranch == "" {
 		return nil, fmt.Errorf("%s/%s has no default branch", set.owner, set.name)
 	}
+	d.configBranch = d.defaultBranch
+	if m.shadow && m.configBranch != "" {
+		d.configBranch = m.configBranch
+	}
 	uid, err := agentCredential(agentUser)
 	if err != nil {
 		return nil, fmt.Errorf("looking up %s: %w", agentUser, err)
@@ -121,7 +133,7 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 	}
 	cfg, err := d.config(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("loading the config from %s: %w", d.defaultBranch, err)
+		return nil, fmt.Errorf("loading the config from %s: %w", d.configBranch, err)
 	}
 	if _, err := d.roster(ctx); err != nil {
 		return nil, fmt.Errorf("reading who may approve: %w", err)

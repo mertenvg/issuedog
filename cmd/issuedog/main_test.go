@@ -360,6 +360,16 @@ func TestRunShadow(t *testing.T) {
 	n := f.AddIssue("mertenvg", "Accounts", "Users need accounts.")
 	other := f.AddIssue("mertenvg", "Billing", "Users need invoices.")
 	f.ForgetWrites()
+	// The default branch still has another version's config, which this
+	// one can't read; the run takes its own from the branch "next".
+	remote, co := gitRemote("mertenvg", "issuedog"), filepath.Join(t.TempDir(), "co")
+	gitIn(t, t.TempDir(), "clone", "--quiet", remote, co)
+	gitIn(t, co, "push", "--quiet", "origin", "main:next")
+	if err := os.WriteFile(filepath.Join(co, ".issuedog", "config.yaml"), []byte("stages: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, co, "commit", "--quiet", "-am", "an old config")
+	gitIn(t, co, "push", "--quiet", "origin", "main")
 	bin := t.TempDir()
 	oldClaude := claudePath
 	t.Cleanup(func() { claudePath = oldClaude })
@@ -373,7 +383,9 @@ func TestRunShadow(t *testing.T) {
 	stop := logtest.CaptureTo(t, &logs, logr.All)
 	defer stop()
 	done := make(chan int, 1)
-	go func() { done <- run([]string{"-shadow", "-issues", fmt.Sprintf("#%d", n)}, daemonEnv, nil, io.Discard) }()
+	go func() {
+		done <- run([]string{"-shadow", "-issues", fmt.Sprintf("#%d", n), "-config-branch", "next"}, daemonEnv, nil, io.Discard)
+	}()
 	for deadline := time.Now().Add(20 * time.Second); !strings.Contains(logs.String(), "shadow: would add the labels node:discuss"); {
 		if time.Now().After(deadline) {
 			cancel()
