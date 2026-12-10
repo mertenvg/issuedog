@@ -82,6 +82,9 @@ func New(cfg Config) (*Client, error) {
 	if base == nil {
 		base = http.DefaultTransport
 	}
+	// Below everything else, so the App's own calls, the minting of
+	// tokens and every read get the same second chances.
+	base = retryUnavailable{next: base}
 	atr, err := ghinstallation.NewAppsTransport(base, cfg.AppID, cfg.Key)
 	if err != nil {
 		return nil, fmt.Errorf("github app %d installation %d: %w", cfg.AppID, cfg.InstallationID, err)

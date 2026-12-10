@@ -283,3 +283,5 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
 111. **A shadow run can read its config from a named branch** (`-config-branch`, `make shadow CONFIG_BRANCH=v2`).
      The owner's first shadow run stopped at startup: `main` still has v1's config, and v2 refuses unknown keys.
      Only a shadow run takes the flag; the daemon itself reads the default branch only, since what is merged there was reviewed.
+112. **A read that GitHub answers with 502, 503 or 504 is tried again**, after 1, 3 and 8 seconds, and so is the minting of an installation token.
+     The owner's shadow runs stopped twice at startup on such answers. A write is never sent twice.

@@ -72,7 +72,10 @@ It is for looking at v2's decisions on a live repo before trusting it with one.
   It is for trying a config before it is merged, and only a shadow run takes it: the daemon itself reads the default branch only.
   CODEOWNERS still comes from the base branch.
 
-## Rate limits
+## Rate limits and outages
+
+A read that GitHub answers with 502, 503 or 504 is tried again after 1, 3 and 8 seconds.
+A write is never sent twice: a pass that fails on one is taken again from what GitHub then shows.
 
 Each pass lists the open issues in one request.
 A thread is read again only when its issue's `updated_at` moved, or the daemon wrote to it.
