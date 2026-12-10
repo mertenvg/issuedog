@@ -56,6 +56,13 @@ type Loop struct {
 	MaxAttempts int
 	// Locks are the per-node locks shared with the work loop.
 	Locks *nodelock.Locks
+	// Settle is how far behind the forge's clock a pass stops reading: an
+	// event newer than that waits for the next pass. A pass reads a
+	// node's thread, reactions and pull request at different moments, and
+	// keeps one time up to which it has seen everything; without the
+	// margin, an event that one source showed could hide an older one
+	// that another source hadn't shown yet.
+	Settle time.Duration
 
 	// heldAsked remembers, for a node a build holds, the newest event
 	// Claude was already asked about, so a long build costs one run per
@@ -69,6 +76,8 @@ type pass struct {
 	*Loop
 	roles Roles
 	nodes map[int]*node.Node
+	// upTo is the time the pass reads up to, taken before its first read.
+	upTo time.Time
 }
 
 // Pass takes one turn on every node that has something new, oldest event
@@ -79,11 +88,12 @@ func (l *Loop) Pass(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("conversation pass: %w", err)
 	}
+	upTo := l.Forge.Now().Add(-l.Settle)
 	nodes, numbers, err := forge.Nodes(ctx, l.Forge, l.AppSlug)
 	if err != nil {
 		return 0, fmt.Errorf("conversation pass: %w", err)
 	}
-	p := &pass{Loop: l, roles: roles, nodes: nodes}
+	p := &pass{Loop: l, roles: roles, nodes: nodes, upTo: upTo}
 	var work []*job
 	for _, num := range numbers {
 		j, err := p.prepare(ctx, p.nodes[num])

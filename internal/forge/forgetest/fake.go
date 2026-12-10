@@ -106,6 +106,21 @@ func (f *Fake) comment(number int, author github.Author, body string) int64 {
 	return f.nextID
 }
 
+// Rewrite edits a comment as login, a human, whoever wrote it.
+func (f *Fake) Rewrite(comment int64, login, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, is := range f.issues {
+		for i := range is.Comments {
+			if is.Comments[i].ID == comment {
+				at := f.tick()
+				is.Comments[i].Body, is.Comments[i].UpdatedAt = body, at
+				is.Comments[i].Edit = github.Edit{By: user(login), At: at}
+			}
+		}
+	}
+}
+
 // ThumbBody and ThumbComment add a 👍 as login.
 func (f *Fake) ThumbBody(number int, login string) { f.react(fmt.Sprintf("body:%d", number), login) }
 func (f *Fake) ThumbComment(comment int64, login string) {
@@ -256,6 +271,7 @@ func (f *Fake) EditComment(_ context.Context, comment int64, body string) error 
 				// An edit by the App to its own comment doesn't move the
 				// thread's clock for anyone else.
 				is.Comments[i].Body = body
+				is.Comments[i].Edit = github.Edit{By: f.app(), At: f.Clock}
 				return nil
 			}
 		}

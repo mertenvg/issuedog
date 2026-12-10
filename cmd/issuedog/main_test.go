@@ -238,6 +238,12 @@ func thisRepo(t *testing.T) map[string]string {
 		t.Fatalf("this repo's config has no %q", allow)
 	}
 	files[".issuedog/config.yaml"] = strings.Replace(files[".issuedog/config.yaml"], allow, "allow: [example.com, api.anthropic.com,", 1)
+	// A short sleep, so a test's daemon takes its next pass soon.
+	const idle = "idle_sleep: 60s"
+	if !strings.Contains(files[".issuedog/config.yaml"], idle) {
+		t.Fatalf("this repo's config has no %q", idle)
+	}
+	files[".issuedog/config.yaml"] = strings.Replace(files[".issuedog/config.yaml"], idle, "idle_sleep: 20ms", 1)
 	return files
 }
 
@@ -296,6 +302,7 @@ func TestRunDaemon(t *testing.T) {
 			logr.Wait()
 			t.Fatalf("the daemon took no turn on #%d; logs:\n%s", n, logs.String())
 		}
+		f.Advance(time.Second) // a pass reads up to two seconds behind GitHub's clock
 		time.Sleep(20 * time.Millisecond)
 	}
 	cancel()
@@ -373,6 +380,7 @@ func TestRunShadow(t *testing.T) {
 			<-done
 			t.Fatalf("the shadow run took no turn; logs:\n%s", logs.String())
 		}
+		f.Advance(time.Second)
 		time.Sleep(20 * time.Millisecond)
 	}
 	cancel()

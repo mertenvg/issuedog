@@ -89,6 +89,13 @@ func (p *pass) turn(ctx context.Context, j *job) error {
 				// written, so the events are new again next pass.
 				return nil
 			}
+			// Authority first: a build is only cancelled for someone who
+			// may steer the node.
+			logins, _ := behind(t, d)
+			ok, _, err := p.roles.Allowed(ctx, d.Decision.Need(), logins, c.sum.Agreement.Paths)
+			if err != nil || !ok {
+				return err
+			}
 			p.Locks.Cancel(n.Number)
 		}
 		fresh, err := p.lock(ctx, n)
@@ -292,7 +299,10 @@ func (p *pass) failed(ctx context.Context, n *node.Node, cause error, locked boo
 	}
 	c := &change{sum: n.Summary}
 	c.sum.Record.Fails++
-	if c.sum.Record.Fails == p.MaxAttempts {
+	if c.sum.Record.Fails >= p.MaxAttempts {
+		// Past the limit a turn is only tried after a new comment, so
+		// this is said once for each such try, and the owners stay
+		// assigned.
 		owners, err := p.roles.Owners(ctx)
 		if err != nil {
 			return errors.Join(cause, err)

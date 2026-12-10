@@ -186,10 +186,10 @@ var errLimit = errors.New("the usage limit of Claude")
 // run made, taken into the bare clone. The checkout is removed afterwards.
 func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string, system, schema []byte) (raw []byte, head string, err error) {
 	b.gate.Lock()
-	open := b.Gate.Open(b.Now())
+	open, until := b.Gate.Open(b.Now()), b.Gate.OpenAt()
 	b.gate.Unlock()
 	if !open {
-		return nil, "", fmt.Errorf("%w: runs wait until %s", errLimit, b.Gate.OpenAt().Format(time.RFC3339))
+		return nil, "", fmt.Errorf("%w: runs wait until %s", errLimit, until.Format(time.RFC3339))
 	}
 	cfg, err := b.Config(ctx)
 	if err != nil {
@@ -240,9 +240,10 @@ func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string,
 	failed, text := outcome(raw)
 	b.gate.Lock()
 	limited := b.Gate.Observe(b.Now(), failed, text)
+	until = b.Gate.OpenAt()
 	b.gate.Unlock()
 	if limited {
-		return raw, "", fmt.Errorf("%w: run %s hit it; runs wait until %s", errLimit, id, b.Gate.OpenAt().Format(time.RFC3339))
+		return raw, "", fmt.Errorf("%w: run %s hit it; runs wait until %s", errLimit, id, until.Format(time.RFC3339))
 	}
 	if runErr != nil {
 		if stderr.Len() > 0 {

@@ -71,5 +71,10 @@ That way no text in the agreement can be mistaken for a section or a marker.
 - A change that touches only the open questions, a sub-issue's number, the status line or the record keeps the revision.
 - An event is new when its time is after `seen`, or equal to `seen` and not listed in `seen_ids`.
   An edited comment counts as a new event at the time of its edit.
+  Its words are then its editor's, not its first author's: anyone with write access can edit another's comment.
+- A summary comment that someone other than the daemon edited last is not read.
+  The daemon leaves that node alone and logs why, until the comment is put right or deleted; deleting it makes the issue a new node.
+- A pass reads up to a moment just before it started, and an event newer than that waits for the next pass.
+  The thread, the reactions and the pull request are read at different moments, so this keeps a late read from hiding an older event.
 - The daemon writes the record and the visible text in one edit, so they never disagree.
 - If the summary comment is deleted, the daemon writes a new one at step Discuss and says so on the thread.

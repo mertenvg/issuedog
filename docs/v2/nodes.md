@@ -71,3 +71,8 @@ The state record in the summary comment decides, as [record.md](record.md) descr
 
 The daemon sets exactly one step label on an open node and removes the others.
 A label a human changes by hand is put back on the next pass.
+
+## Issues from v1
+
+An open issue that carries one of v1's `stage:*` labels is not a node yet.
+The daemon leaves it alone until a human removes that label ([running.md](running.md), Cutover from v1).

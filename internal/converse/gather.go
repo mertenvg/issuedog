@@ -3,6 +3,7 @@ package converse
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mertenvg/issuedog/internal/authority"
@@ -116,10 +117,15 @@ func (p *pass) gather(ctx context.Context, n *node.Node) ([]interpret.Said, erro
 		if err != nil {
 			return nil, fmt.Errorf("read reactions: %w", err)
 		}
+		// A 👍 takes on the words it was given to: one from before the
+		// comment's last edit doesn't count.
+		rs = slices.DeleteFunc(rs, func(r github.Reaction) bool { return !r.CreatedAt.After(e.Time) })
 		if err := thumbs(rs, e.ID, e.Text); err != nil {
 			return nil, err
 		}
 	}
+	// Everything newer than the pass reads up to waits for the next pass.
+	out = slices.DeleteFunc(out, func(e interpret.Said) bool { return e.Time.After(p.upTo) })
 	return out, nil
 }
 

@@ -32,6 +32,9 @@ func ChildMarker(scope Scope) (string, error) {
 // Born reports how a sub-issue the daemon opened starts: with the scope its
 // body's marker names. It is false for an issue anyone else opened.
 func (n Node) Born() (Scope, bool) {
+	if !n.IsApp(n.BodyBy) {
+		return "", false // someone edited the body, so its marker isn't the daemon's word
+	}
 	for _, m := range github.TrustedMarkers(n.Author, n.Body, n.appSlug) {
 		if s := Scope(m.Fields["scope"]); m.Kind == ChildKind && (s == ScopeOwn || s == ScopeParent) {
 			return s, true
@@ -51,8 +54,10 @@ type Node struct {
 	Assignees []string
 	Labels    []string
 	CreatedAt time.Time
-	// BodyAt is when the body was written or last edited.
+	// BodyAt is when the body was written or last edited, and BodyBy who
+	// did that: the author, or the last editor.
 	BodyAt time.Time
+	BodyBy github.Author
 	// SummaryID is the summary comment's ID, or 0 for a node that has none
 	// yet: a new node.
 	SummaryID int64
@@ -80,15 +85,25 @@ func FromSnapshot(s *github.Snapshot, appSlug string) (Node, error) {
 		Labels:    s.Labels,
 		CreatedAt: s.CreatedAt,
 		BodyAt:    s.CreatedAt,
+		BodyBy:    s.Author,
 		appSlug:   appSlug,
 	}
 	if s.BodyEdit.At.After(n.BodyAt) {
 		n.BodyAt = s.BodyEdit.At
 	}
+	if s.BodyEdit.By.Login != "" {
+		n.BodyBy = s.BodyEdit.By
+	}
 	for _, c := range s.Comments {
 		if n.SummaryID == 0 {
 			sum, err := ParseSummary(c.Author, c.Body, appSlug)
 			switch {
+			case err == nil && c.Edit.By.Login != "" && !n.IsApp(c.Edit.By):
+				// Anyone with write access can edit a comment. A record
+				// someone else touched is not the daemon's any more, and
+				// may claim an approval nobody gave.
+				return Node{}, fmt.Errorf("read node #%d: its summary comment %d was last edited by @%s, not by the daemon: %w",
+					s.Number, c.ID, c.Edit.By.Login, ErrTampered)
 			case err == nil:
 				n.SummaryID, n.Summary = c.ID, sum
 				continue
@@ -100,6 +115,11 @@ func FromSnapshot(s *github.Snapshot, appSlug string) (Node, error) {
 	}
 	return n, nil
 }
+
+// ErrTampered is the error for a summary comment someone other than the
+// daemon edited last. The node is left alone until the comment is put right
+// or deleted; deleting it makes the issue a new node.
+var ErrTampered = errors.New("the state record can't be trusted")
 
 // IsApp reports whether a is the daemon's own App account.
 func (n Node) IsApp(a github.Author) bool {
@@ -115,22 +135,31 @@ func (n Node) IsNew() bool { return n.SummaryID == 0 }
 // events (docs/v2/roles.md, Who is who).
 func (n Node) ThreadEvents() []Event {
 	var events []Event
-	if human(n.Author) {
+	if human(n.BodyBy) {
 		events = append(events, Event{
-			ID: BodyID(n.Number), Kind: Opened, Author: n.Author.Login, Time: n.BodyAt,
+			ID: BodyID(n.Number), Kind: Opened, Author: n.BodyBy.Login, Time: n.BodyAt,
 			Text: n.Title + "\n\n" + n.Body,
 		})
 	}
 	for _, c := range n.Thread {
-		if !human(c.Author) {
+		// The words are their last editor's: anyone with write access can
+		// edit another's comment, and must not borrow its author's role.
+		by := c.Author
+		if c.Edit.By.Login != "" {
+			by = c.Edit.By
+		}
+		if !human(c.Author) || !human(by) {
 			continue
 		}
 		at := c.CreatedAt
 		if c.UpdatedAt.After(at) {
 			at = c.UpdatedAt
 		}
+		if c.Edit.At.After(at) {
+			at = c.Edit.At
+		}
 		events = append(events, Event{
-			ID: CommentID(c.ID), Kind: Commented, Author: c.Author.Login, Time: at, Text: c.Body,
+			ID: CommentID(c.ID), Kind: Commented, Author: by.Login, Time: at, Text: c.Body,
 		})
 	}
 	return events

@@ -31,6 +31,9 @@ type Forge struct {
 	mu      sync.Mutex
 	updated map[int]time.Time // by issue, as of the last OpenIssues
 	kept    map[int]*github.Snapshot
+	// writes counts the daemon's writes. A snapshot read while one was
+	// made may be from before it, so it isn't kept.
+	writes int
 }
 
 // settle is how old an issue's last update must be before its snapshot is
@@ -42,6 +45,7 @@ const settle = 10 * time.Second
 func (f *Forge) forget(numbers ...int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.writes++
 	if len(numbers) == 0 {
 		f.kept = nil
 	}
@@ -80,6 +84,7 @@ func (f *Forge) Snapshot(ctx context.Context, number int) (*github.Snapshot, err
 	f.mu.Lock()
 	listed, ok := f.updated[number]
 	have := f.kept[number]
+	writes := f.writes
 	f.mu.Unlock()
 	if ok && have != nil && have.UpdatedAt.Equal(listed) {
 		return clone(have), nil
@@ -91,7 +96,7 @@ func (f *Forge) Snapshot(ctx context.Context, number int) (*github.Snapshot, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if read.Sub(snap.UpdatedAt) > settle {
+	if read.Sub(snap.UpdatedAt) > settle && f.writes == writes {
 		if f.kept == nil {
 			f.kept = map[int]*github.Snapshot{}
 		}

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mertenvg/issuedog/internal/authority"
 	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/node"
@@ -17,7 +18,11 @@ import (
 // build is one build pass on a leaf, under the node's lock: implement,
 // check, review, and open or update the pull request (docs/v2/work.md).
 // Nothing is written when the pass is cancelled or hits the usage limit.
-func (l *Loop) build(ctx context.Context, number int, nodes map[int]*node.Node) error {
+func (l *Loop) build(ctx context.Context, number int, nodes map[int]*node.Node) (bool, error) {
+	return true, l.buildPass(ctx, number, nodes)
+}
+
+func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.Node) error {
 	// Read the node again now that it is locked: a turn may have changed
 	// it since the pass listed it.
 	n, err := forge.Node(ctx, l.Forge, l.AppSlug, number)
@@ -38,7 +43,10 @@ func (l *Loop) build(ctx context.Context, number int, nodes map[int]*node.Node) 
 	if err != nil || !ok {
 		return fmt.Errorf("the base branch %s: found=%v: %w", set.BaseBranch, ok, err)
 	}
-	branch := Branch(n.Number, n.Title)
+	branch, err := l.branch(ctx, n)
+	if err != nil {
+		return err
+	}
 	tip, exists, err := l.Bench.Tip(ctx, branch)
 	if err != nil {
 		return fmt.Errorf("the branch %s: %w", branch, err)
@@ -55,6 +63,9 @@ func (l *Loop) build(ctx context.Context, number int, nodes map[int]*node.Node) 
 	rec := &n.Summary.Record
 	rec.Step = node.Build
 	rec.Attempt++
+	// What this pass commits has no approval; the merge queue records one
+	// again if the head it was given on is still the head afterwards.
+	rec.Covers = ""
 	parent := parentView(n, nodes)
 	id := l.NewID()
 
@@ -142,14 +153,35 @@ func (l *Loop) reviewText(ctx context.Context, pr int) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read the comments of #%d: %w", pr, err)
 	}
+	roles, err := l.Roles(ctx)
+	if err != nil {
+		return "", err
+	}
+	// Only an owner's or a codeowner's words reach the implementer: on a
+	// public repo anyone can comment on a pull request.
+	may := func(a github.Author) (bool, error) {
+		if a.Type != "User" {
+			return false, nil
+		}
+		role, err := roles.Role(ctx, a.Login)
+		return role >= authority.Codeowner, err
+	}
 	var parts []string
 	for _, r := range reviews {
-		if r.Author.Type == "User" && strings.TrimSpace(r.Body) != "" {
+		ok, err := may(r.Author)
+		if err != nil {
+			return "", err
+		}
+		if ok && strings.TrimSpace(r.Body) != "" {
 			parts = append(parts, fmt.Sprintf("@%s (%s): %s", r.Author.Login, r.State, strings.TrimSpace(r.Body)))
 		}
 	}
 	for _, c := range comments {
-		if c.Author.Type != "User" {
+		ok, err := may(c.Author)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
 			continue
 		}
 		where := ""
@@ -164,47 +196,50 @@ func (l *Loop) reviewText(ctx context.Context, pr int) (string, error) {
 // recheck runs the verify commands on a pull request's head after the merge
 // queue merged the base branch into it. The change itself is the one the
 // verifier and the human saw, so only the commands run again.
-func (l *Loop) recheck(ctx context.Context, number int) error {
+func (l *Loop) recheck(ctx context.Context, number int) (bool, error) {
 	n, err := forge.Node(ctx, l.Forge, l.AppSlug, number)
 	if err != nil {
-		return err
+		return false, err
 	}
 	rec := &n.Summary.Record
-	if rec.Step != node.Review || rec.Covers == "" || rec.Covers == rec.Passed {
-		return nil
+	if !needsRecheck(n) {
+		return false, nil
 	}
 	set, err := l.Settings(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := l.Bench.Sync(ctx); err != nil {
-		return fmt.Errorf("sync: %w", err)
+		return false, fmt.Errorf("sync: %w", err)
 	}
-	branch := Branch(n.Number, n.Title)
+	branch, err := l.branch(ctx, n)
+	if err != nil {
+		return false, err
+	}
 	tip, ok, err := l.Bench.Tip(ctx, branch)
 	if err != nil {
-		return fmt.Errorf("the branch %s: %w", branch, err)
+		return false, fmt.Errorf("the branch %s: %w", branch, err)
 	}
 	if !ok || tip != rec.Covers {
-		return nil // the branch moved again; the merge queue sorts it out
+		return false, nil // the branch moved again; the merge queue sorts it out
 	}
 	results, err := l.Bench.Check(ctx, l.NewID()+"-check", tip, set.Commands)
 	if stop, err := halted(ctx, err); stop {
-		return err
+		return true, err
 	}
 	if err != nil {
-		return fmt.Errorf("verify commands: %w", err)
+		return true, fmt.Errorf("verify commands: %w", err)
 	}
 	if failed := failures(results); len(failed) > 0 {
 		// The base branch moved, so the count of passes starts again.
 		rec.Attempt = 1
-		return l.fail(ctx, n, set, "After the base branch was merged in, the verify commands failed:\n\n"+strings.Join(failed, "\n\n"))
+		return true, l.fail(ctx, n, set, "After the base branch was merged in, the verify commands failed:\n\n"+strings.Join(failed, "\n\n"))
 	}
 	if err := l.Forge.Passed(ctx, tip, "The verify commands passed after the base branch was merged in."); err != nil {
-		return fmt.Errorf("post the check: %w", err)
+		return true, fmt.Errorf("post the check: %w", err)
 	}
 	rec.Passed = tip
-	return l.save(ctx, n)
+	return true, l.save(ctx, n)
 }
 
 // failures are the failed commands' reports, each with its output.

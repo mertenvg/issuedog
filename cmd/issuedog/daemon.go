@@ -156,7 +156,7 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 		logr.Infof("this is a shadow run: it writes nothing to GitHub, builds nothing and merges nothing, but each turn is a real run of Claude")
 	}
 	locks := &nodelock.Locks{}
-	d.talk = &converse.Loop{Forge: f, Asker: d.bench, AppSlug: slug, Locks: locks, MaxAttempts: int(cfg.Loop.MaxAttempts),
+	d.talk = &converse.Loop{Forge: f, Asker: d.bench, AppSlug: slug, Locks: locks, MaxAttempts: int(cfg.Loop.MaxAttempts), Settle: 2 * time.Second,
 		Roles: func(ctx context.Context) (converse.Roles, error) { return d.roster(ctx) }}
 	d.queue = &mergequeue.Queue{Forge: f, Git: d.bench, AppSlug: slug, Locks: locks,
 		Roles: func(ctx context.Context) (mergequeue.Roles, error) { return d.roster(ctx) },

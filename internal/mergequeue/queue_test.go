@@ -269,3 +269,25 @@ func TestAPullRequestMergedByHandIsFinished(t *testing.T) {
 	is.False(t, w.pass())
 	is.False(t, w.f.Issue(m).Closed)
 }
+
+func TestAStoppedLeafIsNotMerged(t *testing.T) {
+	w := newWorld(t)
+	n, pr := w.leaf("a", false, "a.go")
+	w.f.Review(pr, "olga", forge.Approved, "")
+	set := func(stopped bool) {
+		nd, err := forge.Node(context.Background(), w.f, slug, n)
+		is.NoErr(t, err)
+		nd.Summary.Record.Stopped = stopped
+		body, err := nd.Summary.Render()
+		is.NoErr(t, err)
+		is.NoErr(t, w.f.EditComment(context.Background(), nd.SummaryID, body))
+	}
+	set(true)
+	w.g.tips["main"] = "m2"
+	is.False(t, w.pass())
+	is.False(t, w.pr(pr).Merged)
+	is.Len(t, 0, w.g.pushes, "nor brought up to date")
+	set(false)
+	w.g.tips["main"] = "m1"
+	is.True(t, w.pass())
+}

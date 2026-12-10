@@ -75,7 +75,9 @@ func (q *Queue) Pass(ctx context.Context) (bool, error) {
 	var leaves []*node.Node
 	for _, num := range order {
 		n := nodes[num]
-		if r := n.Summary.Record; !n.IsNew() && r.Kind == node.Leaf && r.PR != 0 && r.Step == node.Review {
+		// A stopped leaf is neither merged nor brought up to date until an
+		// owner or codeowner says to go on.
+		if r := n.Summary.Record; !n.IsNew() && r.Kind == node.Leaf && r.PR != 0 && r.Step == node.Review && !r.Stopped {
 			leaves = append(leaves, n)
 		}
 	}
