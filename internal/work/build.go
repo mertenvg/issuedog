@@ -64,8 +64,9 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 	rec := &n.Summary.Record
 	rec.Step = node.Build
 	rec.Attempt++
-	// What this pass commits has no approval; the merge queue records one
-	// again if the head it was given on is still the head afterwards.
+	// The merge queue records the approval again for the head this pass
+	// ends on, once that head has passed: an approval stands through the
+	// daemon's own commits (docs/merging.md, Keeping an approval).
 	rec.Covers = ""
 	parent := parentView(n, nodes)
 	id := l.NewID()
