@@ -28,6 +28,7 @@ import (
 	"github.com/mertenvg/logr/v2"
 
 	"github.com/mertenvg/issuedog/internal/egress"
+	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/logtest"
 	"github.com/mertenvg/issuedog/internal/repo"
@@ -442,6 +443,10 @@ func (s *syncBuffer) String() string {
 
 func TestRunStartupFailures(t *testing.T) {
 	// Not parallel: it reads the process-wide logr output.
+	// GitHub being down is tried again a few times; the test doesn't wait.
+	oldWaits := github.RetryWaits
+	t.Cleanup(func() { github.RetryWaits = oldWaits })
+	github.RetryWaits = []time.Duration{time.Millisecond}
 	for name, tt := range map[string]struct {
 		environ []string
 		files   func(files map[string]string)
