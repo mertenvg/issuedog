@@ -75,7 +75,8 @@ That way no text in the agreement can be mistaken for a section or a marker.
 - Any other comment of the daemon's that someone else edited is no longer its word: a marker in it isn't read.
   What Claude writes is escaped before it is posted, so quoted text can't become a marker.
 - A summary comment that someone other than the daemon edited last is not read.
-  The daemon leaves that node alone and logs why, until the comment is put right or deleted; deleting it makes the issue a new node.
+  The daemon leaves that node alone until the comment is deleted, which makes the issue a new node.
+  It assigns the owners and says so on the issue once, and unassigns those it assigned when the node starts over (docs/failures.md, Stalled nodes).
 - A pass reads up to a moment just before it started, and an event newer than that waits for the next pass.
   The thread, the reactions and the pull request are read at different moments, so this keeps a late read from hiding an older event.
 - The daemon writes the record and the visible text in one edit, so they never disagree.
