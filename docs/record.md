@@ -19,7 +19,7 @@ The summary comment has these sections, in this order:
 - **Open questions.**
   The questions still waiting for a human, or none.
 - **Status.**
-  One line: the step, the revision, and who approved it, if anyone.
+  One line: the step, the revision, who approved it, if anyone, and why the node stalls, if it does.
 
 The summary is rewritten in place on every change, so it always shows the current agreement and nothing older.
 
@@ -58,6 +58,7 @@ That way no text in the agreement can be mistaken for a section or a marker.
 | `adopted` | Who adopted a waiting node |
 | `owed` | `1` when Claude owes the node a turn though no event is new |
 | `asked` | The people the daemon assigned to the node |
+| `stalled` | Why the daemon can't go on with the node: `unlisted` for a leaf that builds on its parent's approval but isn't in its parent's plan ([work.md](work.md)); absent when nothing stalls it |
 
 ## Rules
 

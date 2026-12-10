@@ -96,7 +96,14 @@ type Record struct {
 	// Asked are the people the daemon assigned to the node, sorted. Only
 	// they are unassigned when Claude takes the work back.
 	Asked []string
+	// Stalled names why the daemon can't go on with the node, or is "". It
+	// is set once per occurrence, so the daemon says so once.
+	Stalled string
 }
+
+// StalledUnlisted is Stalled for a leaf that builds on its parent's
+// approval but isn't in its parent's plan (docs/work.md).
+const StalledUnlisted = "unlisted"
 
 // NewRecord is the record of a node at its first turn.
 func NewRecord(scope Scope, now time.Time) Record {
@@ -147,6 +154,7 @@ func (r Record) Marker() (string, error) {
 	flag("waiting", r.Waiting)
 	flag("owed", r.Owed)
 	set("asked", strings.Join(r.Asked, ","))
+	set("stalled", r.Stalled)
 	m, err := github.FormatMarker(github.Marker{Kind: RecordKind, Fields: f})
 	if err != nil {
 		return "", fmt.Errorf("format node record: %w", err)
@@ -242,6 +250,7 @@ func ParseRecord(m github.Marker) (Record, error) {
 	if asked := m.Fields["asked"]; asked != "" {
 		r.Asked = strings.Split(asked, ",")
 	}
+	r.Stalled = m.Fields["stalled"]
 	return r, nil
 }
 

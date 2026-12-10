@@ -45,6 +45,15 @@ func (p *pass) write(ctx context.Context, n *node.Node, c *change) error {
 		want = approvers
 	}
 	want = slices.Clone(want)
+	if rec.Stalled != "" && !c.close {
+		// The loop that stalled the node assigned them, and unassigns them
+		// when it goes on.
+		for _, l := range rec.Asked {
+			if !slices.Contains(want, l) {
+				want = append(want, l)
+			}
+		}
+	}
 	slices.Sort(want)
 
 	say := slices.Clone(c.say)

@@ -8,6 +8,19 @@ A failure or a follow-up becomes a sub-issue of the conversation that caused it.
 When a leaf fails its checks `loop.max_attempts` times on one revision, the daemon files nothing.
 It sets out what failed on the leaf's own thread, assigns a human, and waits for their answer.
 
+## A leaf its parent's plan doesn't list
+
+A leaf that builds on its parent's approval but isn't in its parent's plan, such as a sub-issue someone moved under another issue, isn't built.
+The work loop assigns the owners and says so on the leaf once, with `stalled=unlisted` in its record so it doesn't say it again.
+Any of three things puts it right:
+
+- an owner, or a codeowner of what the leaf touches, approves the leaf's current revision on its own thread, in words or with a 👍 on its summary;
+- someone moves the leaf back under the issue whose plan lists it;
+- the parent's plan is revised to list it.
+
+The next work pass then clears `stalled`, unassigns the people it assigned, and builds the leaf as usual.
+[work.md](work.md) has the details.
+
 ## A parent whose outcome isn't met
 
 When a parent's outcome check finds something missing, the daemon opens a sub-issue for it under that parent.

@@ -145,6 +145,9 @@ func (s Summary) status() string {
 	if r.Stopped {
 		parts = append(parts, "stopped")
 	}
+	if r.Stalled != "" {
+		parts = append(parts, "stalled: "+r.Stalled)
+	}
 	if r.Urgent {
 		parts = append(parts, "urgent")
 	}

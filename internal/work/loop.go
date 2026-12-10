@@ -133,6 +133,7 @@ func (l *Loop) Pass(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("work pass: %w", err)
 	}
+	l.stalls(ctx, nodes, order)
 	// A pull request the merge queue brought up to date is checked first: a
 	// merge is waiting on it (docs/merging.md).
 	for _, num := range order {
@@ -148,11 +149,8 @@ func (l *Loop) Pass(ctx context.Context) (bool, error) {
 	var cands []*node.Node
 	for _, num := range order {
 		n := nodes[num]
-		if !ready(n) {
-			continue
-		}
-		if !covered(n, nodes) {
-			logr.Errorf("work pass: #%d builds on its parent's approval, but #%d's plan doesn't list it; an owner or codeowner must approve it or move it back", n.Number, n.Parent)
+		// A leaf its parent's plan doesn't list was said to stall above.
+		if !ready(n) || !covered(n, nodes) {
 			continue
 		}
 		cands = append(cands, n)

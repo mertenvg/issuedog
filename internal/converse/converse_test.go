@@ -627,3 +627,71 @@ func TestAV1IssueWaitsUntilItsStageLabelIsRemoved(t *testing.T) {
 	is.Equal(t, 1, w.pass())
 	is.True(t, len(w.f.AppComments(n)) > 0)
 }
+
+// stalledLeaf files a leaf at Build that the work loop stalled, as its
+// parent's plan doesn't list it, and assigned olga to.
+func (w *world) stalledLeaf(paths ...string) int {
+	w.t.Helper()
+	ctx := context.Background()
+	n := w.f.Open("olga", "Moved", "Please add sign-in.")
+	rec := node.Record{Step: node.Build, Kind: node.Leaf, Rev: 2, Scope: node.ScopeParent, Changed: w.f.Now(),
+		Seen: w.f.Now(), SeenIDs: []string{node.BodyID(n)}, Stalled: node.StalledUnlisted, Asked: []string{"olga"}}
+	body, err := node.Summary{Record: rec, Agreement: *leafPlan(paths...)}.Render()
+	is.NoErr(w.t, err)
+	_, err = w.f.Comment(ctx, n, body)
+	is.NoErr(w.t, err)
+	is.NoErr(w.t, w.f.Assign(ctx, n, []string{"olga"}, nil))
+	return n
+}
+
+func TestAStalledLeafKeepsItsAssigneesAndTakesAnApprovalInWords(t *testing.T) {
+	w := newWorld(t)
+	n := w.stalledLeaf("internal/auth/**")
+
+	w.f.Say(n, "wes", "Why isn't this built?")
+	w.script(n, interpret.Decision{Decision: interpret.None, Reply: "Its parent's plan doesn't list it."})
+	is.Equal(t, 1, w.pass())
+	is.Equal(t, []string{"olga", "carl"}, w.f.Issue(n).Assignees, "the codeowner who may approve it, and olga, whom the stall assigned")
+	is.Equal(t, []string{"carl", "olga"}, w.rec(n).Asked)
+
+	w.f.Say(n, "olga", "Approved as it is.")
+	w.script(n, basedOnAll(interpret.Approve))
+	is.Equal(t, 1, w.pass())
+	r := w.rec(n)
+	is.True(t, r.IsApproved(), "an approval is taken though the leaf is at Build")
+	is.Equal(t, "olga", r.By)
+	is.Equal(t, node.Build, r.Step)
+	is.Equal(t, node.StalledUnlisted, r.Stalled, "the work loop takes it back")
+	is.Equal(t, []string{"olga", "carl"}, w.f.Issue(n).Assignees, "they stay assigned until then")
+	is.Equal(t, []string{"carl", "olga"}, r.Asked)
+}
+
+func TestAStalledLeafTakesAThumbOnItsSummary(t *testing.T) {
+	w := newWorld(t)
+	n := w.stalledLeaf("internal/auth/**")
+
+	w.f.ThumbComment(w.node(n).SummaryID, "wes")
+	is.Equal(t, 1, w.pass())
+	is.False(t, w.rec(n).IsApproved(), "a collaborator's 👍 approves nothing")
+
+	w.f.ThumbComment(w.node(n).SummaryID, "carl")
+	is.Equal(t, 1, w.pass())
+	r := w.rec(n)
+	is.True(t, r.IsApproved())
+	is.Equal(t, "carl", r.By)
+	is.Contains(t, w.last(n), "approved, by @carl's 👍")
+	is.Len(t, 0, w.claude.turns, "a 👍 needs no turn")
+	is.Equal(t, []string{"olga", "carl"}, w.f.Issue(n).Assignees, "the codeowner a 👍 can come from, and olga, whom the stall assigned")
+
+	// A leaf the parent's approval covers takes no 👍: it needs none.
+	m := w.f.Open("olga", "Listed", "Please add sign-out.")
+	rec := node.Record{Step: node.Build, Kind: node.Leaf, Rev: 2, Scope: node.ScopeParent, Changed: w.f.Now(),
+		Seen: w.f.Now(), SeenIDs: []string{node.BodyID(m)}}
+	body, err := node.Summary{Record: rec, Agreement: *leafPlan()}.Render()
+	is.NoErr(t, err)
+	id, err := w.f.Comment(context.Background(), m, body)
+	is.NoErr(t, err)
+	w.f.ThumbComment(id, "olga")
+	w.pass()
+	is.False(t, w.rec(m).IsApproved())
+}

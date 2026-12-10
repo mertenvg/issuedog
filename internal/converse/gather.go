@@ -18,9 +18,14 @@ import (
 const AdoptableShown = 5
 
 // awaitsApproval reports whether the node's current revision is a plan that
-// waits for a human's approval.
+// waits for a human's approval: a plan that needs its own, or a leaf whose
+// parent's plan doesn't list it, at whatever step (docs/work.md, A leaf its
+// parent's plan doesn't list).
 func awaitsApproval(r node.Record) bool {
-	return r.Kind != node.Unplanned && r.Step == node.Plan && r.Scope == node.ScopeOwn && !r.IsApproved() && !r.Waiting
+	if r.Kind == node.Unplanned || r.IsApproved() || r.Waiting {
+		return false
+	}
+	return r.Step == node.Plan && r.Scope == node.ScopeOwn || r.Kind == node.Leaf && r.Stalled == node.StalledUnlisted
 }
 
 // gather returns the node's events with their authors' roles: its thread's,
