@@ -330,3 +330,6 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      The merge queue now takes an approval as covering the head when that head is the one the daemon's last build pass ended on and checked (`passed`).
      A push by anyone else still ends the approval. That part is my reading, not the owner's words: otherwise anyone with write access could add a commit to an approved pull request and have it merged unseen.
      The cost: a conflict resolution, or a change the implementer makes for a review comment, merges without a human reading it. The verify commands and the verifier still check it, and a review that asks for changes still holds the merge.
+124. **A follow-up is blocked by the leaf it came from.**
+     #1397, a follow-up from #1383, was adopted and built while #1383's pull request was still open. Its branch had none of the code it was to change, and the implementer said so five times before the daemon asked a human.
+     The work loop already leaves a blocked leaf alone until its blockers are closed, so the link is all it takes. It can still be discussed and planned meanwhile.

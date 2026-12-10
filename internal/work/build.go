@@ -542,8 +542,15 @@ func (l *Loop) followUps(ctx context.Context, n *node.Node, have int, fs []Follo
 			}
 		}
 		b.WriteString("\nNothing is planned for this until an owner or a codeowner adopts it with a 👍 on this issue.\n\n" + marker + "\n")
-		if _, err := l.Forge.OpenChild(ctx, under, title, b.String()); err != nil {
+		child, err := l.Forge.OpenChild(ctx, under, title, b.String())
+		if err != nil {
 			return fmt.Errorf("file follow-up %q: %w", title, err)
+		}
+		// It is about the leaf's change, which isn't on the base branch
+		// until the leaf's pull request merges: adopted before that, it
+		// would be built on a branch without the code it changes.
+		if err := l.Forge.Block(ctx, child, n.Number); err != nil {
+			return fmt.Errorf("block follow-up #%d by #%d: %w", child, n.Number, err)
 		}
 	}
 	return nil
