@@ -147,8 +147,8 @@ type gqlErrors struct {
 }
 
 // gqlError is one error of a GraphQL answer: its message, and the type
-// and path GitHub may give it, which History reads for a node it can't
-// resolve (historyNotFound).
+// and path GitHub may give it, which History and LastEdits read for a node
+// it can't resolve (historyNotFound).
 type gqlError struct {
 	Type, Message string
 	Path          []any
@@ -316,9 +316,12 @@ type lastEditsResponse struct {
 // LastEdits reads the last edit of each comment or review, by node ID, as
 // REST gives it in node_id, with one query per 100 IDs. A node never edited
 // has the zero Edit. A node GitHub resolves to none, as for a comment
-// deleted since it was listed, fails the read.
+// deleted since it was listed, fails the read only as a
+// *LastEditsGoneError, which holds the other nodes' edits.
 func (c *Client) LastEdits(ctx context.Context, nodes []string) (map[string]Edit, error) {
 	all := make(map[string]Edit, len(nodes))
+	var gone []string
+	var goneErrs gqlErrors
 	for ids := range slices.Chunk(nodes, 100) {
 		req, err := c.NewRequest(ctx, "POST", "graphql", map[string]any{"query": lastEditsQuery,
 			"variables": map[string]any{"ids": ids}})
@@ -329,21 +332,50 @@ func (c *Client) LastEdits(ctx context.Context, nodes []string) (map[string]Edit
 		if _, err := c.Do(req, &out); err != nil {
 			return nil, fmt.Errorf("last edits: %w", err)
 		}
-		if err := out.err(); err != nil {
-			return nil, fmt.Errorf("last edits: %w", err)
+		var missing map[string]gqlError
+		if len(out.Data.Nodes) == len(ids) {
+			missing = historyNotFound(out.Errors, out.Data.Nodes, ids)
+		}
+		if len(missing) < len(out.Errors) {
+			if err := out.err(); err != nil {
+				return nil, fmt.Errorf("last edits: %w", err)
+			}
 		}
 		if len(out.Data.Nodes) != len(ids) {
 			return nil, fmt.Errorf("last edits: %w: %d nodes for %d IDs", errNoNode, len(out.Data.Nodes), len(ids))
 		}
 		for i, n := range out.Data.Nodes {
+			if e, ok := missing[ids[i]]; ok {
+				gone, goneErrs.Errors = append(gone, ids[i]), append(goneErrs.Errors, e)
+				continue
+			}
 			if n == nil || n.ID != ids[i] {
 				return nil, fmt.Errorf("last edits: %w: %s", errNoNode, ids[i])
 			}
 			all[n.ID] = n.edit()
 		}
 	}
+	if len(gone) > 0 {
+		return nil, &LastEditsGoneError{Nodes: gone, Read: all, err: fmt.Errorf("last edits: %w", goneErrs.err())}
+	}
 	return all, nil
 }
+
+// LastEditsGoneError is LastEdits' error when GitHub resolves some of the
+// nodes asked for to none, and lists no other error, as HistoryGoneError
+// is History's: each is null in the answer, with a NOT_FOUND error whose
+// path names it (historyNotFound), as for a comment deleted since it was
+// listed. It wraps ErrGraphQL, with GitHub's messages. Read has the other
+// nodes' edits, as LastEdits would return them, so one review or comment
+// that's gone doesn't fail the rest.
+type LastEditsGoneError struct {
+	Nodes []string        // the nodes GitHub resolved to none, in the order asked
+	Read  map[string]Edit // the other nodes' last edits, by node ID
+	err   error
+}
+
+func (e *LastEditsGoneError) Error() string { return e.err.Error() }
+func (e *LastEditsGoneError) Unwrap() error { return e.err }
 
 // historyQuery reads a page of each node's userContentEdits, newest first.
 // Live (2026-10-12), GitHub lists the original post last, by its author,
@@ -508,11 +540,12 @@ func (c *Client) historyPage(ctx context.Context, ids []string, cursor *string, 
 }
 
 // historyNotFound returns, by ID, each of ids that errs and nodes, the
-// history query's answer for them, resolve to none: its node is null, and
-// a NOT_FOUND error's path is ["nodes", its index], as GitHub answers for
-// the ID of an issue or comment that was deleted. Each comes with that
-// error. A NOT_FOUND error with any other path isn't one.
-func historyNotFound(errs []gqlError, nodes []*historyNode, ids []string) map[string]gqlError {
+// answer of a nodes(ids:) query for them, History's or LastEdits', resolve
+// to none: its node is null, and a NOT_FOUND error's path is ["nodes", its
+// index], as GitHub answers for the ID of an issue or comment that was
+// deleted. Each comes with that error. A NOT_FOUND error with any other
+// path isn't one.
+func historyNotFound[N any](errs []gqlError, nodes []*N, ids []string) map[string]gqlError {
 	missing := map[string]gqlError{}
 	for _, e := range errs {
 		if e.Type != "NOT_FOUND" || len(e.Path) != 2 || e.Path[0] != "nodes" {
