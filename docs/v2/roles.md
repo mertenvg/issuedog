@@ -4,6 +4,7 @@ An issue's assignee is whoever has to act next.
 When Claude needs a human, the daemon assigns that person.
 When Claude takes the work back, the daemon unassigns them.
 With no human assigned, Claude is working on the node.
+The daemon unassigns only people it assigned itself, so someone who assigns themselves stays assigned.
 
 ## Who is who
 

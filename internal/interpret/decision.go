@@ -45,9 +45,6 @@ const (
 	None    Kind = "none"
 )
 
-// AdoptNode is Decision.Adopt for a waiting node, rather than a comment.
-const AdoptNode = "node"
-
 // The planner's own limit on a split (docs/v2/nodes.md, Limits).
 const MaxChildren = 20
 
@@ -76,7 +73,6 @@ type Decision struct {
 	Questions   []string        `json:"questions,omitempty"`
 	Agreement   *node.Agreement `json:"agreement,omitempty"`
 	ScopeChange bool            `json:"scope_change,omitempty"`
-	Adopt       string          `json:"adopt,omitempty"`
 	Urgent      *bool           `json:"urgent,omitempty"`
 	ParentNote  string          `json:"parent_note,omitempty"`
 }
@@ -134,10 +130,6 @@ func (d Decision) Check(events []string) error {
 	case Ask:
 		if len(d.Questions) == 0 {
 			return bad("no questions")
-		}
-	case Adopt:
-		if d.Adopt != AdoptNode && !slices.Contains(events, d.Adopt) {
-			return bad("adopt names %q, which is neither node nor one of this turn's events", d.Adopt)
 		}
 	case Revise:
 		a := d.Agreement

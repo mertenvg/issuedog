@@ -1,0 +1,279 @@
+// Package converse is the conversation loop (docs/v2/turns.md): it finds the
+// nodes with something new, gives Claude one turn on each, checks the
+// decision against the roles of the people behind it, and carries it out.
+package converse
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/mertenvg/logr/v2"
+
+	"github.com/mertenvg/issuedog/internal/authority"
+	"github.com/mertenvg/issuedog/internal/forge"
+	"github.com/mertenvg/issuedog/internal/interpret"
+	"github.com/mertenvg/issuedog/internal/node"
+)
+
+// ErrUsageLimit is what an Asker's error wraps when the run hit the usage
+// limit. It is not a failure: the pass ends and the next one tries again
+// (docs/v2/failures.md, A failing run).
+var ErrUsageLimit = errors.New("usage limit")
+
+// Asker runs Claude for one turn, in a read-only checkout of the base
+// branch, and returns the run's raw result.
+type Asker interface {
+	Ask(ctx context.Context, turn interpret.Turn) ([]byte, error)
+}
+
+// Roles is what the loop asks about people. *authority.Roster satisfies it.
+type Roles interface {
+	Role(ctx context.Context, login string) (authority.Role, error)
+	Allowed(ctx context.Context, need authority.Need, logins, paths []string) (bool, string, error)
+	MayApprove(ctx context.Context, login string, paths []string) (bool, error)
+	Owners(ctx context.Context) ([]string, error)
+	Approvers(ctx context.Context, paths []string) ([]string, error)
+}
+
+// Builds is the work loop's hold on nodes (docs/v2/turns.md, Two loops).
+type Builds interface {
+	// Held reports whether a build pass is running on the node.
+	Held(number int) bool
+	// Cancel stops the build pass on the node, if one is running, and
+	// returns once the node is free.
+	Cancel(number int)
+}
+
+// EarlierShown is how many comments before the new events a turn carries
+// for context.
+const EarlierShown = 6
+
+// Loop is the conversation loop for one repo.
+type Loop struct {
+	Forge forge.Forge
+	Asker Asker
+	// Roles reads the roster for a pass: roles are never kept across passes.
+	Roles   func(ctx context.Context) (Roles, error)
+	AppSlug string
+	// MaxAttempts is loop.max_attempts: the failed runs in a row on one
+	// node before the owners are assigned.
+	MaxAttempts int
+	// Builds is the work loop's hold, or nil when no work loop runs.
+	Builds Builds
+
+	// heldAsked remembers, for a node a build holds, the newest event
+	// Claude was already asked about, so a long build costs one run per
+	// new event and not one per pass. It is a cache: losing it costs one
+	// run.
+	heldAsked map[int]string
+}
+
+// pass is one pass's view of the repo.
+type pass struct {
+	*Loop
+	roles Roles
+	nodes map[int]*node.Node
+}
+
+// Pass takes one turn on every node that has something new, oldest event
+// first, and reports how many nodes it acted on. An error on one node is
+// logged and doesn't stop the others; the usage limit ends the pass.
+func (l *Loop) Pass(ctx context.Context) (int, error) {
+	roles, err := l.Roles(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("conversation pass: %w", err)
+	}
+	numbers, err := l.Forge.OpenIssues(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("conversation pass: %w", err)
+	}
+	p := &pass{Loop: l, roles: roles, nodes: map[int]*node.Node{}}
+	for _, num := range numbers {
+		snap, err := l.Forge.Snapshot(ctx, num)
+		if err != nil {
+			logr.Errorf("conversation pass: read #%d: %v", num, err)
+			continue
+		}
+		n, err := node.FromSnapshot(snap, l.AppSlug)
+		if err != nil {
+			logr.Errorf("conversation pass: %v", err)
+			continue
+		}
+		p.nodes[num] = &n
+	}
+	var work []*job
+	for _, num := range numbers {
+		n, ok := p.nodes[num]
+		if !ok {
+			continue
+		}
+		j, err := p.prepare(ctx, n)
+		if err != nil {
+			logr.Errorf("conversation pass: prepare #%d: %v", num, err)
+			continue
+		}
+		if j != nil {
+			work = append(work, j)
+		}
+	}
+	slices.SortStableFunc(work, func(a, b *job) int { return a.since.Compare(b.since) })
+	acted := 0
+	for _, j := range work {
+		if err := ctx.Err(); err != nil {
+			return acted, fmt.Errorf("conversation pass: %w", err)
+		}
+		err := p.turn(ctx, j)
+		if errors.Is(err, ErrUsageLimit) {
+			return acted, fmt.Errorf("conversation pass: #%d: %w", j.n.Number, err)
+		}
+		if err != nil {
+			logr.Errorf("conversation pass: #%d: %v", j.n.Number, err)
+			continue
+		}
+		acted++
+	}
+	return acted, nil
+}
+
+// job is one node with something to do this pass.
+type job struct {
+	n *node.Node
+	// authorRole is the role of the node's author.
+	authorRole authority.Role
+	// unseen are the node's new events, oldest first.
+	unseen []interpret.Said
+	// task is CheckOutcome when the node is a parent whose sub-issues are
+	// all closed.
+	task interpret.Task
+	// since is the time of the oldest thing waiting, for the pass's order.
+	since time.Time
+}
+
+// start decides whether an issue without a summary comment is a node, and
+// how its record starts (docs/v2/nodes.md, Which issues are nodes).
+func (p *pass) start(ctx context.Context, n *node.Node) (node.Record, bool, error) {
+	now := p.Forge.Now()
+	if scope, ok := n.Born(); ok {
+		r := node.NewRecord(scope, now)
+		r.Waiting, r.Owed = scope == node.ScopeOwn, scope == node.ScopeParent
+		return r, true, nil
+	}
+	role, err := p.roles.Role(ctx, n.Author.Login)
+	if err != nil {
+		return node.Record{}, false, err
+	}
+	r := node.NewRecord(node.ScopeOwn, now)
+	switch {
+	case role >= authority.Codeowner:
+		return r, true, nil
+	case role == authority.Collaborator:
+		r.Waiting = true
+		return r, true, nil
+	}
+	return node.Record{}, false, nil
+}
+
+// prepare returns the job for a node, or nil when it has nothing to do. A
+// new node gets its summary comment here, so every turn works on a node
+// that has one.
+func (p *pass) prepare(ctx context.Context, n *node.Node) (*job, error) {
+	if n.IsNew() {
+		rec, ok, err := p.start(ctx, n)
+		if err != nil || !ok {
+			return nil, err
+		}
+		if rec.Waiting {
+			// A node that waits needs an owner, and gets no turn of its
+			// own to say so.
+			owners, err := p.roles.Owners(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if err := p.Forge.Assign(ctx, n.Number, owners, nil); err != nil {
+				return nil, fmt.Errorf("assign: %w", err)
+			}
+			rec.Asked = owners
+			n.Assignees = append(n.Assignees, owners...)
+		}
+		n.Summary = node.Summary{Record: rec}
+		body, err := n.Summary.Render()
+		if err != nil {
+			return nil, err
+		}
+		if n.SummaryID, err = p.Forge.Comment(ctx, n.Number, body); err != nil {
+			return nil, fmt.Errorf("write the summary: %w", err)
+		}
+	}
+	role, err := p.roles.Role(ctx, n.Author.Login)
+	if err != nil {
+		return nil, err
+	}
+	j := &job{n: n, authorRole: role, task: interpret.Converse}
+	events, err := p.gather(ctx, n)
+	if err != nil {
+		return nil, err
+	}
+	rec := n.Summary.Record
+	for _, e := range events {
+		if len(rec.Unseen([]node.Event{e.Event})) == 1 {
+			j.unseen = append(j.unseen, e)
+		}
+	}
+	slices.SortStableFunc(j.unseen, func(a, b interpret.Said) int {
+		return cmp.Or(a.Time.Compare(b.Time), cmp.Compare(a.ID, b.ID))
+	})
+	if rec.Kind == node.Parent && rec.Step == node.Build && !rec.Stopped && len(n.Summary.Agreement.Questions) == 0 && len(rec.Asked) == 0 {
+		done, err := p.childrenDone(ctx, n)
+		if err != nil {
+			return nil, err
+		}
+		if done {
+			j.task = interpret.CheckOutcome
+		}
+	}
+	switch {
+	case len(j.unseen) > 0:
+		j.since = j.unseen[0].Time
+	case rec.Owed || j.task == interpret.CheckOutcome:
+		j.since = rec.Changed
+	default:
+		return nil, p.tidy(ctx, n)
+	}
+	if rec.Fails >= p.MaxAttempts && !p.newSinceLastWord(n, j.unseen) {
+		return nil, nil
+	}
+	return j, nil
+}
+
+// newSinceLastWord reports whether an event is newer than the daemon's own
+// newest comment: a node that failed out is tried again only then.
+func (p *pass) newSinceLastWord(n *node.Node, unseen []interpret.Said) bool {
+	var last time.Time
+	for _, c := range n.Thread {
+		if n.IsApp(c.Author) && c.CreatedAt.After(last) {
+			last = c.CreatedAt
+		}
+	}
+	for _, e := range unseen {
+		if e.Time.After(last) {
+			return true
+		}
+	}
+	return false
+}
+
+// tidy puts a quiet node's labels right (docs/v2/nodes.md, Labels).
+func (p *pass) tidy(ctx context.Context, n *node.Node) error {
+	add, remove := n.StepLabels()
+	if len(add)+len(remove) == 0 {
+		return nil
+	}
+	if err := p.Forge.Label(ctx, n.Number, add, remove); err != nil {
+		return fmt.Errorf("label: %w", err)
+	}
+	return nil
+}

@@ -21,7 +21,7 @@ func fullRecord() Record {
 	return Record{
 		Step: Review, Kind: Leaf, Rev: 3, Changed: t0, Approved: 3, By: "alice", Scope: ScopeOwn,
 		Seen: t0.Add(time.Minute), SeenIDs: []string{"c1", "r2"}, PR: 12, Attempt: 2, Fails: 1,
-		Urgent: true, Stopped: true, Adopted: "bob", Waiting: true,
+		Urgent: true, Stopped: true, Adopted: "bob", Waiting: true, Owed: true, Asked: []string{"alice", "bob"},
 	}
 }
 

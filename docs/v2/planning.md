@@ -27,6 +27,7 @@ If the work is already the smallest part that can be verified and released on it
 
 Each sub-issue then starts at Discuss with its own summary comment.
 Its first turn usually goes straight to a plan, because the parent's plan already says what it is for.
+The body ends with a hidden marker, `<!-- issuedog:child scope=parent -->`, which tells the sub-issue's first turn how it starts.
 A sub-issue's record starts with `scope=parent`, so its plan needs no approval of its own unless [turns.md](turns.md) says it does.
 
 If the daemon stops halfway through a split, the next pass finds the sub-issues already created by their title and parent, and creates only the missing ones.

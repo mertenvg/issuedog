@@ -54,6 +54,8 @@ That way no text in the agreement can be mistaken for a section or a marker.
 | `stopped` | `1` while a human's stop holds the node |
 | `waiting` | `1` on a node that needs adopting and hasn't been |
 | `adopted` | Who adopted a waiting node |
+| `owed` | `1` when Claude owes the node a turn though no event is new |
+| `asked` | The people the daemon assigned to the node |
 
 ## Rules
 

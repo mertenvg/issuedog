@@ -29,7 +29,7 @@
     "agreement": {
       "description": "With revise, split or build: the whole new agreement.",
       "type": "object",
-      "required": ["outcome", "done_when"],
+      "required": ["outcome"],
       "additionalProperties": false,
       "properties": {
         "outcome": { "type": "string", "pattern": "\\S" },
@@ -44,7 +44,7 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["title", "outcome", "done_when"],
+            "required": ["title", "outcome"],
             "additionalProperties": false,
             "properties": {
               "number": { "description": "The sub-issue's number, when it exists already.", "type": "integer" },
@@ -62,10 +62,6 @@
       }
     },
     "scope_change": { "type": "boolean" },
-    "adopt": {
-      "description": "With adopt: the adopted comment's event ID, or node.",
-      "type": "string"
-    },
     "urgent": { "type": "boolean" },
     "parent_note": { "type": "string" }
   }
