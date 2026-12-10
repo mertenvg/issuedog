@@ -88,9 +88,11 @@ image:
 # Builds the image and makes a shadow run in the foreground: it logs what the
 # daemon would do and writes nothing to GitHub. Ctrl-C ends it. Each turn is a
 # real run of Claude, so limit it: make shadow ISSUES=12,15
+# CONFIG_BRANCH=name reads .issuedog/config.yaml from that branch in place of
+# the default branch, for a config that isn't merged yet.
 shadow: need-env image
 	$(DOCKER_RUN) --rm --name issuedog-shadow -v issuedog-shadow-work:/work $(RUN_IMAGE) \
-		-shadow $(if $(ISSUES),-issues $(ISSUES))
+		-shadow $(if $(ISSUES),-issues $(ISSUES)) $(if $(CONFIG_BRANCH),-config-branch $(CONFIG_BRANCH))
 
 # Builds the image and starts the daemon for real, in the background, as the
 # container "issuedog". Docker starts it again if it stops with an error and

@@ -280,3 +280,6 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      Nothing else was in `docs/`, so the extra level only said "v2" once more.
 110. **`make run` starts the daemon detached, with `--restart unless-stopped`, and replaces a daemon that is running already** (the owner asked for recipes to build, shadow-run and run the image).
      Settings come from `.env`, which git and the build context leave out. A shadow run has its own work volume, so it can run beside the daemon.
+111. **A shadow run can read its config from a named branch** (`-config-branch`, `make shadow CONFIG_BRANCH=v2`).
+     The owner's first shadow run stopped at startup: `main` still has v1's config, and v2 refuses unknown keys.
+     Only a shadow run takes the flag; the daemon itself reads the default branch only, since what is merged there was reviewed.

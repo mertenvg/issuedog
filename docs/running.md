@@ -26,6 +26,7 @@ The `Makefile` has a recipe for each step. They need Docker.
 3. `make image` builds the image as `issuedog`.
 4. `make shadow ISSUES=12,15` builds it and makes a [shadow run](#a-shadow-run) in the foreground.
    Without `ISSUES` it takes every open issue.
+   `CONFIG_BRANCH=name` takes the config from that branch.
 5. `make run` builds it and starts the daemon in the background, as the container `issuedog`.
    Docker starts it again when it stops with an error.
    A daemon that is running already is stopped and replaced.
@@ -67,6 +68,9 @@ It is for looking at v2's decisions on a live repo before trusting it with one.
 - Each turn is a real run of Claude, so it costs what a turn costs.
   `-issues 12,15` limits the run to those issues.
 - It needs the same settings as the daemon, but not the ruleset on `issuedog/*`.
+- `-config-branch name` reads `.issuedog/config.yaml` from that branch in place of the default branch.
+  It is for trying a config before it is merged, and only a shadow run takes it: the daemon itself reads the default branch only.
+  CODEOWNERS still comes from the base branch.
 
 ## Rate limits
 
@@ -103,7 +107,8 @@ An issue that is no longer wanted is closed instead.
 Before `v2` merges into `main`, the owner:
 
 1. runs `make sandbox-test` and `make image-test`, which need Docker;
-2. makes a shadow run on a few issues, with `make shadow ISSUES=…`, and reads its log;
+2. makes a shadow run on a few issues, with `make shadow ISSUES=… CONFIG_BRANCH=v2`, and reads its log.
+   `main` still has v1's config, which v2 refuses, so the run takes its config from `v2`;
 3. turns off “dismiss stale approvals” in the ruleset on `main`, and checks the rest of [GitHub setup](#github-setup);
 4. merges `v2` into `main` with a merge commit, and builds the image from it.
 
@@ -114,7 +119,7 @@ The v1 daemon must stay stopped: v1 and v2 can't serve the same repo.
 | Command | What it does |
 |---|---|
 | `issuedog` | Runs the daemon |
-| `issuedog -shadow [-issues 12,15]` | Makes a shadow run |
+| `issuedog -shadow [-issues 12,15] [-config-branch name]` | Makes a shadow run |
 | `issuedog -version` | Prints the version |
 | `issuedog key import [-path file]` | Stores the App's key from stdin |
 | `issuedog key check [-path file]` | Checks that the stored key is usable |
