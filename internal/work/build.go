@@ -122,9 +122,13 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 		return l.fail(ctx, n, set, "The verify commands failed:\n\n"+strings.Join(failed, "\n\n"))
 	}
 
+	filed, err := l.filed(ctx, n)
+	if err != nil {
+		return l.broke(ctx, n, set, "read the follow-ups filed already", err)
+	}
 	raw, _, err = l.Bench.Run(ctx, Run{
 		ID: id + "-verify", Kind: VerifyRun, Start: head, Target: base,
-		Prompt: verifyPrompt(n, parent, base), System: VerifySystem, Schema: VerifySchema,
+		Prompt: verifyPrompt(n, parent, base, filed), System: VerifySystem, Schema: VerifySchema,
 	})
 	if stop, err := halted(ctx, err); stop {
 		return err
@@ -147,7 +151,7 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 	// The follow-ups come last, after the record says the leaf is in
 	// review: a failure here is logged and the pass isn't run again, which
 	// would have the verifier word them anew and file them twice.
-	if err := l.followUps(ctx, n, nodes, verdict.Followups); err != nil {
+	if err := l.followUps(ctx, n, len(filed), verdict.Followups); err != nil {
 		logr.Errorf("work pass: #%d: %v", n.Number, err)
 	}
 	return nil
@@ -452,18 +456,58 @@ func firstSentence(s string) string {
 	return s
 }
 
+// MaxFollowups bounds the follow-ups filed from one leaf, over all its
+// passes. The verifier is told what was filed and asked not to repeat it,
+// but only it can tell that two wordings are one defect; this bound holds
+// when it doesn't.
+const MaxFollowups = 6
+
+// followUpFrom starts the body of a follow-up filed from leaf number, and
+// is how the ones filed from it are found again.
+func followUpFrom(number int) string {
+	return fmt.Sprintf("A follow-up the verifier found while checking #%d. ", number)
+}
+
+// followUpParent is where the leaf's follow-ups go: its parent, or the leaf itself
+// when it is a root.
+func followUpParent(n *node.Node) int {
+	if n.Parent != 0 {
+		return n.Parent
+	}
+	return n.Number
+}
+
+// filed lists the follow-ups filed from the leaf already, open and closed,
+// one line each with its number and title: the sub-issues the App opened
+// whose body starts as a follow-up from this leaf does.
+func (l *Loop) filed(ctx context.Context, n *node.Node) ([]string, error) {
+	kids, err := l.Forge.Children(ctx, followUpParent(n))
+	if err != nil {
+		return nil, fmt.Errorf("list sub-issues: %w", err)
+	}
+	var out []string
+	for _, k := range kids {
+		snap, err := l.Forge.Snapshot(ctx, k.Number)
+		if err != nil {
+			return nil, fmt.Errorf("read sub-issue #%d: %w", k.Number, err)
+		}
+		if n.IsApp(snap.Author) && strings.HasPrefix(snap.Body, followUpFrom(n.Number)) {
+			out = append(out, fmt.Sprintf("#%d: %s", k.Number, oneLine(snap.Title)))
+		}
+	}
+	return out, nil
+}
+
 // followUps files each of the verifier's follow-ups as a sub-issue that
 // waits for adoption: under the leaf's parent, or under the leaf itself
 // when it is a root. One whose title a sub-issue there carries already
-// isn't filed again (docs/failures.md, Follow-ups).
-func (l *Loop) followUps(ctx context.Context, n *node.Node, _ map[int]*node.Node, fs []Followup) error {
+// isn't filed again, and no more than MaxFollowups are filed from one leaf,
+// of which have were filed before (docs/failures.md, Follow-ups).
+func (l *Loop) followUps(ctx context.Context, n *node.Node, have int, fs []Followup) error {
 	if len(fs) == 0 {
 		return nil
 	}
-	under := n.Parent
-	if under == 0 {
-		under = n.Number
-	}
+	under := followUpParent(n)
 	existing, err := l.Forge.Children(ctx, under)
 	if err != nil {
 		return fmt.Errorf("list sub-issues: %w", err)
@@ -477,8 +521,13 @@ func (l *Loop) followUps(ctx context.Context, n *node.Node, _ map[int]*node.Node
 		if slices.ContainsFunc(existing, func(c forge.Child) bool { return strings.TrimSpace(c.Title) == title }) {
 			continue
 		}
+		if have >= MaxFollowups {
+			logr.Warnf("work pass: #%d has %d follow-ups already; %q isn't filed", n.Number, have, title)
+			continue
+		}
+		have++
 		var b strings.Builder
-		fmt.Fprintf(&b, "A follow-up the verifier found while checking #%d. It didn't block that change.\n\n### Outcome\n\n%s\n", n.Number, github.Escape(strings.TrimSpace(f.Outcome)))
+		fmt.Fprintf(&b, "%sIt didn't block that change.\n\n### Outcome\n\n%s\n", followUpFrom(n.Number), github.Escape(strings.TrimSpace(f.Outcome)))
 		if len(f.DoneWhen) > 0 {
 			b.WriteString("\n### Done when\n\n")
 			for _, d := range f.DoneWhen {

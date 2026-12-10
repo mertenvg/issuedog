@@ -30,6 +30,10 @@ A follow-up is a node that waits.
 Claude plans nothing for it until an owner or a codeowner adopts it with a 👍, and the daemon assigns the owners until then.
 Follow-ups under a parent don't hold up the parent: its outcome check ignores sub-issues that still wait for adoption.
 
+A leaf can be built and verified more than once, as after a change asked for on its pull request.
+The verifier is then told which follow-ups were filed from the leaf already, open and closed, and asked not to return those defects again.
+No more than six follow-ups are filed from one leaf over all its passes; one past that is logged and not filed.
+
 ## A failing run
 
 - A Claude run that fails or returns something the daemon can't read is tried again on the next pass.
