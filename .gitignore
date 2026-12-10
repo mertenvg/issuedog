@@ -1,2 +1,4 @@
 # Output of make test-log, and runs saved by hand.
 /logs/
+# The daemon's settings for make shadow and make run, with Claude's credential.
+/.env

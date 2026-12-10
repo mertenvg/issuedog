@@ -278,3 +278,5 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
 
 109. **The spec lives in `docs/`, not `docs/v2/`** (the owner's comment on #1386).
      Nothing else was in `docs/`, so the extra level only said "v2" once more.
+110. **`make run` starts the daemon detached, with `--restart unless-stopped`, and replaces a daemon that is running already** (the owner asked for recipes to build, shadow-run and run the image).
+     Settings come from `.env`, which git and the build context leave out. A shadow run has its own work volume, so it can run beside the daemon.
