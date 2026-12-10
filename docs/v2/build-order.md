@@ -53,5 +53,6 @@ The leaf that wires v2 in also removes v1's daemon, state machine and `SPEC.md`.
     The owner reviews them before cutover.
 12. **Cutover.**
     `v2` merges into main.
+    The steps are in [running.md](running.md), Cutover from v1; the merge is the owner's.
 
 A later leaf may be split further when it turns out to hold more than one releasable part.

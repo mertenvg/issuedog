@@ -6,6 +6,8 @@ package forge
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/mertenvg/logr/v2"
@@ -123,9 +125,15 @@ type Forge interface {
 	DeleteBranch(ctx context.Context, branch string) error
 }
 
+// V1Label is the prefix of v1's stage labels. An open issue that still
+// carries one is v1's, and v2 leaves it alone until a human removes the
+// label (docs/v2/running.md, Cutover).
+const V1Label = "stage:"
+
 // Nodes reads every open issue as a node, and returns them by number with
 // the numbers in GitHub's order. An issue that can't be read is logged and
-// left out, so one bad thread doesn't stop a pass.
+// left out, so one bad thread doesn't stop a pass. An issue with a v1 stage
+// label is left out too.
 func Nodes(ctx context.Context, f Forge, appSlug string) (map[int]*node.Node, []int, error) {
 	numbers, err := f.OpenIssues(ctx)
 	if err != nil {
@@ -137,6 +145,9 @@ func Nodes(ctx context.Context, f Forge, appSlug string) (map[int]*node.Node, []
 		n, err := Node(ctx, f, appSlug, num)
 		if err != nil {
 			logr.Errorf("%v", err)
+			continue
+		}
+		if slices.ContainsFunc(n.Labels, func(l string) bool { return strings.HasPrefix(l, V1Label) }) {
 			continue
 		}
 		nodes[num] = n

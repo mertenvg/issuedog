@@ -15,6 +15,7 @@ import (
 
 	"github.com/mertenvg/logr/v2"
 
+	"github.com/mertenvg/issuedog/internal/authority"
 	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/interpret"
@@ -72,6 +73,7 @@ type Bench interface {
 
 // Roles is what the work loop asks about people.
 type Roles interface {
+	Role(ctx context.Context, login string) (authority.Role, error)
 	Owners(ctx context.Context) ([]string, error)
 	Approvers(ctx context.Context, paths []string) ([]string, error)
 }
@@ -105,6 +107,14 @@ func ready(n *node.Node) bool {
 		len(n.Assignees) == 0 && !r.Stopped && !r.Waiting
 }
 
+// needsRecheck reports whether the leaf's pull request was brought up to
+// date and its new head isn't checked yet.
+func needsRecheck(n *node.Node) bool {
+	r := n.Summary.Record
+	return !n.IsNew() && !n.Closed && r.Kind == node.Leaf && r.Step == node.Review &&
+		r.Covers != "" && r.Covers != r.Passed && !r.Stopped
+}
+
 // Pass builds the next ready leaf, if there is one, and reports whether it
 // built anything. The usage limit ends the pass with an error matching
 // ErrUsageLimit.
@@ -117,10 +127,10 @@ func (l *Loop) Pass(ctx context.Context) (bool, error) {
 	// merge is waiting on it (docs/v2/merging.md).
 	for _, num := range order {
 		n := nodes[num]
-		if r := n.Summary.Record; n.IsNew() || r.Kind != node.Leaf || r.Step != node.Review || r.Covers == "" || r.Covers == r.Passed {
+		if !needsRecheck(n) {
 			continue
 		}
-		done, err := l.held(ctx, n.Number, func(ctx context.Context) error { return l.recheck(ctx, n.Number) })
+		done, err := l.held(ctx, n.Number, func(ctx context.Context) (bool, error) { return l.recheck(ctx, n.Number) })
 		if done || err != nil {
 			return done, err
 		}
@@ -150,7 +160,7 @@ func (l *Loop) Pass(ctx context.Context) (bool, error) {
 		if blocked {
 			continue
 		}
-		done, err := l.held(ctx, n.Number, func(ctx context.Context) error { return l.build(ctx, n.Number, nodes) })
+		done, err := l.held(ctx, n.Number, func(ctx context.Context) (bool, error) { return l.build(ctx, n.Number, nodes) })
 		if done || err != nil {
 			return done, err
 		}
@@ -159,15 +169,15 @@ func (l *Loop) Pass(ctx context.Context) (bool, error) {
 }
 
 // held runs one job on a node under its build lock, which a stop can
-// cancel. It reports false when the node is locked already, so the pass
-// goes on to the next.
-func (l *Loop) held(ctx context.Context, number int, job func(ctx context.Context) error) (bool, error) {
+// cancel. It reports false when the node is locked already or the job found
+// nothing to do, so the pass goes on to the next.
+func (l *Loop) held(ctx context.Context, number int, job func(ctx context.Context) (bool, error)) (bool, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if !l.Locks.TryLock(number, cancel) {
 		return false, nil
 	}
-	err := job(ctx)
+	did, err := job(ctx)
 	stopped := ctx.Err() != nil
 	l.Locks.Unlock(number)
 	switch {
@@ -179,7 +189,22 @@ func (l *Loop) held(ctx context.Context, number int, job func(ctx context.Contex
 	case err != nil:
 		return true, fmt.Errorf("work pass: #%d: %w", number, err)
 	}
-	return true, nil
+	return did, nil
+}
+
+// branch is the leaf's branch: its pull request's, once it has one, so a
+// new title doesn't start a second branch.
+func (l *Loop) branch(ctx context.Context, n *node.Node) (string, error) {
+	if pr := n.Summary.Record.PR; pr != 0 {
+		got, err := l.Forge.PR(ctx, pr)
+		if err != nil {
+			return "", fmt.Errorf("read pull request #%d: %w", pr, err)
+		}
+		if got.Open && got.Head != "" {
+			return got.Head, nil
+		}
+	}
+	return Branch(n.Number, n.Title), nil
 }
 
 var slugRE = regexp.MustCompile(`[^a-z0-9]+`)

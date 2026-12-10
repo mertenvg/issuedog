@@ -608,3 +608,22 @@ func TestAShadowRunWritesNothing(t *testing.T) {
 	is.Len(t, 0, w.f.Log, "nothing was written to the repo")
 	is.Len(t, 0, w.f.AppComments(n))
 }
+
+// An open issue with one of v1's stage labels is v1's: v2 leaves it alone
+// until the label is removed.
+func TestAV1IssueWaitsUntilItsStageLabelIsRemoved(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	n := w.f.Open("olga", "An old task", "x")
+	is.NoErr(t, w.f.Label(ctx, n, []string{"stage:ready", "priority:p2"}, nil))
+	child := w.f.OpenUnder(n, "olga", "A new idea under it", "y")
+	w.script(child, interpret.Decision{Decision: interpret.Ask, Questions: []string{"What for?"}})
+	is.Equal(t, 1, w.pass(), "only the new issue gets a turn, though its parent is v1's")
+	is.Len(t, 0, w.f.AppComments(n))
+	is.Equal(t, 0, w.pass())
+
+	is.NoErr(t, w.f.Label(ctx, n, nil, []string{"stage:ready"}))
+	w.script(n, interpret.Decision{Decision: interpret.Ask, Questions: []string{"Is this still wanted?"}})
+	is.Equal(t, 1, w.pass())
+	is.True(t, len(w.f.AppComments(n)) > 0)
+}

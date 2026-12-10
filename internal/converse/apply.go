@@ -66,6 +66,13 @@ func (p *pass) apply(ctx context.Context, j *job, c *change, t interpret.Turn, d
 			c.say = append(c.say, "There is no plan waiting for approval here, so nothing changes.")
 			return nil
 		}
+		if !sinceRevision(t, d, by, *rec) {
+			// The approval was written before this revision was, so it
+			// was given to other words (docs/v2/roles.md, Approval).
+			c.say = append(c.say, fmt.Sprintf(
+				"@%s, the plan changed after you wrote that, so I haven't taken it as approval of revision %d. Please look at the summary as it is now.", by, rec.Rev))
+			return nil
+		}
 		p.approve(c, by)
 
 	case interpret.Revise, interpret.Split, interpret.Build:
@@ -96,6 +103,17 @@ func (p *pass) apply(ctx context.Context, j *job, c *change, t interpret.Turn, d
 		c.say = append([]string{"All sub-issues are closed, and I checked on the base branch that every done-when item holds. Closing this as done."}, c.say...)
 	}
 	return nil
+}
+
+// sinceRevision reports whether one of the events behind d that by wrote
+// is newer than the revision awaiting approval.
+func sinceRevision(t interpret.Turn, d interpret.Decision, by string, rec node.Record) bool {
+	for _, e := range t.Events {
+		if slices.Contains(d.BasedOn, e.ID) && strings.EqualFold(e.Author, by) && e.Time.After(rec.Changed) {
+			return true
+		}
+	}
+	return false
 }
 
 // want names a decision as what its author asked for.
@@ -135,6 +153,11 @@ func (p *pass) propose(ctx context.Context, j *job, c *change, d interpret.Decis
 		rec.Approved, rec.By = rec.Rev, by
 	}
 
+	if rec.Scope == node.ScopeParent && (d.ScopeChange || collaborator) {
+		// From here on the node's plan needs its own approval, whatever
+		// the revision goes on to become.
+		rec.Scope = node.ScopeOwn
+	}
 	if d.Decision == interpret.Revise {
 		rec.Step, rec.Kind = node.Discuss, node.Unplanned
 		// Claude plans next, unless it is waiting for an answer.
@@ -146,9 +169,10 @@ func (p *pass) propose(ctx context.Context, j *job, c *change, d interpret.Decis
 	if d.Decision == interpret.Split {
 		rec.Kind = node.Parent
 	}
-	if rec.Scope == node.ScopeParent && (d.ScopeChange || collaborator) {
-		// From here on the node's plan needs its own approval.
-		rec.Scope = node.ScopeOwn
+	if j.task == interpret.CheckOutcome && !slices.ContainsFunc(a.Children, func(c node.Child) bool { return c.Number == 0 }) {
+		// Every sub-issue is closed already, so a plan with no new one
+		// would be checked again, with the same result, on every pass.
+		return fmt.Errorf("decision %s: an outcome check that isn't met must add a sub-issue for what is missing", d.Decision)
 	}
 	switch {
 	case len(d.Questions) > 0:

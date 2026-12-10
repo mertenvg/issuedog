@@ -242,6 +242,10 @@ func (p *pass) closeDescendants(ctx context.Context, number int) error {
 		if err := p.closeDescendants(ctx, c.Number); err != nil {
 			return err
 		}
+		// A build of the sub-issue ends first, so it can't open a pull
+		// request for an issue that is closed. Cancel returns once the
+		// build pass has let go of the node.
+		p.Locks.Cancel(c.Number)
 		if err := p.Forge.Close(ctx, c.Number, false); err != nil {
 			return fmt.Errorf("close #%d: %w", c.Number, err)
 		}

@@ -210,3 +210,39 @@ Each entry says what was chosen, why, and what to change to undo it.
     The standing rule of this session is that I never run the daemon against the real repo or handle its credentials.
     The owner runs it: `issuedog -shadow -issues <a few numbers>`, with the daemon's usual settings.
     What exists instead: the replay results of leaf 5 (24 of 24 seed cases, 31 of 31 imported v1 comments, no false approval).
+
+## Cutover (leaf 12)
+
+79. **v2 leaves open issues with a `stage:*` label alone** until a human removes the label.
+    Why: the live repo has 79 open issues, 75 of them with a v1 stage label and 63 opened by the App.
+    Without this gate, the first pass after cutover would run Claude on every one and post a summary on each.
+    To undo: delete the check in `forge.Nodes` once no open issue has such a label.
+80. **I did not open the pull request from `v2` into `main`, and did not merge anything into `main`.**
+    The owner reviews `v2` first; the steps are in docs/v2/running.md.
+
+## After an independent review of the loops
+
+A second agent read the v2 loops without my notes and reported 12 findings.
+I checked each against the code. They held; one I left as it is (93), and one is a known gap (94).
+
+81. **An edited comment or body is its last editor's words**, and a 👍 from before a comment's last edit adopts nothing.
+    Before, a collaborator could edit an owner's comment into an approval.
+82. **A summary comment that anyone but the daemon edited last is refused**, and the node is left alone with an error in the log.
+    Why: the record in it could claim an approval nobody gave.
+    Cost: anyone with write access can freeze a node by editing its summary; deleting the summary comment makes the issue a new node.
+83. **An approval in words counts only when it was written after the revision it approves**, as a 👍 already did.
+    Otherwise the daemon says the plan changed and asks to look again.
+84. **A revision that a collaborator or a change of scope is behind takes the node out of its parent's approval at once**, not only when it becomes a plan.
+85. **Only owners' and codeowners' words on a pull request reach the implementer.**
+    Before, every comment did, from anyone, on a public repo too.
+86. **`stop` holds a leaf everywhere**: no merge, no update, no re-check. And a build is cancelled only after the check that the person may steer the node.
+87. **A node that fails again after failing out says so again and keeps its owners assigned.**
+88. **A pass reads up to two seconds before its start** (`Settle`), so sources read at different moments can't hide an older event behind a newer one.
+89. **An outcome check that isn't met must add a new sub-issue**; re-listing the closed ones is a failed run.
+90. **The work loop's re-check reports whether it did anything**, a build pass clears `covers`, and a leaf's branch is its pull request's branch once it has one, so a new title doesn't start a second branch.
+91. **A snapshot read while the daemon wrote anything is not kept**, so the re-read under a node's lock can't be served a copy from before the write.
+92. **Dropping a node cancels a running build of each sub-issue before it closes it.**
+93. **Not changed: an approval rests on which events Claude cites** (`based_on`).
+    The code checks who wrote the cited events and when, not that they mean approval; that reading is the interpreter's job, tested by the replay harness.
+94. **Known gap: a dropped leaf's open pull request stays open.**
+    The daemon never merges it, since the leaf is closed; a human closes it.

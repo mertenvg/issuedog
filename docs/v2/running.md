@@ -72,6 +72,22 @@ Reactions don't move `updated_at`, so the daemon asks for them on every pass; Gi
 5. **Labels.**
    The `node:*` labels need no setup: GitHub creates each one the first time the daemon adds it.
 
+## Cutover from v1
+
+v1 kept an issue's state in a `stage:*` label and in markers that v2 doesn't read.
+So v2 leaves alone every open issue that still carries a `stage:*` label.
+To hand such an issue to v2, remove that label: v2 then reads its thread and takes a first turn on it, as on a new issue.
+An issue that is no longer wanted is closed instead.
+
+Before `v2` merges into `main`, the owner:
+
+1. runs `make sandbox-test` and `make image-test`, which need Docker;
+2. makes a shadow run on a few issues and reads its log;
+3. turns off “dismiss stale approvals” in the ruleset on `main`, and checks the rest of [GitHub setup](#github-setup);
+4. merges `v2` into `main` with a merge commit, and builds the image from it.
+
+The v1 daemon must stay stopped: v1 and v2 can't serve the same repo.
+
 ## Commands
 
 | Command | What it does |
