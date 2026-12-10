@@ -1,7 +1,8 @@
 # Configuration
 
-The daemon reads `.issuedog/config.yaml` from the base branch of the target repo, never from a working branch.
-A change to it takes effect on the next pass after it merges.
+The daemon reads `.issuedog/config.yaml` from the default branch of the target repo, never from a working branch.
+A change to it takes effect on the next pass after it merges, except `network.allow` and `usage_limit.pattern`, which are read at startup.
+A repo without the file isn't served: the daemon stops at startup and says so.
 
 ```yaml
 base_branch: main
@@ -26,8 +27,8 @@ usage_limit:
 
 | Key | Meaning | Default |
 |---|---|---|
-| `base_branch` | The branch pull requests go into, and the one the config, CODEOWNERS and prompts are read from | The repo's default branch |
-| `verify.commands` | Commands that must pass on a leaf's branch and on the base branch after a merge | None |
+| `base_branch` | The branch pull requests go into, and the one CODEOWNERS is read from | The repo's default branch |
+| `verify.commands` | Commands that must pass on a leaf's branch, again after each update of it | None |
 | `verify.command_timeout` | The time one command may take | `20m` |
 | `runs.model`, `runs.effort` | The model and effort of each kind of run | Claude Code's own defaults |
 | `runs.timeouts`, `runs.max_turns` | The bounds of each kind of run | As in the example |
@@ -43,3 +44,6 @@ There are three kinds of run:
 - `verify` is the verifier.
 
 An unknown key is an error that names it, so a typo never silently changes nothing.
+A v1 config is refused the same way, by its first v1 key.
+
+The prompts and the schemas of the three kinds of run are part of the daemon, not of the target repo.

@@ -45,6 +45,7 @@ The leaf that wires v2 in also removes v1's daemon, state machine and `SPEC.md`.
    Approval checks, the merge order, and updates after each merge.
 9. **Failures and follow-ups.**
    A broken base branch, a parent's missing outcome, and follow-up sub-issues.
+   This leaf had nothing left to build: leaf 6 does the outcome check, leaf 7 files follow-ups, and leaf 8's merge rule made the broken-base handling unnecessary ([decisions.md](decisions.md), 46 and 51).
 10. **Wiring.**
     The binary runs the v2 loops, and v1's orchestration is removed.
 11. **Shadow run.**

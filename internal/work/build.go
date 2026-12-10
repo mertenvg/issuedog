@@ -200,6 +200,9 @@ func (l *Loop) recheck(ctx context.Context, number int) error {
 		rec.Attempt = 1
 		return l.fail(ctx, n, set, "After the base branch was merged in, the verify commands failed:\n\n"+strings.Join(failed, "\n\n"))
 	}
+	if err := l.Forge.Passed(ctx, tip, "The verify commands passed after the base branch was merged in."); err != nil {
+		return fmt.Errorf("post the check: %w", err)
+	}
 	rec.Passed = tip
 	return l.save(ctx, n)
 }
@@ -353,6 +356,9 @@ func (l *Loop) open(ctx context.Context, n *node.Node, nodes map[int]*node.Node,
 	}
 	if err := l.followUps(ctx, n, nodes, verdict.Followups); err != nil {
 		return err
+	}
+	if err := l.Forge.Passed(ctx, head, "The verify commands and the verifier's review passed."); err != nil {
+		return fmt.Errorf("post the check: %w", err)
 	}
 	rec.Step, rec.Passed = node.Review, head
 	return l.save(ctx, n)

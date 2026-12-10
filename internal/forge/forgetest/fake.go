@@ -43,6 +43,8 @@ type Fake struct {
 	prNotes   map[int][]forge.PRComment
 	// Refuse makes Merge refuse a pull request, as branch protection would.
 	Refuse map[int]bool
+	// Checks are the commits Passed was called for.
+	Checks []string
 	// Deleted are the branches DeleteBranch removed.
 	Deleted []string
 	// Log lists the writes made through the Forge, such as "comment #3".
@@ -470,5 +472,17 @@ func (f *Fake) DeleteBranch(_ context.Context, branch string) error {
 		return err
 	}
 	f.Deleted = append(f.Deleted, branch)
+	return nil
+}
+
+func (f *Fake) Passed(_ context.Context, sha, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.write("check passed on %s", sha); err != nil {
+		return err
+	}
+	if !slices.Contains(f.Checks, sha) {
+		f.Checks = append(f.Checks, sha)
+	}
 	return nil
 }

@@ -115,6 +115,10 @@ type Forge interface {
 	// as for a missing approval or a failing required check, is an error
 	// matching github.ErrNotMergeable.
 	Merge(ctx context.Context, number int, sha string) error
+	// Passed posts the daemon's check on a commit that passed the verify
+	// commands, and the verifier when it ran, so a ruleset can require it.
+	// A commit that has the check already is no error.
+	Passed(ctx context.Context, sha, summary string) error
 	// DeleteBranch deletes a branch; one that is gone already is no error.
 	DeleteBranch(ctx context.Context, branch string) error
 }

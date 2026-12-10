@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	gogithub "github.com/google/go-github/v92/github"
 	"github.com/mertenvg/issuedog/internal/github"
@@ -23,6 +24,7 @@ import (
 type review struct {
 	event    *gogithub.Timeline
 	comments []*gogithub.PullRequestComment
+	commit   string // the pull request's head when it was submitted
 }
 
 // ReviewLine is one line comment of a review ReviewPR submits: the file
@@ -41,6 +43,41 @@ var reviewStates = []string{github.ReviewCommented, github.ReviewChangesRequeste
 // handleReviews registers the review routes.
 func (f *Fake) handleReviews() {
 	f.handle("GET /pulls/{n}/reviews/{review}/comments", f.reviewComments)
+	f.handle("GET /pulls/{n}/reviews", f.listReviews)
+	// The repo itself, for its default branch, which is main here.
+	f.handle("GET ", func(*call) (int, any) {
+		return http.StatusOK, &gogithub.Repository{Name: new(f.repo[strings.Index(f.repo, "/")+1:]), DefaultBranch: new("main")}
+	})
+	f.handle("GET /pulls/{n}/comments", f.listReviewComments)
+}
+
+// listReviews serves pull request {n}'s reviews, oldest first, paged, as
+// GitHub's list does: each with its state in upper case and the commit it
+// was submitted on.
+func (f *Fake) listReviews(c *call) (int, any) {
+	if c.issue.pr == nil {
+		return http.StatusNotFound, message("Not Found")
+	}
+	var out []*gogithub.PullRequestReview
+	for _, r := range c.issue.pr.reviews {
+		e := r.event
+		out = append(out, &gogithub.PullRequestReview{ID: e.ID, User: e.User, Body: e.Body, SubmittedAt: e.SubmittedAt,
+			State: new(strings.ToUpper(e.GetState())), CommitID: new(r.commit)})
+	}
+	return page(c, out)
+}
+
+// listReviewComments serves every line comment on pull request {n}, of all
+// its reviews, oldest first, paged.
+func (f *Fake) listReviewComments(c *call) (int, any) {
+	if c.issue.pr == nil {
+		return http.StatusNotFound, message("Not Found")
+	}
+	var out []*gogithub.PullRequestComment
+	for _, r := range c.issue.pr.reviews {
+		out = append(out, r.comments...)
+	}
+	return page(c, out)
 }
 
 // ReviewPR submits a review on open pull request number as login, with
@@ -62,7 +99,7 @@ func (f *Fake) ReviewPR(number int, login, state, body string, comments []Review
 	}
 	now := f.tick()
 	id := f.nextID()
-	r := &review{event: &gogithub.Timeline{ID: &id, Event: new("reviewed"), User: user(login), State: &state, Body: &body, SubmittedAt: now}}
+	r := &review{commit: is.pr.headSHA, event: &gogithub.Timeline{ID: &id, Event: new("reviewed"), User: user(login), State: &state, Body: &body, SubmittedAt: now}}
 	for _, l := range comments {
 		cm := &gogithub.PullRequestComment{ID: new(f.nextID()), PullRequestReviewID: &id, User: user(login), Path: new(l.Path),
 			Body: new(l.Body), CreatedAt: now, UpdatedAt: now, SubjectType: new("file")}

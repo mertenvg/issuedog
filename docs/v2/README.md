@@ -9,7 +9,8 @@ A human is assigned only when their attention is needed.
 
 These files are the specification of v2 and its single source of truth.
 Each file covers one area, and each sentence sits on its own line, so parallel changes rarely conflict.
-`SPEC.md` at the repo root describes v1 and is removed when v2 takes over.
+`SPEC.md`, which described v1, is gone; the last commit on `main` before v2 has it.
+Comments in the packages v2 kept from v1 still cite its sections as “SPEC §n”.
 
 | File | Area |
 |---|---|
@@ -22,6 +23,7 @@ Each file covers one area, and each sentence sits on its own line, so parallel c
 | [merging.md](merging.md) | Pull requests, approval and the merge order |
 | [failures.md](failures.md) | Where failures and follow-ups go |
 | [config.md](config.md) | The keys of `.issuedog/config.yaml` |
+| [running.md](running.md) | What the daemon needs, how it starts, and the GitHub setup |
 | [build-order.md](build-order.md) | The order v2 is built in, and what carries over from v1 |
 | [decisions.md](decisions.md) | Judgement calls made while building, for the owner to review |
 

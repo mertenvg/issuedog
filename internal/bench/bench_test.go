@@ -1,0 +1,225 @@
+package bench
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mertenvg/issuedog/internal/agent"
+	"github.com/mertenvg/issuedog/internal/config"
+	"github.com/mertenvg/issuedog/internal/converse"
+	"github.com/mertenvg/issuedog/internal/interpret"
+	"github.com/mertenvg/issuedog/internal/is"
+	"github.com/mertenvg/issuedog/internal/node"
+	"github.com/mertenvg/issuedog/internal/repo"
+	"github.com/mertenvg/issuedog/internal/verify"
+	"github.com/mertenvg/issuedog/internal/work"
+	"github.com/mertenvg/issuedog/internal/workspace"
+)
+
+// claude is a fake: it reads the task file its prompt names, and does what
+// the task's first line says.
+const claude = `#!/bin/sh
+for a; do case "$a" in "Your task is in the file "*) prompt="$a" ;; esac; done
+task=$(printf '%s' "$prompt" | sed -n 's/^Your task is in the file \(.*\)\. Read all.*/\1/p')
+case "$(head -n1 "$task")" in
+commit)
+	echo "$GIT_AUTHOR_NAME" > made.txt && git add made.txt && git commit -q -m "feat: make it" || exit 3
+	echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"what":"Made it."}}' ;;
+limit)
+	echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You have hit your usage limit"}'
+	exit 1 ;;
+fail)
+	echo '{"type":"result","subtype":"error_max_turns","is_error":true}'
+	exit 1 ;;
+*)
+	echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"structured_output\":{\"home\":\"$HOME\",\"target\":\"$(git rev-parse -q --verify refs/heads/target)\"}}" ;;
+esac
+`
+
+type fixture struct {
+	t      *testing.T
+	b      *Bench
+	remote string
+	work   string
+}
+
+func (f *fixture) git(dir string, args ...string) string {
+	f.t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+	out, err := cmd.CombinedOutput()
+	is.NoErr(f.t, err, string(out))
+	return strings.TrimSpace(string(out))
+}
+
+// commit adds a file on a branch of the remote and returns the commit.
+func (f *fixture) commit(branch, file, text string) string {
+	f.t.Helper()
+	f.git(f.work, "checkout", "-q", "-B", branch, "origin/"+branch)
+	is.NoErr(f.t, os.WriteFile(filepath.Join(f.work, file), []byte(text), 0o644))
+	f.git(f.work, "add", file)
+	f.git(f.work, "commit", "-q", "-m", "add "+file)
+	f.git(f.work, "push", "-q", "origin", branch)
+	return f.git(f.work, "rev-parse", "HEAD")
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	dir := t.TempDir()
+	f := &fixture{t: t, remote: filepath.Join(dir, "remote.git"), work: filepath.Join(dir, "work")}
+	f.git(dir, "init", "-q", "--bare", "-b", "main", f.remote)
+	f.git(dir, "init", "-q", "-b", "main", f.work)
+	f.git(f.work, "remote", "add", "origin", f.remote)
+	is.NoErr(t, os.WriteFile(filepath.Join(f.work, "a.txt"), []byte("a\n"), 0o644))
+	f.git(f.work, "add", "a.txt")
+	f.git(f.work, "commit", "-q", "-m", "first")
+	f.git(f.work, "push", "-q", "origin", "main")
+	f.git(f.work, "fetch", "-q", "origin")
+
+	bin := filepath.Join(dir, "claude")
+	is.NoErr(t, os.WriteFile(bin, []byte(claude), 0o755))
+	for _, d := range []string{"runs", "ctx", "state", "bundles", "home"} {
+		is.NoErr(t, os.Mkdir(filepath.Join(dir, d), 0o755))
+	}
+	bare := repo.New(f.remote, filepath.Join(dir, "bare.git"))
+	ws := &workspace.Workspace{Bare: bare.Dir(), RunsDir: filepath.Join(dir, "runs"), ContextDir: filepath.Join(dir, "ctx")}
+	gate, err := agent.NewGate(config.DefaultUsageLimit)
+	is.NoErr(t, err)
+	cfg := config.Defaults()
+	cfg.BaseBranch = "main"
+	f.b = &Bench{
+		Repo: bare, Workspace: ws, Gate: gate, AppSlug: "issuedog", BundleDir: filepath.Join(dir, "bundles"),
+		Token:    func(context.Context) (string, error) { return "token", nil },
+		Runner:   &agent.Runner{Claude: bin, StateDir: filepath.Join(dir, "state")},
+		Commands: &verify.Commands{Workspace: ws, Timeout: func() time.Duration { return time.Minute }},
+		Env:      append(agent.CommandEnv("", filepath.Join(dir, "home")), "PATH="+os.Getenv("PATH")),
+		Config:   func(context.Context) (*config.Config, error) { return cfg, nil },
+		Now:      time.Now,
+	}
+	is.NoErr(t, f.b.Sync(context.Background()))
+	return f
+}
+
+func TestABuildRunsCommitsReachTheRemote(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	b := f.b
+	base, ok, err := b.Tip(ctx, "main")
+	is.NoErr(t, err)
+	is.True(t, ok)
+	_, ok, err = b.Tip(ctx, "issuedog/1-x")
+	is.NoErr(t, err)
+	is.False(t, ok)
+
+	raw, head, err := b.Run(ctx, work.Run{ID: "r1-build", Kind: work.BuildRun, Start: base, Target: base,
+		Prompt: "commit\n", System: []byte("sys"), Schema: []byte(`{"type":"object"}`)})
+	is.NoErr(t, err)
+	is.Contains(t, string(raw), "Made it.")
+	is.True(t, head != base && len(head) == len(base))
+	is.Equal(t, "issuedog[bot]", f.git(b.Repo.Dir(), "log", "-1", "--format=%an", head), "the commit is the App's")
+
+	changed, err := b.Changed(ctx, base, head)
+	is.NoErr(t, err)
+	is.Equal(t, []string{"made.txt"}, changed)
+
+	is.NoErr(t, b.Push(ctx, head, "issuedog/1-x", ""))
+	is.Equal(t, head, f.git(f.remote, "rev-parse", "refs/heads/issuedog/1-x"))
+
+	// The verify commands run on that head, and a failure is a result.
+	res, err := b.Check(ctx, "r1-check", head, []string{"test -f made.txt", "test -f nope.txt"})
+	is.NoErr(t, err)
+	is.Len(t, 2, res)
+	is.Equal(t, "", res[0].Failure())
+	is.True(t, res[1].Failure() != "")
+
+	// The verifier gets the target and an empty HOME of its own.
+	raw, vhead, err := b.Run(ctx, work.Run{ID: "r1-verify", Kind: work.VerifyRun, Start: head, Target: base,
+		Prompt: "look\n", System: []byte("sys"), Schema: []byte(`{"type":"object"}`)})
+	is.NoErr(t, err)
+	is.Equal(t, head, vhead)
+	is.Contains(t, string(raw), `"target":"`+base+`"`)
+	is.Contains(t, string(raw), "r1-verify"+verify.HomeSuffix)
+
+	// main moves: the branch is behind, merges cleanly, and the merge
+	// commit fast-forwards it.
+	base2 := f.commit("main", "b.txt", "b\n")
+	is.NoErr(t, b.Sync(ctx))
+	upToDate, err := b.Contains(ctx, head, base2)
+	is.NoErr(t, err)
+	is.False(t, upToDate)
+	conflicts, err := b.Conflicts(ctx, base2, head)
+	is.NoErr(t, err)
+	is.False(t, conflicts)
+	merged, paths, err := b.Merge(ctx, 1, base2, head)
+	is.NoErr(t, err)
+	is.Len(t, 0, paths)
+	again, _, err := b.Merge(ctx, 1, base2, head)
+	is.NoErr(t, err)
+	is.Equal(t, merged, again, "the same pair gives the same commit")
+	is.Equal(t, head+" "+base2, f.git(b.Repo.Dir(), "log", "-1", "--format=%P", merged))
+	is.NoErr(t, b.Push(ctx, merged, "issuedog/1-x", head))
+	upToDate, err = b.Contains(ctx, merged, base2)
+	is.NoErr(t, err)
+	is.True(t, upToDate)
+	changed, err = b.Changed(ctx, base2, merged)
+	is.NoErr(t, err)
+	is.Equal(t, []string{"made.txt"}, changed, "only the pull request's own change")
+
+	// A conflicting change on main.
+	base3 := f.commit("main", "made.txt", "other\n")
+	is.NoErr(t, b.Sync(ctx))
+	_, paths, err = b.Merge(ctx, 1, base3, merged)
+	is.NoErr(t, err)
+	is.Equal(t, []string{"made.txt"}, paths)
+
+	// Nothing is left behind.
+	for _, d := range []string{b.Workspace.RunsDir, b.Workspace.ContextDir, b.BundleDir} {
+		left, err := os.ReadDir(d)
+		is.NoErr(t, err)
+		left = slices.DeleteFunc(left, func(e os.DirEntry) bool { return e.Name() == ".agent.gitconfig" })
+		is.Len(t, 0, left, d)
+	}
+}
+
+func TestATurnAFailureAndTheLimit(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	b := f.b
+	turn := interpret.Turn{Task: interpret.Converse, Node: node.Node{Number: 7, Title: "T"}}
+	raw, err := b.Ask(ctx, turn)
+	is.NoErr(t, err)
+	is.Contains(t, string(raw), `"structured_output"`)
+
+	base, _, err := b.Tip(ctx, "main")
+	is.NoErr(t, err)
+	run := work.Run{ID: "r2-build", Kind: work.BuildRun, Start: base, Prompt: "fail\n", System: []byte("s"), Schema: []byte(`{"type":"object"}`)}
+	_, _, err = b.Run(ctx, run)
+	is.Err(t, err, "error_max_turns")
+	is.False(t, errors.Is(err, work.ErrUsageLimit))
+
+	run.ID, run.Prompt = "r3-build", "limit\n"
+	_, _, err = b.Run(ctx, run)
+	is.ErrIs(t, err, work.ErrUsageLimit)
+	// The gate is closed now, for a turn too, and no run starts.
+	_, err = b.Ask(ctx, turn)
+	is.ErrIs(t, err, converse.ErrUsageLimit)
+
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	b.Gate, err = agent.NewGate(config.DefaultUsageLimit)
+	is.NoErr(t, err)
+	run.ID, run.Prompt = "r4-build", "commit\n"
+	_, _, err = b.Run(stopped, run)
+	is.ErrIs(t, err, context.Canceled)
+}

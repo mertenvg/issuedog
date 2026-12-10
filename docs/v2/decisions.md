@@ -162,3 +162,36 @@ Each entry says what was chosen, why, and what to change to undo it.
     To undo: post the reply on the pull request when all of a turn's events came from it.
 58. **A pull request closed without merging is shown to Claude as an event**, and Claude asks what to do.
 59. **After a failed re-check the count of build passes starts again**, since the base branch moved.
+
+## Wiring (leaves 9 and 10)
+
+60. **Leaf 9 had nothing left to build.**
+    The outcome check came with leaf 6, follow-ups with leaf 7, and decision 51 removed the broken-base handling.
+61. **v1 is removed in the same pull request that wires v2 in**: `internal/daemon`, `internal/state`, `internal/trust`, v1's verify rules, its prompts and schemas, `SPEC.md`, and the `adopt` command.
+    `internal/config` is rewritten for the v2 keys, and this repo's `.issuedog/config.yaml` is in the v2 format.
+62. **`internal/github` is kept whole, with code only v1 used** (label rules, issue types, pins, closing checks), and kept packages still cite “SPEC §n”.
+    Why: they are tangled together and tested, and trimming them changes no behaviour.
+    To do after cutover: one cleanup pull request that removes what nothing calls.
+63. **The config is read from the repo's default branch; CODEOWNERS from the base branch.**
+    Why: `base_branch` is in the config, so the config can't be read from it; CODEOWNERS is read where GitHub itself reads it for a pull request.
+64. **Prompts and schemas are part of the daemon**, not read from the target repo.
+    v1 let a repo override prompts; nothing in v2 needs it yet.
+65. **A run's task goes in a file in its context dir**, and the prompt on Claude's command line only points at it.
+    Why: the kernel bounds an argument's length, and a long thread must not fail a run.
+66. **Snapshots of unchanged threads are kept between passes** (`ghforge`), until the issue's `updated_at` moves or the daemon writes to it.
+    Why: reading every open thread each minute would use up the rate limit on a repo with a hundred open issues.
+    A change less than 10 seconds old isn't kept, since `updated_at` counts in seconds.
+    Risk: a change that doesn't move `updated_at` is seen late. Reactions are such a change, and they are read separately on every pass.
+67. **The daemon posts the `issuedog/verify` check on every commit that passes**, as v1 did.
+    Why: a ruleset can then require it, so nothing merges unverified, even by hand, and GitHub blocks an updated head until its re-check passes.
+68. **The `issuedog/*` ruleset check at startup is kept from v1.**
+    Every push the daemon makes is a fast-forward, so the three rules cost it nothing.
+69. **The base-branch ruleset must not dismiss approvals on new commits** (docs/v2/running.md).
+    This repo's ruleset on `main` does today, so it needs that one change at cutover.
+    With it left on, v2 still works: every clean update just needs approval again.
+70. **The `node:*` labels aren't created at startup**; GitHub creates each on first use, with its default colour.
+71. **One mutex guards the daemon's git work in its bare clone**, and one the usage-limit gate, since both loops use them.
+72. **Run refs (`refs/issuedog/runs/*`) in the bare clone aren't cleaned up yet.**
+    They are small and local; the cleanup of decision 62 can sweep them.
+73. **The sandbox script (`make sandbox-test`, `make image-test`) wasn't run for this leaf**: this session has no Docker.
+    The Go tests cover the same paths with the test's own uid; the owner should run both before cutover.

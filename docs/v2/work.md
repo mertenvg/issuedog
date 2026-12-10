@@ -40,7 +40,7 @@ It assigns the people who can approve the leaf, and the question stays open in t
 ## Opening the pull request
 
 When the checks pass, the daemon opens a pull request from the branch into the base branch, or updates the one the leaf has.
-It records the commit that passed.
+It records the commit that passed, and posts the `issuedog/verify` check on it, so a ruleset can require that check.
 The node moves to Review.
 [merging.md](merging.md) says what the pull request looks like and how it merges.
 
