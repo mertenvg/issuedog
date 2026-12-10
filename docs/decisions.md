@@ -320,3 +320,7 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      Anyone else assigned stays.
 121. **Only the conversation loop says so.** `forge.NodesAndTampered` returns the tampered issues beside the nodes; `forge.Nodes` drops them, so the work loop and the merge queue are unchanged and still leave such an issue alone.
      In a shadow run the shadow forge logs the comment and the assignment it would make and keeps them, so its next pass sees its own comment and says nothing more.
+122. **The verifier is told which follow-ups its leaf has filed already, and a leaf files no more than six.**
+     Each pass the verifier words the same defect anew, so matching the title never caught a repeat: from #1383, one defect was filed eight times and another four, among #1396 to #1410: all but the last by the loop decision 115 ended, and the last by the one pass after it.
+     Only Claude can tell that two wordings are one defect, so the list goes into the verifier's prompt, as data in a tag of its own. Its entries are the sub-issues the App opened whose body starts as a follow-up from that leaf does; a person's sub-issue or another leaf's follow-up isn't listed.
+     The bound is for when the verifier repeats one anyway. Six is two full passes' worth.

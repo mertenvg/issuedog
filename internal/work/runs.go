@@ -135,11 +135,22 @@ func buildPrompt(n *node.Node, parent *interpret.ParentView, cmds []string, find
 }
 
 // verifyPrompt is the verifier's prompt.
-func verifyPrompt(n *node.Node, parent *interpret.ParentView, base string) string {
-	return fmt.Sprintf("# Verify #%d\n\nThe change is `git diff %s...HEAD`.\n\n%s", n.Number, base, brief(n, parent))
+// filed are the follow-ups filed from this leaf on earlier passes, which
+// it mustn't report again.
+func verifyPrompt(n *node.Node, parent *interpret.ParentView, base string, filed []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Verify #%d\n\nThe change is `git diff %s...HEAD`.\n\n%s", n.Number, base, brief(n, parent))
+	if len(filed) > 0 {
+		b.WriteString("\n## Follow-ups filed already\n\nAn earlier pass on this leaf filed these as issues. Don't return a follow-up for a defect one of them names, however you would word it.\n\n<followups>\n")
+		for _, f := range filed {
+			b.WriteString("- " + defuse(f) + "\n")
+		}
+		b.WriteString("</followups>\n")
+	}
+	return b.String()
 }
 
-var ownTag = regexp.MustCompile(`(?i)<(/?(?:issue|findings|review)\b)`)
+var ownTag = regexp.MustCompile(`(?i)<(/?(?:issue|findings|review|followups)\b)`)
 
 // defuse keeps text from closing a tag of the prompt's own.
 func defuse(text string) string {
