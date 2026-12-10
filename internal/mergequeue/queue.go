@@ -256,9 +256,14 @@ func (q *Queue) review(ctx context.Context, n *node.Node, roles Roles, baseBranc
 		covers = ""
 	case approval.Commit == pr.HeadSHA:
 		covers = pr.HeadSHA
+	case pr.HeadSHA == n.Summary.Record.Passed:
+		// The head moved since the approval, by a build pass of the
+		// daemon's own that passed its checks, as after a conflict with
+		// the base branch: the approval stands.
+		covers = pr.HeadSHA
 	case covers != pr.HeadSHA:
-		// The head moved since the approval, and not by a clean update the
-		// daemon made: the approval no longer covers what changed.
+		// The head moved since the approval, and the daemon didn't move
+		// it: the approval no longer covers what changed.
 		covers = ""
 	}
 	if covers != n.Summary.Record.Covers {
@@ -328,8 +333,9 @@ func (q *Queue) approval(ctx context.Context, pr forge.PR, roles Roles, changed 
 
 // update merges the base branch into a pull request's branch. A clean merge
 // keeps the approval: the record's covers moves to the merge commit. A
-// conflict sends the leaf back to Build, and the result needs approval
-// again (docs/merging.md, Keeping an approval through an update).
+// conflict sends the leaf back to Build, and the approval stands for what
+// that build pass commits, once it has passed its checks (docs/merging.md,
+// Keeping an approval).
 func (q *Queue) update(ctx context.Context, c *cand, baseBranch, base string) error {
 	return q.locked(ctx, c.n, func(n *node.Node) (bool, error) {
 		rec := &n.Summary.Record
@@ -339,7 +345,7 @@ func (q *Queue) update(ctx context.Context, c *cand, baseBranch, base string) er
 		}
 		if len(conflicts) > 0 {
 			rec.Step, rec.Covers, rec.Attempt = node.Build, "", 0
-			note := fmt.Sprintf("`%s` moved and now conflicts with this change in %s. I'm resolving the conflict; the result will need approval again.",
+			note := fmt.Sprintf("`%s` moved and now conflicts with this change in %s. I'm resolving the conflict. The approval stands: this merges once the result passes its checks.",
 				baseBranch, "`"+strings.Join(conflicts, "`, `")+"`")
 			if _, err := q.Forge.Comment(ctx, c.pr.Number, github.Escape(note)); err != nil {
 				return false, fmt.Errorf("comment: %w", err)

@@ -29,6 +29,7 @@ A verifier finding that doesn't block becomes a follow-up: a sub-issue of the le
 A follow-up is a node that waits.
 Claude plans nothing for it until an owner or a codeowner adopts it with a 👍, and the daemon assigns the owners until then.
 Follow-ups under a parent don't hold up the parent: its outcome check ignores sub-issues that still wait for adoption.
+A follow-up is blocked by the leaf it came from, so it isn't built until that leaf is closed: its defect is in code that reaches the base branch only when the leaf's pull request merges.
 
 A leaf can be built and verified more than once, as after a change asked for on its pull request.
 The verifier is then told which follow-ups were filed from the leaf already, open and closed, and asked not to return those defects again.

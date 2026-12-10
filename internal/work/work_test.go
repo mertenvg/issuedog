@@ -223,6 +223,9 @@ func TestBuildPassesAndOpensThePullRequest(t *testing.T) {
 	is.Len(t, 2, kids)
 	is.Equal(t, "Rate-limit sign-in", kids[1].Title)
 	is.Contains(t, w.f.Issue(kids[1].Number).Body, "issuedog:child scope=own")
+	// It is blocked by the leaf it came from, so it isn't built before
+	// that leaf's change is on the base branch.
+	is.Equal(t, []int{n}, w.f.Issue(kids[1].Number).BlockedBy)
 
 	// The runs got what they need.
 	is.Len(t, 2, w.b.runs)

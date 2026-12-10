@@ -64,8 +64,9 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 	rec := &n.Summary.Record
 	rec.Step = node.Build
 	rec.Attempt++
-	// What this pass commits has no approval; the merge queue records one
-	// again if the head it was given on is still the head afterwards.
+	// The merge queue records the approval again for the head this pass
+	// ends on, once that head has passed: an approval stands through the
+	// daemon's own commits (docs/merging.md, Keeping an approval).
 	rec.Covers = ""
 	parent := parentView(n, nodes)
 	id := l.NewID()
@@ -541,8 +542,15 @@ func (l *Loop) followUps(ctx context.Context, n *node.Node, have int, fs []Follo
 			}
 		}
 		b.WriteString("\nNothing is planned for this until an owner or a codeowner adopts it with a 👍 on this issue.\n\n" + marker + "\n")
-		if _, err := l.Forge.OpenChild(ctx, under, title, b.String()); err != nil {
+		child, err := l.Forge.OpenChild(ctx, under, title, b.String())
+		if err != nil {
 			return fmt.Errorf("file follow-up %q: %w", title, err)
+		}
+		// It is about the leaf's change, which isn't on the base branch
+		// until the leaf's pull request merges: adopted before that, it
+		// would be built on a branch without the code it changes.
+		if err := l.Forge.Block(ctx, child, n.Number); err != nil {
+			return fmt.Errorf("block follow-up #%d by #%d: %w", child, n.Number, err)
 		}
 	}
 	return nil

@@ -325,12 +325,20 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      Each pass the verifier words the same defect anew, so matching the title never caught a repeat: from #1383, one defect was filed eight times and another four, among #1396 to #1410: all but the last by the loop decision 115 ended, and the last by the one pass after it.
      Only Claude can tell that two wordings are one defect, so the list goes into the verifier's prompt, as data in a tag of its own. Its entries are the sub-issues the App opened whose body starts as a follow-up from that leaf does; a person's sub-issue or another leaf's follow-up isn't listed.
      The bound is for when the verifier repeats one anyway. Six is two full passes' worth.
-123. **A leaf its parent's plan doesn't list gets one comment and the owners assigned, not a log line on every pass** (replaces decision 96's log line).
+123. **An approval stands through the daemon's own commits** (the owner: "stale approvals don't need reapproval"). This replaces the conflict rule of decision 52.
+     #1395 was approved twice and overtaken twice: two other approved pull requests merged first, the second conflicted with it, and the resolved conflict asked for a third approval.
+     The merge queue now takes an approval as covering the head when that head is the one the daemon's last build pass ended on and checked (`passed`).
+     A push by anyone else still ends the approval. That part is my reading, not the owner's words: otherwise anyone with write access could add a commit to an approved pull request and have it merged unseen.
+     The cost: a conflict resolution, or a change the implementer makes for a review comment, merges without a human reading it. The verify commands and the verifier still check it, and a review that asks for changes still holds the merge.
+124. **A follow-up is blocked by the leaf it came from.**
+     #1397, a follow-up from #1383, was adopted and built while #1383's pull request was still open. Its branch had none of the code it was to change, and the implementer said so five times before the daemon asked a human.
+     The work loop already leaves a blocked leaf alone until its blockers are closed, so the link is all it takes. It can still be discussed and planned meanwhile.
+125. **A leaf its parent's plan doesn't list gets one comment and the owners assigned, not a log line on every pass** (replaces decision 96's log line).
      The comment names the parent and the revision of its plan, and the three ways to put it right: approve the leaf on its own thread, move it back, or revise the parent's plan.
      The record's new `stalled` field, set to `unlisted`, is the guard that says it once per occurrence; the work loop clears it, and unassigns the people in `asked`, once the leaf is covered again.
      `stalled` is a free string, so another cause can add its own value; the work loop touches only `unlisted`.
      Unlike a tampered summary (119), the record here can be trusted, so the guard lives in it rather than in a marker.
      Why: nobody reads the log, and the leaf waited in silence.
-124. **A stalled leaf takes an owner's or codeowner's approval of its revision though it is at Build with `scope=parent`**, in words or by a 👍 on its summary.
+126. **A stalled leaf takes an owner's or codeowner's approval of its revision though it is at Build with `scope=parent`**, in words or by a 👍 on its summary.
      Before, approval was only read at Plan for a node with `scope=own`, so the first remedy the comment names couldn't be given.
      A turn on the leaf keeps the people in `asked` assigned until the work loop takes it back, and assigns the leaf's approvers too, as for any plan that waits for approval.
