@@ -29,7 +29,7 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 	if err != nil {
 		return err
 	}
-	if !ready(n) {
+	if !ready(n) || !covered(n, nodes) {
 		return nil
 	}
 	set, err := l.Settings(ctx)

@@ -42,6 +42,7 @@ const (
 	Approved         = "approved"
 	ChangesRequested = "changes_requested"
 	Commented        = "commented"
+	Dismissed        = "dismissed"
 )
 
 // Review is one submitted review of a pull request.

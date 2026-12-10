@@ -74,6 +74,7 @@ func (p *pass) turn(ctx context.Context, j *job) error {
 		delete(p.heldAsked, n.Number)
 	}
 
+	stopHeld := false
 	owed := c.sum.Record.Owed || j.task == interpret.CheckOutcome
 	if len(rest) > 0 || owed {
 		d, t, err := p.ask(ctx, j, c, rest)
@@ -97,6 +98,7 @@ func (p *pass) turn(ctx context.Context, j *job) error {
 				return err
 			}
 			p.Locks.Cancel(n.Number)
+			stopHeld = true
 		}
 		fresh, err := p.lock(ctx, n)
 		if err != nil || !fresh {
@@ -114,7 +116,11 @@ func (p *pass) turn(ctx context.Context, j *job) error {
 		defer p.Locks.Unlock(n.Number)
 	}
 
-	c.sum.Record = c.sum.Record.Saw(events(j.unseen))
+	if !stopHeld {
+		// A stop on a node that was being built left its 👍s unread, so
+		// the events stay new, and the next pass takes them all.
+		c.sum.Record = c.sum.Record.Saw(events(j.unseen))
+	}
 	c.sum.Record.Fails = 0
 	return p.write(ctx, n, c)
 }
@@ -245,11 +251,19 @@ func (p *pass) earlier(ctx context.Context, n *node.Node, rest []interpret.Said)
 		if isNew[node.CommentID(c.ID)] {
 			continue
 		}
-		r := interpret.Remark{Author: c.Author.Login, Time: c.CreatedAt, Text: c.Body}
-		if n.IsApp(c.Author) {
+		// An edited comment is its last editor's words.
+		by := c.Author
+		if !c.Edit.At.IsZero() {
+			by = c.Edit.By
+		}
+		r := interpret.Remark{Author: by.Login, Time: c.CreatedAt, Text: c.Body}
+		if n.AppWrote(c) {
 			r.ByClaude = true
 		} else {
-			role, err := p.roles.Role(ctx, c.Author.Login)
+			if n.IsApp(by) || by.Type != "User" {
+				continue
+			}
+			role, err := p.roles.Role(ctx, by.Login)
 			if err != nil {
 				return nil, err
 			}

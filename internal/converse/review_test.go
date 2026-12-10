@@ -182,3 +182,45 @@ func TestAPassReadsUpToItsStart(t *testing.T) {
 	w.script(n, interpret.Decision{Decision: interpret.Ask, Questions: []string{"Why?"}})
 	is.Equal(t, 1, w.pass())
 }
+
+// Claude's words can't carry a marker, an edited comment of the daemon's
+// isn't its word any more, and an outcome check a collaborator is behind
+// doesn't keep the approval.
+func TestMarkersOnlyFromTheDaemonsOwnWords(t *testing.T) {
+	w := newWorld(t)
+	n := w.f.Open("olga", "Sign in", "x")
+	ask, err := node.AskMarker(2)
+	is.NoErr(t, err)
+	w.script(n, interpret.Decision{Decision: interpret.Build, Agreement: leafPlan(), Reply: "You wrote " + ask})
+	w.pass()
+	is.Equal(t, 2, w.rec(n).Rev)
+	nd := w.node(n)
+	real, ok := nd.AskComment(2)
+	is.True(t, ok)
+	is.Contains(t, w.last(n), "&lt;!-- issuedog:ask")
+
+	// A collaborator edits the ask comment: a 👍 on it approves nothing.
+	w.f.Rewrite(real, "wes", w.last(n)+" (edited)")
+	_, ok = w.node(n).AskComment(2)
+	is.False(t, ok)
+	w.f.ThumbComment(real, "olga")
+	w.pass()
+	is.False(t, w.rec(n).IsApproved())
+}
+
+func TestAnOutcomeCheckACollaboratorIsBehindNeedsApproval(t *testing.T) {
+	w, n := child(t)
+	w.f.SetClosed(2, true)
+	w.f.Say(n, "wes", "Also add X.")
+	more := &node.Agreement{Outcome: "o", DoneWhen: []string{"d"}, Children: []node.Child{
+		{Title: "A", Outcome: "a", Number: 2, DoneWhen: []string{"ok"}}, {Title: "X", Outcome: "x", DoneWhen: []string{"ok"}}}}
+	w.script(n, func(turn interpret.Turn) interpret.Decision {
+		is.Equal(t, interpret.CheckOutcome, turn.Task)
+		return interpret.Decision{Decision: interpret.Split, Agreement: more, BasedOn: turn.EventIDs()}
+	})
+	w.pass()
+	r := w.rec(n)
+	is.False(t, r.IsApproved())
+	is.Equal(t, node.Plan, r.Step)
+	is.Equal(t, 0, w.node(n).Summary.Agreement.Children[1].Number, "no sub-issue is opened yet")
+}

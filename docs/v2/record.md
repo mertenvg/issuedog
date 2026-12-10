@@ -72,6 +72,8 @@ That way no text in the agreement can be mistaken for a section or a marker.
 - An event is new when its time is after `seen`, or equal to `seen` and not listed in `seen_ids`.
   An edited comment counts as a new event at the time of its edit.
   Its words are then its editor's, not its first author's: anyone with write access can edit another's comment.
+- Any other comment of the daemon's that someone else edited is no longer its word: a marker in it isn't read.
+  What Claude writes is escaped before it is posted, so quoted text can't become a marker.
 - A summary comment that someone other than the daemon edited last is not read.
   The daemon leaves that node alone and logs why, until the comment is put right or deleted; deleting it makes the issue a new node.
 - A pass reads up to a moment just before it started, and an event newer than that waits for the next pass.

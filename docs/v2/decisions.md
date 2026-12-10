@@ -246,3 +246,30 @@ I checked each against the code. They held; one I left as it is (93), and one is
     The code checks who wrote the cited events and when, not that they mean approval; that reading is the interpreter's job, tested by the replay harness.
 94. **Known gap: a dropped leaf's open pull request stays open.**
     The daemon never merges it, since the leaf is closed; a human closes it.
+
+## After a second review, of the fixes and of state parsing
+
+A second agent checked fixes 81–92 and read the parts the first review left out.
+Fixes 83 and 86–91 held as they were; these close the gaps it found in the others.
+
+95. **An issue's title is not an instruction.**
+    Anyone with triage access can rename an issue, and a rename is no event.
+    The implementer and the verifier get the agreed summaries only, with no title.
+    A turn on a sub-issue shows the title from its parent's plan; a turn on a human's issue shows the live title, marked as a label.
+96. **A leaf that builds on its parent's approval must be listed in its parent's plan.**
+    A sub-issue someone moved under another issue isn't built; the daemon logs it.
+97. **A comment of the daemon's counts as its word only while nobody else has edited it** (`AppWrote`): for approval requests, for findings, and for what Claude is shown as its own.
+    An edit whose editor GitHub doesn't name counts as somebody else's, for the summary and for bodies too.
+98. **A 👍 on an approval request must be newer than the revision**, like one on the summary.
+99. **What Claude writes is escaped before it is posted** (reply, reading, questions, the note to the parent, a sub-issue's body), so text it quotes from a human can never be read back as a marker.
+100. **An outcome check keeps the approval only when no collaborator's event is behind it** (completes 84).
+101. **A dismissed review leaves its author with no review that counts**; an older approval of theirs doesn't come back.
+102. **A pull request pointed at another branch than the base branch is left alone**, merged there or not, and logged.
+103. **A sub-issue dropped from a re-approved plan has its build cancelled before it is closed** (completes 92).
+104. **A sub-issue of the daemon's whose body someone edited waits for adoption** instead of being skipped without a word.
+105. **A stop on a node that was being built doesn't move the cursor**, so 👍s that were skipped during the build are read on the next pass. Cost: one more turn.
+106. **Prompt tags are defused whatever their case**, in summaries too.
+107. **Known gap: an edit to a pull-request comment or review isn't attributed to its editor.**
+    REST doesn't name the editor. Someone with write access could reword an owner's review comment, and the implementer would follow it.
+    Why I left it: that person can push to the branch already, and the merge still needs an owner's or codeowner's approval of the exact head.
+108. **Known gap: a stop written while the merge queue is merging the same leaf can lose by seconds**; the merge call isn't preceded by a re-read of the record.

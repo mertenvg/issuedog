@@ -91,14 +91,14 @@ func FromSnapshot(s *github.Snapshot, appSlug string) (Node, error) {
 	if s.BodyEdit.At.After(n.BodyAt) {
 		n.BodyAt = s.BodyEdit.At
 	}
-	if s.BodyEdit.By.Login != "" {
-		n.BodyBy = s.BodyEdit.By
+	if !s.BodyEdit.At.IsZero() {
+		n.BodyBy = s.BodyEdit.By // nobody, when GitHub doesn't name the editor
 	}
 	for _, c := range s.Comments {
 		if n.SummaryID == 0 {
 			sum, err := ParseSummary(c.Author, c.Body, appSlug)
 			switch {
-			case err == nil && c.Edit.By.Login != "" && !n.IsApp(c.Edit.By):
+			case err == nil && !c.Edit.At.IsZero() && !n.IsApp(c.Edit.By):
 				// Anyone with write access can edit a comment. A record
 				// someone else touched is not the daemon's any more, and
 				// may claim an approval nobody gave.
@@ -120,6 +120,13 @@ func FromSnapshot(s *github.Snapshot, appSlug string) (Node, error) {
 // daemon edited last. The node is left alone until the comment is put right
 // or deleted; deleting it makes the issue a new node.
 var ErrTampered = errors.New("the state record can't be trusted")
+
+// AppWrote reports whether the comment is the daemon's own words: written
+// by the App, and edited by nobody else since. An edit whose editor GitHub
+// doesn't name, as for a deleted account, is somebody else's.
+func (n Node) AppWrote(c github.Comment) bool {
+	return n.IsApp(c.Author) && (c.Edit.At.IsZero() || n.IsApp(c.Edit.By))
+}
 
 // IsApp reports whether a is the daemon's own App account.
 func (n Node) IsApp(a github.Author) bool {
@@ -145,8 +152,8 @@ func (n Node) ThreadEvents() []Event {
 		// The words are their last editor's: anyone with write access can
 		// edit another's comment, and must not borrow its author's role.
 		by := c.Author
-		if c.Edit.By.Login != "" {
-			by = c.Edit.By
+		if !c.Edit.At.IsZero() {
+			by = c.Edit.By // nobody, when GitHub doesn't name the editor
 		}
 		if !human(c.Author) || !human(by) {
 			continue
@@ -170,6 +177,9 @@ func (n Node) ThreadEvents() []Event {
 func (n Node) AskComment(rev int) (int64, bool) {
 	for i := len(n.Thread) - 1; i >= 0; i-- {
 		c := n.Thread[i]
+		if !n.AppWrote(c) {
+			continue
+		}
 		for _, m := range github.TrustedMarkers(c.Author, c.Body, n.appSlug) {
 			if m.Kind == AskKind && m.Fields["rev"] == strconv.Itoa(rev) {
 				return c.ID, true

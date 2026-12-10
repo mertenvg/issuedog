@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/mertenvg/issuedog/internal/authority"
+	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/interpret"
 	"github.com/mertenvg/issuedog/internal/node"
 )
@@ -43,12 +44,14 @@ func (p *pass) apply(ctx context.Context, j *job, c *change, t interpret.Turn, d
 		}
 	}
 	if d.Decision.Need() != authority.NeedNothing {
-		c.say = append(c.say, strings.TrimSpace(d.Understood))
+		c.say = append(c.say, github.Escape(strings.TrimSpace(d.Understood)))
 	}
+	// Claude's words may quote a human's, so no marker in them is ever
+	// read as the daemon's own.
 	if reply := strings.TrimSpace(d.Reply); reply != "" {
-		c.say = append(c.say, reply)
+		c.say = append(c.say, github.Escape(reply))
 	}
-	c.parentNote = strings.TrimSpace(d.ParentNote)
+	c.parentNote = github.Escape(strings.TrimSpace(d.ParentNote))
 
 	if !d.Decision.Proposes() {
 		// Any decision carries the full list of open questions.
@@ -147,7 +150,7 @@ func (p *pass) propose(ctx context.Context, j *job, c *change, d interpret.Decis
 	approved, by := rec.IsApproved(), rec.By
 	c.sum = c.sum.Revise(a, node.At(p.Forge.Now()))
 	rec = &c.sum.Record
-	if j.task == interpret.CheckOutcome && approved && !d.ScopeChange {
+	if j.task == interpret.CheckOutcome && approved && !d.ScopeChange && !collaborator {
 		// A sub-issue for what an outcome check found missing adds no
 		// scope, so the approval carries over (docs/v2/failures.md).
 		rec.Approved, rec.By = rec.Rev, by

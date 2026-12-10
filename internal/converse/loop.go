@@ -147,11 +147,19 @@ func (p *pass) start(ctx context.Context, n *node.Node) (node.Record, bool, erro
 		r.Waiting, r.Owed = scope == node.ScopeOwn, scope == node.ScopeParent
 		return r, true, nil
 	}
+	r := node.NewRecord(node.ScopeOwn, now)
+	if n.IsApp(n.Author) {
+		// A sub-issue of the daemon's whose body someone edited: its
+		// marker isn't trusted any more, so it waits for an owner or
+		// codeowner instead of holding its parent up unseen.
+		logr.Infof("conversation pass: #%d was opened by the daemon and its body edited since; it waits for adoption", n.Number)
+		r.Waiting = true
+		return r, true, nil
+	}
 	role, err := p.roles.Role(ctx, n.Author.Login)
 	if err != nil {
 		return node.Record{}, false, err
 	}
-	r := node.NewRecord(node.ScopeOwn, now)
 	switch {
 	case role >= authority.Codeowner:
 		return r, true, nil

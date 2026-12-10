@@ -103,7 +103,7 @@ func (q *Queue) Pass(ctx context.Context) (bool, error) {
 	var cands []*cand
 	open := map[int][]string{} // every open pull request's changed paths, by node
 	for _, n := range leaves {
-		c, err := q.review(ctx, n, roles, base, open)
+		c, err := q.review(ctx, n, roles, baseBranch, base, open)
 		if err != nil {
 			logr.Errorf("merge pass: #%d: %v", n.Number, err)
 			continue
@@ -224,10 +224,16 @@ func (q *Queue) locked(ctx context.Context, n *node.Node, f func(n *node.Node) (
 
 // review puts a leaf's record right against its pull request, and returns
 // the leaf as a candidate when its approval covers the pull request's head.
-func (q *Queue) review(ctx context.Context, n *node.Node, roles Roles, base string, open map[int][]string) (*cand, error) {
+func (q *Queue) review(ctx context.Context, n *node.Node, roles Roles, baseBranch, base string, open map[int][]string) (*cand, error) {
 	pr, err := q.Forge.PR(ctx, n.Summary.Record.PR)
 	if err != nil {
 		return nil, err
+	}
+	if pr.Base != baseBranch {
+		// Someone pointed the pull request at another branch. Merged
+		// there or not, the leaf's change isn't on the base branch.
+		logr.Errorf("merge pass: pull request #%d for #%d targets %s, not %s; it is left alone until that is put right", pr.Number, n.Number, pr.Base, baseBranch)
+		return nil, nil
 	}
 	if pr.Merged {
 		return nil, q.finish(ctx, n, pr)
@@ -288,10 +294,16 @@ func (q *Queue) approval(ctx context.Context, pr forge.PR, roles Roles, changed 
 	}
 	latest := map[string]forge.Review{}
 	for _, r := range reviews {
-		if r.State != forge.Approved && r.State != forge.ChangesRequested {
+		if r.Author.Type != "User" {
 			continue
 		}
-		if r.Author.Type != "User" {
+		if r.State == forge.Dismissed {
+			// A dismissed review leaves its author with no review that
+			// counts: an older approval of theirs doesn't come back.
+			delete(latest, strings.ToLower(r.Author.Login))
+			continue
+		}
+		if r.State != forge.Approved && r.State != forge.ChangesRequested {
 			continue
 		}
 		ok, err := roles.MayApprove(ctx, r.Author.Login, changed)

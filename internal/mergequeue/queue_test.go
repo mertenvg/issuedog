@@ -291,3 +291,24 @@ func TestAStoppedLeafIsNotMerged(t *testing.T) {
 	w.g.tips["main"] = "m1"
 	is.True(t, w.pass())
 }
+
+func TestADismissedReviewAndAMovedPullRequest(t *testing.T) {
+	w := newWorld(t)
+	n, pr := w.leaf("a", false, "a.go")
+	// An approval, then the same person asks for changes, and someone
+	// dismisses that: the older approval doesn't come back.
+	w.f.Review(pr, "olga", forge.Approved, "")
+	w.f.Review(pr, "olga", forge.Dismissed, "")
+	is.False(t, w.pass())
+	is.False(t, w.pr(pr).Merged)
+
+	// Approved again, but pointed at another branch: left alone, merged
+	// there or not.
+	w.f.Review(pr, "olga", forge.Approved, "")
+	w.f.SetPR(pr, func(p *forge.PR) { p.Base = "scratch" })
+	is.False(t, w.pass())
+	is.False(t, w.pr(pr).Merged)
+	w.f.SetPR(pr, func(p *forge.PR) { p.Merged, p.Open = true, false })
+	is.False(t, w.pass())
+	is.False(t, w.f.Issue(n).Closed)
+}

@@ -142,7 +142,7 @@ func TestPrompt(t *testing.T) {
 	}
 	p := turn.Prompt()
 	for _, want := range []string{
-		"# Turn on #7", "Opened by @olga (owner).", "Users can sign in.", "#2 Accounts", "People have accounts.",
+		"# Turn on #7", "Opened by @olga (owner).", "Users can sign in.", "## Its parent\n\n#2\n", "People have accounts.",
 		`<comment by="@wes (collaborator)"`, `<comment by="you"`,
 		`<event id="c5" kind="comment" by="@olga" role="owner" at="2026-12-10T09:00:00Z">`,
 		`<event id="r6" kind="thumbs_up" by="@carl" role="codeowner" at="2026-12-10T09:00:00Z" on="summary">`,
