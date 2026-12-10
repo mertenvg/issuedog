@@ -325,3 +325,8 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      Each pass the verifier words the same defect anew, so matching the title never caught a repeat: from #1383, one defect was filed eight times and another four, among #1396 to #1410: all but the last by the loop decision 115 ended, and the last by the one pass after it.
      Only Claude can tell that two wordings are one defect, so the list goes into the verifier's prompt, as data in a tag of its own. Its entries are the sub-issues the App opened whose body starts as a follow-up from that leaf does; a person's sub-issue or another leaf's follow-up isn't listed.
      The bound is for when the verifier repeats one anyway. Six is two full passes' worth.
+123. **An approval stands through the daemon's own commits** (the owner: "stale approvals don't need reapproval"). This replaces the conflict rule of decision 52.
+     #1395 was approved twice and overtaken twice: two other approved pull requests merged first, the second conflicted with it, and the resolved conflict asked for a third approval.
+     The merge queue now takes an approval as covering the head when that head is the one the daemon's last build pass ended on and checked (`passed`).
+     A push by anyone else still ends the approval. That part is my reading, not the owner's words: otherwise anyone with write access could add a commit to an approved pull request and have it merged unseen.
+     The cost: a conflict resolution, or a change the implementer makes for a review comment, merges without a human reading it. The verify commands and the verifier still check it, and a review that asks for changes still holds the merge.

@@ -30,9 +30,9 @@ Closes #NNN
 - A review that asks for changes or says something, a review comment or a comment on the pull request is an event on the node, handled by a turn.
   Claude answers on the node's thread.
 - A bare approval is read by the merge queue alone.
-- An approval covers the commit it was given on.
+- An approval covers the commit it was given on, and every commit the daemon itself adds after it, as the next section says.
 
-## Keeping an approval through an update
+## Keeping an approval
 
 A pull request merges only when its branch holds the base branch's tip.
 The squashed commit then has exactly the tree that was checked, so the base branch stays green by construction.
@@ -43,7 +43,9 @@ When the next pull request to merge is behind the base branch, the daemon merges
   The daemon made the merge itself, mechanically, so it records the merge commit as the commit the approval covers.
   The work loop then runs the verify commands on the new head, and posts the `issuedog/verify` check on it when they pass; the verifier doesn't run again, since the change is the one it saw.
 - If the merge conflicts, the node moves back to Build, and the implementer resolves the conflict.
-  The result needs approval again, because the approval no longer covers what changed.
+  The approval stands: once the build pass has passed the verify commands and the verifier, the pull request merges without anyone approving again.
+  The same holds for any other build pass after an approval.
+  An approver who wants to see the result first asks for changes; that review undoes their approval until they approve again.
 - If anyone else pushes to the branch after the approval, the approval no longer covers the head, and the daemon says so on the pull request.
 
 Only one pull request is brought up to date at a time, and none while another is being checked.

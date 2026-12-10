@@ -160,7 +160,8 @@ func TestChangesRequestedAndAMovedHead(t *testing.T) {
 	is.Equal(t, "m1+a", w.rec(n).Covers)
 	is.False(t, w.f.Issue(n).Closed)
 
-	// The implementer pushes after the approval: it no longer covers the head.
+	// Someone pushes after the approval, so the head isn't one the daemon
+	// built and checked: the approval no longer covers it.
 	w.f.Refuse[pr] = false
 	w.g.tips["issuedog/a"], w.g.changed["a2"] = "m1+a2", []string{"internal/auth/a.go"}
 	w.f.SetPR(pr, func(p *forge.PR) { p.HeadSHA = "m1+a2" })
@@ -177,7 +178,7 @@ func TestChangesRequestedAndAMovedHead(t *testing.T) {
 	is.Equal(t, "m1+a2", w.rec(n).Covers)
 }
 
-func TestACleanUpdateKeepsTheApprovalAndAConflictLosesIt(t *testing.T) {
+func TestAnApprovalStandsThroughTheDaemonsOwnCommits(t *testing.T) {
 	w := newWorld(t)
 	a, prA := w.leaf("a", false, "x.go")
 	b, prB := w.leaf("b", false, "y.go")
@@ -212,7 +213,7 @@ func TestACleanUpdateKeepsTheApprovalAndAConflictLosesIt(t *testing.T) {
 	is.True(t, w.pass())
 	is.True(t, w.pr(prB).Merged)
 
-	// c conflicts with the new main: back to Build, approval lost.
+	// c conflicts with the new main: back to Build.
 	w.g.tips["main"] = "m3"
 	w.g.conflicts["c"] = []string{"z.go"}
 	is.False(t, w.pass())
@@ -220,8 +221,24 @@ func TestACleanUpdateKeepsTheApprovalAndAConflictLosesIt(t *testing.T) {
 	is.Equal(t, node.Build, rc.Step)
 	is.Equal(t, "", rc.Covers)
 	is.Contains(t, w.f.AppComments(prC)[0], "conflicts with this change in `z.go`")
+	is.Contains(t, w.f.AppComments(prC)[0], "The approval stands")
 	is.Equal(t, []string{"node:build"}, w.f.Issue(c).Labels)
 	is.False(t, w.pass())
+
+	// The work loop resolves the conflict and its checks pass on the new
+	// head. The approval, given on the old head, stands: it merges.
+	w.g.conflicts["c"] = nil
+	w.g.tips["issuedog/c"], w.g.changed["c"] = "m3+c", []string{"z.go"}
+	w.f.SetPR(prC, func(p *forge.PR) { p.HeadSHA = "m3+c" })
+	nd, err = forge.Node(context.Background(), w.f, slug, c)
+	is.NoErr(t, err)
+	nd.Summary.Record.Step, nd.Summary.Record.Passed = node.Review, "m3+c"
+	body, err = nd.Summary.Render()
+	is.NoErr(t, err)
+	is.NoErr(t, w.f.EditComment(context.Background(), nd.SummaryID, body))
+	is.True(t, w.pass())
+	is.True(t, w.pr(prC).Merged)
+	is.Len(t, 1, w.f.AppComments(prC), "and nobody is asked to approve again")
 }
 
 func TestTheMergeOrder(t *testing.T) {
