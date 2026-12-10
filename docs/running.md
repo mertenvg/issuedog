@@ -14,6 +14,27 @@ It runs in the image the `Dockerfile` builds, as the `issuedog` user, and runs C
 
 The key and the token are never written to a checkout and never reach a run's environment, except Claude's credential, which a run of Claude needs.
 
+## Running the image
+
+The `Makefile` has a recipe for each step. They need Docker.
+
+1. Write the settings above to `.env` in the checkout, one `NAME=value` per line with no quotes.
+   Git and the image's build context both leave that file out.
+   `ENV_FILE=path` names another file.
+2. Store the App's key in the state volume, once, then delete the downloaded file:
+   `docker run --rm -i --cap-add NET_ADMIN -v issuedog-state:/state issuedog key import < app-key.pem`
+3. `make image` builds the image as `issuedog`.
+4. `make shadow ISSUES=12,15` builds it and makes a [shadow run](#a-shadow-run) in the foreground.
+   Without `ISSUES` it takes every open issue.
+5. `make run` builds it and starts the daemon in the background, as the container `issuedog`.
+   Docker starts it again when it stops with an error.
+   A daemon that is running already is stopped and replaced.
+   `docker logs -f issuedog` follows it, and `docker stop issuedog` stops it.
+
+The daemon keeps its clone and its runs in the volume `issuedog-work`.
+A shadow run has its own, `issuedog-shadow-work`, so it can run beside the daemon.
+Both read the key from `issuedog-state`.
+
 ## Startup
 
 The daemon stops with an error when a step fails:
@@ -82,7 +103,7 @@ An issue that is no longer wanted is closed instead.
 Before `v2` merges into `main`, the owner:
 
 1. runs `make sandbox-test` and `make image-test`, which need Docker;
-2. makes a shadow run on a few issues and reads its log;
+2. makes a shadow run on a few issues, with `make shadow ISSUES=…`, and reads its log;
 3. turns off “dismiss stale approvals” in the ruleset on `main`, and checks the rest of [GitHub setup](#github-setup);
 4. merges `v2` into `main` with a merge commit, and builds the image from it.
 
