@@ -264,7 +264,7 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
 99. **What Claude writes is escaped before it is posted** (reply, reading, questions, the note to the parent, a sub-issue's body), so text it quotes from a human can never be read back as a marker.
 100. **An outcome check keeps the approval only when no collaborator's event is behind it** (completes 84).
 101. **A dismissed review leaves its author with no review that counts**; an older approval of theirs doesn't come back.
-102. **A pull request pointed at another branch than the base branch is left alone**, merged there or not, and logged.
+102. **A pull request pointed at another branch than the base branch is left alone**, merged there or not; it was logged on every pass at first, and is said on the issue once now (127).
 103. **A sub-issue dropped from a re-approved plan has its build cancelled before it is closed** (completes 92).
 104. **A sub-issue of the daemon's whose body someone edited waits for adoption** instead of being skipped without a word.
 105. **A stop on a node that was being built doesn't move the cursor**, so 👍s that were skipped during the build are read on the next pass. Cost: one more turn.
@@ -342,3 +342,18 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
 126. **A stalled leaf takes an owner's or codeowner's approval of its revision though it is at Build with `scope=parent`**, in words or by a 👍 on its summary.
      Before, approval was only read at Plan for a node with `scope=own`, so the first remedy the comment names couldn't be given.
      A turn on the leaf keeps the people in `asked` assigned until the work loop takes it back, and assigns the leaf's approvers too, as for any plan that waits for approval.
+127. **A leaf whose pull request targets another branch gets one comment on the issue and the owners assigned, not a log line on every pass** (supersedes decision 102).
+     The comment goes on the issue, not on the pull request, and names the pull request and both branches, and says to change the pull request's base back to the base branch.
+     The merge queue sets `stalled=retargeted`, the same guard as decision 125's `unlisted`, and touches only that value.
+     It clears it, and unassigns the people in `asked`, once the pull request targets the base branch again or is closed without merging, and goes on with the leaf on that same pass.
+     A pull request merged into the other branch stays stalled: the leaf's change isn't on the base branch, so finishing the leaf would claim what isn't so.
+     One that was merged there before a pass saw it open is left alone without a word, as one closed there is.
+     Why: nobody reads the log, and the leaf waited in silence.
+
+## Retries
+
+128. **A GraphQL query that GitHub answers with 502, 503 or 504 is tried again**, with the same waits as a REST read (extends decision 112).
+     GitHub answered #1362's snapshot with a 504 on the live run, and `forge.NodesAndTampered` skipped the issue for that pass, though the query reads only.
+     A mutation is never sent twice. All GraphQL goes to one path with POST, so the retry transport tells them apart by the operation at the start of the request's document: `query`, or `{` for the shorthand form, after white space and comments. Anything else, a body it can't read or decode included, is sent once.
+     The body is read again for each try, so a repeated query sends what the first did. A query that still fails after the last wait returns its error as before, and the issue is skipped for that pass.
+     To undo: drop the `/graphql` case from `repeatable` in `internal/github/retry.go`.

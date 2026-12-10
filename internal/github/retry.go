@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -17,14 +18,17 @@ var RetryWaits = []time.Duration{time.Second, 3 * time.Second, 8 * time.Second}
 // retryUnavailable is a RoundTripper that tries a request again when GitHub
 // answers 502, 503 or 504: its own way of saying "not now", which a minute
 // later is usually over. Only requests that are safe to repeat are tried
-// again: reads, and the minting of an installation token.
+// again: reads, GraphQL queries, and the minting of an installation token.
 type retryUnavailable struct {
 	next http.RoundTripper
 }
 
 func (t retryUnavailable) RoundTrip(req *http.Request) (*http.Response, error) {
+	// Decided before the first try, which consumes the body a GraphQL
+	// query is told from a mutation by.
+	repeat := repeatable(req)
 	resp, err := t.next.RoundTrip(req)
-	if !repeatable(req) {
+	if !repeat {
 		return resp, err
 	}
 	for _, wait := range RetryWaits {
@@ -41,21 +45,93 @@ func (t retryUnavailable) RoundTrip(req *http.Request) (*http.Response, error) {
 		if err := sleep(req.Context(), wait); err != nil {
 			return nil, err
 		}
-		resp, err = t.next.RoundTrip(req)
+		again, rewindErr := rewound(req)
+		if rewindErr != nil {
+			return nil, rewindErr
+		}
+		resp, err = t.next.RoundTrip(again)
 	}
 	return resp, err
 }
 
 // repeatable reports whether req can be sent twice without doing anything
-// twice.
+// twice. A request whose body can't be read again is never repeated.
 func repeatable(req *http.Request) bool {
+	if req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
+		return false
+	}
 	switch req.Method {
 	case http.MethodGet, http.MethodHead:
 		return true
 	case http.MethodPost:
+		if strings.HasSuffix(req.URL.Path, "/graphql") {
+			return graphQLQuery(req)
+		}
 		return strings.HasSuffix(req.URL.Path, "/access_tokens")
 	}
 	return false
+}
+
+// graphQLQuery reports whether req's body holds a GraphQL document that
+// starts with a query: the keyword query, or { for the shorthand form. A
+// mutation, a subscription, or a body that can't be read or decoded is not
+// a query.
+func graphQLQuery(req *http.Request) bool {
+	if req.GetBody == nil {
+		return false
+	}
+	body, err := req.GetBody()
+	if err != nil {
+		return false
+	}
+	var payload struct {
+		Query string `json:"query"`
+	}
+	err = json.NewDecoder(body).Decode(&payload)
+	if closeErr := body.Close(); err != nil || closeErr != nil {
+		return false
+	}
+	doc := skipIgnored(payload.Query)
+	if strings.HasPrefix(doc, "{") {
+		return true
+	}
+	rest, ok := strings.CutPrefix(doc, "query")
+	return ok && (rest == "" || !nameChar(rest[0]))
+}
+
+// skipIgnored drops what GraphQL ignores from the start of doc: white space,
+// line ends, commas, a byte order mark, and # comments.
+func skipIgnored(doc string) string {
+	for {
+		doc = strings.TrimLeft(doc, " \t\r\n,\ufeff")
+		if !strings.HasPrefix(doc, "#") {
+			return doc
+		}
+		end := strings.IndexAny(doc, "\r\n")
+		if end < 0 {
+			return ""
+		}
+		doc = doc[end:]
+	}
+}
+
+func nameChar(c byte) bool {
+	return c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+}
+
+// rewound returns req to send again, with its body read anew from the
+// start, since the try before consumed it.
+func rewound(req *http.Request) (*http.Request, error) {
+	if req.GetBody == nil {
+		return req, nil
+	}
+	body, err := req.GetBody()
+	if err != nil {
+		return nil, err
+	}
+	again := req.Clone(req.Context())
+	again.Body = body
+	return again, nil
 }
 
 func unavailable(status int) bool {

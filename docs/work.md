@@ -1,7 +1,7 @@
 # The work loop
 
 The work loop builds and verifies one leaf at a time.
-When no leaf is ready, it waits.
+When no leaf is ready, it waits, and logs [the idle line](running.md#startup) that says why.
 
 ## Which leaf is next
 
