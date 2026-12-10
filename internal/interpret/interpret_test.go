@@ -61,8 +61,7 @@ func TestCheck(t *testing.T) {
 		{Decision: Met},
 		{Decision: Approve, BasedOn: []string{"r2"}, Understood: "u"},
 		{Decision: Ask, Questions: []string{"q"}},
-		{Decision: Adopt, BasedOn: []string{"r2"}, Understood: "u", Adopt: "c1"},
-		{Decision: Adopt, BasedOn: []string{"c1"}, Understood: "u", Adopt: AdoptNode},
+		{Decision: Adopt, BasedOn: []string{"c1"}, Understood: "u"},
 		{Decision: Stop, BasedOn: []string{"c1"}, Understood: "u"},
 		{Decision: Revise, Agreement: &node.Agreement{Outcome: "o"}},
 		{Decision: Build, Agreement: leaf()},
@@ -89,7 +88,6 @@ func TestCheck(t *testing.T) {
 		"an agreement goes with":          {Decision: Ask, Questions: []string{"q"}, Agreement: leaf()},
 		"with nothing else":               {Decision: Build},
 		"no questions":                    {Decision: Ask},
-		"neither node nor":                {Decision: Adopt, BasedOn: []string{"c1"}, Understood: "u", Adopt: "c7"},
 		"a plan goes with":                {Decision: Revise, Agreement: leaf()},
 		"a leaf has no sub-issues":        {Decision: Build, Agreement: withKids},
 		"no approach":                     {Decision: Build, Agreement: &node.Agreement{Outcome: "o", DoneWhen: []string{"d"}, PRTitle: "fix: x"}},
@@ -125,7 +123,7 @@ func TestPrompt(t *testing.T) {
 		Author: github.Author{Login: "olga", Type: "User"}, SummaryID: 3,
 		Summary: node.Summary{
 			Agreement: node.Agreement{Outcome: "Users can sign in."},
-			Record:    node.Record{Step: node.Plan, Rev: 2, Scope: node.ScopeOwn},
+			Record:    node.Record{Step: node.Plan, Rev: 2, Scope: node.ScopeOwn, Seen: t0},
 		},
 	}
 	turn := Turn{
@@ -160,18 +158,21 @@ func TestPrompt(t *testing.T) {
 
 func TestPromptAsks(t *testing.T) {
 	sub := &ParentView{Number: 1}
-	fresh := node.Node{Number: 2}
-	planned := node.Node{Number: 2, SummaryID: 1, Summary: node.Summary{Record: node.Record{Step: node.Build, Rev: 1}}}
-	waiting, stopped := planned, planned
-	waiting.Summary.Record.Waiting = true
-	stopped.Summary.Record.Stopped = true
+	rec := func(f func(*node.Record)) node.Node {
+		r := node.Record{Step: node.Build, Rev: 1, Seen: t0}
+		f(&r)
+		return node.Node{Number: 2, SummaryID: 1, Summary: node.Summary{Record: r}}
+	}
+	planned := rec(func(*node.Record) {})
 	for want, turn := range map[string]Turn{
-		"first turn on a sub-issue":        {Node: fresh, Parent: sub},
-		"first turn on a new conversation": {Node: fresh},
-		"waits for an owner or codeowner":  {Node: waiting},
-		"This node is stopped":             {Node: stopped},
-		"All sub-issues of this node":      {Node: planned, Task: CheckOutcome},
-		"None: this node is a root.":       {Node: planned},
+		"This sub-issue hasn't been planned yet": {Node: rec(func(r *node.Record) { r.Owed, r.Step = true, node.Discuss }), Parent: sub},
+		"You owe this node a plan":               {Node: rec(func(r *node.Record) { r.Owed = true })},
+		"first turn on a new conversation":       {Node: rec(func(r *node.Record) { r.Seen = time.Time{} })},
+		"waits for an owner or codeowner":        {Node: rec(func(r *node.Record) { r.Waiting = true })},
+		"This node is stopped":                   {Node: rec(func(r *node.Record) { r.Stopped = true })},
+		"All sub-issues of this node":            {Node: planned, Task: CheckOutcome},
+		"None: this node is a root.":             {Node: planned},
+		"The node is at step build.":             {Node: planned},
 	} {
 		is.Contains(t, turn.Prompt(), want)
 	}

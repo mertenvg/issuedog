@@ -80,7 +80,11 @@ func (t Turn) Prompt() string {
 	n := t.Node
 	fmt.Fprintf(&b, "# Turn on #%d\n\nIt is %s.\n\n", n.Number, t.Now.UTC().Format(time.RFC3339))
 
-	fmt.Fprintf(&b, "## The node\n\nOpened by @%s (%s).\n\n", n.Author.Login, t.AuthorRole)
+	if n.IsApp(n.Author) {
+		b.WriteString("## The node\n\nOpened by you, for its parent.\n\n")
+	} else {
+		fmt.Fprintf(&b, "## The node\n\nOpened by @%s (%s).\n\n", n.Author.Login, t.AuthorRole)
+	}
 	fmt.Fprintf(&b, "<issue number=\"%d\">\n%s\n\n%s\n</issue>\n\n", n.Number, quote(n.Title), quote(n.Body))
 
 	b.WriteString("## Its current summary\n\n")
@@ -139,17 +143,19 @@ func (t Turn) ask() string {
 	case t.Task == CheckOutcome:
 		return "All sub-issues of this node are closed. Check on the base branch, in this checkout, that each done-when item of its summary holds. " +
 			"Return `met` when all do. Otherwise return `split` with the current sub-issues plus one new sub-issue per missing part, and say in `reply` which items failed."
-	case t.Node.IsNew() && t.Parent != nil:
-		return "This is the first turn on a sub-issue. Its parent's plan says what it is for. " +
-			"Plan it now with `split` or `build`, unless something has to be asked first."
-	case t.Node.IsNew():
-		return "This is the first turn on a new conversation. Read what is asked and the code it concerns. " +
-			"Ask what you must, or write down the outcome, or go straight to a plan when nothing needs asking."
 	case r.Waiting:
 		return "This node waits for an owner or codeowner to adopt it. Discuss it, but propose no plan: " +
 			"decide `ask`, `revise`, `none` or `wait`, or `adopt` when an owner or codeowner takes it on."
 	case r.Stopped:
 		return "This node is stopped. Decide `resume` only when an owner or codeowner says to go on."
+	case r.Owed && t.Parent != nil && r.Kind == node.Unplanned:
+		return "This sub-issue hasn't been planned yet. Its parent's plan says what it is for. " +
+			"Plan it now with `split` or `build`, unless something has to be asked first."
+	case r.Owed:
+		return "You owe this node a plan. Plan it now with `split` or `build`, unless something has to be asked first."
+	case t.Node.IsNew() || r.Seen.IsZero():
+		return "This is the first turn on a new conversation. Read what is asked and the code it concerns. " +
+			"Ask what you must, or write down the outcome, or go straight to a plan when nothing needs asking."
 	}
 	return fmt.Sprintf("The node is at step %s. Decide on the new events.", r.Step)
 }

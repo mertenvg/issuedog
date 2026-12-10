@@ -1,0 +1,271 @@
+package converse
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/mertenvg/issuedog/internal/agent"
+	"github.com/mertenvg/issuedog/internal/authority"
+	"github.com/mertenvg/issuedog/internal/interpret"
+	"github.com/mertenvg/issuedog/internal/node"
+)
+
+// change is what one turn does to a node, collected first and written last,
+// so a turn that fails halfway through its thinking writes nothing.
+type change struct {
+	sum node.Summary
+	// say are the paragraphs of the one comment the turn posts; none posts
+	// nothing.
+	say []string
+	// ask is set when the comment asks for the approval of the revision.
+	ask bool
+	// askees are the people to assign for open questions.
+	askees []string
+	// split is set when the node's sub-issues are to be created.
+	split bool
+	// dropped are the open sub-issues an approved plan no longer lists.
+	dropped []int
+	// close closes the node: done says as completed.
+	close, done bool
+	// parentNote is posted on the parent.
+	parentNote string
+	// stop cancels a running build.
+	stop bool
+}
+
+// turn handles one job: the 👍s plain code can read, then Claude's turn on
+// the rest, then the writes.
+func (p *pass) turn(ctx context.Context, j *job) error {
+	n := j.n
+	held := p.Builds != nil && p.Builds.Held(n.Number)
+	c := &change{sum: n.Summary}
+
+	var rest []interpret.Said
+	for _, e := range j.unseen {
+		if e.Kind != node.ThumbsUp {
+			rest = append(rest, e)
+			continue
+		}
+		if held {
+			continue
+		}
+		shown, err := p.thumb(ctx, n, c, e)
+		if err != nil {
+			return err
+		}
+		if shown {
+			rest = append(rest, e)
+		}
+	}
+
+	if held {
+		// Only a stop acts on a node that is being built; anything else
+		// waits until the pass ends (docs/v2/turns.md, Two loops).
+		if len(rest) == 0 || p.heldAsked[n.Number] == rest[len(rest)-1].ID {
+			return nil
+		}
+		if p.heldAsked == nil {
+			p.heldAsked = map[int]string{}
+		}
+		p.heldAsked[n.Number] = rest[len(rest)-1].ID
+	} else {
+		delete(p.heldAsked, n.Number)
+	}
+
+	owed := c.sum.Record.Owed || j.task == interpret.CheckOutcome
+	if len(rest) > 0 || owed {
+		d, t, err := p.ask(ctx, j, c, rest)
+		switch {
+		case errors.Is(err, ErrUsageLimit):
+			return err
+		case err != nil:
+			return p.failed(ctx, n, err)
+		}
+		if held && d.Decision != interpret.Stop {
+			// A revision waits until the build pass ends: nothing is
+			// written, so the events are new again next pass.
+			return nil
+		}
+		if err := p.apply(ctx, j, c, t, d); err != nil {
+			return p.failed(ctx, n, err)
+		}
+	}
+
+	c.sum.Record = c.sum.Record.Saw(events(j.unseen))
+	c.sum.Record.Fails = 0
+	return p.write(ctx, n, c)
+}
+
+func events(said []interpret.Said) []node.Event {
+	out := make([]node.Event, len(said))
+	for i, s := range said {
+		out[i] = s.Event
+	}
+	return out
+}
+
+// thumb handles a 👍 that needs no interpreting and reports whether Claude
+// should still be shown it: only an adoption of a collaborator's comment is
+// (docs/v2/turns.md, Decisions).
+func (p *pass) thumb(ctx context.Context, n *node.Node, c *change, e interpret.Said) (bool, error) {
+	rec := &c.sum.Record
+	switch e.On {
+	case node.OnBody:
+		if rec.Waiting && e.Role >= authority.Codeowner {
+			p.adopt(c, e.Author)
+			c.say = append(c.say, fmt.Sprintf("@%s adopted this issue with a 👍, so I'll plan it.", e.Author))
+		}
+		return false, nil
+	case node.OnSummary, node.OnAsk:
+		if !awaitsApproval(*rec) {
+			return false, nil
+		}
+		ok, err := p.roles.MayApprove(ctx, e.Author, c.sum.Agreement.Paths)
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			p.approve(c, e.Author)
+			c.say = append(c.say, fmt.Sprintf("Revision %d is approved, by @%s's 👍.", rec.Rev, e.Author))
+		}
+		return false, nil
+	}
+	return e.Role >= authority.Codeowner, nil
+}
+
+func (p *pass) adopt(c *change, by string) {
+	c.sum.Record.Waiting, c.sum.Record.Adopted, c.sum.Record.Owed = false, by, true
+}
+
+// approve records the approval of the current revision and moves the node
+// on: a leaf to Build, a parent to its split.
+func (p *pass) approve(c *change, by string) {
+	r := &c.sum.Record
+	r.Approved, r.By = r.Rev, by
+	p.advance(c)
+}
+
+// advance moves a planned node whose plan may go ahead to Build.
+func (p *pass) advance(c *change) {
+	r := &c.sum.Record
+	r.Step, r.Attempt = node.Build, 0
+	if r.Kind == node.Parent {
+		c.split = true
+	}
+}
+
+// ask gives Claude the turn and returns its checked decision.
+func (p *pass) ask(ctx context.Context, j *job, c *change, rest []interpret.Said) (interpret.Decision, interpret.Turn, error) {
+	n := *j.n
+	n.Summary = c.sum
+	t := interpret.Turn{Task: j.task, Node: n, AuthorRole: j.authorRole, Events: rest, Now: p.Forge.Now()}
+	if n.Parent != 0 {
+		if parent, ok := p.nodes[n.Parent]; ok && !parent.IsNew() {
+			t.Parent = &interpret.ParentView{Number: parent.Number, Title: parent.Title, Summary: parent.Summary}
+		}
+	}
+	earlier, err := p.earlier(ctx, j.n, rest)
+	if err != nil {
+		return interpret.Decision{}, t, err
+	}
+	t.Earlier = earlier
+	raw, err := p.Asker.Ask(ctx, t)
+	if err != nil {
+		return interpret.Decision{}, t, fmt.Errorf("run the turn: %w", err)
+	}
+	d, err := interpret.Parse(raw)
+	if err != nil {
+		return interpret.Decision{}, t, err
+	}
+	if err := d.Check(t.EventIDs()); err != nil {
+		return interpret.Decision{}, t, err
+	}
+	return d, t, nil
+}
+
+// earlier are the comments just before the first new event, without
+// outsiders' (docs/v2/turns.md, A turn).
+func (p *pass) earlier(ctx context.Context, n *node.Node, rest []interpret.Said) ([]interpret.Remark, error) {
+	isNew := map[string]bool{}
+	for _, e := range rest {
+		isNew[e.ID] = true
+	}
+	var out []interpret.Remark
+	for _, c := range n.Thread {
+		if isNew[node.CommentID(c.ID)] {
+			continue
+		}
+		r := interpret.Remark{Author: c.Author.Login, Time: c.CreatedAt, Text: c.Body}
+		if n.IsApp(c.Author) {
+			r.ByClaude = true
+		} else {
+			role, err := p.roles.Role(ctx, c.Author.Login)
+			if err != nil {
+				return nil, err
+			}
+			if role == authority.Outsider {
+				continue
+			}
+			r.Role = role
+		}
+		out = append(out, r)
+	}
+	if len(out) > EarlierShown {
+		out = out[len(out)-EarlierShown:]
+	}
+	return out, nil
+}
+
+// behind are the authors of the events a decision rests on.
+func behind(t interpret.Turn, d interpret.Decision) (logins []string, collaborator bool) {
+	for _, e := range t.Events {
+		if !slices.Contains(d.BasedOn, e.ID) {
+			continue
+		}
+		if !slices.Contains(logins, e.Author) {
+			logins = append(logins, e.Author)
+		}
+		if e.Role == authority.Collaborator {
+			collaborator = true
+		}
+	}
+	return logins, collaborator
+}
+
+// failed counts a run that failed on the node, and at MaxAttempts in a row
+// says so and assigns the owners (docs/v2/failures.md, A failing run).
+// Nothing else of the turn is written, so its events are new again.
+func (p *pass) failed(ctx context.Context, n *node.Node, cause error) error {
+	c := &change{sum: n.Summary}
+	c.sum.Record.Fails++
+	if c.sum.Record.Fails == p.MaxAttempts {
+		owners, err := p.roles.Owners(ctx)
+		if err != nil {
+			return errors.Join(cause, err)
+		}
+		c.askees = owners
+		c.say = append(c.say, fmt.Sprintf(
+			"I failed %d times in a row to take my turn here, so I've stopped trying: %s.\n\nI'll try again when someone comments.",
+			p.MaxAttempts, public(cause)))
+	}
+	if err := p.write(ctx, n, c); err != nil {
+		return errors.Join(cause, err)
+	}
+	return cause
+}
+
+// public is what a failure's cause may say on the thread: claude's own
+// output is never quoted there, as it may hold anything.
+func public(err error) string {
+	var pc *agent.PublicCauseError
+	if errors.As(err, &pc) {
+		return pc.Text
+	}
+	if s := err.Error(); strings.HasPrefix(s, "decision ") {
+		return "my decision didn't hold together (" + s + ")"
+	}
+	return "the run failed or returned something I couldn't read"
+}

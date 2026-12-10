@@ -931,7 +931,6 @@
    }
   ],
   "expect": [
-   "adopt",
    "build",
    "revise"
   ],

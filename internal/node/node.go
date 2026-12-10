@@ -14,6 +14,32 @@ import (
 // that comment approves that revision (docs/v2/roles.md, Approval).
 const AskKind = "ask"
 
+// ChildKind is the kind of the marker in the body of a sub-issue the daemon
+// opened: <!-- issuedog:child scope=parent --> for one an approved plan
+// lists, and scope=own for a follow-up, which waits for adoption
+// (docs/v2/planning.md, docs/v2/failures.md).
+const ChildKind = "child"
+
+// ChildMarker is the marker for the body of a sub-issue the daemon opens.
+func ChildMarker(scope Scope) (string, error) {
+	m, err := github.FormatMarker(github.Marker{Kind: ChildKind, Fields: map[string]string{"scope": string(scope)}})
+	if err != nil {
+		return "", fmt.Errorf("format child marker: %w", err)
+	}
+	return m, nil
+}
+
+// Born reports how a sub-issue the daemon opened starts: with the scope its
+// body's marker names. It is false for an issue anyone else opened.
+func (n Node) Born() (Scope, bool) {
+	for _, m := range github.TrustedMarkers(n.Author, n.Body, n.appSlug) {
+		if s := Scope(m.Fields["scope"]); m.Kind == ChildKind && (s == ScopeOwn || s == ScopeParent) {
+			return s, true
+		}
+	}
+	return "", false
+}
+
 // Node is one issue as the v2 loops see it.
 type Node struct {
 	Number    int
@@ -73,6 +99,11 @@ func FromSnapshot(s *github.Snapshot, appSlug string) (Node, error) {
 		n.Thread = append(n.Thread, c)
 	}
 	return n, nil
+}
+
+// IsApp reports whether a is the daemon's own App account.
+func (n Node) IsApp(a github.Author) bool {
+	return n.appSlug != "" && a.Type == "Bot" && a.Login == n.appSlug+"[bot]"
 }
 
 // IsNew reports whether the node has had no turn yet.

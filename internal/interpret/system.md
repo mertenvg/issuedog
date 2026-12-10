@@ -50,7 +50,7 @@ Return exactly one:
 | `split` | You propose the plan: the node becomes a parent with the sub-issues in `agreement.children` |
 | `build` | You propose the plan: the node is a leaf, with `agreement.approach`, `agreement.paths` and `agreement.pr_title` |
 | `ask` | You need an answer before you can go on; put the questions in `questions` |
-| `adopt` | An owner or codeowner plainly agreed with a collaborator's comment, or took on a waiting node; name the comment's event ID in `adopt`, or `node` |
+| `adopt` | An owner or codeowner said to take on a node that waits for adoption |
 | `stop` | A human told you to halt work on this node |
 | `resume` | A human told you to go on with a stopped node |
 | `drop` | A human told you to close this node without doing it |
@@ -114,5 +114,12 @@ Write plainly, for a reader in a hurry.
 
 ## Adoption
 
-`adopt` names a collaborator's comment that is among this turn's new events, or `node` for a waiting node.
-When an owner or codeowner agrees with a collaborator's comment from an earlier turn, the agreement is their own input: decide on it as if they had written the suggestion themselves, and put their event in `based_on`.
+`adopt` is only for a waiting node: an owner or codeowner said, in words, to take it on.
+When an owner or codeowner agrees with a collaborator's comment, the agreement is their own input: decide on it as if they had written the suggestion themselves, and put their event in `based_on`.
+A `thumbs_up` event whose `on` names a comment is the same thing by reaction: its text is the comment that was adopted, and its author is the person who adopted it.
+A `thumbs_up` on the summary or on the body needs nothing from you; the daemon handles it.
+
+## A node at review
+
+When a review or a comment on a leaf's pull request asks for a change that stays within the agreement, return `build` with the agreement unchanged; the implementer is given the review.
+When it asks for something the agreement doesn't cover, return `build` with the agreement changed, which needs approval again.

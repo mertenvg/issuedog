@@ -85,3 +85,32 @@ Each entry says what was chosen, why, and what to change to undo it.
 27. **`adopt` covers only a collaborator's comment from the same turn, or the node.**
     When an owner agrees with an older collaborator comment, the owner's own comment carries the decision.
     Why: the record's cursor doesn't keep older events, and the owner's words are authority enough.
+
+## The conversation loop (leaf 6)
+
+28. **The loops reach GitHub through a narrow port, `internal/forge`**, with an in-memory fake for tests.
+    Why: the loop's rules can then be tested as whole conversations, without an HTTP fake.
+    The adapter over the real client comes with the wiring leaf.
+29. **Every node gets its summary comment before its first turn.**
+    Why: a failed first run then has somewhere to count its failures, and every turn works on the same shape of node.
+30. **A sub-issue the daemon opens carries a hidden marker in its body** that says how it starts: `scope=parent` for one from an approved plan, `scope=own` for a follow-up, which waits for adoption.
+31. **The record has an `owed` flag** for a turn Claude owes without a new event.
+    A `revise` sets it only when a human event caused the revision, so Claude can't loop on its own.
+32. **The record lists whom the daemon assigned (`asked`), and only they are unassigned later.**
+    Why: someone who assigns themselves should stay assigned.
+33. **An approval covers the text the human saw, with no shortcut.**
+    When an owner says “change X, then approved”, Claude writes the change as a new revision and asks for approval of it.
+    Why: it costs one 👍 and removes a whole class of misreadings.
+34. **A sub-issue for what an outcome check found missing keeps the parent's approval**, unless Claude marks it as a change of scope.
+35. **A sub-issue that a new plan no longer lists is closed only once that plan is approved**, and only if the daemon created it from an earlier plan.
+    Sub-issues a human added, and follow-ups, are never closed by a re-plan.
+36. **Dropping a node closes its open sub-issues too**, deepest first, as not planned.
+37. **While a build holds a node, each new event costs one Claude run** to see whether it is a stop; the decision is otherwise thrown away and the turn is taken again after the build.
+    Why: a stop has to act at once, and only reading the comment tells a stop from a revision.
+    What was asked is remembered in memory only; it is a cache, and losing it costs one run.
+38. **After `loop.max_attempts` failed runs in a row the daemon says so, assigns the owners, and tries again only when someone comments.**
+    The comment never quotes Claude's raw output.
+39. **An outcome check must end in `met`, `split` or `ask`**; anything else counts as a failed run.
+    Why: any other answer would start the same check again on every pass.
+40. **The schema requires only an outcome in an agreement** (and a title and an outcome in a sub-issue).
+    The checks in code still require a done-when list before a node can be planned.

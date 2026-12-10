@@ -1,0 +1,256 @@
+package converse
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/mertenvg/issuedog/internal/node"
+)
+
+// write carries a change out: the sub-issues first, then the one comment,
+// the assignees, the summary, the labels, and last a close. The summary is
+// edited after everything it records, so a crash before it leaves the
+// events new and the turn is taken again (docs/v2/turns.md, A turn).
+func (p *pass) write(ctx context.Context, n *node.Node, c *change) error {
+	rec := &c.sum.Record
+	if c.stop && p.Builds != nil {
+		p.Builds.Cancel(n.Number)
+	}
+	if c.split {
+		if err := p.split(ctx, n, c); err != nil {
+			return err
+		}
+	}
+
+	// Who has to act next.
+	var want []string
+	switch {
+	case c.close:
+	case rec.Waiting:
+		owners, err := p.roles.Owners(ctx)
+		if err != nil {
+			return err
+		}
+		want = owners
+	case len(c.sum.Agreement.Questions) > 0 || len(c.askees) > 0:
+		want = c.askees
+		if len(want) == 0 {
+			want = rec.Asked
+		}
+	case c.ask || awaitsApproval(*rec):
+		approvers, err := p.roles.Approvers(ctx, c.sum.Agreement.Paths)
+		if err != nil {
+			return err
+		}
+		want = approvers
+	}
+	want = slices.Clone(want)
+	slices.Sort(want)
+
+	say := slices.Clone(c.say)
+	if qs := c.sum.Agreement.Questions; len(qs) > 0 && len(say) > 0 || len(qs) > 0 && !slices.Equal(qs, n.Summary.Agreement.Questions) {
+		var b strings.Builder
+		b.WriteString("**Open questions**\n")
+		for i, q := range qs {
+			fmt.Fprintf(&b, "\n%d. %s", i+1, q)
+		}
+		say = append(say, b.String())
+	}
+	if c.ask {
+		m, err := node.AskMarker(rec.Rev)
+		if err != nil {
+			return err
+		}
+		say = append(say, fmt.Sprintf(
+			"Revision %d of the plan is in the [summary](#issuecomment-%d). Approve it with a 👍 on this comment or on the summary, or tell me what to change.\n\n%s",
+			rec.Rev, n.SummaryID, m))
+	}
+	if len(say) > 0 {
+		if _, err := p.Forge.Comment(ctx, n.Number, strings.Join(say, "\n\n")); err != nil {
+			return fmt.Errorf("comment: %w", err)
+		}
+	}
+	if c.parentNote != "" && n.Parent != 0 {
+		note := fmt.Sprintf("A note from #%d: %s", n.Number, c.parentNote)
+		if _, err := p.Forge.Comment(ctx, n.Parent, note); err != nil {
+			return fmt.Errorf("note on the parent: %w", err)
+		}
+	}
+
+	// Only people the daemon assigned are unassigned.
+	var add, remove []string
+	for _, l := range want {
+		if !slices.Contains(n.Assignees, l) {
+			add = append(add, l)
+		}
+	}
+	for _, l := range rec.Asked {
+		if !slices.Contains(want, l) && slices.Contains(n.Assignees, l) {
+			remove = append(remove, l)
+		}
+	}
+	if len(add)+len(remove) > 0 {
+		if err := p.Forge.Assign(ctx, n.Number, add, remove); err != nil {
+			return fmt.Errorf("assign: %w", err)
+		}
+	}
+	rec.Asked = want
+
+	body, err := c.sum.Render()
+	if err != nil {
+		return err
+	}
+	if err := p.Forge.EditComment(ctx, n.SummaryID, body); err != nil {
+		return fmt.Errorf("edit the summary: %w", err)
+	}
+	n.Summary = c.sum
+
+	for _, d := range c.dropped {
+		if err := p.dropChild(ctx, n, d); err != nil {
+			return err
+		}
+	}
+	if c.close {
+		if !c.done {
+			if err := p.closeDescendants(ctx, n.Number); err != nil {
+				return err
+			}
+		}
+		n.Closed = true
+		if err := p.tidy(ctx, n); err != nil {
+			return err
+		}
+		if err := p.Forge.Close(ctx, n.Number, c.done); err != nil {
+			return fmt.Errorf("close: %w", err)
+		}
+		return nil
+	}
+	return p.tidy(ctx, n)
+}
+
+// split creates the sub-issues of a parent's plan that don't exist yet,
+// links the ones that must merge first, and writes the numbers into the
+// agreement. A sub-issue found by its title under the parent is taken as
+// created already, so a split that stopped halfway is finished, not
+// repeated (docs/v2/planning.md, Carrying out an approved split).
+func (p *pass) split(ctx context.Context, n *node.Node, c *change) error {
+	existing, err := p.Forge.Children(ctx, n.Number)
+	if err != nil {
+		return fmt.Errorf("list sub-issues: %w", err)
+	}
+	children := slices.Clone(c.sum.Agreement.Children)
+	marker, err := node.ChildMarker(node.ScopeParent)
+	if err != nil {
+		return err
+	}
+	number := map[string]int{}
+	for i := range children {
+		ch := &children[i]
+		title := strings.TrimSpace(ch.Title)
+		if ch.Number == 0 {
+			for _, e := range existing {
+				if strings.TrimSpace(e.Title) == title {
+					ch.Number = e.Number
+				}
+			}
+		}
+		if ch.Number == 0 {
+			if ch.Number, err = p.Forge.OpenChild(ctx, n.Number, title, childBody(n.Number, *ch, marker)); err != nil {
+				return fmt.Errorf("open sub-issue %q: %w", title, err)
+			}
+		}
+		number[title] = ch.Number
+		for _, dep := range ch.After {
+			if err := p.Forge.Block(ctx, ch.Number, number[strings.TrimSpace(dep)]); err != nil {
+				return fmt.Errorf("link sub-issue %q: %w", title, err)
+			}
+		}
+	}
+	c.sum.Agreement.Children = children
+
+	// A sub-issue an earlier revision of the plan created, which this one
+	// no longer lists and which is still open, is dropped. One a human
+	// added, or a follow-up, was never the plan's, so it stays.
+	listed := map[int]bool{}
+	for _, ch := range children {
+		listed[ch.Number] = true
+	}
+	for _, e := range existing {
+		child, open := p.nodes[e.Number]
+		if !open || e.Closed || listed[e.Number] {
+			continue
+		}
+		if scope, born := child.Born(); born && scope == node.ScopeParent {
+			c.dropped = append(c.dropped, e.Number)
+		}
+	}
+	return nil
+}
+
+// childBody is the body of a sub-issue the daemon opens: what the parent's
+// plan says it is for.
+func childBody(parent int, ch node.Child, marker string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Part of #%d.\n\n### Outcome\n\n%s\n", parent, strings.TrimSpace(ch.Outcome))
+	if len(ch.DoneWhen) > 0 {
+		b.WriteString("\n### Done when\n\n")
+		for _, d := range ch.DoneWhen {
+			b.WriteString("- " + d + "\n")
+		}
+	}
+	if len(ch.Paths) > 0 {
+		b.WriteString("\nTouches: `" + strings.Join(ch.Paths, "`, `") + "`\n")
+	}
+	if len(ch.After) > 0 {
+		b.WriteString("\nAfter: " + strings.Join(ch.After, "; ") + "\n")
+	}
+	b.WriteString("\n" + marker + "\n")
+	return b.String()
+}
+
+// dropChild closes a sub-issue the parent's new plan no longer lists, if it
+// is still open, with a note that names the revision.
+func (p *pass) dropChild(ctx context.Context, n *node.Node, number int) error {
+	child, open := p.nodes[number]
+	if !open || child.Closed {
+		return nil
+	}
+	note := fmt.Sprintf("Revision %d of #%d's plan no longer lists this, so I'm closing it as not planned.", n.Summary.Record.Rev, n.Number)
+	if _, err := p.Forge.Comment(ctx, number, note); err != nil {
+		return fmt.Errorf("note on #%d: %w", number, err)
+	}
+	if err := p.closeDescendants(ctx, number); err != nil {
+		return err
+	}
+	if err := p.Forge.Close(ctx, number, false); err != nil {
+		return fmt.Errorf("close #%d: %w", number, err)
+	}
+	child.Closed = true
+	return nil
+}
+
+// closeDescendants closes every open sub-issue under a dropped node as not
+// planned, deepest first.
+func (p *pass) closeDescendants(ctx context.Context, number int) error {
+	children, err := p.Forge.Children(ctx, number)
+	if err != nil {
+		return fmt.Errorf("list sub-issues of #%d: %w", number, err)
+	}
+	for _, c := range children {
+		if c.Closed {
+			continue
+		}
+		if err := p.closeDescendants(ctx, c.Number); err != nil {
+			return err
+		}
+		if err := p.Forge.Close(ctx, c.Number, false); err != nil {
+			return fmt.Errorf("close #%d: %w", c.Number, err)
+		}
+		if child, ok := p.nodes[c.Number]; ok {
+			child.Closed = true
+		}
+	}
+	return nil
+}

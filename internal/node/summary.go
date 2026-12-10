@@ -136,6 +136,9 @@ func (s Summary) status() string {
 	default:
 		parts = append(parts, "not approved yet")
 	}
+	if len(r.Asked) > 0 {
+		parts = append(parts, "waiting on @"+strings.Join(r.Asked, ", @"))
+	}
 	if r.Waiting {
 		parts = append(parts, "waiting for an owner's or codeowner's 👍 on the issue")
 	}

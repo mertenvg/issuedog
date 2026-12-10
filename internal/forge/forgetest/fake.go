@@ -1,0 +1,337 @@
+// Package forgetest is an in-memory forge.Forge for tests.
+package forgetest
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/mertenvg/issuedog/internal/forge"
+	"github.com/mertenvg/issuedog/internal/github"
+)
+
+// Issue is one issue the fake holds.
+type Issue struct {
+	Number     int
+	Title      string
+	Body       string
+	Author     github.Author
+	Closed     bool
+	NotPlanned bool
+	Parent     int
+	Labels     []string
+	Assignees  []string
+	CreatedAt  time.Time
+	Comments   []github.Comment
+	BlockedBy  []int
+}
+
+// Fake is a repo in memory. Its clock moves a second with every write, so
+// events order as they happened. The zero value isn't usable; see New.
+type Fake struct {
+	mu        sync.Mutex
+	App       string // the App's slug
+	Clock     time.Time
+	issues    map[int]*Issue
+	order     []int
+	nextID    int64
+	reactions map[string][]github.Reaction // by "body:N" or "comment:ID"
+	// Log lists the writes made through the Forge, such as "comment #3".
+	Log []string
+	// Fail, when set, fails the write whose log line it returns an error
+	// for.
+	Fail func(write string) error
+}
+
+// New returns an empty repo whose App is appSlug.
+func New(appSlug string) *Fake {
+	return &Fake{
+		App: appSlug, Clock: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC),
+		issues: map[int]*Issue{}, reactions: map[string][]github.Reaction{}, nextID: 100,
+	}
+}
+
+func (f *Fake) tick() time.Time {
+	f.Clock = f.Clock.Add(time.Second)
+	return f.Clock
+}
+
+func (f *Fake) app() github.Author { return github.Author{Login: f.App + "[bot]", Type: "Bot"} }
+
+func user(login string) github.Author { return github.Author{Login: login, Type: "User"} }
+
+// Open files an issue as login, a human, and returns its number.
+func (f *Fake) Open(login, title, body string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.open(user(login), title, body, 0)
+}
+
+func (f *Fake) open(author github.Author, title, body string, parent int) int {
+	n := len(f.order) + 1
+	f.issues[n] = &Issue{Number: n, Title: title, Body: body, Author: author, Parent: parent, CreatedAt: f.tick()}
+	f.order = append(f.order, n)
+	return n
+}
+
+// OpenUnder files a sub-issue of parent as login, a human.
+func (f *Fake) OpenUnder(parent int, login, title, body string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.open(user(login), title, body, parent)
+}
+
+// Say posts a comment as login, a human, and returns its ID.
+func (f *Fake) Say(number int, login, body string) int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.comment(number, user(login), body)
+}
+
+func (f *Fake) comment(number int, author github.Author, body string) int64 {
+	f.nextID++
+	is := f.issues[number]
+	is.Comments = append(is.Comments, github.Comment{ID: f.nextID, Author: author, Body: body, CreatedAt: f.tick()})
+	return f.nextID
+}
+
+// ThumbBody and ThumbComment add a 👍 as login.
+func (f *Fake) ThumbBody(number int, login string) { f.react(fmt.Sprintf("body:%d", number), login) }
+func (f *Fake) ThumbComment(comment int64, login string) {
+	f.react(fmt.Sprintf("comment:%d", comment), login)
+}
+
+func (f *Fake) react(key, login string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextID++
+	f.reactions[key] = append(f.reactions[key], github.Reaction{ID: f.nextID, User: user(login), Content: "+1", CreatedAt: f.tick()})
+}
+
+// SetClosed closes or reopens an issue, as a human would.
+func (f *Fake) SetClosed(number int, closed bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.issues[number].Closed = closed
+	f.tick()
+}
+
+// Issue returns a copy of an issue, or nil.
+func (f *Fake) Issue(number int) *Issue {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is, ok := f.issues[number]
+	if !ok {
+		return nil
+	}
+	cp := *is
+	cp.Comments = slices.Clone(is.Comments)
+	cp.Labels = slices.Clone(is.Labels)
+	cp.Assignees = slices.Clone(is.Assignees)
+	cp.BlockedBy = slices.Clone(is.BlockedBy)
+	return &cp
+}
+
+// AppComments are the bodies of the App's comments on an issue, oldest
+// first.
+func (f *Fake) AppComments(number int) []string {
+	var out []string
+	for _, c := range f.Issue(number).Comments {
+		if c.Author == f.app() {
+			out = append(out, c.Body)
+		}
+	}
+	return out
+}
+
+func (f *Fake) write(format string, args ...any) error {
+	line := fmt.Sprintf(format, args...)
+	if f.Fail != nil {
+		if err := f.Fail(line); err != nil {
+			return err
+		}
+	}
+	f.Log = append(f.Log, line)
+	return nil
+}
+
+func (f *Fake) get(number int) (*Issue, error) {
+	is, ok := f.issues[number]
+	if !ok {
+		return nil, fmt.Errorf("issue #%d: %w", number, github.ErrIssueNotFound)
+	}
+	return is, nil
+}
+
+var _ forge.Forge = (*Fake)(nil)
+
+func (f *Fake) Now() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Clock
+}
+
+func (f *Fake) OpenIssues(context.Context) ([]int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []int
+	for _, n := range f.order {
+		if !f.issues[n].Closed {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+func (f *Fake) Snapshot(_ context.Context, number int) (*github.Snapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is, err := f.get(number)
+	if err != nil {
+		return nil, err
+	}
+	return &github.Snapshot{
+		Number: is.Number, Closed: is.Closed, Title: is.Title, Body: is.Body, Author: is.Author,
+		CreatedAt: is.CreatedAt, Labels: slices.Clone(is.Labels), Assignees: slices.Clone(is.Assignees),
+		Parent: is.Parent, Comments: slices.Clone(is.Comments),
+	}, nil
+}
+
+func (f *Fake) BodyReactions(_ context.Context, number int) ([]github.Reaction, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.reactions[fmt.Sprintf("body:%d", number)]), nil
+}
+
+func (f *Fake) CommentReactions(_ context.Context, comment int64) ([]github.Reaction, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.reactions[fmt.Sprintf("comment:%d", comment)]), nil
+}
+
+func (f *Fake) Children(_ context.Context, number int) ([]forge.Child, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []forge.Child
+	for _, n := range f.order {
+		if is := f.issues[n]; is.Parent == number {
+			out = append(out, forge.Child{Number: n, Title: is.Title, Closed: is.Closed})
+		}
+	}
+	return out, nil
+}
+
+func (f *Fake) Comment(_ context.Context, number int, body string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.get(number); err != nil {
+		return 0, err
+	}
+	if err := f.write("comment #%d", number); err != nil {
+		return 0, err
+	}
+	return f.comment(number, f.app(), body), nil
+}
+
+func (f *Fake) EditComment(_ context.Context, comment int64, body string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, is := range f.issues {
+		for i := range is.Comments {
+			if is.Comments[i].ID == comment {
+				if err := f.write("edit comment on #%d", is.Number); err != nil {
+					return err
+				}
+				// An edit by the App to its own comment doesn't move the
+				// thread's clock for anyone else.
+				is.Comments[i].Body = body
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("comment %d: not found", comment)
+}
+
+func (f *Fake) OpenChild(_ context.Context, parent int, title, body string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.get(parent); err != nil {
+		return 0, err
+	}
+	if err := f.write("open child of #%d: %s", parent, title); err != nil {
+		return 0, err
+	}
+	return f.open(f.app(), title, body, parent), nil
+}
+
+func (f *Fake) Block(_ context.Context, number, by int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is, err := f.get(number)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(is.BlockedBy, by) {
+		return nil
+	}
+	if err := f.write("block #%d by #%d", number, by); err != nil {
+		return err
+	}
+	is.BlockedBy = append(is.BlockedBy, by)
+	return nil
+}
+
+func edit(have, add, remove []string) []string {
+	out := slices.DeleteFunc(slices.Clone(have), func(s string) bool { return slices.Contains(remove, s) })
+	for _, a := range add {
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func (f *Fake) Assign(_ context.Context, number int, add, remove []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is, err := f.get(number)
+	if err != nil {
+		return err
+	}
+	if err := f.write("assign #%d +%v -%v", number, add, remove); err != nil {
+		return err
+	}
+	is.Assignees = edit(is.Assignees, add, remove)
+	return nil
+}
+
+func (f *Fake) Label(_ context.Context, number int, add, remove []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is, err := f.get(number)
+	if err != nil {
+		return err
+	}
+	if err := f.write("label #%d +%v -%v", number, add, remove); err != nil {
+		return err
+	}
+	is.Labels = edit(is.Labels, add, remove)
+	return nil
+}
+
+func (f *Fake) Close(_ context.Context, number int, done bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is, err := f.get(number)
+	if err != nil {
+		return err
+	}
+	if err := f.write("close #%d done=%v", number, done); err != nil {
+		return err
+	}
+	is.Closed, is.NotPlanned = true, !done
+	f.tick()
+	return nil
+}

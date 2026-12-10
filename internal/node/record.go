@@ -84,6 +84,12 @@ type Record struct {
 	// needs adopting and hasn't been.
 	Adopted string
 	Waiting bool
+	// Owed is set when Claude owes the node a turn though no event is new:
+	// a sub-issue's first turn, or the plan after an adoption.
+	Owed bool
+	// Asked are the people the daemon assigned to the node, sorted. Only
+	// they are unassigned when Claude takes the work back.
+	Asked []string
 }
 
 // NewRecord is the record of a node at its first turn.
@@ -131,6 +137,8 @@ func (r Record) Marker() (string, error) {
 	flag("stopped", r.Stopped)
 	set("adopted", r.Adopted)
 	flag("waiting", r.Waiting)
+	flag("owed", r.Owed)
+	set("asked", strings.Join(r.Asked, ","))
 	m, err := github.FormatMarker(github.Marker{Kind: RecordKind, Fields: f})
 	if err != nil {
 		return "", fmt.Errorf("format node record: %w", err)
@@ -220,6 +228,10 @@ func ParseRecord(m github.Marker) (Record, error) {
 	r.Stopped = m.Fields["stopped"] == "1"
 	r.Adopted = m.Fields["adopted"]
 	r.Waiting = m.Fields["waiting"] == "1"
+	r.Owed = m.Fields["owed"] == "1"
+	if asked := m.Fields["asked"]; asked != "" {
+		r.Asked = strings.Split(asked, ",")
+	}
 	return r, nil
 }
 

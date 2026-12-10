@@ -18,6 +18,7 @@ The loops keep no state of their own, and both read GitHub.
 A per-node lock stops them writing the same node at once.
 A revision to a node that is being built waits until that build pass ends.
 A stop cancels the build at once.
+While a build holds a node, Claude is asked once about each new event, to see whether it is a stop; any other decision is thrown away and taken again when the build ends.
 
 ## Events
 
@@ -27,11 +28,13 @@ A turn starts when one of these lands on a node:
 - a human writes or edits a comment on the node;
 - a human adds a 👍 to the node's body, its summary comment, a comment in which Claude asks for approval, or a collaborator's comment;
 - a review, a review comment or a comment lands on the node's pull request;
-- a sub-issue of the node closes or reopens;
 - the node's pull request closes without merging.
 
 An outsider's events start no turn.
 The end of a build pass and a merge start no turn either: plain code handles both.
+When the last open sub-issue of a parent closes, plain code starts the parent's outcome check.
+
+A turn also starts without a new event when the record says Claude owes one: a sub-issue's first turn, and the plan after an adoption or a revision.
 An issue's `updated_at` doesn't move for a reaction, so the daemon reads the reactions of every node that waits for an approval or an adoption on each pass.
 
 ## A turn
@@ -69,7 +72,7 @@ Those events' authors are the people behind the decision.
 | `split` | The plan: the node becomes a parent with the listed sub-issues | Nobody; it is Claude's proposal |
 | `build` | The plan: the node is a leaf, ready to build | Nobody; it is Claude's proposal |
 | `ask` | Claude needs an answer before it can go on | Nobody |
-| `adopt` | A human made a collaborator's comment, or a waiting node, their own | An owner or a codeowner |
+| `adopt` | A human took on a waiting node, in words | An owner or a codeowner |
 | `stop` | Work on the node halts until a human says to go on | An owner or a codeowner |
 | `resume` | A stopped node goes on | An owner or a codeowner |
 | `drop` | The node is closed without being done | An owner, or a codeowner matching the plan's paths |
@@ -85,8 +88,9 @@ Any decision may carry a reply to post.
 `none` with a reply is how Claude answers a question that changes nothing.
 Any decision may set or clear the urgent flag, which needs an owner or a codeowner behind it.
 
-A 👍 needs no interpretation, so the daemon turns it into `approve` or `adopt` itself.
-Claude is still given the turn when other events came with it.
+A 👍 on the summary, on an approval request or on a waiting node's body needs no interpretation, so the daemon acts on it itself.
+A 👍 on a collaborator's comment is shown to Claude as that comment, said by the person who gave the 👍.
+Agreement in words with a collaborator's comment is the speaker's own input, and needs no decision of its own.
 
 ### What a revision needs
 
