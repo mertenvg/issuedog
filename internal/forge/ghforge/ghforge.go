@@ -13,6 +13,7 @@ import (
 	"time"
 
 	gogithub "github.com/google/go-github/v92/github"
+	"github.com/mertenvg/logr/v2"
 
 	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/github"
@@ -312,9 +313,7 @@ func (f *Forge) Reviews(ctx context.Context, number int) ([]forge.Review, error)
 	if err != nil {
 		return nil, err
 	}
-	for i := range out {
-		out[i].Edit = edits[nodes[i]]
-	}
+	out = withEdits(out, nodes, edits, func(r *forge.Review, e github.Edit) { r.Edit = e })
 	slices.SortStableFunc(out, func(a, b forge.Review) int { return a.At.Compare(b.At) })
 	return out, nil
 }
@@ -360,9 +359,7 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 	if err != nil {
 		return nil, err
 	}
-	for i := range out {
-		out[i].Edit = edits[nodes[i]]
-	}
+	out = withEdits(out, nodes, edits, func(c *forge.PRComment, e github.Edit) { c.Edit = e })
 	slices.SortStableFunc(out, func(a, b forge.PRComment) int { return a.At.Compare(b.At) })
 	return out, nil
 }
@@ -370,7 +367,10 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 // lastEdits reads the last edit of each review or comment of pull request
 // number, by the node IDs REST listed. REST says when one was edited but
 // not who edited it, which GraphQL says. A node ID REST left out would
-// leave the words with their author's, so it fails the read.
+// leave the words with their author's, so it fails the read. A node GitHub
+// can't resolve, as for a comment deleted since it was listed, is logged
+// and left out of the edits, so its review or comment is left out of the
+// read (withEdits): a deletion racing a poll doesn't fail it.
 func (f *Forge) lastEdits(ctx context.Context, number int, nodes []string) (map[string]github.Edit, error) {
 	if slices.Contains(nodes, "") {
 		return nil, fmt.Errorf("the edits of %s: a review or comment with no node ID", f.at(number))
@@ -379,10 +379,32 @@ func (f *Forge) lastEdits(ctx context.Context, number int, nodes []string) (map[
 		return nil, nil
 	}
 	edits, err := f.Client.LastEdits(ctx, nodes)
+	if gone := (*github.LastEditsGoneError)(nil); errors.As(err, &gone) {
+		for _, n := range gone.Nodes {
+			logr.Infof("the edits of %s: GitHub can't resolve review or comment %s, gone since it was listed, so it's left out", f.at(number), n)
+		}
+		return gone.Read, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("the edits of %s: %w", f.at(number), err)
 	}
 	return edits, nil
+}
+
+// withEdits sets each item's last edit, by the node ID at its index in
+// nodes, with set, and leaves out each item whose node edits hasn't got,
+// which GitHub couldn't resolve (lastEdits).
+func withEdits[T any](items []T, nodes []string, edits map[string]github.Edit, set func(*T, github.Edit)) []T {
+	kept := items[:0]
+	for i, it := range items {
+		e, ok := edits[nodes[i]]
+		if !ok {
+			continue
+		}
+		set(&it, e)
+		kept = append(kept, it)
+	}
+	return kept
 }
 
 func (f *Forge) Merge(ctx context.Context, number int, sha string) error {
