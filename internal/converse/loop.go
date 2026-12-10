@@ -1,4 +1,4 @@
-// Package converse is the conversation loop (docs/v2/turns.md): it finds the
+// Package converse is the conversation loop (docs/turns.md): it finds the
 // nodes with something new, gives Claude one turn on each, checks the
 // decision against the roles of the people behind it, and carries it out.
 package converse
@@ -22,7 +22,7 @@ import (
 
 // ErrUsageLimit is what an Asker's error wraps when the run hit the usage
 // limit. It is not a failure: the pass ends and the next one tries again
-// (docs/v2/failures.md, A failing run).
+// (docs/failures.md, A failing run).
 var ErrUsageLimit = errors.New("usage limit")
 
 // Asker runs Claude for one turn, in a read-only checkout of the base
@@ -139,7 +139,7 @@ type job struct {
 }
 
 // start decides whether an issue without a summary comment is a node, and
-// how its record starts (docs/v2/nodes.md, Which issues are nodes).
+// how its record starts (docs/nodes.md, Which issues are nodes).
 func (p *pass) start(ctx context.Context, n *node.Node) (node.Record, bool, error) {
 	now := p.Forge.Now()
 	if scope, ok := n.Born(); ok {
@@ -259,7 +259,7 @@ func (p *pass) newSinceLastWord(n *node.Node, unseen []interpret.Said) bool {
 	return false
 }
 
-// tidy puts a quiet node's labels right (docs/v2/nodes.md, Labels).
+// tidy puts a quiet node's labels right (docs/nodes.md, Labels).
 func (p *pass) tidy(ctx context.Context, n *node.Node) error {
 	add, remove := n.StepLabels()
 	if len(add)+len(remove) == 0 {

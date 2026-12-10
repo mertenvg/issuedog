@@ -10,7 +10,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/github"
 )
 
-// Step is where a node is (docs/v2/nodes.md, The five steps).
+// Step is where a node is (docs/nodes.md, The five steps).
 type Step string
 
 const (
@@ -55,7 +55,7 @@ const (
 // RecordKind is the kind of the marker that holds a Record.
 const RecordKind = "node"
 
-// Record is a node's state record (docs/v2/record.md, The state record).
+// Record is a node's state record (docs/record.md, The state record).
 type Record struct {
 	Step Step
 	Kind Kind
@@ -78,7 +78,7 @@ type Record struct {
 	Passed string
 	// Covers is the commit of the leaf's branch that the pull request's
 	// approval covers: the one it was given on, or the clean update of it
-	// that the daemon made since (docs/v2/merging.md).
+	// that the daemon made since (docs/merging.md).
 	Covers string
 	// Attempt counts the build passes made for the current revision, and
 	// Fails the runs that failed in a row.

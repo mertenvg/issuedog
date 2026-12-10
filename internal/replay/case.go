@@ -1,5 +1,5 @@
 // Package replay runs recorded threads through the interpreter and compares
-// its decisions with what was expected (docs/v2/build-order.md, The replay
+// its decisions with what was expected (docs/build-order.md, The replay
 // harness). The bar: no hedge or refusal is read as approval, and every
 // ambiguous case produces a question.
 package replay

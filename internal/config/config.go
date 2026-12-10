@@ -1,4 +1,4 @@
-// Package config is .issuedog/config.yaml (docs/v2/config.md).
+// Package config is .issuedog/config.yaml (docs/config.md).
 package config
 
 import (
@@ -21,7 +21,7 @@ const Path = ".issuedog/config.yaml"
 // DefaultUsageLimit is the default of usage_limit.pattern.
 const DefaultUsageLimit = `(?i)((usage|session|weekly|opus|sonnet|fable) limit|you('|’)?ve (hit|reached) your [a-z ]*limit|you have (hit|reached) your [a-z ]*limit)`
 
-// The kinds of run (docs/v2/config.md).
+// The kinds of run (docs/config.md).
 const (
 	Converse = "converse"
 	Build    = "build"
@@ -99,7 +99,7 @@ func (i *Int) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
-// Defaults returns the defaults of docs/v2/config.md.
+// Defaults returns the defaults of docs/config.md.
 func Defaults() *Config {
 	return &Config{
 		Verify: VerifyConf{CommandTimeout: 20 * time.Minute},

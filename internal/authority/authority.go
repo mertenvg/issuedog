@@ -1,5 +1,5 @@
 // Package authority answers who may do what on a repo in v2
-// (docs/v2/roles.md): each user's role, which paths a codeowner owns, and
+// (docs/roles.md): each user's role, which paths a codeowner owns, and
 // whether the people behind a decision may make it.
 package authority
 
@@ -38,7 +38,7 @@ func (r Role) String() string {
 	return [...]string{"outsider", "collaborator", "codeowner", "owner"}[r]
 }
 
-// Need is what a decision needs from the people behind it (docs/v2/turns.md,
+// Need is what a decision needs from the people behind it (docs/turns.md,
 // Decisions).
 type Need int
 
@@ -77,7 +77,7 @@ type Access interface {
 
 // Roster answers role questions for one repo as of one read of CODEOWNERS.
 // Make a new one each pass: roles are never remembered across passes
-// (docs/v2/roles.md, Who is who). It is safe for both loops to share.
+// (docs/roles.md, Who is who). It is safe for both loops to share.
 type Roster struct {
 	access Access
 	rules  codeowners.Ruleset
@@ -325,7 +325,7 @@ func (r *Roster) Owners(ctx context.Context) ([]string, error) {
 
 // Approvers are the people to assign for an approval of paths: the
 // codeowners CODEOWNERS gives those paths, or the owners when there are
-// none (docs/v2/roles.md, Whom the daemon assigns). Sorted.
+// none (docs/roles.md, Whom the daemon assigns). Sorted.
 func (r *Roster) Approvers(ctx context.Context, paths []string) ([]string, error) {
 	rules, err := r.matching(paths)
 	if err != nil {

@@ -16,7 +16,7 @@ import (
 )
 
 // build is one build pass on a leaf, under the node's lock: implement,
-// check, review, and open or update the pull request (docs/v2/work.md).
+// check, review, and open or update the pull request (docs/work.md).
 // Nothing is written when the pass is cancelled or hits the usage limit.
 func (l *Loop) build(ctx context.Context, number int, nodes map[int]*node.Node) (bool, error) {
 	return true, l.buildPass(ctx, number, nodes)
@@ -268,7 +268,7 @@ func halted(ctx context.Context, err error) (bool, error) {
 
 // fail records a pass whose checks failed: the findings go on the thread
 // for the next pass, and after MaxAttempts passes on one revision a human
-// is asked how to go on (docs/v2/work.md, Verifying a leaf).
+// is asked how to go on (docs/work.md, Verifying a leaf).
 func (l *Loop) fail(ctx context.Context, n *node.Node, set Settings, findings string) error {
 	rec := &n.Summary.Record
 	rec.Step = node.Build
@@ -344,7 +344,7 @@ func (l *Loop) save(ctx context.Context, n *node.Node) error {
 
 // open opens the leaf's pull request, or updates the one it has, assigns it
 // to the people who can approve it, files the verifier's follow-ups, and
-// moves the node to Review (docs/v2/merging.md, The pull request).
+// moves the node to Review (docs/merging.md, The pull request).
 func (l *Loop) open(ctx context.Context, n *node.Node, nodes map[int]*node.Node, set Settings, base, head, branch string, report Report, verdict Verdict) error {
 	rec := &n.Summary.Record
 	title := n.Summary.Agreement.PRTitle
@@ -383,7 +383,7 @@ func (l *Loop) open(ctx context.Context, n *node.Node, nodes map[int]*node.Node,
 	if err != nil {
 		return err
 	}
-	// The pull request is assigned, not the issue (docs/v2/merging.md).
+	// The pull request is assigned, not the issue (docs/merging.md).
 	if len(approvers) > 0 {
 		if err := l.Forge.Assign(ctx, rec.PR, approvers, nil); err != nil {
 			return fmt.Errorf("assign the pull request: %w", err)
@@ -428,7 +428,7 @@ func firstSentence(s string) string {
 // followUps files each of the verifier's follow-ups as a sub-issue that
 // waits for adoption: under the leaf's parent, or under the leaf itself
 // when it is a root. One whose title a sub-issue there carries already
-// isn't filed again (docs/v2/failures.md, Follow-ups).
+// isn't filed again (docs/failures.md, Follow-ups).
 func (l *Loop) followUps(ctx context.Context, n *node.Node, _ map[int]*node.Node, fs []Followup) error {
 	if len(fs) == 0 {
 		return nil

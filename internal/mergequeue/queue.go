@@ -1,5 +1,5 @@
 // Package mergequeue merges approved leaf pull requests into the base
-// branch, one at a time, in the order it judges best (docs/v2/merging.md).
+// branch, one at a time, in the order it judges best (docs/merging.md).
 package mergequeue
 
 import (
@@ -120,7 +120,7 @@ func (q *Queue) Pass(ctx context.Context) (bool, error) {
 		}
 	}
 	// An urgent node first, then the pull request least likely to conflict,
-	// then the oldest approval (docs/v2/merging.md, The merge order). A
+	// then the oldest approval (docs/merging.md, The merge order). A
 	// pull request others are blocked by comes first by itself: a blocked
 	// leaf isn't built until its blockers are closed.
 	slices.SortStableFunc(cands, func(a, b *cand) int {
@@ -286,7 +286,7 @@ func (q *Queue) review(ctx context.Context, n *node.Node, roles Roles, baseBranc
 // approval is the approving review that stands on a pull request, or nil:
 // the newest approval among the people who may approve its changed files,
 // unless one of them asks for changes in a newer review of their own
-// (docs/v2/merging.md, Approval).
+// (docs/merging.md, Approval).
 func (q *Queue) approval(ctx context.Context, pr forge.PR, roles Roles, changed []string) (*forge.Review, error) {
 	reviews, err := q.Forge.Reviews(ctx, pr.Number)
 	if err != nil {
@@ -329,7 +329,7 @@ func (q *Queue) approval(ctx context.Context, pr forge.PR, roles Roles, changed 
 // update merges the base branch into a pull request's branch. A clean merge
 // keeps the approval: the record's covers moves to the merge commit. A
 // conflict sends the leaf back to Build, and the result needs approval
-// again (docs/v2/merging.md, Keeping an approval through an update).
+// again (docs/merging.md, Keeping an approval through an update).
 func (q *Queue) update(ctx context.Context, c *cand, baseBranch, base string) error {
 	return q.locked(ctx, c.n, func(n *node.Node) (bool, error) {
 		rec := &n.Summary.Record
@@ -401,7 +401,7 @@ func (q *Queue) finish(ctx context.Context, n *node.Node, pr forge.PR) error {
 // finishLocked removes the leaf's labels, closes it as done, and deletes
 // its branch. GitHub closes the leaf itself through “Closes #N” when the
 // base branch is the default branch; closing it again is harmless, and on
-// any other base branch it is the only close (docs/v2/merging.md, After the
+// any other base branch it is the only close (docs/merging.md, After the
 // merge).
 func (q *Queue) finishLocked(ctx context.Context, n *node.Node, pr forge.PR) error {
 	n.Closed = true

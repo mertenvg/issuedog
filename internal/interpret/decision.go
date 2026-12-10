@@ -1,4 +1,4 @@
-// Package interpret is the interpreter's contract (docs/v2/turns.md): what a
+// Package interpret is the interpreter's contract (docs/turns.md): what a
 // turn gives Claude, the decision Claude returns, and the checks plain code
 // makes on that decision before anything acts on it.
 package interpret
@@ -45,11 +45,11 @@ const (
 	None    Kind = "none"
 )
 
-// The planner's own limit on a split (docs/v2/nodes.md, Limits).
+// The planner's own limit on a split (docs/nodes.md, Limits).
 const MaxChildren = 20
 
 // Need is what the people behind a decision of kind k must be
-// (docs/v2/turns.md, Decisions). A revision needs nobody: whether it then
+// (docs/turns.md, Decisions). A revision needs nobody: whether it then
 // needs approval is the turn loop's question.
 func (k Kind) Need() authority.Need {
 	switch k {

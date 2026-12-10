@@ -1,4 +1,4 @@
-// Package work is the work loop (docs/v2/work.md): it builds and verifies
+// Package work is the work loop (docs/work.md): it builds and verifies
 // one leaf at a time, and opens the leaf's pull request when its checks
 // pass.
 package work
@@ -98,7 +98,7 @@ type Loop struct {
 }
 
 // ready reports whether a leaf can be built now, but for its blockers
-// (docs/v2/work.md, Which leaf is next).
+// (docs/work.md, Which leaf is next).
 func ready(n *node.Node) bool {
 	r := n.Summary.Record
 	return !n.IsNew() && !n.Closed && r.Kind == node.Leaf &&
@@ -134,7 +134,7 @@ func (l *Loop) Pass(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("work pass: %w", err)
 	}
 	// A pull request the merge queue brought up to date is checked first: a
-	// merge is waiting on it (docs/v2/merging.md).
+	// merge is waiting on it (docs/merging.md).
 	for _, num := range order {
 		n := nodes[num]
 		if !needsRecheck(n) {

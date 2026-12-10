@@ -1,5 +1,5 @@
 // Package ghforge is the forge port over the GitHub App's client, for one
-// repo (docs/v2/README.md, Rules that hold everywhere).
+// repo (docs/README.md, Rules that hold everywhere).
 package ghforge
 
 import (

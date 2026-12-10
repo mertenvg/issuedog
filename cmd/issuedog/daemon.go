@@ -30,7 +30,7 @@ import (
 
 // daemon is the running program: the conversation loop with the merge
 // queue, and the work loop, each in its own goroutine, sharing the per-node
-// locks (docs/v2/README.md).
+// locks (docs/README.md).
 type daemon struct {
 	clone         *repo.Repo
 	defaultBranch string
@@ -39,7 +39,7 @@ type daemon struct {
 	allow []string
 
 	// shadow is a shadow run: the conversation loop alone, on a forge that
-	// writes nothing (docs/v2/running.md).
+	// writes nothing (docs/running.md).
 	shadow bool
 
 	bench *bench.Bench

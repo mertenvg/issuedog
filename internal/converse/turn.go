@@ -62,7 +62,7 @@ func (p *pass) turn(ctx context.Context, j *job) error {
 
 	if held {
 		// Only a stop acts on a node that is being built; anything else
-		// waits until the pass ends (docs/v2/turns.md, Two loops).
+		// waits until the pass ends (docs/turns.md, Two loops).
 		if len(rest) == 0 || p.heldAsked[n.Number] == rest[len(rest)-1].ID {
 			return nil
 		}
@@ -162,7 +162,7 @@ func events(said []interpret.Said) []node.Event {
 
 // thumb handles a 👍 that needs no interpreting and reports whether Claude
 // should still be shown it: only an adoption of a collaborator's comment is
-// (docs/v2/turns.md, Decisions).
+// (docs/turns.md, Decisions).
 func (p *pass) thumb(ctx context.Context, n *node.Node, c *change, e interpret.Said) (bool, error) {
 	rec := &c.sum.Record
 	switch e.On {
@@ -240,7 +240,7 @@ func (p *pass) ask(ctx context.Context, j *job, c *change, rest []interpret.Said
 }
 
 // earlier are the comments just before the first new event, without
-// outsiders' (docs/v2/turns.md, A turn).
+// outsiders' (docs/turns.md, A turn).
 func (p *pass) earlier(ctx context.Context, n *node.Node, rest []interpret.Said) ([]interpret.Remark, error) {
 	isNew := map[string]bool{}
 	for _, e := range rest {
@@ -297,7 +297,7 @@ func behind(t interpret.Turn, d interpret.Decision) (logins []string, collaborat
 }
 
 // failed counts a run that failed on the node, and at MaxAttempts in a row
-// says so and assigns the owners (docs/v2/failures.md, A failing run).
+// says so and assigns the owners (docs/failures.md, A failing run).
 // Nothing else of the turn is written, so its events are new again. locked
 // says the caller holds the node's lock already.
 func (p *pass) failed(ctx context.Context, n *node.Node, cause error, locked bool) error {

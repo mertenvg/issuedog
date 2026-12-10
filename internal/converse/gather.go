@@ -25,7 +25,7 @@ func awaitsApproval(r node.Record) bool {
 
 // gather returns the node's events with their authors' roles: its thread's,
 // and the 👍s that can mean something where the node is now. Outsiders'
-// are left out (docs/v2/turns.md, Events).
+// are left out (docs/turns.md, Events).
 func (p *pass) gather(ctx context.Context, n *node.Node) ([]interpret.Said, error) {
 	var out []interpret.Said
 	add := func(e node.Event) error {
@@ -77,7 +77,7 @@ func (p *pass) gather(ctx context.Context, n *node.Node) ([]interpret.Said, erro
 				return nil, fmt.Errorf("read reactions: %w", err)
 			}
 			// A 👍 counts only when it was given after this revision was
-			// written (docs/v2/roles.md, Approval).
+			// written (docs/roles.md, Approval).
 			var fresh []github.Reaction
 			for _, r := range rs {
 				if r.CreatedAt.After(rec.Changed) {
@@ -131,7 +131,7 @@ func (p *pass) gather(ctx context.Context, n *node.Node) ([]interpret.Said, erro
 
 // childrenDone reports whether a parent's sub-issues are all closed, so its
 // outcome can be checked. A sub-issue that still waits for adoption doesn't
-// hold the parent up (docs/v2/failures.md, Follow-ups).
+// hold the parent up (docs/failures.md, Follow-ups).
 func (p *pass) childrenDone(ctx context.Context, n *node.Node) (bool, error) {
 	for _, c := range n.Summary.Agreement.Children {
 		if c.Number == 0 {
@@ -159,7 +159,7 @@ func (p *pass) childrenDone(ctx context.Context, n *node.Node) (bool, error) {
 // pullRequest adds what happened on a leaf's pull request: each review that
 // says something or asks for changes, each comment, and its closing without
 // a merge. A bare approval is the merge queue's to read, not Claude's
-// (docs/v2/merging.md, Approval).
+// (docs/merging.md, Approval).
 func (p *pass) pullRequest(ctx context.Context, number int, add func(node.Event) error, out *[]interpret.Said) error {
 	pr, err := p.Forge.PR(ctx, number)
 	if err != nil {

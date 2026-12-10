@@ -1,7 +1,7 @@
 // Package bench is the sandbox and the repo as the v2 loops use them: it
 // runs Claude and the verify commands in fresh checkouts, as the agent
 // user, and does the daemon's own git work in its bare clone
-// (docs/v2/work.md, docs/v2/merging.md).
+// (docs/work.md, docs/merging.md).
 package bench
 
 import (

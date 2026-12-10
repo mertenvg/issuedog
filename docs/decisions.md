@@ -186,7 +186,7 @@ Each entry says what was chosen, why, and what to change to undo it.
     Why: a ruleset can then require it, so nothing merges unverified, even by hand, and GitHub blocks an updated head until its re-check passes.
 68. **The `issuedog/*` ruleset check at startup is kept from v1.**
     Every push the daemon makes is a fast-forward, so the three rules cost it nothing.
-69. **The base-branch ruleset must not dismiss approvals on new commits** (docs/v2/running.md).
+69. **The base-branch ruleset must not dismiss approvals on new commits** (docs/running.md).
     This repo's ruleset on `main` does today, so it needs that one change at cutover.
     With it left on, v2 still works: every clean update just needs approval again.
 70. **The `node:*` labels aren't created at startup**; GitHub creates each on first use, with its default colour.
@@ -218,7 +218,7 @@ Each entry says what was chosen, why, and what to change to undo it.
     Without this gate, the first pass after cutover would run Claude on every one and post a summary on each.
     To undo: delete the check in `forge.Nodes` once no open issue has such a label.
 80. **I did not open the pull request from `v2` into `main`, and did not merge anything into `main`.**
-    The owner reviews `v2` first; the steps are in docs/v2/running.md.
+    The owner reviews `v2` first; the steps are in docs/running.md.
 
 ## After an independent review of the loops
 
@@ -273,3 +273,8 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
     REST doesn't name the editor. Someone with write access could reword an owner's review comment, and the implementer would follow it.
     Why I left it: that person can push to the branch already, and the merge still needs an owner's or codeowner's approval of the exact head.
 108. **The merge queue reads a leaf's record once more, under its lock, just before it merges**, so a stop or a revision written during the pass wins (fixed after the owner's review of the known gaps; it was a gap at first).
+
+## After the owner's review of the pull request
+
+109. **The spec lives in `docs/`, not `docs/v2/`** (the owner's comment on #1386).
+     Nothing else was in `docs/`, so the extra level only said "v2" once more.

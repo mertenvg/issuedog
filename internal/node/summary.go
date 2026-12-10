@@ -20,7 +20,7 @@ var ErrTooLong = errors.New("the summary is longer than a comment may be")
 var ErrNoRecord = errors.New("no node record")
 
 // Summary is a node's summary comment: the agreement humans read and the
-// record the daemon reads (docs/v2/record.md).
+// record the daemon reads (docs/record.md).
 type Summary struct {
 	Agreement Agreement
 	Record    Record
@@ -164,7 +164,7 @@ func oneLine(text string) string { return visible(strings.Join(strings.Fields(te
 func code(text string) string { return strings.ReplaceAll(oneLine(text), "`", "'") }
 
 // ParseSummary reads a summary back from a comment. Only the App's own
-// comment counts: a record anyone else wrote is ignored (docs/v2/record.md,
+// comment counts: a record anyone else wrote is ignored (docs/record.md,
 // Rules). A comment without a record gives ErrNoRecord.
 func ParseSummary(author github.Author, body, appSlug string) (Summary, error) {
 	var (
@@ -199,7 +199,7 @@ func ParseSummary(author github.Author, body, appSlug string) (Summary, error) {
 // Revise returns s with the agreement a. When a changes the terms, the
 // revision goes up by one, the approval is cleared and the attempt count
 // starts again; a change to the open questions alone keeps the revision
-// (docs/v2/record.md, Rules).
+// (docs/record.md, Rules).
 func (s Summary) Revise(a Agreement, now Stamp) Summary {
 	if !s.Agreement.SameTerms(a) {
 		s.Record.Rev++

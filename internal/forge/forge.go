@@ -1,6 +1,6 @@
 // Package forge is GitHub as the v2 loops need it, for one repo: a narrow
 // port, so the loops can be tested against a fake and never hold a client
-// (docs/v2/README.md, Rules that hold everywhere).
+// (docs/README.md, Rules that hold everywhere).
 package forge
 
 import (
@@ -131,7 +131,7 @@ type Forge interface {
 
 // V1Label is the prefix of v1's stage labels. An open issue that still
 // carries one is v1's, and v2 leaves it alone until a human removes the
-// label (docs/v2/running.md, Cutover).
+// label (docs/running.md, Cutover).
 const V1Label = "stage:"
 
 // Nodes reads every open issue as a node, and returns them by number with

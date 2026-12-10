@@ -1,7 +1,7 @@
 // Package shadow wraps a forge so that nothing is written: every write is
 // logged and kept in memory, and later reads show it, so the conversation
 // loop sees its own summary and goes on as it would have
-// (docs/v2/build-order.md, Shadow run).
+// (docs/build-order.md, Shadow run).
 package shadow
 
 import (

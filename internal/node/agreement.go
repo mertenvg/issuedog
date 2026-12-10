@@ -13,7 +13,7 @@ import (
 const AgreementKind = "agreement"
 
 // Agreement is what a node's summary comment shows: the outcome agreed so
-// far, how to tell it is done, and the plan (docs/v2/record.md, What the
+// far, how to tell it is done, and the plan (docs/record.md, What the
 // summary shows).
 type Agreement struct {
 	Outcome  string   `json:"outcome,omitempty"`
@@ -46,7 +46,7 @@ type Child struct {
 
 // SameTerms reports whether a and b agree on everything an approval covers:
 // all but the open questions and the sub-issues' numbers. A change to
-// anything else is a new revision (docs/v2/record.md, Rules).
+// anything else is a new revision (docs/record.md, Rules).
 func (a Agreement) SameTerms(b Agreement) bool {
 	return reflect.DeepEqual(a.terms(), b.terms())
 }
