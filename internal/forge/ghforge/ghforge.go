@@ -13,6 +13,7 @@ import (
 	"time"
 
 	gogithub "github.com/google/go-github/v92/github"
+	"github.com/mertenvg/logr/v2"
 
 	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/github"
@@ -312,9 +313,7 @@ func (f *Forge) Reviews(ctx context.Context, number int) ([]forge.Review, error)
 	if err != nil {
 		return nil, err
 	}
-	for i := range out {
-		out[i].Edit = edits[nodes[i]]
-	}
+	out = withEdits(out, nodes, edits, func(r *forge.Review, e github.Edit) { r.Edit = e })
 	slices.SortStableFunc(out, func(a, b forge.Review) int { return a.At.Compare(b.At) })
 	return out, nil
 }
@@ -337,12 +336,14 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 		submitted[r.GetID()] = r.GetSubmittedAt().Time
 	}
 	var out []forge.PRComment
-	var nodes []string
-	var asked []int // the position in out of each of nodes
+	var nodes []string // the node ID of each of out, or "" for one not asked for its last edit
+	var asked []string
 	ask := func(node string, created, updated time.Time) {
-		if updated.After(created) {
-			nodes, asked = append(nodes, node), append(asked, len(out)-1)
+		if !updated.After(created) {
+			nodes = append(nodes, "")
+			return
 		}
+		nodes, asked = append(nodes, node), append(asked, node)
 	}
 	iopts := &gogithub.IssueListCommentsOptions{}
 	iopts.PerPage = 100
@@ -366,13 +367,11 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 		out = append(out, forge.PRComment{ID: c.GetID(), Author: author(c.GetUser()), Body: c.GetBody(), At: at, Path: c.GetPath()})
 		ask(c.GetNodeID(), c.GetCreatedAt().Time, c.GetUpdatedAt().Time)
 	}
-	edits, err := f.lastEdits(ctx, number, nodes)
+	edits, err := f.lastEdits(ctx, number, asked)
 	if err != nil {
 		return nil, err
 	}
-	for i, n := range nodes {
-		out[asked[i]].Edit = edits[n]
-	}
+	out = withEdits(out, nodes, edits, func(c *forge.PRComment, e github.Edit) { c.Edit = e })
 	slices.SortStableFunc(out, func(a, b forge.PRComment) int { return a.At.Compare(b.At) })
 	return out, nil
 }
@@ -380,7 +379,10 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 // lastEdits reads the last edit of each review or comment of pull request
 // number, by the node IDs REST listed. REST says when one was edited but
 // not who edited it, which GraphQL says. A node ID REST left out would
-// leave the words with their author's, so it fails the read.
+// leave the words with their author's, so it fails the read. A node GitHub
+// can't resolve, as for a comment deleted since it was listed, is logged
+// and left out of the edits, so its review or comment is left out of the
+// read (withEdits): a deletion racing a poll doesn't fail it.
 func (f *Forge) lastEdits(ctx context.Context, number int, nodes []string) (map[string]github.Edit, error) {
 	if slices.Contains(nodes, "") {
 		return nil, fmt.Errorf("the edits of %s: a review or comment with no node ID", f.at(number))
@@ -389,10 +391,35 @@ func (f *Forge) lastEdits(ctx context.Context, number int, nodes []string) (map[
 		return nil, nil
 	}
 	edits, err := f.Client.LastEdits(ctx, nodes)
+	if gone := (*github.LastEditsGoneError)(nil); errors.As(err, &gone) {
+		for _, n := range gone.Nodes {
+			logr.Infof("the edits of %s: GitHub can't resolve review or comment %s, gone since it was listed, so it's left out", f.at(number), n)
+		}
+		return gone.Read, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("the edits of %s: %w", f.at(number), err)
 	}
 	return edits, nil
+}
+
+// withEdits sets each item's last edit, by the node ID at its index in
+// nodes, with set, and leaves out each item whose node edits hasn't got,
+// which GitHub couldn't resolve (lastEdits). An item whose node is "", not
+// asked for its last edit, is kept with the zero Edit.
+func withEdits[T any](items []T, nodes []string, edits map[string]github.Edit, set func(*T, github.Edit)) []T {
+	kept := items[:0]
+	for i, it := range items {
+		if nodes[i] != "" {
+			e, ok := edits[nodes[i]]
+			if !ok {
+				continue
+			}
+			set(&it, e)
+		}
+		kept = append(kept, it)
+	}
+	return kept
 }
 
 func (f *Forge) Merge(ctx context.Context, number int, sha string) error {

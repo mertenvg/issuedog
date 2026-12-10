@@ -2,17 +2,22 @@ package ghforge
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/mertenvg/logr/v2"
 
 	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/is"
+	"github.com/mertenvg/issuedog/internal/logtest"
 	"github.com/mertenvg/issuedog/internal/node"
 )
 
@@ -267,6 +272,43 @@ func TestOnlyUpdatedCommentsAreAskedForTheirEdit(t *testing.T) {
 		} else {
 			is.True(t, c.Edit.At.IsZero(), "the line comment wasn't edited")
 		}
+	}
+}
+
+// A comment or review deleted after REST listed it and before GraphQL read
+// its edit is left out of the read, which still succeeds, and logged.
+func TestAReviewOrCommentGoneBeforeItsEditIsLeftOut(t *testing.T) {
+	ctx := context.Background()
+	gh := githubtest.New(t, "acme/app", "issuedog")
+	f := &Forge{Client: gh.Client(t), Owner: "acme", Repo: "app"}
+	gh.SetGitRemote(remote(t, "issuedog/3-sign-in"))
+	pr := gh.OpenPRAs("issuedog[bot]", "issuedog/3-sign-in", "main", "feat: add sign-in", "Closes #3")
+	kept := gh.ReviewPR(pr, "olga", "commented", "Fine.", nil)
+	gone := gh.ReviewPR(pr, "olga", "commented", "Never mind.", nil)
+	stays := gh.AddComment(pr, "olga", "Looks good.")
+	deleted := gh.AddComment(pr, "olga", "Wrong thread.")
+	gh.EditComment(stays, "mallory", "Looks great.")
+	// Edited, so asked for its edit: an unedited comment isn't asked, so
+	// isn't found gone.
+	gh.EditComment(deleted, "olga", "Wrong thread, sorry.")
+
+	stop := logtest.Capture(t, logr.I)
+	gh.BeforeGraphQL(func() { gh.DeleteComment(deleted) })
+	notes, err := f.PRComments(ctx, pr)
+	is.NoErr(t, err)
+	is.Len(t, 1, notes)
+	is.Equal(t, stays, notes[0].ID)
+	is.Equal(t, "mallory", notes[0].Edit.By.Login)
+
+	gh.BeforeGraphQL(func() { gh.DeleteReview(pr, gone) })
+	revs, err := f.Reviews(ctx, pr)
+	is.NoErr(t, err)
+	is.Len(t, 1, revs)
+	is.Equal(t, kept, revs[0].ID)
+	logs := stop()
+	at := fmt.Sprintf("acme/app#%d", pr)
+	for _, node := range []string{fmt.Sprintf("IC_%d", deleted), fmt.Sprintf("PRR_%d", gone)} {
+		is.True(t, strings.Contains(logs, at+": GitHub can't resolve review or comment "+node), "logs name "+node+" on "+at+":\n"+logs)
 	}
 }
 

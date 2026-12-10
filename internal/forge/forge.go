@@ -123,7 +123,8 @@ type Forge interface {
 	// Reviews lists a pull request's submitted reviews, oldest first, and
 	// PRComments its comments, both kinds, oldest first. Each comes with
 	// its last edit: anyone with write access can edit another's words,
-	// which are then the editor's.
+	// which are then the editor's. One gone by the time its edit is read,
+	// as a comment deleted since it was listed, is left out.
 	Reviews(ctx context.Context, number int) ([]Review, error)
 	PRComments(ctx context.Context, number int) ([]PRComment, error)
 	// Merge squash-merges a pull request whose head is still sha, with the

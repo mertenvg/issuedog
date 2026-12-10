@@ -27,8 +27,9 @@ func recovered(n *node.Node, nodes map[int]*node.Node) bool {
 // in its parent's plan, once, and takes back each such leaf that is covered
 // again, so the pass can build it (docs/work.md, A leaf its parent's plan
 // doesn't list). A failure on one leaf is logged and doesn't hold the
-// others back.
-func (l *Loop) stalls(ctx context.Context, nodes map[int]*node.Node, order []int) {
+// others back. It reports whether it stalled or took back any leaf.
+func (l *Loop) stalls(ctx context.Context, nodes map[int]*node.Node, order []int) bool {
+	acted := false
 	for _, num := range order {
 		if n := nodes[num]; !unlisted(n, nodes) && !recovered(n, nodes) {
 			continue
@@ -44,8 +45,10 @@ func (l *Loop) stalls(ctx context.Context, nodes map[int]*node.Node, order []int
 		}
 		if n != nil {
 			nodes[num] = n
+			acted = true
 		}
 	}
+	return acted
 }
 
 // restall reads the leaf again under its lock, since a turn may have

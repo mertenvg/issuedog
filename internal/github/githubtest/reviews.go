@@ -220,6 +220,24 @@ func (f *Fake) EditReview(number int, id int64, login, body string) {
 	r.event.Body, r.lastEdit = &body, lastEdit{by: login, at: f.tick().Time}
 }
 
+// DeleteReview drops review id from pull request number, with its line
+// comments, so that neither REST nor GraphQL serves it any more: a review
+// gone from GitHub, as between a list of the reviews and the read of their
+// edits. A pull request the fake didn't open, and a review it hasn't got,
+// fail the test, naming them.
+func (f *Fake) DeleteReview(number int, id int64) {
+	f.t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is := f.fakePull(number)
+	i := slices.IndexFunc(is.pr.reviews, func(r *review) bool { return r.event.GetID() == id })
+	if i < 0 {
+		f.fakeFail("githubtest: no review %d on #%d: it has %d", id, number, len(is.pr.reviews))
+		return
+	}
+	is.pr.reviews = slices.Delete(is.pr.reviews, i, i+1)
+}
+
 // EditReviewComment edits line comment id of a review as login, as anyone
 // with write access can on GitHub. An empty login means GitHub names no
 // editor. A line comment the fake hasn't got fails the test, naming it.
