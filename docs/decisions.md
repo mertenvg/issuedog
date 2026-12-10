@@ -269,9 +269,10 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
 104. **A sub-issue of the daemon's whose body someone edited waits for adoption** instead of being skipped without a word.
 105. **A stop on a node that was being built doesn't move the cursor**, so 👍s that were skipped during the build are read on the next pass. Cost: one more turn.
 106. **Prompt tags are defused whatever their case**, in summaries too.
-107. **Known gap: an edit to a pull-request comment or review isn't attributed to its editor.**
-    REST doesn't name the editor. Someone with write access could reword an owner's review comment, and the implementer would follow it.
-    Why I left it: that person can push to the branch already, and the merge still needs an owner's or codeowner's approval of the exact head.
+107. **An edited pull-request comment or review is its last editor's words** (fixed after the owner's review of the known gaps; it was a gap at first).
+    REST doesn't name the editor, so after listing a pull request's reviews and comments the forge reads each one's `lastEditedAt` and `editor` from GraphQL, with one `nodes(ids:)` query per 100 of the node IDs REST gives.
+    The words reach the implementer only if the editor is an owner or codeowner, and are shown under the editor's login, as in a thread (81).
+    An edit whose editor GitHub doesn't name counts as an outsider's, so it is dropped (as in 97).
 108. **The merge queue reads a leaf's record once more, under its lock, just before it merges**, so a stop or a revision written during the pass wins (fixed after the owner's review of the known gaps; it was a gap at first).
 
 ## After the owner's review of the pull request

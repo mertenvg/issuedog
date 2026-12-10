@@ -192,26 +192,32 @@ func (l *Loop) reviewText(ctx context.Context, pr int) (string, error) {
 		return "", err
 	}
 	// Only an owner's or a codeowner's words reach the implementer: on a
-	// public repo anyone can comment on a pull request.
-	may := func(a github.Author) (bool, error) {
+	// public repo anyone can comment on a pull request. Edited words are
+	// their last editor's, as in a thread (node.ThreadEvents): anyone with
+	// write access can edit another's, and must not borrow their role. An
+	// editor GitHub doesn't name is nobody's, so those words are dropped.
+	may := func(a github.Author, e github.Edit) (string, bool, error) {
+		if !e.At.IsZero() {
+			a = e.By
+		}
 		if a.Type != "User" {
-			return false, nil
+			return "", false, nil
 		}
 		role, err := roles.Role(ctx, a.Login)
-		return role >= authority.Codeowner, err
+		return a.Login, role >= authority.Codeowner, err
 	}
 	var parts []string
 	for _, r := range reviews {
-		ok, err := may(r.Author)
+		who, ok, err := may(r.Author, r.Edit)
 		if err != nil {
 			return "", err
 		}
 		if ok && strings.TrimSpace(r.Body) != "" {
-			parts = append(parts, fmt.Sprintf("@%s (%s): %s", r.Author.Login, r.State, strings.TrimSpace(r.Body)))
+			parts = append(parts, fmt.Sprintf("@%s (%s): %s", who, r.State, strings.TrimSpace(r.Body)))
 		}
 	}
 	for _, c := range comments {
-		ok, err := may(c.Author)
+		who, ok, err := may(c.Author, c.Edit)
 		if err != nil {
 			return "", err
 		}
@@ -222,7 +228,7 @@ func (l *Loop) reviewText(ctx context.Context, pr int) (string, error) {
 		if c.Path != "" {
 			where = " on `" + c.Path + "`"
 		}
-		parts = append(parts, fmt.Sprintf("@%s%s: %s", c.Author.Login, where, strings.TrimSpace(c.Body)))
+		parts = append(parts, fmt.Sprintf("@%s%s: %s", who, where, strings.TrimSpace(c.Body)))
 	}
 	return clip(strings.Join(parts, "\n\n")), nil
 }

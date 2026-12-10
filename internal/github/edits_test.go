@@ -323,3 +323,81 @@ func TestHistoryUnknownNode(t *testing.T) {
 		t.Errorf("err = %v, want one wrapping ErrGraphQL that names the node", err)
 	}
 }
+
+// LastEdits reads each node's last edit, by whom, or by nobody GitHub
+// names, and the zero Edit for one never edited.
+func TestLastEdits(t *testing.T) {
+	f := githubtest.New(t, "o/r", "issuedog")
+	n := f.AddIssue("owner", "Title", "body")    // 1
+	f.AddComment(n, "owner", "a")                // 2, never edited
+	other := f.AddComment(n, "owner", "b")       // 3
+	nobody := f.AddComment(n, "owner", "c")      // 4
+	own := f.AddComment(n, "owner", "d")         // 5
+	f.EditComment(other, "mallory", "b2")        // 6
+	f.EditComment(nobody, "", "c2")              // 7
+	f.EditComment(own, "owner", "d2")            // 8
+	bot := f.AddComment(n, "issuedog[bot]", "e") // 9
+	f.EditComment(bot, "issuedog[bot]", "e2")    // 10
+	s := snapshot(t, f, n)
+	var nodes []string
+	for _, c := range s.Comments {
+		nodes = append(nodes, c.Node)
+	}
+	got, err := f.Client(t).LastEdits(context.Background(), nodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]github.Edit{
+		nodes[0]: {},
+		nodes[1]: {By: github.Author{Login: "mallory", Type: "User"}, At: at(6)},
+		nodes[2]: {At: at(7)},
+		nodes[3]: {By: github.Author{Login: "owner", Type: "User"}, At: at(8)},
+		nodes[4]: {By: github.Author{Login: "issuedog[bot]", Type: "Bot"}, At: at(10)},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("last edits =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// LastEdits asks for 100 nodes per query.
+func TestLastEditsChunks(t *testing.T) {
+	f := githubtest.New(t, "o/r", "issuedog")
+	n := f.AddIssue("owner", "Title", "body")
+	var ids []int64
+	for i := range 150 {
+		ids = append(ids, f.AddComment(n, "owner", fmt.Sprint(i)))
+	}
+	f.EditComment(ids[149], "mallory", "x")
+	s := snapshot(t, f, n)
+	var nodes []string
+	for _, c := range s.Comments {
+		nodes = append(nodes, c.Node)
+	}
+	before := len(f.Requests())
+	got, err := f.Client(t).LastEdits(context.Background(), nodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queries := 0
+	for _, r := range f.Requests()[before:] {
+		if r.Path == "/graphql" {
+			queries++
+		}
+	}
+	if queries != 2 {
+		t.Errorf("queries = %d, want 2 for 150 nodes", queries)
+	}
+	if len(got) != 150 || got[nodes[149]].By.Login != "mallory" || !got[nodes[0]].At.IsZero() {
+		t.Errorf("last edits = %+v, want 150, the last by mallory", got)
+	}
+}
+
+// A node GitHub can't resolve, as for a comment deleted since it was
+// listed, fails the read.
+func TestLastEditsUnknownNode(t *testing.T) {
+	f := githubtest.New(t, "o/r", "issuedog")
+	_, err := f.Client(t).LastEdits(context.Background(), []string{"IC_9"})
+	if !errors.Is(err, github.ErrGraphQL) || !strings.Contains(err.Error(), "IC_9") {
+		t.Errorf("err = %v, want one wrapping ErrGraphQL that names the node", err)
+	}
+}
