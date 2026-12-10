@@ -9,6 +9,7 @@ import (
 
 	"github.com/mertenvg/issuedog/internal/agent"
 	"github.com/mertenvg/issuedog/internal/authority"
+	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/interpret"
 	"github.com/mertenvg/issuedog/internal/node"
 )
@@ -32,15 +33,13 @@ type change struct {
 	close, done bool
 	// parentNote is posted on the parent.
 	parentNote string
-	// stop cancels a running build.
-	stop bool
 }
 
 // turn handles one job: the 👍s plain code can read, then Claude's turn on
 // the rest, then the writes.
 func (p *pass) turn(ctx context.Context, j *job) error {
 	n := j.n
-	held := p.Builds != nil && p.Builds.Held(n.Number)
+	held := p.Locks.Building(n.Number)
 	c := &change{sum: n.Summary}
 
 	var rest []interpret.Said
@@ -82,21 +81,62 @@ func (p *pass) turn(ctx context.Context, j *job) error {
 		case errors.Is(err, ErrUsageLimit):
 			return err
 		case err != nil:
-			return p.failed(ctx, n, err)
+			return p.failed(ctx, n, err, false)
 		}
-		if held && d.Decision != interpret.Stop {
-			// A revision waits until the build pass ends: nothing is
-			// written, so the events are new again next pass.
-			return nil
+		if held {
+			if d.Decision != interpret.Stop {
+				// A revision waits until the build pass ends: nothing is
+				// written, so the events are new again next pass.
+				return nil
+			}
+			p.Locks.Cancel(n.Number)
 		}
+		fresh, err := p.lock(ctx, n)
+		if err != nil || !fresh {
+			return err
+		}
+		defer p.Locks.Unlock(n.Number)
 		if err := p.apply(ctx, j, c, t, d); err != nil {
-			return p.failed(ctx, n, err)
+			return p.failed(ctx, n, err, true)
 		}
+	} else {
+		fresh, err := p.lock(ctx, n)
+		if err != nil || !fresh {
+			return err
+		}
+		defer p.Locks.Unlock(n.Number)
 	}
 
 	c.sum.Record = c.sum.Record.Saw(events(j.unseen))
 	c.sum.Record.Fails = 0
 	return p.write(ctx, n, c)
+}
+
+// lock takes the node's lock for the turn's writes and reads the node
+// again. It reports false, holding no lock, when the work loop has the node
+// or wrote it since the pass read it: the turn is then dropped and taken
+// again next pass, on what the node has become. Claude's run takes minutes,
+// and a turn must never write over what a build pass recorded meanwhile.
+func (p *pass) lock(ctx context.Context, n *node.Node) (bool, error) {
+	if !p.Locks.TryLock(n.Number, nil) {
+		return false, nil
+	}
+	now, err := forge.Node(ctx, p.Forge, p.AppSlug, n.Number)
+	if err != nil {
+		p.Locks.Unlock(n.Number)
+		return false, err
+	}
+	was, err1 := n.Summary.Record.Marker()
+	is, err2 := now.Summary.Record.Marker()
+	if err := errors.Join(err1, err2); err != nil {
+		p.Locks.Unlock(n.Number)
+		return false, err
+	}
+	if was != is || now.Closed {
+		p.Locks.Unlock(n.Number)
+		return false, nil
+	}
+	return true, nil
 }
 
 func events(said []interpret.Said) []node.Event {
@@ -237,8 +277,19 @@ func behind(t interpret.Turn, d interpret.Decision) (logins []string, collaborat
 
 // failed counts a run that failed on the node, and at MaxAttempts in a row
 // says so and assigns the owners (docs/v2/failures.md, A failing run).
-// Nothing else of the turn is written, so its events are new again.
-func (p *pass) failed(ctx context.Context, n *node.Node, cause error) error {
+// Nothing else of the turn is written, so its events are new again. locked
+// says the caller holds the node's lock already.
+func (p *pass) failed(ctx context.Context, n *node.Node, cause error, locked bool) error {
+	if !locked {
+		fresh, err := p.lock(ctx, n)
+		if err != nil {
+			return errors.Join(cause, err)
+		}
+		if !fresh {
+			return cause
+		}
+		defer p.Locks.Unlock(n.Number)
+	}
 	c := &change{sum: n.Summary}
 	c.sum.Record.Fails++
 	if c.sum.Record.Fails == p.MaxAttempts {

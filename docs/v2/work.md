@@ -21,7 +21,8 @@ Among the ready leaves, the loop takes an urgent one first, then the one that be
 2. The implementer runs in a sandboxed checkout of that branch.
    It is given the node's summary, the parent's summary, and the findings of the last failed check, if any.
 3. The implementer commits its work and returns what it did.
-4. The daemon moves the node to Verify.
+4. The daemon pushes the commits to the leaf's branch, passing or not, so the next pass goes on from them.
+5. The daemon moves the node to Verify.
 
 ## Verifying a leaf
 
@@ -31,12 +32,15 @@ Among the ready leaves, the loop takes an urgent one first, then the one that be
 3. A finding blocks only when it is a defect that users would commonly meet.
    A rarer edge case becomes a follow-up, as [failures.md](failures.md) describes.
 
-If a command fails or a finding blocks, the node moves back to Build, and the next pass gets the findings.
-After `loop.max_attempts` passes on one revision, the daemon stops trying, sets out what failed, and assigns a human.
+If a command fails or a finding blocks, the node moves back to Build.
+The daemon posts the findings on the leaf's thread, and the next pass is given them.
+After `loop.max_attempts` passes on one revision, the daemon stops trying and asks on the thread how to go on.
+It assigns the people who can approve the leaf, and the question stays open in the summary until one of them answers.
 
 ## Opening the pull request
 
-When the checks pass, the daemon pushes the branch and opens a pull request into the base branch.
+When the checks pass, the daemon opens a pull request from the branch into the base branch, or updates the one the leaf has.
+It records the commit that passed.
 The node moves to Review.
 [merging.md](merging.md) says what the pull request looks like and how it merges.
 

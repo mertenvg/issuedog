@@ -1,0 +1,339 @@
+package work
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/mertenvg/issuedog/internal/forge"
+	"github.com/mertenvg/issuedog/internal/github"
+	"github.com/mertenvg/issuedog/internal/node"
+)
+
+// build is one build pass on a leaf, under the node's lock: implement,
+// check, review, and open or update the pull request (docs/v2/work.md).
+// Nothing is written when the pass is cancelled or hits the usage limit.
+func (l *Loop) build(ctx context.Context, number int, nodes map[int]*node.Node) error {
+	// Read the node again now that it is locked: a turn may have changed
+	// it since the pass listed it.
+	n, err := forge.Node(ctx, l.Forge, l.AppSlug, number)
+	if err != nil {
+		return err
+	}
+	if !ready(n) {
+		return nil
+	}
+	set, err := l.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	if err := l.Bench.Sync(ctx); err != nil {
+		return fmt.Errorf("sync: %w", err)
+	}
+	base, ok, err := l.Bench.Tip(ctx, set.BaseBranch)
+	if err != nil || !ok {
+		return fmt.Errorf("the base branch %s: found=%v: %w", set.BaseBranch, ok, err)
+	}
+	branch := Branch(n.Number, n.Title)
+	tip, exists, err := l.Bench.Tip(ctx, branch)
+	if err != nil {
+		return fmt.Errorf("the branch %s: %w", branch, err)
+	}
+	start := base
+	merge := false
+	if exists {
+		start = tip
+		if merge, err = l.Bench.Conflicts(ctx, base, tip); err != nil {
+			return fmt.Errorf("merge check: %w", err)
+		}
+	}
+
+	rec := &n.Summary.Record
+	rec.Step = node.Build
+	rec.Attempt++
+	parent := parentView(n, nodes)
+	id := l.NewID()
+
+	raw, head, err := l.Bench.Run(ctx, Run{
+		ID: id + "-build", Kind: BuildRun, Start: start, Target: base,
+		Prompt: buildPrompt(n, parent, set.Commands, lastFindings(n), "", merge),
+		System: BuildSystem, Schema: BuildSchema,
+	})
+	if stop, err := halted(ctx, err); stop {
+		return err
+	}
+	if err != nil {
+		return l.fail(ctx, n, set, "The build run failed or returned something I couldn't read.")
+	}
+	var report Report
+	if err := parse(raw, BuildSchema, &report); err != nil {
+		return l.fail(ctx, n, set, "The build run returned something I couldn't read.")
+	}
+	if strings.TrimSpace(report.Blocked) != "" {
+		return l.fail(ctx, n, set, "The implementer couldn't do the work: "+strings.TrimSpace(report.Blocked))
+	}
+	if head == base {
+		return l.fail(ctx, n, set, "The implementer committed nothing.")
+	}
+	// Keep the work, passing or not, so the next pass goes on from it.
+	old := ""
+	if exists {
+		old = tip
+	}
+	if head != tip {
+		if err := l.Bench.Push(ctx, head, branch, old); err != nil {
+			return fmt.Errorf("push %s: %w", branch, err)
+		}
+	}
+
+	rec.Step = node.Verify
+	results, err := l.Bench.Check(ctx, id+"-check", head, set.Commands)
+	if stop, err := halted(ctx, err); stop {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("verify commands: %w", err)
+	}
+	var failed []string
+	for _, r := range results {
+		if f := r.Failure(); f != "" {
+			out := strings.ReplaceAll(strings.TrimSpace(r.Output), "```", "'''")
+			failed = append(failed, fmt.Sprintf("`%s`: %s\n\n```\n%s\n```", r.Command, f, out))
+		}
+	}
+	if len(failed) > 0 {
+		return l.fail(ctx, n, set, "The verify commands failed:\n\n"+strings.Join(failed, "\n\n"))
+	}
+
+	raw, _, err = l.Bench.Run(ctx, Run{
+		ID: id + "-verify", Kind: VerifyRun, Start: head, Target: base,
+		Prompt: verifyPrompt(n, parent, base), System: VerifySystem, Schema: VerifySchema,
+	})
+	if stop, err := halted(ctx, err); stop {
+		return err
+	}
+	var verdict Verdict
+	if err == nil {
+		err = parse(raw, VerifySchema, &verdict)
+	}
+	if err != nil {
+		return l.fail(ctx, n, set, "The verifier run failed or returned something I couldn't read.")
+	}
+	if blocking := verdict.Blocking(); len(blocking) > 0 {
+		return l.fail(ctx, n, set, "The verifier found:\n\n- "+strings.Join(blocking, "\n- "))
+	}
+
+	return l.open(ctx, n, nodes, set, base, head, branch, report, verdict)
+}
+
+// halted reports whether a pass must end without writing: it was cancelled,
+// or a run hit the usage limit.
+func halted(ctx context.Context, err error) (bool, error) {
+	if ctx.Err() != nil {
+		return true, nil
+	}
+	if errors.Is(err, ErrUsageLimit) {
+		return true, err
+	}
+	return false, err
+}
+
+// fail records a pass whose checks failed: the findings go on the thread
+// for the next pass, and after MaxAttempts passes on one revision a human
+// is asked how to go on (docs/v2/work.md, Verifying a leaf).
+func (l *Loop) fail(ctx context.Context, n *node.Node, set Settings, findings string) error {
+	rec := &n.Summary.Record
+	rec.Step = node.Build
+	marker, err := github.FormatMarker(github.Marker{Kind: FindingsKind, Fields: map[string]string{
+		"rev": strconv.Itoa(rec.Rev), "attempt": strconv.Itoa(rec.Attempt),
+	}})
+	if err != nil {
+		return fmt.Errorf("format findings marker: %w", err)
+	}
+	body := fmt.Sprintf("Build pass %d of %d didn't pass.\n\n%s", rec.Attempt, set.MaxAttempts, github.Escape(clip(findings)))
+	if rec.Attempt >= set.MaxAttempts {
+		roles, err := l.Roles(ctx)
+		if err != nil {
+			return err
+		}
+		askees, err := roles.Approvers(ctx, n.Summary.Agreement.Paths)
+		if err != nil {
+			return err
+		}
+		q := fmt.Sprintf("The build didn't pass its checks in %d passes on revision %d. How should I go on: try again, change the plan, or drop this?", rec.Attempt, rec.Rev)
+		n.Summary.Agreement.Questions = append(n.Summary.Agreement.Questions, q)
+		body += "\n\nI've stopped trying. " + q
+		var add []string
+		for _, a := range askees {
+			if !slices.Contains(n.Assignees, a) {
+				add = append(add, a)
+			}
+		}
+		if len(add) > 0 {
+			if err := l.Forge.Assign(ctx, n.Number, add, nil); err != nil {
+				return fmt.Errorf("assign: %w", err)
+			}
+		}
+		rec.Asked = askees
+	}
+	if _, err := l.Forge.Comment(ctx, n.Number, body+"\n\n"+marker); err != nil {
+		return fmt.Errorf("comment: %w", err)
+	}
+	return l.save(ctx, n)
+}
+
+// MaxFindings bounds the findings a comment holds, in bytes; the end is
+// kept, as a command's failure is at the end of its output.
+const MaxFindings = 12 << 10
+
+func clip(s string) string {
+	if len(s) <= MaxFindings {
+		return s
+	}
+	cut := len(s) - MaxFindings
+	for cut < len(s) && s[cut]&0xC0 == 0x80 {
+		cut++
+	}
+	return "[the start is cut]\n" + s[cut:]
+}
+
+// save writes the node's summary and puts its labels right.
+func (l *Loop) save(ctx context.Context, n *node.Node) error {
+	body, err := n.Summary.Render()
+	if err != nil {
+		return err
+	}
+	if err := l.Forge.EditComment(ctx, n.SummaryID, body); err != nil {
+		return fmt.Errorf("edit the summary: %w", err)
+	}
+	if add, remove := n.StepLabels(); len(add)+len(remove) > 0 {
+		if err := l.Forge.Label(ctx, n.Number, add, remove); err != nil {
+			return fmt.Errorf("label: %w", err)
+		}
+	}
+	return nil
+}
+
+// open opens the leaf's pull request, or updates the one it has, assigns it
+// to the people who can approve it, files the verifier's follow-ups, and
+// moves the node to Review (docs/v2/merging.md, The pull request).
+func (l *Loop) open(ctx context.Context, n *node.Node, nodes map[int]*node.Node, set Settings, base, head, branch string, report Report, verdict Verdict) error {
+	rec := &n.Summary.Record
+	title := n.Summary.Agreement.PRTitle
+	body := PRBody(n, report, set.Commands)
+
+	if rec.PR != 0 {
+		pr, err := l.Forge.PR(ctx, rec.PR)
+		if err != nil {
+			return err
+		}
+		if !pr.Open {
+			rec.PR = 0
+		} else if pr.Title != title || pr.Body != body {
+			if err := l.Forge.EditPR(ctx, rec.PR, title, body); err != nil {
+				return fmt.Errorf("edit the pull request: %w", err)
+			}
+		}
+	}
+	if rec.PR == 0 {
+		pr, err := l.Forge.OpenPR(ctx, branch, set.BaseBranch, title, body)
+		if err != nil {
+			return fmt.Errorf("open the pull request: %w", err)
+		}
+		rec.PR = pr
+	}
+
+	changed, err := l.Bench.Changed(ctx, base, head)
+	if err != nil {
+		return fmt.Errorf("changed paths: %w", err)
+	}
+	roles, err := l.Roles(ctx)
+	if err != nil {
+		return err
+	}
+	approvers, err := roles.Approvers(ctx, changed)
+	if err != nil {
+		return err
+	}
+	// The pull request is assigned, not the issue (docs/v2/merging.md).
+	if len(approvers) > 0 {
+		if err := l.Forge.Assign(ctx, rec.PR, approvers, nil); err != nil {
+			return fmt.Errorf("assign the pull request: %w", err)
+		}
+	}
+	if err := l.followUps(ctx, n, nodes, verdict.Followups); err != nil {
+		return err
+	}
+	rec.Step, rec.Passed = node.Review, head
+	return l.save(ctx, n)
+}
+
+// PRBody is a pull request's body: one line each for what, why and checks,
+// then the line that closes the leaf on merge.
+func PRBody(n *node.Node, report Report, cmds []string) string {
+	why := firstSentence(n.Summary.Agreement.Outcome)
+	if n.Parent != 0 {
+		why += fmt.Sprintf(" (part of #%d)", n.Parent)
+	}
+	checks := make([]string, 0, len(cmds)+1)
+	for _, c := range cmds {
+		checks = append(checks, "`"+c+"` ✓")
+	}
+	checks = append(checks, "verifier review ✓")
+	return fmt.Sprintf("**What:** %s\n**Why:** %s\n**Checks:** %s\n\nCloses #%d\n",
+		oneLine(report.What), why, strings.Join(checks, " · "), n.Number)
+}
+
+func oneLine(s string) string { return github.Escape(strings.Join(strings.Fields(s), " ")) }
+
+func firstSentence(s string) string {
+	s = oneLine(s)
+	if i := strings.Index(s, ". "); i >= 0 {
+		return s[:i+1]
+	}
+	return s
+}
+
+// followUps files each of the verifier's follow-ups as a sub-issue that
+// waits for adoption: under the leaf's parent, or under the leaf itself
+// when it is a root. One whose title a sub-issue there carries already
+// isn't filed again (docs/v2/failures.md, Follow-ups).
+func (l *Loop) followUps(ctx context.Context, n *node.Node, _ map[int]*node.Node, fs []Followup) error {
+	if len(fs) == 0 {
+		return nil
+	}
+	under := n.Parent
+	if under == 0 {
+		under = n.Number
+	}
+	existing, err := l.Forge.Children(ctx, under)
+	if err != nil {
+		return fmt.Errorf("list sub-issues: %w", err)
+	}
+	marker, err := node.ChildMarker(node.ScopeOwn)
+	if err != nil {
+		return err
+	}
+	for _, f := range fs {
+		title := strings.TrimSpace(f.Title)
+		if slices.ContainsFunc(existing, func(c forge.Child) bool { return strings.TrimSpace(c.Title) == title }) {
+			continue
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "A follow-up the verifier found while checking #%d. It didn't block that change.\n\n### Outcome\n\n%s\n", n.Number, github.Escape(strings.TrimSpace(f.Outcome)))
+		if len(f.DoneWhen) > 0 {
+			b.WriteString("\n### Done when\n\n")
+			for _, d := range f.DoneWhen {
+				b.WriteString("- " + oneLine(d) + "\n")
+			}
+		}
+		b.WriteString("\nNothing is planned for this until an owner or a codeowner adopts it with a 👍 on this issue.\n\n" + marker + "\n")
+		if _, err := l.Forge.OpenChild(ctx, under, title, b.String()); err != nil {
+			return fmt.Errorf("file follow-up %q: %w", title, err)
+		}
+	}
+	return nil
+}

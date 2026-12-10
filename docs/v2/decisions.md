@@ -114,3 +114,26 @@ Each entry says what was chosen, why, and what to change to undo it.
     Why: any other answer would start the same check again on every pass.
 40. **The schema requires only an outcome in an agreement** (and a title and an outcome in a sub-issue).
     The checks in code still require a done-when list before a node can be planned.
+
+## The work loop (leaf 7)
+
+41. **The loops share real per-node locks (`internal/nodelock`).**
+    The work loop holds a leaf for a whole build pass; the conversation loop holds a node only while it writes.
+    Before it writes, a turn reads the node again and drops itself if the record changed while Claude was thinking.
+    Why: a turn takes minutes, and it must never write over what a build pass recorded meanwhile.
+42. **Failed work is pushed to the leaf's branch**, so the next pass goes on from it instead of starting over.
+    The pull request is opened only once the checks pass, and the record keeps the commit that passed (`passed`).
+43. **A failed pass's findings are a comment on the leaf's thread**, with a hidden marker, and the next pass reads the newest one for the current revision.
+    Why: GitHub stays the only store, and a human can see why a leaf is taking several passes.
+    A command's output is quoted there, cut to 12 KB from the end.
+44. **After the last failed pass the daemon adds a question to the summary and assigns the approvers.**
+    The human's answer is then an ordinary turn: “try again” is a `build`, which starts the attempts again.
+45. **The verifier gets its own prompt and schema, and the implementer too** (`internal/work/*.md`, `*.json`), written new for v2.
+    A verdict blocks on a blocking finding or an unmet done-when item.
+46. **Follow-ups are filed by the work loop when the pull request opens**: at most three per pass, under the leaf's parent, skipped when a sub-issue with that title exists.
+    This was planned for leaf 9, and it was simpler to do where the verdict is.
+47. **v1's mechanical verify rules (diff size, skip markers, test globs, protected paths) are not carried over.**
+    Why: every pull request now gets a human's approval, and the verifier checks the tests.
+    They can come back as verify commands if they are missed.
+48. **A leaf's branch is `issuedog/<number>-<slug of the title>`**, the slug cut at 40 characters.
+49. **The pull request's “Why” line is the first sentence of the leaf's outcome**, plus “(part of #parent)”.

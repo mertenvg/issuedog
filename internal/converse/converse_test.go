@@ -13,6 +13,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/interpret"
 	"github.com/mertenvg/issuedog/internal/is"
 	"github.com/mertenvg/issuedog/internal/node"
+	"github.com/mertenvg/issuedog/internal/nodelock"
 )
 
 const slug = "issuedog"
@@ -97,27 +98,19 @@ func (c *claude) Ask(_ context.Context, turn interpret.Turn) ([]byte, error) {
 	return json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": false, "structured_output": json.RawMessage(out)})
 }
 
-type builds struct {
-	held      map[int]bool
-	cancelled []int
-}
-
-func (b *builds) Held(n int) bool { return b.held[n] }
-func (b *builds) Cancel(n int)    { b.cancelled = append(b.cancelled, n); delete(b.held, n) }
-
 type world struct {
 	t      *testing.T
 	f      *forgetest.Fake
 	claude *claude
 	loop   *Loop
-	builds *builds
+	locks  *nodelock.Locks
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{t: t, f: forgetest.New(slug), claude: &claude{t: t, script: map[int][]any{}}, builds: &builds{held: map[int]bool{}}}
+	w := &world{t: t, f: forgetest.New(slug), claude: &claude{t: t, script: map[int][]any{}}, locks: &nodelock.Locks{}}
 	w.loop = &Loop{
-		Forge: w.f, Asker: w.claude, AppSlug: slug, MaxAttempts: 2, Builds: w.builds,
+		Forge: w.f, Asker: w.claude, AppSlug: slug, MaxAttempts: 2, Locks: w.locks,
 		Roles: func(context.Context) (Roles, error) { return roles{}, nil },
 	}
 	return w
@@ -448,7 +441,8 @@ func TestStopResumeDropAndHeldNodes(t *testing.T) {
 	w.settle()
 
 	// While a build holds the leaf, a revision waits and is asked once.
-	w.builds.held[2] = true
+	cancelled := 0
+	is.True(t, w.locks.TryLock(2, func() { cancelled++; w.locks.Unlock(2) }))
 	w.f.Say(2, "olga", "Make it blue.")
 	w.script(2, interpret.Decision{Decision: interpret.None, Reply: "Will do."})
 	w.pass()
@@ -460,7 +454,7 @@ func TestStopResumeDropAndHeldNodes(t *testing.T) {
 	w.f.Say(2, "olga", "Stop.")
 	w.script(2, basedOnAll(interpret.Stop))
 	w.pass()
-	is.Equal(t, []int{2}, w.builds.cancelled)
+	is.Equal(t, 1, cancelled)
 	is.True(t, w.rec(2).Stopped)
 
 	w.f.Say(2, "olga", "Carry on.")

@@ -5,9 +5,13 @@ package forge
 
 import (
 	"context"
+	"fmt"
 	"time"
 
+	"github.com/mertenvg/logr/v2"
+
 	"github.com/mertenvg/issuedog/internal/github"
+	"github.com/mertenvg/issuedog/internal/node"
 )
 
 // Child is one sub-issue of a node, as GitHub lists it.
@@ -15,6 +19,18 @@ type Child struct {
 	Number int
 	Title  string
 	Closed bool
+}
+
+// PR is a pull request as the loops read it.
+type PR struct {
+	Number  int
+	Head    string // the head branch
+	HeadSHA string
+	Base    string
+	Title   string
+	Body    string
+	Open    bool
+	Merged  bool
 }
 
 // Forge reads and writes one repo's issues. Every write is the daemon's own
@@ -51,4 +67,48 @@ type Forge interface {
 	Label(ctx context.Context, number int, add, remove []string) error
 	// Close closes an issue: as completed when done, else as not planned.
 	Close(ctx context.Context, number int, done bool) error
+
+	// BlockersOpen reports whether an open issue blocks number.
+	BlockersOpen(ctx context.Context, number int) (bool, error)
+	// OpenPR opens a pull request from the branch head into base and
+	// returns its number. PR reads one, and EditPR rewrites its title and
+	// body. Assign and Comment take a pull request's number too.
+	OpenPR(ctx context.Context, head, base, title, body string) (int, error)
+	PR(ctx context.Context, number int) (PR, error)
+	EditPR(ctx context.Context, number int, title, body string) error
+}
+
+// Nodes reads every open issue as a node, and returns them by number with
+// the numbers in GitHub's order. An issue that can't be read is logged and
+// left out, so one bad thread doesn't stop a pass.
+func Nodes(ctx context.Context, f Forge, appSlug string) (map[int]*node.Node, []int, error) {
+	numbers, err := f.OpenIssues(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list the open issues: %w", err)
+	}
+	nodes := map[int]*node.Node{}
+	var order []int
+	for _, num := range numbers {
+		n, err := Node(ctx, f, appSlug, num)
+		if err != nil {
+			logr.Errorf("%v", err)
+			continue
+		}
+		nodes[num] = n
+		order = append(order, num)
+	}
+	return nodes, order, nil
+}
+
+// Node reads one issue as a node.
+func Node(ctx context.Context, f Forge, appSlug string, number int) (*node.Node, error) {
+	snap, err := f.Snapshot(ctx, number)
+	if err != nil {
+		return nil, fmt.Errorf("read #%d: %w", number, err)
+	}
+	n, err := node.FromSnapshot(snap, appSlug)
+	if err != nil {
+		return nil, err
+	}
+	return &n, nil
 }

@@ -1,0 +1,375 @@
+package work
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/mertenvg/issuedog/internal/forge/forgetest"
+	"github.com/mertenvg/issuedog/internal/is"
+	"github.com/mertenvg/issuedog/internal/node"
+	"github.com/mertenvg/issuedog/internal/nodelock"
+	"github.com/mertenvg/issuedog/internal/verify"
+)
+
+const slug = "issuedog"
+
+type people struct{}
+
+func (people) Owners(context.Context) ([]string, error) { return []string{"olga"}, nil }
+func (people) Approvers(_ context.Context, paths []string) ([]string, error) {
+	for _, p := range paths {
+		if strings.HasPrefix(p, "internal/auth") {
+			return []string{"carl"}, nil
+		}
+	}
+	return []string{"olga"}, nil
+}
+
+// bench is a scripted sandbox. Each build run commits by appending to the
+// start commit's name, so a head shows its history.
+type bench struct {
+	t        *testing.T
+	tips     map[string]string
+	builds   []any    // Report or error, one per build run
+	checks   []string // "" passes; anything else is a command's failure
+	verdicts []any    // Verdict or error
+	runs     []Run
+	pushes   []string
+	conflict bool
+}
+
+func result(t *testing.T, v any) []byte {
+	t.Helper()
+	out, err := json.Marshal(v)
+	is.NoErr(t, err)
+	raw, err := json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": false, "structured_output": json.RawMessage(out)})
+	is.NoErr(t, err)
+	return raw
+}
+
+func (b *bench) Sync(context.Context) error { return nil }
+
+func (b *bench) Tip(_ context.Context, branch string) (string, bool, error) {
+	sha, ok := b.tips[branch]
+	return sha, ok, nil
+}
+
+func (b *bench) Run(ctx context.Context, run Run) ([]byte, string, error) {
+	b.runs = append(b.runs, run)
+	if run.Kind == VerifyRun {
+		v := b.verdicts[0]
+		b.verdicts = b.verdicts[1:]
+		if err, ok := v.(error); ok {
+			return nil, run.Start, err
+		}
+		return result(b.t, v), run.Start, nil
+	}
+	if ctx.Err() != nil {
+		return nil, run.Start, ctx.Err()
+	}
+	v := b.builds[0]
+	b.builds = b.builds[1:]
+	if err, ok := v.(error); ok {
+		return nil, run.Start, err
+	}
+	rep := v.(Report)
+	head := run.Start
+	if rep.Blocked == "" && rep.What != "nothing" {
+		head = run.Start + "+" + fmt.Sprint(len(b.runs))
+	}
+	return result(b.t, rep), head, nil
+}
+
+func (b *bench) Check(_ context.Context, _, _ string, cmds []string) ([]verify.CommandResult, error) {
+	out := b.checks[0]
+	b.checks = b.checks[1:]
+	if out == "" {
+		return make([]verify.CommandResult, len(cmds)), nil
+	}
+	return []verify.CommandResult{{Command: cmds[0], Exit: 1, Output: out}}, nil
+}
+
+func (b *bench) Changed(context.Context, string, string) ([]string, error) {
+	return []string{"internal/auth/login.go"}, nil
+}
+
+func (b *bench) Conflicts(context.Context, string, string) (bool, error) { return b.conflict, nil }
+
+func (b *bench) Push(_ context.Context, sha, branch, old string) error {
+	if b.tips[branch] != old {
+		return errors.New("stale push")
+	}
+	b.tips[branch] = sha
+	b.pushes = append(b.pushes, branch+"="+sha)
+	return nil
+}
+
+type world struct {
+	t     *testing.T
+	f     *forgetest.Fake
+	b     *bench
+	loop  *Loop
+	locks *nodelock.Locks
+	ids   int
+}
+
+func newWorld(t *testing.T) *world {
+	w := &world{t: t, f: forgetest.New(slug), locks: &nodelock.Locks{}}
+	w.b = &bench{t: t, tips: map[string]string{"main": "m1"}}
+	w.loop = &Loop{
+		Forge: w.f, Bench: w.b, Locks: w.locks, AppSlug: slug,
+		Roles: func(context.Context) (Roles, error) { return people{}, nil },
+		Settings: func(context.Context) (Settings, error) {
+			return Settings{BaseBranch: "main", Commands: []string{"go vet ./...", "go test ./..."}, MaxAttempts: 2}, nil
+		},
+		NewID: func() string { w.ids++; return fmt.Sprintf("run%d", w.ids) },
+	}
+	return w
+}
+
+// leaf files an issue with a summary comment that makes it a leaf at Build.
+func (w *world) leaf(title string, parent int, change func(*node.Record)) int {
+	w.t.Helper()
+	var n int
+	if parent == 0 {
+		n = w.f.Open("olga", title, "body")
+	} else {
+		n = w.f.OpenUnder(parent, "olga", title, "body")
+	}
+	rec := node.Record{Step: node.Build, Kind: node.Leaf, Rev: 2, Approved: 2, By: "olga", Scope: node.ScopeOwn, Changed: w.f.Now()}
+	if change != nil {
+		change(&rec)
+	}
+	sum := node.Summary{Record: rec, Agreement: node.Agreement{
+		Outcome: "Users can sign in. It is safe.", DoneWhen: []string{"A user signs in"}, Approach: "Add a handler.",
+		Paths: []string{"internal/auth/**"}, PRTitle: "feat: add sign-in",
+	}}
+	body, err := sum.Render()
+	is.NoErr(w.t, err)
+	_, err = w.f.Comment(context.Background(), n, body)
+	is.NoErr(w.t, err)
+	return n
+}
+
+func (w *world) pass() bool {
+	w.t.Helper()
+	worked, err := w.loop.Pass(context.Background())
+	is.NoErr(w.t, err)
+	return worked
+}
+
+func (w *world) rec(n int) node.Record {
+	w.t.Helper()
+	snap, err := w.f.Snapshot(context.Background(), n)
+	is.NoErr(w.t, err)
+	nd, err := node.FromSnapshot(snap, slug)
+	is.NoErr(w.t, err)
+	return nd.Summary.Record
+}
+
+func (w *world) last(n int) string {
+	cs := w.f.AppComments(n)
+	return cs[len(cs)-1]
+}
+
+func TestBuildPassesAndOpensThePullRequest(t *testing.T) {
+	w := newWorld(t)
+	parent := w.leaf("Accounts", 0, func(r *node.Record) { r.Kind = node.Parent })
+	n := w.leaf("Add sign-in!", parent, nil)
+	w.b.builds = []any{Report{What: "Adds the  sign-in handler."}}
+	w.b.checks = []string{""}
+	w.b.verdicts = []any{Verdict{Pass: true, Followups: []Followup{{Title: "Rate-limit sign-in", Outcome: "Sign-in is limited.", DoneWhen: []string{"429 after 5 tries"}}}}}
+
+	is.True(t, w.pass())
+	r := w.rec(n)
+	is.Equal(t, node.Review, r.Step)
+	is.Equal(t, 1, r.Attempt)
+	is.Equal(t, "m1+1", r.Passed)
+	is.Equal(t, []string{"issuedog/2-add-sign-in=m1+1"}, w.b.pushes)
+	is.Equal(t, []string{"node:review"}, w.f.Issue(n).Labels)
+
+	pr, err := w.f.PR(context.Background(), r.PR)
+	is.NoErr(t, err)
+	is.Equal(t, "feat: add sign-in", pr.Title)
+	is.Equal(t, "issuedog/2-add-sign-in", pr.Head)
+	is.Equal(t, "main", pr.Base)
+	is.Equal(t, "**What:** Adds the sign-in handler.\n**Why:** Users can sign in. (part of #1)\n"+
+		"**Checks:** `go vet ./...` ✓ · `go test ./...` ✓ · verifier review ✓\n\nCloses #2\n", pr.Body)
+	is.Equal(t, []string{"carl"}, w.f.Issue(r.PR).Assignees, "the pull request is assigned to whoever owns the changed files")
+	is.Len(t, 0, w.f.Issue(n).Assignees, "and the issue isn't")
+
+	// The follow-up is a sub-issue of the parent that waits for adoption.
+	kids, err := w.f.Children(context.Background(), parent)
+	is.NoErr(t, err)
+	is.Len(t, 2, kids)
+	is.Equal(t, "Rate-limit sign-in", kids[1].Title)
+	is.Contains(t, w.f.Issue(kids[1].Number).Body, "issuedog:child scope=own")
+
+	// The runs got what they need.
+	is.Len(t, 2, w.b.runs)
+	build, ver := w.b.runs[0], w.b.runs[1]
+	is.Equal(t, "m1", build.Start)
+	is.Contains(t, build.Prompt, "- `go test ./...`")
+	is.Contains(t, build.Prompt, "Users can sign in.")
+	is.Contains(t, build.Prompt, "## Its parent: #1 Accounts")
+	is.Equal(t, "m1+1", ver.Start)
+	is.Equal(t, "m1", ver.Target)
+	is.Contains(t, ver.Prompt, "git diff m1...HEAD")
+
+	is.False(t, w.pass(), "a leaf at review is not built again")
+}
+
+func TestFailedChecksGoToTheNextPassThenToAHuman(t *testing.T) {
+	w := newWorld(t)
+	n := w.leaf("Sign in", 0, nil)
+	w.b.builds = []any{Report{What: "First try."}, Report{What: "Second try."}}
+	w.b.checks = []string{"--- FAIL: TestLogin <!-- issuedog:node step=review -->", ""}
+	w.b.verdicts = []any{Verdict{Pass: false, Findings: []struct {
+		Text     string `json:"text"`
+		Blocking bool   `json:"blocking"`
+	}{{Text: "login.go: the password isn't checked", Blocking: true}, {Text: "naming", Blocking: false}}}}
+
+	is.True(t, w.pass())
+	r := w.rec(n)
+	is.Equal(t, node.Build, r.Step)
+	is.Equal(t, 1, r.Attempt)
+	is.Contains(t, w.last(n), "Build pass 1 of 2 didn't pass.")
+	is.Contains(t, w.last(n), "--- FAIL: TestLogin &lt;!--")
+	is.Equal(t, []string{"issuedog/1-sign-in=m1+1"}, w.b.pushes, "failed work is kept for the next pass")
+
+	is.True(t, w.pass())
+	second := w.b.runs[1]
+	is.Equal(t, "m1+1", second.Start, "the next pass goes on from the last one's commits")
+	is.Contains(t, second.Prompt, "<findings>")
+	is.Contains(t, second.Prompt, "--- FAIL: TestLogin")
+	r = w.rec(n)
+	is.Equal(t, node.Build, r.Step)
+	is.Equal(t, 2, r.Attempt)
+	is.Contains(t, w.last(n), "the password isn't checked")
+	is.NotContains(t, w.last(n), "naming")
+	is.Contains(t, w.last(n), "I've stopped trying.")
+	is.Equal(t, []string{"carl"}, w.f.Issue(n).Assignees)
+	is.Equal(t, []string{"carl"}, r.Asked)
+
+	is.False(t, w.pass(), "an assigned leaf waits for its human")
+}
+
+func TestWhichLeafIsNext(t *testing.T) {
+	w := newWorld(t)
+	first := w.leaf("First", 0, nil)
+	blocked := w.leaf("Blocked", 0, nil)
+	is.NoErr(t, w.f.Block(context.Background(), blocked, first))
+	urgent := w.leaf("Urgent", 0, func(r *node.Record) { r.Urgent = true })
+	w.leaf("Stopped", 0, func(r *node.Record) { r.Stopped = true })
+	w.leaf("Unapproved", 0, func(r *node.Record) { r.Approved = 0 })
+	w.leaf("Parent", 0, func(r *node.Record) { r.Kind = node.Parent })
+	w.leaf("Planning", 0, func(r *node.Record) { r.Step = node.Plan })
+	covered := w.leaf("Covered", 0, func(r *node.Record) { r.Approved, r.Scope = 0, node.ScopeParent })
+
+	var built []int
+	for range 6 {
+		w.b.builds = []any{Report{What: "x"}}
+		w.b.checks = []string{""}
+		w.b.verdicts = []any{Verdict{Pass: true}}
+		before := len(w.b.runs)
+		if !w.pass() {
+			break
+		}
+		var num int
+		_, err := fmt.Sscanf(w.b.runs[before].Prompt, "# Build #%d", &num)
+		is.NoErr(t, err)
+		built = append(built, num)
+		if num == first {
+			w.f.SetClosed(first, true)
+		}
+	}
+	is.Equal(t, []int{urgent, first, blocked, covered}, built)
+}
+
+func TestStopCancelsAndTheLimitWaits(t *testing.T) {
+	w := newWorld(t)
+	n := w.leaf("Sign in", 0, nil)
+
+	// A stop arrives while the build runs: the run's context is cancelled,
+	// and the pass writes nothing.
+	orig := w.loop.Bench
+	stopper := &stopDuringBuild{Bench: orig, stop: func() { w.locks.Cancel(n) }, done: make(chan struct{})}
+	w.loop.Bench = stopper
+	w.b.builds = []any{errors.New("killed")}
+	is.True(t, w.pass())
+	<-stopper.done
+	is.Equal(t, 0, w.rec(n).Attempt)
+	is.Len(t, 1, w.f.AppComments(n))
+	is.False(t, w.locks.Building(n))
+
+	w.loop.Bench = orig
+	w.b.builds = []any{fmt.Errorf("claude: %w", ErrUsageLimit)}
+	_, err := w.loop.Pass(context.Background())
+	is.ErrIs(t, err, ErrUsageLimit)
+	is.Equal(t, 0, w.rec(n).Attempt, "the limit is no attempt")
+}
+
+// stopDuringBuild has someone cancel the build while its run is going, as
+// the conversation loop does on a stop, and makes the run last until then.
+type stopDuringBuild struct {
+	Bench
+	stop func()
+	done chan struct{}
+}
+
+func (s *stopDuringBuild) Run(ctx context.Context, run Run) ([]byte, string, error) {
+	go func() {
+		s.stop() // returns once the pass has let go of the node
+		close(s.done)
+	}()
+	<-ctx.Done()
+	return s.Bench.Run(ctx, run)
+}
+
+func TestBlockedNothingCommittedAndRebuild(t *testing.T) {
+	w := newWorld(t)
+	n := w.leaf("Sign in", 0, nil)
+	w.b.builds = []any{Report{What: "x", Blocked: "The auth package doesn't exist."}}
+	is.True(t, w.pass())
+	is.Contains(t, w.last(n), "couldn't do the work: The auth package doesn't exist.")
+
+	w.b.builds = []any{Report{What: "nothing"}}
+	is.True(t, w.pass())
+	is.Contains(t, w.last(n), "committed nothing")
+
+	// A rebuild of a leaf that has a pull request updates that pull request.
+	m := w.leaf("Sign out", 0, nil)
+	w.b.builds = []any{Report{What: "One."}, Report{What: "Two."}}
+	w.b.checks = []string{"", ""}
+	w.b.verdicts = []any{Verdict{Pass: true}, Verdict{Pass: true}}
+	is.True(t, w.pass())
+	pr := w.rec(m).PR
+	sum := w.f.Issue(m).Comments[0]
+	back := w.rec(m)
+	back.Step = node.Build
+	s := node.Summary{Record: back, Agreement: node.Agreement{Outcome: "o", DoneWhen: []string{"d"}, Approach: "a", PRTitle: "fix: sign out"}}
+	body, err := s.Render()
+	is.NoErr(t, err)
+	is.NoErr(t, w.f.EditComment(context.Background(), sum.ID, body))
+	w.b.conflict = true
+	is.True(t, w.pass())
+	is.Equal(t, pr, w.rec(m).PR)
+	got, err := w.f.PR(context.Background(), pr)
+	is.NoErr(t, err)
+	is.Equal(t, "fix: sign out", got.Title)
+	is.Contains(t, got.Body, "**What:** Two.")
+	is.Contains(t, w.b.runs[len(w.b.runs)-2].Prompt, "The base branch moved")
+}
+
+func TestBranchAndClip(t *testing.T) {
+	is.Equal(t, "issuedog/7-add-sign-in", Branch(7, "Add: sign-in!"))
+	is.Equal(t, "issuedog/7", Branch(7, "!!!"))
+	is.True(t, len(Branch(7, strings.Repeat("long word ", 20))) <= len("issuedog/7-")+40)
+	long := clip(strings.Repeat("é", MaxFindings))
+	is.True(t, strings.HasPrefix(long, "[the start is cut]\n"))
+	is.True(t, len(long) <= MaxFindings+20)
+}

@@ -38,6 +38,7 @@ type Fake struct {
 	order     []int
 	nextID    int64
 	reactions map[string][]github.Reaction // by "body:N" or "comment:ID"
+	prs       map[int]*forge.PR
 	// Log lists the writes made through the Forge, such as "comment #3".
 	Log []string
 	// Fail, when set, fails the write whose log line it returns an error
@@ -49,7 +50,7 @@ type Fake struct {
 func New(appSlug string) *Fake {
 	return &Fake{
 		App: appSlug, Clock: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC),
-		issues: map[int]*Issue{}, reactions: map[string][]github.Reaction{}, nextID: 100,
+		issues: map[int]*Issue{}, prs: map[int]*forge.PR{}, reactions: map[string][]github.Reaction{}, nextID: 100,
 	}
 }
 
@@ -334,4 +335,71 @@ func (f *Fake) Close(_ context.Context, number int, done bool) error {
 	is.Closed, is.NotPlanned = true, !done
 	f.tick()
 	return nil
+}
+
+func (f *Fake) BlockersOpen(_ context.Context, number int) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is, err := f.get(number)
+	if err != nil {
+		return false, err
+	}
+	for _, b := range is.BlockedBy {
+		if blocker, ok := f.issues[b]; ok && !blocker.Closed {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// A pull request shares the issues' numbers, as on GitHub, and takes
+// comments and assignees like an issue.
+func (f *Fake) OpenPR(_ context.Context, head, base, title, body string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, pr := range f.prs {
+		if pr.Open && pr.Head == head && pr.Base == base {
+			return 0, fmt.Errorf("open a pull request from %s: %w", head, github.ErrPullRequestExists)
+		}
+	}
+	if err := f.write("open pull request %s -> %s: %s", head, base, title); err != nil {
+		return 0, err
+	}
+	n := f.open(f.app(), title, body, 0)
+	f.issues[n].Closed = true // not an open issue: OpenIssues leaves it out
+	f.prs[n] = &forge.PR{Number: n, Head: head, Base: base, Title: title, Body: body, Open: true}
+	return n, nil
+}
+
+func (f *Fake) PR(_ context.Context, number int) (forge.PR, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pr, ok := f.prs[number]
+	if !ok {
+		return forge.PR{}, fmt.Errorf("pull request #%d: not found", number)
+	}
+	return *pr, nil
+}
+
+func (f *Fake) EditPR(_ context.Context, number int, title, body string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pr, ok := f.prs[number]
+	if !ok {
+		return fmt.Errorf("pull request #%d: not found", number)
+	}
+	if err := f.write("edit pull request #%d", number); err != nil {
+		return err
+	}
+	pr.Title, pr.Body = title, body
+	return nil
+}
+
+// SetPR changes a pull request as GitHub or a human would: its head's
+// commit, or whether it is open or merged.
+func (f *Fake) SetPR(number int, change func(*forge.PR)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(f.prs[number])
+	f.tick()
 }
