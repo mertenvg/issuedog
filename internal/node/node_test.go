@@ -23,6 +23,7 @@ func fullRecord() Record {
 		Step: Review, Kind: Leaf, Rev: 3, Changed: t0, Approved: 3, By: "alice", Scope: ScopeOwn,
 		Seen: t0.Add(time.Minute), SeenIDs: []string{"c1", "r2"}, PR: 12, Passed: "abc123", Covers: "def456", Attempt: 2, Fails: 1,
 		Urgent: true, Stopped: true, Adopted: "bob", Waiting: true, Owed: true, Asked: []string{"alice", "bob"},
+		Stalled: StalledUnlisted,
 	}
 }
 
@@ -79,7 +80,7 @@ func TestSummaryRoundTrip(t *testing.T) {
 	for _, want := range []string{
 		"### Outcome", "- A wrong password is refused", "1. **Add the flag**: The flag exists, off.",
 		"2. #7 **Build sign-in**", "_(after Add the flag)_", "Touches: `internal/auth/**`",
-		"- Which provider?", "Step: **review** · leaf · revision 3 · approved by @alice", "pull request #12",
+		"- Which provider?", "Step: **review** · leaf · revision 3 · approved by @alice", "stalled: unlisted", "pull request #12",
 	} {
 		is.Contains(t, body, want)
 	}

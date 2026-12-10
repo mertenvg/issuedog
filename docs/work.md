@@ -8,12 +8,34 @@ When no leaf is ready, it waits.
 A leaf is ready when all of these hold:
 
 - its record says `step=build` and `kind=leaf`;
-- its current revision is approved, or covered by its parent's approval;
+- its current revision is approved, or covered by the approval of a parent whose plan lists it;
 - every issue it is blocked by is closed;
 - no human is assigned to it;
 - it isn't stopped.
 
 Among the ready leaves, the loop takes an urgent one first, then the one that became ready first.
+
+## A leaf its parent's plan doesn't list
+
+A leaf whose plan the parent's approval covers is built only while the parent's plan lists it.
+A sub-issue someone moved under another issue has no approval to build on, so the work loop doesn't build it.
+
+The first pass that finds such a leaf ready says so, once:
+
+- it assigns the repo's owners and records them in `asked`;
+- it posts one comment that names the parent and the revision of its plan, and says how to put it right;
+- it sets `stalled=unlisted` in the record, so later passes on the same cause write nothing.
+
+Any of these puts it right:
+
+- an owner, or a codeowner of what the leaf touches, approves the leaf's current revision on its own thread, in words or with a 👍 on its summary;
+- someone moves the leaf back under the issue whose plan lists it;
+- the parent's plan is revised to list it.
+
+While the leaf is stalled, a conversation turn keeps the people in `asked` assigned, and takes an approval of its revision though the leaf is past Plan.
+The first work pass that finds the leaf covered again clears `stalled`, unassigns the people in `asked` who are still assigned, and leaves anyone else.
+The leaf is then built as usual, on that pass when nobody else is assigned to it.
+The work loop changes `stalled` only when it says `unlisted`.
 
 ## A build pass
 

@@ -540,6 +540,95 @@ func TestAWriteThatFailsAfterTheBuildCountsAsAPass(t *testing.T) {
 	is.Equal(t, "Limit the rate of sign-in", kids[1].Title)
 }
 
+// edit changes a node's summary as a turn would.
+func (w *world) edit(n int, change func(*node.Summary)) {
+	w.t.Helper()
+	nd, err := forge.Node(context.Background(), w.f, slug, n)
+	is.NoErr(w.t, err)
+	change(&nd.Summary)
+	body, err := nd.Summary.Render()
+	is.NoErr(w.t, err)
+	is.NoErr(w.t, w.f.EditComment(context.Background(), nd.SummaryID, body))
+}
+
+func (w *world) buildsOnce() {
+	w.b.builds = []any{Report{What: "x"}}
+	w.b.checks = []string{""}
+	w.b.verdicts = []any{Verdict{Pass: true}}
+}
+
+// unlistedLeaf files a parent whose plan lists nothing, and a leaf under it
+// that builds on the parent's approval.
+func (w *world) unlistedLeaf() (parent, n int) {
+	parent = w.leaf("Accounts", 0, func(r *node.Record) { r.Kind = node.Parent })
+	n = w.leaf("Moved", parent, func(r *node.Record) { r.Approved, r.By, r.Scope = 0, "", node.ScopeParent })
+	return parent, n
+}
+
+func TestAnUnlistedLeafSaysSoOnce(t *testing.T) {
+	w := newWorld(t)
+	parent, n := w.unlistedLeaf()
+
+	is.False(t, w.pass(), "a leaf its parent's plan doesn't list isn't built")
+	r := w.rec(n)
+	is.Equal(t, node.StalledUnlisted, r.Stalled)
+	is.Equal(t, []string{"olga"}, r.Asked)
+	is.Equal(t, []string{"olga"}, w.f.Issue(n).Assignees)
+	is.Len(t, 2, w.f.AppComments(n), "the summary and one comment")
+	note := w.last(n)
+	is.Contains(t, note, fmt.Sprintf("but revision 2 of #%d's plan doesn't list it", parent))
+	is.Contains(t, note, "approve its plan here")
+	is.Contains(t, note, "move it back under the issue whose plan lists it")
+	is.Contains(t, note, "revise the parent's plan to list it")
+	is.Contains(t, w.f.Issue(n).Comments[0].Body, "stalled: unlisted")
+
+	// Someone unassigns the owner: the leaf is ready again, but the cause
+	// is the same, so nothing more is said.
+	is.NoErr(t, w.f.Assign(context.Background(), n, nil, []string{"olga"}))
+	writes := len(w.f.Log)
+	is.False(t, w.pass())
+	is.Len(t, writes, w.f.Log, "a later pass on the same cause writes nothing")
+	is.Len(t, 0, w.f.Issue(n).Assignees)
+	is.Len(t, 0, w.b.runs)
+}
+
+func TestAnUnlistedLeafGoesOnOnceApproved(t *testing.T) {
+	w := newWorld(t)
+	_, n := w.unlistedLeaf()
+	is.False(t, w.pass())
+	is.NoErr(t, w.f.Assign(context.Background(), n, []string{"wes"}, nil))
+
+	// An owner approves its revision on its own thread.
+	w.edit(n, func(s *node.Summary) { s.Record.Approved, s.Record.By = s.Record.Rev, "olga" })
+	is.False(t, w.pass(), "wes is still assigned, so it waits")
+	r := w.rec(n)
+	is.Equal(t, "", r.Stalled)
+	is.Len(t, 0, r.Asked)
+	is.Equal(t, []string{"wes"}, w.f.Issue(n).Assignees, "only the people the stall assigned are unassigned")
+	is.Len(t, 2, w.f.AppComments(n), "nothing more is said")
+
+	is.NoErr(t, w.f.Assign(context.Background(), n, nil, []string{"wes"}))
+	w.buildsOnce()
+	is.True(t, w.pass())
+	is.Equal(t, node.Review, w.rec(n).Step)
+}
+
+func TestAnUnlistedLeafIsBuiltOnceItsParentListsIt(t *testing.T) {
+	w := newWorld(t)
+	parent, n := w.unlistedLeaf()
+	is.False(t, w.pass())
+
+	w.edit(parent, func(s *node.Summary) {
+		s.Agreement.Children = []node.Child{{Title: "Moved", Outcome: "o", Number: n}}
+	})
+	w.buildsOnce()
+	is.True(t, w.pass(), "the leaf is taken back and built on the same pass")
+	r := w.rec(n)
+	is.Equal(t, "", r.Stalled)
+	is.Equal(t, node.Review, r.Step)
+	is.Len(t, 0, w.f.Issue(n).Assignees)
+}
+
 // TestARebuiltLeafDoesntFileItsFollowUpsAgain: the verifier is told what an
 // earlier pass on the leaf filed, and no more than MaxFollowups are filed
 // from one leaf whatever it returns.

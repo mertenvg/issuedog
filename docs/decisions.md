@@ -257,7 +257,7 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
     The implementer and the verifier get the agreed summaries only, with no title.
     A turn on a sub-issue shows the title from its parent's plan; a turn on a human's issue shows the live title, marked as a label.
 96. **A leaf that builds on its parent's approval must be listed in its parent's plan.**
-    A sub-issue someone moved under another issue isn't built; the daemon logs it.
+    A sub-issue someone moved under another issue isn't built; the daemon logged it on every pass at first, and says so on the issue once now (119).
 97. **A comment of the daemon's counts as its word only while nobody else has edited it** (`AppWrote`): for approval requests, for findings, and for what Claude is shown as its own.
     An edit whose editor GitHub doesn't name counts as somebody else's, for the summary and for bodies too.
 98. **A 👍 on an approval request must be newer than the revision**, like one on the summary.
@@ -333,3 +333,12 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
 124. **A follow-up is blocked by the leaf it came from.**
      #1397, a follow-up from #1383, was adopted and built while #1383's pull request was still open. Its branch had none of the code it was to change, and the implementer said so five times before the daemon asked a human.
      The work loop already leaves a blocked leaf alone until its blockers are closed, so the link is all it takes. It can still be discussed and planned meanwhile.
+125. **A leaf its parent's plan doesn't list gets one comment and the owners assigned, not a log line on every pass** (replaces decision 96's log line).
+     The comment names the parent and the revision of its plan, and the three ways to put it right: approve the leaf on its own thread, move it back, or revise the parent's plan.
+     The record's new `stalled` field, set to `unlisted`, is the guard that says it once per occurrence; the work loop clears it, and unassigns the people in `asked`, once the leaf is covered again.
+     `stalled` is a free string, so another cause can add its own value; the work loop touches only `unlisted`.
+     Unlike a tampered summary (119), the record here can be trusted, so the guard lives in it rather than in a marker.
+     Why: nobody reads the log, and the leaf waited in silence.
+126. **A stalled leaf takes an owner's or codeowner's approval of its revision though it is at Build with `scope=parent`**, in words or by a 👍 on its summary.
+     Before, approval was only read at Plan for a node with `scope=own`, so the first remedy the comment names couldn't be given.
+     A turn on the leaf keeps the people in `asked` assigned until the work loop takes it back, and assigns the leaf's approvers too, as for any plan that waits for approval.

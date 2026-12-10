@@ -63,3 +63,16 @@ In the same pass it unassigns the people the marker names who are still assigned
 Editing the comment back doesn't put it right, since that edit is someone else's too.
 
 In a shadow run the same pass logs the comment and the assignment as `shadow: would` lines and writes nothing.
+
+### A leaf its parent's plan doesn't list
+
+A leaf that builds on its parent's approval but isn't in its parent's plan, such as a sub-issue someone moved under another issue, isn't built.
+The work loop assigns the owners and says so on the leaf once, with `stalled=unlisted` in its record so it doesn't say it again.
+Any of three things puts it right:
+
+- an owner, or a codeowner of what the leaf touches, approves the leaf's current revision on its own thread, in words or with a 👍 on its summary;
+- someone moves the leaf back under the issue whose plan lists it;
+- the parent's plan is revised to list it.
+
+The next work pass then clears `stalled`, unassigns the people it assigned, and builds the leaf as usual.
+[work.md](work.md) has the details.
