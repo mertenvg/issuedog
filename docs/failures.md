@@ -36,3 +36,25 @@ Follow-ups under a parent don't hold up the parent: its outcome check ignores su
 - After `loop.max_attempts` failures in a row on one node, the daemon says so on the thread and assigns the owners.
 - A usage limit is not a failure.
   Both loops wait until it lifts.
+
+## Stalled nodes
+
+A node the daemon can't go on with doesn't wait in silence.
+The daemon assigns the repo's owners and says on the issue what is wrong and how to put it right, once.
+
+### A summary comment someone else edited
+
+Anyone with write access can edit the summary comment, and a record someone else touched may claim an approval nobody gave.
+So when the summary comment was last edited by someone other than the daemon, the conversation loop stops working on the node.
+On the first pass that finds it, it assigns the owners and posts one comment.
+The comment links the summary comment, names its editor and when they edited it, and says the daemon can't trust its record.
+It ends with a hidden marker, `<!-- issuedog:stalled asked=<logins> comment=<id> on=tampered -->`, that names the summary comment and the owners.
+A later pass that finds that marker in the daemon's own words posts nothing and assigns nobody, whoever is assigned by then.
+The daemon takes no turn on the node, changes none of its labels, and never edits the tampered comment.
+
+To put it right, delete the summary comment.
+On the next pass the node is new: the daemon writes a new summary at step Discuss and reads the whole thread again.
+In the same pass it unassigns the people the marker names who are still assigned, and nobody else.
+Editing the comment back doesn't put it right, since that edit is someone else's too.
+
+In a shadow run the same pass logs the comment and the assignment as `shadow: would` lines and writes nothing.

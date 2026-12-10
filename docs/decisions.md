@@ -305,3 +305,18 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      A read is tried again on a 5xx and an opening isn't; GitHub answered two repeated openings on #1383 with a 500.
 118. **A failed build or verifier run logs its cause.**
      The comment says only that the run failed, and the log said nothing, so the eight killed runs left no trace of why.
+
+## Stalled nodes
+
+119. **A summary comment someone else edited is said on the issue, once, and the owners are assigned** (#1392).
+     The node used to be left alone with only a line in the log, so nobody on GitHub knew it had stopped.
+     The comment links the summary comment, names its editor and the edit's time, and says that deleting the comment starts the issue over from Discuss.
+     It ends with a marker that names the cause, the comment and the people assigned, `<!-- issuedog:stalled asked=<logins> comment=<id> on=tampered -->` (`FormatMarker` sorts fields it has no order for), and that marker is what makes it once: a pass that finds the daemon's own unedited comment with a marker naming the tampered comment does nothing, whoever is assigned by then.
+     The record can't say it, since the record is the thing that can't be trusted.
+     The marker's `asked` lists the owners, as a waiting node's record does, and the assignment adds only those not yet assigned.
+     Nothing else is done to the issue: no turn, no label, and the tampered comment is never edited, since writing over it would erase what the editor did.
+     Recovery is deleting the comment, not editing it back: an edit back is still someone else's edit, and the daemon can't tell a faithful one from a forged one.
+120. **A node that starts over unassigns the people its stalled comments' markers name**, those still assigned and not being assigned again as a waiting node's owners, in the same `Assign` call as that one.
+     Anyone else assigned stays.
+121. **Only the conversation loop says so.** `forge.NodesAndTampered` returns the tampered issues beside the nodes; `forge.Nodes` drops them, so the work loop and the merge queue are unchanged and still leave such an issue alone.
+     In a shadow run the shadow forge logs the comment and the assignment it would make and keeps them, so its next pass sees its own comment and says nothing more.
