@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/forge/forgetest"
 	"github.com/mertenvg/issuedog/internal/is"
 	"github.com/mertenvg/issuedog/internal/node"
@@ -372,4 +373,57 @@ func TestBranchAndClip(t *testing.T) {
 	long := clip(strings.Repeat("é", MaxFindings))
 	is.True(t, strings.HasPrefix(long, "[the start is cut]\n"))
 	is.True(t, len(long) <= MaxFindings+20)
+}
+
+func TestRecheckAfterAnUpdateAndReviewTextOnARebuild(t *testing.T) {
+	w := newWorld(t)
+	other := w.leaf("Other", 0, nil)
+	n := w.leaf("Sign in", 0, nil)
+	w.b.builds = []any{Report{What: "One."}}
+	w.b.checks = []string{""}
+	w.b.verdicts = []any{Verdict{Pass: true}}
+	is.NoErr(t, w.f.Assign(context.Background(), other, []string{"olga"}, nil)) // keep it out of the way
+	is.True(t, w.pass())
+	r := w.rec(n)
+	is.Equal(t, node.Review, r.Step)
+
+	set := func(change func(*node.Record)) {
+		nd, err := forge.Node(context.Background(), w.f, slug, n)
+		is.NoErr(t, err)
+		change(&nd.Summary.Record)
+		body, err := nd.Summary.Render()
+		is.NoErr(t, err)
+		is.NoErr(t, w.f.EditComment(context.Background(), nd.SummaryID, body))
+	}
+
+	// The merge queue merged main in: only the commands run again.
+	branch := Branch(n, "Sign in")
+	w.b.tips[branch] = "m2+x"
+	set(func(r *node.Record) { r.Covers = "m2+x" })
+	w.b.checks = []string{""}
+	runs := len(w.b.runs)
+	is.True(t, w.pass())
+	is.Equal(t, "m2+x", w.rec(n).Passed)
+	is.Len(t, runs, w.b.runs, "no implementer and no verifier")
+	is.False(t, w.pass())
+
+	// A failing re-check sends the leaf back to Build.
+	w.b.tips[branch] = "m3+x"
+	set(func(r *node.Record) { r.Covers = "m3+x" })
+	w.b.checks = []string{"FAIL"}
+	is.True(t, w.pass())
+	is.Equal(t, node.Build, w.rec(n).Step)
+	is.Contains(t, w.last(n), "After the base branch was merged in")
+
+	// The rebuild is given the review.
+	w.f.Review(r.PR, "olga", forge.ChangesRequested, "Rename the handler.")
+	w.f.Note(r.PR, "carl", "internal/auth/login.go", "This leaks the hash.")
+	w.b.builds = []any{Report{What: "Two."}}
+	w.b.checks = []string{""}
+	w.b.verdicts = []any{Verdict{Pass: true}}
+	is.True(t, w.pass())
+	prompt := w.b.runs[len(w.b.runs)-2].Prompt
+	is.Contains(t, prompt, "@olga (changes_requested): Rename the handler.")
+	is.Contains(t, prompt, "@carl on `internal/auth/login.go`: This leaks the hash.")
+	is.Contains(t, prompt, "<findings>")
 }

@@ -137,3 +137,28 @@ Each entry says what was chosen, why, and what to change to undo it.
     They can come back as verify commands if they are missed.
 48. **A leaf's branch is `issuedog/<number>-<slug of the title>`**, the slug cut at 40 characters.
 49. **The pull request's “Why” line is the first sentence of the leaf's outcome**, plus “(part of #parent)”.
+
+## The merge queue (leaf 8)
+
+50. **A pull request merges only when its branch holds the base branch's tip and the verify commands passed on that head.**
+    Why: the squashed commit then has exactly the tree that was checked, so the base branch can't be broken by a merge.
+    Cost: one run of the verify commands for each pull request that was behind.
+51. **Because of that, the daemon doesn't verify the base branch after a merge, and files no “broken base branch” sub-issue.**
+    The draft had both; they only matter when someone pushes to the base branch outside the daemon, and then the next leaf's failed checks show it to a human.
+    To undo: add a job to the work loop that runs the verify commands on the base branch's tip and files a sub-issue.
+52. **The record keeps which commit an approval covers (`covers`).**
+    It is the commit the review was given on, or the clean update of it that the daemon made itself.
+    Any other change of the head loses the approval, and the daemon says so once on the pull request.
+    Why: this trusts only what the daemon did, and needs no reading of the branch's history.
+53. **A reviewer's newest approve-or-request-changes review is the one that counts**; a later plain comment doesn't undo an approval.
+    One authorised reviewer asking for changes blocks the merge, whoever else approved.
+54. **One pull request is brought up to date at a time**, and none while another is being checked.
+55. **The merge order has three rules, not four.**
+    “Dependencies first” holds by itself, since a blocked leaf isn't built until its blockers are closed.
+56. **The merge queue runs in the conversation loop's goroutine**, after each conversation pass.
+    Why: it makes no Claude runs and no long commands, and a merge shouldn't wait behind an hour-long build.
+57. **Claude answers pull-request reviews and comments on the node's thread**, not on the pull request.
+    Why: one place holds the conversation and the summary.
+    To undo: post the reply on the pull request when all of a turn's events came from it.
+58. **A pull request closed without merging is shown to Claude as an event**, and Claude asks what to do.
+59. **After a failed re-check the count of build passes starts again**, since the base branch moved.

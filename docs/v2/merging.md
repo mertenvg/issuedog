@@ -27,38 +27,53 @@ Closes #NNN
 - A pull request needs one approving review from an owner, or from a codeowner matching the files it changes.
 - The repo's branch protection should require one approval too, so nothing merges around the daemon.
   The daemon merges as the App, without an admin bypass.
-- A review that asks for changes, a review comment or a comment on the pull request is an event on the node, handled by a turn.
+- A review that asks for changes or says something, a review comment or a comment on the pull request is an event on the node, handled by a turn.
+  Claude answers on the node's thread.
+- A bare approval is read by the merge queue alone.
 - An approval covers the commit it was given on.
 
 ## Keeping an approval through an update
 
-After each merge, the daemon updates every other open pull request by merging the base branch into its branch.
+A pull request merges only when its branch holds the base branch's tip.
+The squashed commit then has exactly the tree that was checked, so the base branch stays green by construction.
+
+When the next pull request to merge is behind the base branch, the daemon merges the base branch into its branch.
 
 - If the merge is clean, the approval stands.
-  The daemon checks this itself: the branch's new head must be exactly the mechanical merge of the approved commit and the base branch.
+  The daemon made the merge itself, mechanically, so it records the merge commit as the commit the approval covers.
+  The work loop then runs the verify commands on the new head; the verifier doesn't run again, since the change is the one it saw.
 - If the merge conflicts, the node moves back to Build, and the implementer resolves the conflict.
   The result needs approval again, because the approval no longer covers what changed.
+- If anyone else pushes to the branch after the approval, the approval no longer covers the head, and the daemon says so on the pull request.
+
+Only one pull request is brought up to date at a time, and none while another is being checked.
+That way no check runs on a head that another merge would move again.
 
 The repo must not dismiss approvals when new commits are pushed, or a clean update would lose them.
 
 ## The merge order
 
-A pull request can merge when it is approved, its approval still stands, the verify commands passed on its head, and GitHub's required checks are green.
+A pull request can merge when all of these hold:
 
-Among those, the daemon merges one at a time, in this order:
+- an owner, or a codeowner matching its changed files, approved it, and none of them asks for changes in a newer review of their own;
+- the approval covers its head;
+- its branch holds the base branch's tip;
+- the verify commands passed on its head;
+- GitHub accepts the merge, which includes the repo's required checks.
 
-1. a pull request that others are blocked by, before the ones it blocks;
-2. an urgent node's pull request;
-3. the pull request least likely to conflict: the one that shares the fewest changed files with the other open pull requests;
-4. the oldest approval.
+Among those, the daemon merges one per pass, in this order:
+
+1. an urgent node's pull request;
+2. the pull request least likely to conflict: the one that shares the fewest changed files with the other open pull requests;
+3. the oldest approval.
+
+A pull request that others are blocked by needs no rule of its own: a blocked leaf isn't built until its blockers are closed.
 
 The daemon squash-merges, with the pull request's title as the commit's subject.
-After each merge it starts again from the top, against the new base branch.
 
 ## After the merge
 
 - GitHub closes the leaf through `Closes #NNN` when the base branch is the default branch.
   On any other base branch the daemon closes the leaf itself.
 - The daemon deletes the leaf's branch.
-- The verify commands run on the base branch's new tip.
-  A failure there is handled as [failures.md](failures.md) describes.
+- A pull request that a human merged by hand is finished the same way.

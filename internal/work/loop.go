@@ -113,6 +113,18 @@ func (l *Loop) Pass(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("work pass: %w", err)
 	}
+	// A pull request the merge queue brought up to date is checked first: a
+	// merge is waiting on it (docs/v2/merging.md).
+	for _, num := range order {
+		n := nodes[num]
+		if r := n.Summary.Record; n.IsNew() || r.Kind != node.Leaf || r.Step != node.Review || r.Covers == "" || r.Covers == r.Passed {
+			continue
+		}
+		done, err := l.held(ctx, n.Number, func(ctx context.Context) error { return l.recheck(ctx, n.Number) })
+		if done || err != nil {
+			return done, err
+		}
+	}
 	var cands []*node.Node
 	for _, num := range order {
 		if n := nodes[num]; ready(n) {
@@ -138,27 +150,36 @@ func (l *Loop) Pass(ctx context.Context) (bool, error) {
 		if blocked {
 			continue
 		}
-		ctx, cancel := context.WithCancel(ctx)
-		if !l.Locks.TryLock(n.Number, cancel) {
-			cancel()
-			continue
+		done, err := l.held(ctx, n.Number, func(ctx context.Context) error { return l.build(ctx, n.Number, nodes) })
+		if done || err != nil {
+			return done, err
 		}
-		err = l.build(ctx, n.Number, nodes)
-		stopped := ctx.Err() != nil
-		cancel()
-		l.Locks.Unlock(n.Number)
-		switch {
-		case errors.Is(err, ErrUsageLimit):
-			return false, fmt.Errorf("work pass: #%d: %w", n.Number, err)
-		case stopped:
-			logr.Infof("work pass: the build of #%d was cancelled", n.Number)
-			return true, nil
-		case err != nil:
-			return true, fmt.Errorf("work pass: #%d: %w", n.Number, err)
-		}
-		return true, nil
 	}
 	return false, nil
+}
+
+// held runs one job on a node under its build lock, which a stop can
+// cancel. It reports false when the node is locked already, so the pass
+// goes on to the next.
+func (l *Loop) held(ctx context.Context, number int, job func(ctx context.Context) error) (bool, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if !l.Locks.TryLock(number, cancel) {
+		return false, nil
+	}
+	err := job(ctx)
+	stopped := ctx.Err() != nil
+	l.Locks.Unlock(number)
+	switch {
+	case errors.Is(err, ErrUsageLimit):
+		return false, fmt.Errorf("work pass: #%d: %w", number, err)
+	case stopped:
+		logr.Infof("work pass: the work on #%d was cancelled", number)
+		return true, nil
+	case err != nil:
+		return true, fmt.Errorf("work pass: #%d: %w", number, err)
+	}
+	return true, nil
 }
 
 var slugRE = regexp.MustCompile(`[^a-z0-9]+`)

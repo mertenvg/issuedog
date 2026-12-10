@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mertenvg/issuedog/internal/authority"
+	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/forge/forgetest"
 	"github.com/mertenvg/issuedog/internal/interpret"
 	"github.com/mertenvg/issuedog/internal/is"
@@ -527,4 +529,52 @@ func TestRevisedPlanDropsSubIssuesAndNotesTheParent(t *testing.T) {
 	is.True(t, w.f.Issue(3).Closed && w.f.Issue(3).NotPlanned)
 	is.Contains(t, w.last(3), "no longer lists this")
 	is.Equal(t, "C", w.f.Issue(4).Title)
+}
+
+func TestPullRequestEventsReachClaude(t *testing.T) {
+	w := newWorld(t)
+	n := w.f.Open("olga", "Sign in", "x")
+	w.script(n, interpret.Decision{Decision: interpret.Build, Agreement: leafPlan()})
+	w.pass()
+	w.f.ThumbComment(w.node(n).SummaryID, "olga")
+	w.pass()
+
+	// The work loop opened a pull request.
+	ctx := context.Background()
+	pr, err := w.f.OpenPR(ctx, "issuedog/1-sign-in", "main", "feat: add sign-in", "b")
+	is.NoErr(t, err)
+	nd := w.node(n)
+	nd.Summary.Record.PR, nd.Summary.Record.Step = pr, node.Review
+	body, err := nd.Summary.Render()
+	is.NoErr(t, err)
+	is.NoErr(t, w.f.EditComment(ctx, nd.SummaryID, body))
+	is.Equal(t, 0, w.pass())
+
+	w.f.Review(pr, "olga", forge.Approved, "")
+	is.Equal(t, 0, w.pass(), "a bare approval is the merge queue's")
+
+	w.f.Review(pr, "olga", forge.ChangesRequested, "Rename the handler.")
+	w.f.Note(pr, "carl", "login.go", "Why a global?")
+	w.f.Note(pr, "stranger", "", "nice")
+	w.script(n, func(turn interpret.Turn) interpret.Decision {
+		is.Len(t, 2, turn.Events)
+		is.Equal(t, node.Reviewed, turn.Events[0].Kind)
+		is.Equal(t, forge.ChangesRequested, turn.Events[0].State)
+		is.Equal(t, "On `login.go`: Why a global?", turn.Events[1].Text)
+		return interpret.Decision{Decision: interpret.Build, Agreement: leafPlan(), BasedOn: turn.EventIDs()}
+	})
+	is.Equal(t, 1, w.pass())
+	r := w.rec(n)
+	is.Equal(t, node.Build, r.Step, "the same agreement, so the approval stands and the leaf is built again")
+	is.Equal(t, 2, r.Rev)
+	is.True(t, r.IsApproved())
+
+	closedAt := w.f.Now().Add(time.Second)
+	w.f.SetPR(pr, func(p *forge.PR) { p.Open, p.ClosedAt = false, closedAt })
+	w.script(n, func(turn interpret.Turn) interpret.Decision {
+		is.Equal(t, node.PRClosed, turn.Events[0].Kind)
+		return interpret.Decision{Decision: interpret.Ask, Questions: []string{"Should I open a new pull request?"}}
+	})
+	is.Equal(t, 1, w.pass())
+	is.Equal(t, 0, w.pass())
 }
