@@ -148,12 +148,19 @@ func (p *pass) propose(ctx context.Context, j *job, c *change, d interpret.Decis
 	a.Questions = d.Questions
 	a.Children = carry(old.Children, a.Children)
 	approved, by := rec.IsApproved(), rec.By
+	before := *rec
 	c.sum = c.sum.Revise(a, node.At(p.Forge.Now()))
 	rec = &c.sum.Record
 	if j.task == interpret.CheckOutcome && approved && !d.ScopeChange && !collaborator {
 		// A sub-issue for what an outcome check found missing adds no
 		// scope, so the approval carries over (docs/failures.md).
 		rec.Approved, rec.By = rec.Rev, by
+	}
+	if before.Stalled == node.StalledUnlisted && rec.Rev != before.Rev && !rec.IsApproved() {
+		// The stall's comment names a revision that is gone now. Each
+		// revision is proposed in one turn, so this is said once per
+		// revision (docs/work.md, A leaf its parent's plan doesn't list).
+		c.say = append(c.say, unlistedRevision(rec.Rev, j.n.SummaryID))
 	}
 
 	if rec.Scope == node.ScopeParent && (d.ScopeChange || collaborator) {
@@ -188,6 +195,15 @@ func (p *pass) propose(ctx context.Context, j *job, c *change, d interpret.Decis
 		c.ask = true
 	}
 	return nil
+}
+
+// unlistedRevision is the note on a new revision of a leaf that stalled as
+// unlisted: like the one before it, it has no approval.
+func unlistedRevision(rev int, summary int64) string {
+	return fmt.Sprintf("Revision %d still builds on its parent's approval, which doesn't cover it, so it has no approval and I won't build it. "+
+		"An owner, or a codeowner of what it touches, can put it right in one of three ways: "+
+		"approve it here, in a comment or with a 👍 on the [summary](#issuecomment-%d); "+
+		"move it back under the issue whose plan lists it; or revise the parent's plan to list it.", rev, summary)
 }
 
 // carry gives the sub-issues of a new plan the numbers of the ones that

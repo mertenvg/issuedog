@@ -54,6 +54,21 @@ Then it runs two loops until it gets SIGINT or SIGTERM:
 - the work loop.
 
 A loop that found nothing to do sleeps for `loop.idle_sleep`.
+
+While the work loop has nothing to build, it logs an info line that says it is alive and why it is idle, so a quiet log isn't mistaken for a hang:
+
+```
+work loop: idle; open nodes: 7, waiting on a person: 4, leaves blocked by an open issue: 1, parents waiting on their sub-issues: 1
+```
+
+- **open nodes** are the open issues that have a summary, so not the new ones;
+- **waiting on a person** are those whose plan is neither approved nor covered by its parent's plan, those with people assigned, those waiting to be adopted, the stopped ones, and the leaves at review whose pull request waits on approval;
+- **leaves blocked by an open issue** are leaves that are ready but for their blockers;
+- **parents waiting on their sub-issues** are parents with an open sub-issue that don't wait on a person.
+
+A node counts under one of the last three at most; the rest of the open nodes wait on the conversation loop or the merge queue.
+The line is written on the first idle pass after a pass that built, rechecked or stalled something, at once when the counts change, and otherwise at most once every five minutes, however short `loop.idle_sleep` is.
+A pass that does something writes no idle line.
 A change to `network.allow` or `usage_limit.pattern` takes effect on a restart; every other key is read again on each pass.
 
 ## A shadow run

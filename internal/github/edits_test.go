@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -393,11 +394,48 @@ func TestLastEditsChunks(t *testing.T) {
 }
 
 // A node GitHub can't resolve, as for a comment deleted since it was
-// listed, fails the read.
+// listed, fails the read only as a LastEditsGoneError that names it.
 func TestLastEditsUnknownNode(t *testing.T) {
 	f := githubtest.New(t, "o/r", "issuedog")
 	_, err := f.Client(t).LastEdits(context.Background(), []string{"IC_9"})
-	if !errors.Is(err, github.ErrGraphQL) || !strings.Contains(err.Error(), "IC_9") {
-		t.Errorf("err = %v, want one wrapping ErrGraphQL that names the node", err)
+	var g *github.LastEditsGoneError
+	if !errors.Is(err, github.ErrGraphQL) || !strings.Contains(err.Error(), "IC_9") ||
+		!errors.As(err, &g) || !slices.Equal(g.Nodes, []string{"IC_9"}) || len(g.Read) != 0 {
+		t.Errorf("err = %v, want a LastEditsGoneError, wrapping ErrGraphQL, that names the node alone", err)
+	}
+}
+
+// A comment deleted between its listing and the read of its edit is named
+// gone, and the other nodes' edits are read, in this query and the next.
+func TestLastEditsGoneNode(t *testing.T) {
+	f := githubtest.New(t, "o/r", "issuedog")
+	n := f.AddIssue("owner", "Title", "body") // 1
+	var ids []int64
+	for i := range 101 {
+		ids = append(ids, f.AddComment(n, "owner", fmt.Sprint(i)))
+	}
+	f.EditComment(ids[0], "mallory", "x")
+	f.EditComment(ids[100], "owner", "y")
+	var nodes []string
+	for _, c := range snapshot(t, f, n).Comments {
+		nodes = append(nodes, c.Node)
+	}
+	f.BeforeGraphQL(func() { f.DeleteComment(ids[1]) })
+	_, err := f.Client(t).LastEdits(context.Background(), nodes)
+	var g *github.LastEditsGoneError
+	if !errors.As(err, &g) || !errors.Is(err, github.ErrGraphQL) || !slices.Equal(g.Nodes, []string{nodes[1]}) {
+		t.Fatalf("err = %v; want a LastEditsGoneError, wrapping ErrGraphQL, for %s alone", err, nodes[1])
+	}
+	if _, ok := g.Read[nodes[1]]; ok || len(g.Read) != 100 {
+		t.Errorf("read %d edits, with the gone node's %v; want the other 100", len(g.Read), ok)
+	}
+	if by := g.Read[nodes[0]].By.Login; by != "mallory" {
+		t.Errorf("first comment edited by %q, want mallory", by)
+	}
+	if by := g.Read[nodes[100]].By.Login; by != "owner" {
+		t.Errorf("last comment, in the second query, edited by %q, want owner", by)
+	}
+	if !g.Read[nodes[2]].At.IsZero() {
+		t.Errorf("third comment's edit = %+v, want none", g.Read[nodes[2]])
 	}
 }

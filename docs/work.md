@@ -1,7 +1,7 @@
 # The work loop
 
 The work loop builds and verifies one leaf at a time.
-When no leaf is ready, it waits.
+When no leaf is ready, it waits, and logs [the idle line](running.md#startup) that says why.
 
 ## Which leaf is next
 
@@ -33,6 +33,8 @@ Any of these puts it right:
 - the parent's plan is revised to list it.
 
 While the leaf is stalled, a conversation turn keeps the people in `asked` assigned, and takes an approval of its revision though the leaf is past Plan.
+A turn that changes the leaf's terms while it is stalled makes a new revision that has no approval either, so the turn's comment says so once: it names the new revision and the same three ways to put it right.
+A turn that keeps the terms, or after which the revision is approved, says nothing of it.
 The first work pass that finds the leaf covered again clears `stalled`, unassigns the people in `asked` who are still assigned, and leaves anyone else.
 The leaf then goes on from the step it stalled at, on that pass when nobody else is assigned to it.
 An approval doesn't move it back to Build or reset its attempts, so a leaf stalled at Verify is re-verified rather than rebuilt.

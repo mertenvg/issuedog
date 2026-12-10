@@ -271,6 +271,7 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
 106. **Prompt tags are defused whatever their case**, in summaries too.
 107. **An edited pull-request comment or review is its last editor's words** (fixed after the owner's review of the known gaps; it was a gap at first).
     REST doesn't name the editor, so after listing a pull request's reviews and comments the forge reads each one's `lastEditedAt` and `editor` from GraphQL, with one `nodes(ids:)` query per 100 of the node IDs REST gives.
+    Of the comments, only one whose REST `updated_at` is later than its `created_at` is asked, so a pull request with no edited comment costs no GraphQL request. That is a cost shortcut, not a rule: a comment GitHub marks as updated for anything but an edit is still asked, which only costs the request. Every review is asked, as REST gives a review no `updated_at`.
     The words reach the implementer only if the editor is an owner or codeowner, and are shown under the editor's login, as in a thread (81).
     An edit whose editor GitHub doesn't name counts as an outsider's, so it is dropped (as in 97).
 108. **The merge queue reads a leaf's record once more, under its lock, just before it merges**, so a stop or a revision written during the pass wins (fixed after the owner's review of the known gaps; it was a gap at first).
@@ -349,6 +350,11 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      A pull request merged into the other branch stays stalled: the leaf's change isn't on the base branch, so finishing the leaf would claim what isn't so.
      One that was merged there before a pass saw it open is left alone without a word, as one closed there is.
      Why: nobody reads the log, and the leaf waited in silence.
+129. **A turn that makes a new revision of a leaf stalled as `unlisted` says, in its own comment, that the new revision has no approval either** (#1415).
+     The stall's comment names the revision it found, so after a revision it stood alone pointing at one that is gone, and nothing said the new one still needs a remedy.
+     The note names the new revision and the three remedies of decision 125, and rides in the turn's one comment. Each revision is proposed in exactly one turn, so it is said once per revision without a guard of its own.
+     A proposal that keeps the terms makes no revision and says nothing; neither does one after which the revision is approved.
+     `stalled` and `asked` are left as they are; the work loop still clears them once the leaf is covered.
 
 ## Retries
 

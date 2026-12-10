@@ -718,3 +718,76 @@ func TestAStalledLeafTakesAThumbOnItsSummary(t *testing.T) {
 	w.pass()
 	is.False(t, w.rec(m).IsApproved())
 }
+
+// unlistedNotes counts the notes on #n that a new revision of a stalled
+// leaf still has no approval.
+func (w *world) unlistedNotes(n int) int {
+	count := 0
+	for _, c := range w.f.AppComments(n) {
+		count += strings.Count(c, "still builds on its parent's approval")
+	}
+	return count
+}
+
+func TestANewRevisionOfAStalledLeafIsSaidOnce(t *testing.T) {
+	w := newWorld(t)
+	n := w.stalledLeaf("internal/auth/**")
+	sum := w.node(n).SummaryID
+	before := len(w.f.AppComments(n))
+
+	changed := leafPlan("internal/auth/**")
+	changed.Approach = "Add a handler and a session store."
+	w.f.Say(n, "wes", "Please keep sessions too.")
+	w.script(n, interpret.Decision{Decision: interpret.Build, Agreement: changed, Reply: "Done."})
+	is.Equal(t, 1, w.pass())
+	is.Len(t, before+1, w.f.AppComments(n), "the note rides in the turn's one comment")
+	said := w.last(n)
+	is.Contains(t, said, "Done.")
+	is.Contains(t, said, "Revision 3 still builds on its parent's approval, which doesn't cover it")
+	is.Contains(t, said, fmt.Sprintf("with a 👍 on the [summary](#issuecomment-%d)", sum))
+	is.Contains(t, said, "move it back under the issue whose plan lists it")
+	is.Contains(t, said, "revise the parent's plan to list it")
+	r := w.rec(n)
+	is.Equal(t, 3, r.Rev)
+	is.False(t, r.IsApproved())
+	is.Equal(t, node.StalledUnlisted, r.Stalled, "the work loop takes it back")
+	is.Equal(t, []string{"olga", "carl"}, w.f.Issue(n).Assignees)
+	is.Equal(t, []string{"carl", "olga"}, r.Asked)
+
+	// A later pass on the same revision says nothing more about it.
+	w.f.Say(n, "wes", "Thanks.")
+	w.script(n, interpret.Decision{Decision: interpret.Build, Agreement: changed, Reply: "Noted."})
+	is.Equal(t, 1, w.pass())
+	is.Contains(t, w.last(n), "Noted.")
+	is.Equal(t, 1, w.unlistedNotes(n))
+	is.Equal(t, 3, w.rec(n).Rev)
+	is.Equal(t, []string{"olga", "carl"}, w.f.Issue(n).Assignees)
+}
+
+func TestAStalledLeafSaysNothingOfARevisionThatIsntNew(t *testing.T) {
+	w := newWorld(t)
+	n := w.stalledLeaf("internal/auth/**")
+	before := len(w.f.AppComments(n))
+
+	w.f.Say(n, "wes", "Go on as it is.")
+	w.script(n, interpret.Decision{Decision: interpret.Build, Agreement: leafPlan("internal/auth/**")})
+	is.Equal(t, 1, w.pass())
+	is.Len(t, before, w.f.AppComments(n), "the same terms make no revision")
+	is.Equal(t, 2, w.rec(n).Rev)
+	is.Equal(t, 0, w.unlistedNotes(n))
+}
+
+func TestAnApprovedStalledLeafSaysNothingOfItsRevision(t *testing.T) {
+	w := newWorld(t)
+	n := w.stalledLeaf("internal/auth/**")
+	w.f.ThumbComment(w.node(n).SummaryID, "carl")
+	is.Equal(t, 1, w.pass())
+	is.True(t, w.rec(n).IsApproved())
+
+	w.f.Say(n, "wes", "Go on as it is.")
+	w.script(n, interpret.Decision{Decision: interpret.Build, Agreement: leafPlan("internal/auth/**"), Reply: "Going on."})
+	is.Equal(t, 1, w.pass())
+	is.Contains(t, w.last(n), "Going on.")
+	is.True(t, w.rec(n).IsApproved())
+	is.Equal(t, 0, w.unlistedNotes(n))
+}
