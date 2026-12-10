@@ -107,6 +107,16 @@ func ready(n *node.Node) bool {
 		len(n.Assignees) == 0 && !r.Stopped && !r.Waiting
 }
 
+// covered reports whether a leaf that builds on its parent's approval is
+// one its parent's plan lists. A sub-issue moved under another issue isn't.
+func covered(n *node.Node, nodes map[int]*node.Node) bool {
+	if r := n.Summary.Record; r.IsApproved() || r.Scope != node.ScopeParent {
+		return true
+	}
+	p, ok := nodes[n.Parent]
+	return ok && !p.IsNew() && slices.ContainsFunc(p.Summary.Agreement.Children, func(c node.Child) bool { return c.Number == n.Number })
+}
+
 // needsRecheck reports whether the leaf's pull request was brought up to
 // date and its new head isn't checked yet.
 func needsRecheck(n *node.Node) bool {
@@ -137,9 +147,15 @@ func (l *Loop) Pass(ctx context.Context) (bool, error) {
 	}
 	var cands []*node.Node
 	for _, num := range order {
-		if n := nodes[num]; ready(n) {
-			cands = append(cands, n)
+		n := nodes[num]
+		if !ready(n) {
+			continue
 		}
+		if !covered(n, nodes) {
+			logr.Errorf("work pass: #%d builds on its parent's approval, but #%d's plan doesn't list it; an owner or codeowner must approve it or move it back", n.Number, n.Parent)
+			continue
+		}
+		cands = append(cands, n)
 	}
 	// An urgent leaf first, then the one that became ready first.
 	slices.SortStableFunc(cands, func(a, b *node.Node) int {
@@ -231,7 +247,7 @@ func lastFindings(n *node.Node) string {
 	rev := strconv.Itoa(n.Summary.Record.Rev)
 	for i := len(n.Thread) - 1; i >= 0; i-- {
 		c := n.Thread[i]
-		if !n.IsApp(c.Author) {
+		if !n.AppWrote(c) {
 			continue
 		}
 		for _, m := range github.ParseMarkers(c.Body) {

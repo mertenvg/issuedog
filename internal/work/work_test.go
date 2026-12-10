@@ -230,7 +230,7 @@ func TestBuildPassesAndOpensThePullRequest(t *testing.T) {
 	is.Equal(t, "m1", build.Start)
 	is.Contains(t, build.Prompt, "- `go test ./...`")
 	is.Contains(t, build.Prompt, "Users can sign in.")
-	is.Contains(t, build.Prompt, "## Its parent: #1 Accounts")
+	is.Contains(t, build.Prompt, "## Its parent: #1\n")
 	is.Equal(t, "m1+1", ver.Start)
 	is.Equal(t, "m1", ver.Target)
 	is.Contains(t, ver.Prompt, "git diff m1...HEAD")
@@ -281,9 +281,18 @@ func TestWhichLeafIsNext(t *testing.T) {
 	urgent := w.leaf("Urgent", 0, func(r *node.Record) { r.Urgent = true })
 	w.leaf("Stopped", 0, func(r *node.Record) { r.Stopped = true })
 	w.leaf("Unapproved", 0, func(r *node.Record) { r.Approved = 0 })
-	w.leaf("Parent", 0, func(r *node.Record) { r.Kind = node.Parent })
+	parent := w.leaf("Parent", 0, func(r *node.Record) { r.Kind = node.Parent })
 	w.leaf("Planning", 0, func(r *node.Record) { r.Step = node.Plan })
-	covered := w.leaf("Covered", 0, func(r *node.Record) { r.Approved, r.Scope = 0, node.ScopeParent })
+	covered := w.leaf("Covered", parent, func(r *node.Record) { r.Approved, r.Scope = 0, node.ScopeParent })
+	// A sub-issue someone moved under a plan that doesn't list it has no
+	// approval to build on.
+	w.leaf("Moved", parent, func(r *node.Record) { r.Approved, r.Scope = 0, node.ScopeParent })
+	pn, err := forge.Node(context.Background(), w.f, slug, parent)
+	is.NoErr(t, err)
+	pn.Summary.Agreement.Children = []node.Child{{Title: "Covered", Outcome: "o", Number: covered}}
+	body, err := pn.Summary.Render()
+	is.NoErr(t, err)
+	is.NoErr(t, w.f.EditComment(context.Background(), pn.SummaryID, body))
 
 	var built []int
 	for range 6 {

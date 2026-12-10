@@ -80,7 +80,7 @@ func (p *pass) gather(ctx context.Context, n *node.Node) ([]interpret.Said, erro
 			// written (docs/v2/roles.md, Approval).
 			var fresh []github.Reaction
 			for _, r := range rs {
-				if r.CreatedAt.After(rec.Changed) || on == node.OnAsk {
+				if r.CreatedAt.After(rec.Changed) {
 					fresh = append(fresh, r)
 				}
 			}

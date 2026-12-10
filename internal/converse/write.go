@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/node"
 )
 
@@ -51,7 +52,7 @@ func (p *pass) write(ctx context.Context, n *node.Node, c *change) error {
 		var b strings.Builder
 		b.WriteString("**Open questions**\n")
 		for i, q := range qs {
-			fmt.Fprintf(&b, "\n%d. %s", i+1, q)
+			fmt.Fprintf(&b, "\n%d. %s", i+1, github.Escape(q))
 		}
 		say = append(say, b.String())
 	}
@@ -188,9 +189,10 @@ func (p *pass) split(ctx context.Context, n *node.Node, c *change) error {
 
 // childBody is the body of a sub-issue the daemon opens: what the parent's
 // plan says it is for.
-func childBody(parent int, ch node.Child, marker string) string {
+func childBody(parent int, ch node.Child, marker string) (body string) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Part of #%d.\n\n### Outcome\n\n%s\n", parent, strings.TrimSpace(ch.Outcome))
+	defer func() { body = github.Escape(body) + "\n" + marker + "\n" }()
 	if len(ch.DoneWhen) > 0 {
 		b.WriteString("\n### Done when\n\n")
 		for _, d := range ch.DoneWhen {
@@ -203,7 +205,6 @@ func childBody(parent int, ch node.Child, marker string) string {
 	if len(ch.After) > 0 {
 		b.WriteString("\nAfter: " + strings.Join(ch.After, "; ") + "\n")
 	}
-	b.WriteString("\n" + marker + "\n")
 	return b.String()
 }
 
@@ -214,6 +215,9 @@ func (p *pass) dropChild(ctx context.Context, n *node.Node, number int) error {
 	if !open || child.Closed {
 		return nil
 	}
+	// Its build ends first, so it can't open a pull request for an issue
+	// that is closed.
+	p.Locks.Cancel(number)
 	note := fmt.Sprintf("Revision %d of #%d's plan no longer lists this, so I'm closing it as not planned.", n.Summary.Record.Rev, n.Number)
 	if _, err := p.Forge.Comment(ctx, number, note); err != nil {
 		return fmt.Errorf("note on #%d: %w", number, err)

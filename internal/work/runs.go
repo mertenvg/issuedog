@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -101,9 +102,11 @@ func parse(raw, schema []byte, into any) error {
 // parent's for context.
 func brief(n *node.Node, parent *interpret.ParentView) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "## The leaf: #%d\n\n<issue number=\"%d\">\n%s\n</issue>\n\n%s\n", n.Number, n.Number, defuse(n.Title), n.Summary.Text())
+	// The agreed summaries only: an issue's title can be changed by
+	// anyone with triage access, so it stays out of a build.
+	fmt.Fprintf(&b, "## The leaf: #%d\n\n%s\n", n.Number, defuse(n.Summary.Text()))
 	if parent != nil {
-		fmt.Fprintf(&b, "## Its parent: #%d %s\n\n%s\n", parent.Number, defuse(parent.Title), parent.Summary.Text())
+		fmt.Fprintf(&b, "## Its parent: #%d\n\n%s\n", parent.Number, defuse(parent.Summary.Text()))
 	}
 	return b.String()
 }
@@ -136,10 +139,9 @@ func verifyPrompt(n *node.Node, parent *interpret.ParentView, base string) strin
 	return fmt.Sprintf("# Verify #%d\n\nThe change is `git diff %s...HEAD`.\n\n%s", n.Number, base, brief(n, parent))
 }
 
+var ownTag = regexp.MustCompile(`(?i)<(/?(?:issue|findings|review)\b)`)
+
 // defuse keeps text from closing a tag of the prompt's own.
 func defuse(text string) string {
-	for _, tag := range []string{"issue", "findings", "review"} {
-		text = strings.ReplaceAll(text, "</"+tag, "&lt;/"+tag)
-	}
-	return strings.TrimSpace(text)
+	return strings.TrimSpace(ownTag.ReplaceAllString(text, "&lt;$1"))
 }
