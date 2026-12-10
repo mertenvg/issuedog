@@ -11,13 +11,13 @@ import (
 
 // AskKind is the kind of the marker in a comment in which the daemon asks
 // for the approval of a revision: <!-- issuedog:ask rev=3 -->. A 👍 on
-// that comment approves that revision (docs/v2/roles.md, Approval).
+// that comment approves that revision (docs/roles.md, Approval).
 const AskKind = "ask"
 
 // ChildKind is the kind of the marker in the body of a sub-issue the daemon
 // opened: <!-- issuedog:child scope=parent --> for one an approved plan
 // lists, and scope=own for a follow-up, which waits for adoption
-// (docs/v2/planning.md, docs/v2/failures.md).
+// (docs/planning.md, docs/failures.md).
 const ChildKind = "child"
 
 // ChildMarker is the marker for the body of a sub-issue the daemon opens.
@@ -139,7 +139,7 @@ func (n Node) IsNew() bool { return n.SummaryID == 0 }
 // ThreadEvents are the events the node's own thread holds: its body and
 // each comment a human wrote. A comment's time is its last edit's, so an
 // edit is a new event. The daemon's own comments and other bots' are no
-// events (docs/v2/roles.md, Who is who).
+// events (docs/roles.md, Who is who).
 func (n Node) ThreadEvents() []Event {
 	var events []Event
 	if human(n.BodyBy) {
@@ -201,7 +201,7 @@ func AskMarker(rev int) (string, error) {
 
 // StepLabels returns the labels to add to and remove from the node so that
 // it carries exactly its step's label, and the urgent label when it is
-// urgent (docs/v2/nodes.md, Labels). A closed node carries none.
+// urgent (docs/nodes.md, Labels). A closed node carries none.
 func (n Node) StepLabels() (add, remove []string) {
 	want := map[string]bool{}
 	if !n.Closed && !n.IsNew() {

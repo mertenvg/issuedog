@@ -13,7 +13,7 @@ import (
 )
 
 // apply checks a decision against the people behind it and works out what
-// it does to the node (docs/v2/turns.md, A turn, steps 3 to 5). An error
+// it does to the node (docs/turns.md, A turn, steps 3 to 5). An error
 // means the decision can't stand where the node is, which counts as a
 // failed run.
 func (p *pass) apply(ctx context.Context, j *job, c *change, t interpret.Turn, d interpret.Decision) error {
@@ -71,7 +71,7 @@ func (p *pass) apply(ctx context.Context, j *job, c *change, t interpret.Turn, d
 		}
 		if !sinceRevision(t, d, by, *rec) {
 			// The approval was written before this revision was, so it
-			// was given to other words (docs/v2/roles.md, Approval).
+			// was given to other words (docs/roles.md, Approval).
 			c.say = append(c.say, fmt.Sprintf(
 				"@%s, the plan changed after you wrote that, so I haven't taken it as approval of revision %d. Please look at the summary as it is now.", by, rec.Rev))
 			return nil
@@ -137,7 +137,7 @@ func want(k interpret.Kind) string {
 }
 
 // propose takes a new agreement: a revision, or a plan, and decides whether
-// it needs approval (docs/v2/turns.md, What a revision needs).
+// it needs approval (docs/turns.md, What a revision needs).
 func (p *pass) propose(ctx context.Context, j *job, c *change, d interpret.Decision, collaborator bool) error {
 	rec := &c.sum.Record
 	if rec.Waiting && d.Decision != interpret.Revise {
@@ -152,7 +152,7 @@ func (p *pass) propose(ctx context.Context, j *job, c *change, d interpret.Decis
 	rec = &c.sum.Record
 	if j.task == interpret.CheckOutcome && approved && !d.ScopeChange && !collaborator {
 		// A sub-issue for what an outcome check found missing adds no
-		// scope, so the approval carries over (docs/v2/failures.md).
+		// scope, so the approval carries over (docs/failures.md).
 		rec.Approved, rec.By = rec.Rev, by
 	}
 
@@ -221,7 +221,7 @@ func carry(old, new []node.Child) []node.Child {
 // askees sets whom to assign for the open questions: the owners and
 // codeowners among this turn's authors, or else whoever was asked before,
 // or else the node's author if they hold such a role, or else the owners
-// (docs/v2/roles.md, Whom the daemon assigns).
+// (docs/roles.md, Whom the daemon assigns).
 func (p *pass) askees(ctx context.Context, j *job, c *change, t interpret.Turn) error {
 	for _, e := range t.Events {
 		if e.Role >= authority.Codeowner && !slices.Contains(c.askees, e.Author) {

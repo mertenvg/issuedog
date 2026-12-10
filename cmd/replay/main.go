@@ -1,5 +1,5 @@
 // Command replay runs recorded threads through the v2 interpreter
-// (docs/v2/build-order.md, The replay harness).
+// (docs/build-order.md, The replay harness).
 //
 //	replay run -cases DIR [-model M] [-parallel N] [-limit N]
 //	replay import -issues issues.json -comments comments.json -owner LOGIN -app LOGIN -out cases.json

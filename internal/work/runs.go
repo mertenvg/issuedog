@@ -48,7 +48,7 @@ type Verdict struct {
 }
 
 // Followup is a defect the verifier found that doesn't block the leaf
-// (docs/v2/failures.md, Follow-ups).
+// (docs/failures.md, Follow-ups).
 type Followup struct {
 	Title    string   `json:"title"`
 	Outcome  string   `json:"outcome"`

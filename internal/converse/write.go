@@ -13,7 +13,7 @@ import (
 // write carries a change out: the sub-issues first, then the one comment,
 // the assignees, the summary, the labels, and last a close. The summary is
 // edited after everything it records, so a crash before it leaves the
-// events new and the turn is taken again (docs/v2/turns.md, A turn).
+// events new and the turn is taken again (docs/turns.md, A turn).
 func (p *pass) write(ctx context.Context, n *node.Node, c *change) error {
 	rec := &c.sum.Record
 	if c.split {
@@ -135,7 +135,7 @@ func (p *pass) write(ctx context.Context, n *node.Node, c *change) error {
 // links the ones that must merge first, and writes the numbers into the
 // agreement. A sub-issue found by its title under the parent is taken as
 // created already, so a split that stopped halfway is finished, not
-// repeated (docs/v2/planning.md, Carrying out an approved split).
+// repeated (docs/planning.md, Carrying out an approved split).
 func (p *pass) split(ctx context.Context, n *node.Node, c *change) error {
 	existing, err := p.Forge.Children(ctx, n.Number)
 	if err != nil {

@@ -45,7 +45,7 @@ const (
 	OnAsk     = "ask"
 )
 
-// Event is one thing that happened on a node's thread (docs/v2/turns.md,
+// Event is one thing that happened on a node's thread (docs/turns.md,
 // Events).
 type Event struct {
 	// ID names the event for the record's cursor and for a decision's
@@ -77,7 +77,7 @@ func ChildID(issue int, at Stamp) string {
 func PRID(pr int) string { return "p" + strconv.Itoa(pr) }
 
 // Unseen returns the events r hasn't handled, oldest first: those after
-// r.Seen, and those at r.Seen that r.SeenIDs doesn't list (docs/v2/record.md,
+// r.Seen, and those at r.Seen that r.SeenIDs doesn't list (docs/record.md,
 // Rules).
 func (r Record) Unseen(events []Event) []Event {
 	var out []Event

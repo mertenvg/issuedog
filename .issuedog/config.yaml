@@ -1,4 +1,4 @@
-# issuedog configuration for this repo (docs/v2/config.md).
+# issuedog configuration for this repo (docs/config.md).
 # The daemon reads it from the default branch only.
 base_branch: main
 verify:

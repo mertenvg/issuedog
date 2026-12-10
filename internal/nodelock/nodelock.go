@@ -1,5 +1,5 @@
 // Package nodelock is the per-node lock the two loops share, so they never
-// write the same node at once (docs/v2/turns.md, Two loops). The work loop
+// write the same node at once (docs/turns.md, Two loops). The work loop
 // holds a node for a whole build pass, with a way to cancel it; the
 // conversation loop holds one only while it writes.
 package nodelock

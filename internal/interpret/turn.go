@@ -49,7 +49,7 @@ type ParentView struct {
 	Summary node.Summary
 }
 
-// Turn is everything one turn gives Claude (docs/v2/turns.md, A turn).
+// Turn is everything one turn gives Claude (docs/turns.md, A turn).
 type Turn struct {
 	Task Task
 	Node node.Node

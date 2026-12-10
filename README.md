@@ -8,8 +8,8 @@ Every issue is a conversation: people say what they want in plain words, and Cla
 - Only owners and code owners approve; the daemon merges approved pull requests in a safe order.
 - GitHub is the only store of state: every decision is in the issue's thread.
 
-The specification is in [docs/v2](docs/v2/README.md), one file per area.
-[docs/v2/running.md](docs/v2/running.md) says what the daemon needs and how to set a repo up.
+The specification is in [docs](docs/README.md), one file per area.
+[docs/running.md](docs/running.md) says what the daemon needs and how to set a repo up.
 
 ```sh
 make vet lint test   # the checks every change must pass
