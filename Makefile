@@ -105,3 +105,6 @@ run: need-env image
 		docker stop issuedog >/dev/null && docker rm issuedog >/dev/null; \
 	fi
 	$(DOCKER_RUN) -d --name issuedog --restart unless-stopped -v issuedog-work:/work $(RUN_IMAGE)
+
+logs:
+	docker logs -f issuedog 2>/dev/null | tee logs/live.out
