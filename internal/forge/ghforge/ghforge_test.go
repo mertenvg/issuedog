@@ -102,6 +102,16 @@ func TestAgainstTheFakeGitHub(t *testing.T) {
 	is.NoErr(t, err)
 	is.True(t, got.Merged)
 	is.NoErr(t, f.DeleteBranch(ctx, "issuedog/3-sign-in"))
+
+	// A pull request closed without merging; twice is no error.
+	gh.SetGitRemote(remote(t, "issuedog/4-dropped"))
+	dropped := gh.OpenPRAs("issuedog[bot]", "issuedog/4-dropped", "main", "feat: dropped", "Closes #4")
+	is.NoErr(t, f.ClosePR(ctx, dropped))
+	is.NoErr(t, f.ClosePR(ctx, dropped))
+	got, err = f.PR(ctx, dropped)
+	is.NoErr(t, err)
+	is.False(t, got.Open)
+	is.False(t, got.Merged)
 }
 
 // remote is a bare repo with main and the branch named, one commit past it.

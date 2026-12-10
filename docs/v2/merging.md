@@ -60,6 +60,10 @@ A pull request can merge when all of these hold:
 - its branch holds the base branch's tip;
 - the verify commands passed on its head;
 - GitHub accepts the merge, which includes the repo's required checks.
+- the leaf isn't stopped, and its pull request still targets the base branch.
+
+The daemon reads the leaf's record once more just before it merges, so a stop written during the pass wins.
+A review that was dismissed leaves its author with no review that counts.
 
 Among those, the daemon merges one per pass, in this order:
 
@@ -77,3 +81,7 @@ The daemon squash-merges, with the pull request's title as the commit's subject.
   On any other base branch the daemon closes the leaf itself.
 - The daemon deletes the leaf's branch.
 - A pull request that a human merged by hand is finished the same way.
+
+## A dropped leaf
+
+When a leaf is dropped, alone or with its parent, the daemon closes its open pull request without merging it, says why on it, and deletes its branch.

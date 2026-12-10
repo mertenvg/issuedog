@@ -286,6 +286,10 @@ func (f *Forge) EditPR(_ context.Context, number int, _, _ string) error {
 	return fmt.Errorf("edit pull request #%d: %w", number, ErrShadow)
 }
 
+func (f *Forge) ClosePR(_ context.Context, number int) error {
+	return fmt.Errorf("close pull request #%d: %w", number, ErrShadow)
+}
+
 func (f *Forge) Merge(_ context.Context, number int, _ string) error {
 	return fmt.Errorf("merge pull request #%d: %w", number, ErrShadow)
 }
