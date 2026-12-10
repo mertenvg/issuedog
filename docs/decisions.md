@@ -349,6 +349,11 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      A pull request merged into the other branch stays stalled: the leaf's change isn't on the base branch, so finishing the leaf would claim what isn't so.
      One that was merged there before a pass saw it open is left alone without a word, as one closed there is.
      Why: nobody reads the log, and the leaf waited in silence.
+129. **A turn that makes a new revision of a leaf stalled as `unlisted` says, in its own comment, that the new revision has no approval either** (#1415).
+     The stall's comment names the revision it found, so after a revision it stood alone pointing at one that is gone, and nothing said the new one still needs a remedy.
+     The note names the new revision and the three remedies of decision 125, and rides in the turn's one comment. Each revision is proposed in exactly one turn, so it is said once per revision without a guard of its own.
+     A proposal that keeps the terms makes no revision and says nothing; neither does one after which the revision is approved.
+     `stalled` and `asked` are left as they are; the work loop still clears them once the leaf is covered.
 
 ## Retries
 
