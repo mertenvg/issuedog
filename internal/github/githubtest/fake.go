@@ -633,7 +633,8 @@ func (f *Fake) nextID() int64 { f.lastID++; return f.lastID }
 
 func (f *Fake) addCommentBy(is *issue, author, body string) *comment {
 	now := f.tick()
-	c := &comment{IssueComment: gogithub.IssueComment{ID: new(f.nextID()), Body: &body, User: user(author), CreatedAt: now, UpdatedAt: now,
+	id := f.nextID()
+	c := &comment{IssueComment: gogithub.IssueComment{ID: &id, NodeID: new(commentNode(id)), Body: &body, User: user(author), CreatedAt: now, UpdatedAt: now,
 		IssueURL: new(fmt.Sprintf("%s/repos/%s/issues/%d", f.srv.URL, f.repo, is.GetNumber()))}, issue: is.GetNumber()}
 	f.comments = append(f.comments, c)
 	is.UpdatedAt = now

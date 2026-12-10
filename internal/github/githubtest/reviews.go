@@ -1,6 +1,7 @@
 package githubtest
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -17,15 +18,25 @@ import (
 // a created_at, and its state lower case. The review's ID is its event's.
 // Its line comments are served on GET /pulls/{n}/reviews/{review}/comments,
 // oldest first, paged. A review moves the pull request's updated_at, as
-// GitHub is believed to (SPEC §16), so a poll lists it.
+// GitHub is believed to (SPEC §16), so a poll lists it. A review and its
+// line comments carry node IDs (reviewNode, reviewCommentNode), by which
+// the GraphQL nodes query answers their last edits (EditReview,
+// EditReviewComment).
 
 // review is one review on a pull request: its `reviewed` timeline event,
-// and its line comments, oldest first.
+// and its line comments, oldest first, with the last edit of its body and
+// of each line comment, by the comment's ID.
 type review struct {
-	event    *gogithub.Timeline
-	comments []*gogithub.PullRequestComment
-	commit   string // the pull request's head when it was submitted
+	event     *gogithub.Timeline
+	comments  []*gogithub.PullRequestComment
+	commit    string // the pull request's head when it was submitted
+	lastEdit  lastEdit
+	lineEdits map[int64]lastEdit
 }
+
+// reviewNode and reviewCommentNode are a review's and a line comment's node IDs.
+func reviewNode(id int64) string        { return fmt.Sprintf("PRR_%d", id) }
+func reviewCommentNode(id int64) string { return fmt.Sprintf("PRRC_%d", id) }
 
 // ReviewLine is one line comment of a review ReviewPR submits: the file
 // it's on, its line in that file, or 0 for a comment on the whole file, and
@@ -61,7 +72,7 @@ func (f *Fake) listReviews(c *call) (int, any) {
 	var out []*gogithub.PullRequestReview
 	for _, r := range c.issue.pr.reviews {
 		e := r.event
-		out = append(out, &gogithub.PullRequestReview{ID: e.ID, User: e.User, Body: e.Body, SubmittedAt: e.SubmittedAt,
+		out = append(out, &gogithub.PullRequestReview{ID: e.ID, NodeID: new(reviewNode(e.GetID())), User: e.User, Body: e.Body, SubmittedAt: e.SubmittedAt,
 			State: new(strings.ToUpper(e.GetState())), CommitID: new(r.commit)})
 	}
 	return page(c, out)
@@ -101,7 +112,8 @@ func (f *Fake) ReviewPR(number int, login, state, body string, comments []Review
 	id := f.nextID()
 	r := &review{commit: is.pr.headSHA, event: &gogithub.Timeline{ID: &id, Event: new("reviewed"), User: user(login), State: &state, Body: &body, SubmittedAt: now}}
 	for _, l := range comments {
-		cm := &gogithub.PullRequestComment{ID: new(f.nextID()), PullRequestReviewID: &id, User: user(login), Path: new(l.Path),
+		cid := f.nextID()
+		cm := &gogithub.PullRequestComment{ID: &cid, NodeID: new(reviewCommentNode(cid)), PullRequestReviewID: &id, User: user(login), Path: new(l.Path),
 			Body: new(l.Body), CreatedAt: now, UpdatedAt: now, SubjectType: new("file")}
 		if l.Line != 0 {
 			cm.Line, cm.OriginalLine, cm.SubjectType = new(l.Line), new(l.Line), new("line")
@@ -126,4 +138,50 @@ func (f *Fake) reviewComments(c *call) (int, any) {
 		return http.StatusNotFound, message("Not Found")
 	}
 	return page(c, c.issue.pr.reviews[i].comments)
+}
+
+// EditReview edits the body of review id on pull request number as login,
+// as anyone with write access can on GitHub. An empty login means GitHub
+// names no editor. A pull request the fake didn't open, and a review it
+// hasn't got, fail the test, naming them.
+func (f *Fake) EditReview(number int, id int64, login, body string) {
+	f.t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is := f.fakePull(number)
+	i := slices.IndexFunc(is.pr.reviews, func(r *review) bool { return r.event.GetID() == id })
+	if i < 0 {
+		f.fakeFail("githubtest: no review %d on #%d: it has %d", id, number, len(is.pr.reviews))
+	}
+	r := is.pr.reviews[i]
+	r.event.Body, r.lastEdit = &body, lastEdit{by: login, at: f.tick().Time}
+}
+
+// EditReviewComment edits line comment id of a review as login, as anyone
+// with write access can on GitHub. An empty login means GitHub names no
+// editor. A line comment the fake hasn't got fails the test, naming it.
+func (f *Fake) EditReviewComment(id int64, login, body string) {
+	f.t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, is := range f.issues {
+		if is.pr == nil {
+			continue
+		}
+		for _, r := range is.pr.reviews {
+			for _, cm := range r.comments {
+				if cm.GetID() != id {
+					continue
+				}
+				now := f.tick()
+				cm.Body, cm.UpdatedAt = &body, now
+				if r.lineEdits == nil {
+					r.lineEdits = map[int64]lastEdit{}
+				}
+				r.lineEdits[id] = lastEdit{by: login, at: now.Time}
+				return
+			}
+		}
+	}
+	f.fakeFail("githubtest: no review comment %d", id)
 }

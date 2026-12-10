@@ -293,6 +293,58 @@ var (
 	errEventType = errors.New("graphql: a timeline event of a type the query doesn't ask for")
 )
 
+// lastEditsQuery reads each node's last edit. REST says when a pull
+// request's review or comment was edited, if at all, but not who edited
+// it; an IssueComment, a PullRequestReview and a PullRequestReviewComment
+// are each a Comment, which says both.
+const lastEditsQuery = `query($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    id
+    ... on Comment { lastEditedAt editor { login __typename } }
+  }
+}`
+
+// lastEditsResponse is lastEditsQuery's answer: a node is null for an ID
+// GitHub can't resolve.
+type lastEditsResponse struct {
+	Data struct {
+		Nodes []*editNode
+	}
+	gqlErrors
+}
+
+// LastEdits reads the last edit of each comment or review, by node ID, as
+// REST gives it in node_id, with one query per 100 IDs. A node never edited
+// has the zero Edit. A node GitHub resolves to none, as for a comment
+// deleted since it was listed, fails the read.
+func (c *Client) LastEdits(ctx context.Context, nodes []string) (map[string]Edit, error) {
+	all := make(map[string]Edit, len(nodes))
+	for ids := range slices.Chunk(nodes, 100) {
+		req, err := c.NewRequest(ctx, "POST", "graphql", map[string]any{"query": lastEditsQuery,
+			"variables": map[string]any{"ids": ids}})
+		if err != nil {
+			return nil, fmt.Errorf("last edits: %w", err)
+		}
+		var out lastEditsResponse
+		if _, err := c.Do(req, &out); err != nil {
+			return nil, fmt.Errorf("last edits: %w", err)
+		}
+		if err := out.err(); err != nil {
+			return nil, fmt.Errorf("last edits: %w", err)
+		}
+		if len(out.Data.Nodes) != len(ids) {
+			return nil, fmt.Errorf("last edits: %w: %d nodes for %d IDs", errNoNode, len(out.Data.Nodes), len(ids))
+		}
+		for i, n := range out.Data.Nodes {
+			if n == nil || n.ID != ids[i] {
+				return nil, fmt.Errorf("last edits: %w: %s", errNoNode, ids[i])
+			}
+			all[n.ID] = n.edit()
+		}
+	}
+	return all, nil
+}
+
 // historyQuery reads a page of each node's userContentEdits, newest first.
 // Live (2026-10-12), GitHub lists the original post last, by its author,
 // and keeps only the 99 newest edits after it. A revision someone deleted

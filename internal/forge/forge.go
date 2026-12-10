@@ -54,6 +54,9 @@ type Review struct {
 	Commit string
 	At     time.Time
 	Body   string
+	// Edit is who last edited the review's body, and when; the zero Edit
+	// means never edited.
+	Edit github.Edit
 }
 
 // PRComment is a comment on a pull request: on its conversation, or, with
@@ -64,6 +67,9 @@ type PRComment struct {
 	Body   string
 	At     time.Time
 	Path   string
+	// Edit is who last edited the comment, and when; the zero Edit means
+	// never edited.
+	Edit github.Edit
 }
 
 // Forge reads and writes one repo's issues. Every write is the daemon's own
@@ -113,7 +119,9 @@ type Forge interface {
 	// closed already is no error.
 	ClosePR(ctx context.Context, number int) error
 	// Reviews lists a pull request's submitted reviews, oldest first, and
-	// PRComments its comments, both kinds, oldest first.
+	// PRComments its comments, both kinds, oldest first. Each comes with
+	// its last edit: anyone with write access can edit another's words,
+	// which are then the editor's.
 	Reviews(ctx context.Context, number int) ([]Review, error)
 	PRComments(ctx context.Context, number int) ([]PRComment, error)
 	// Merge squash-merges a pull request whose head is still sha, with the
