@@ -324,6 +324,10 @@ func (f *Forge) Reviews(ctx context.Context, number int) ([]forge.Review, error)
 // created when drafted but seen only once the review is submitted, so
 // timed by its draft it could fall behind a record's seen
 // (docs/record.md, Rules).
+//
+// Only a comment whose updated_at is later than its created_at is asked
+// for its last edit, so a pull request with none edited costs no GraphQL
+// request; the others keep the zero Edit (docs/decisions.md, 107).
 func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, error) {
 	submitted := map[int64]time.Time{}
 	for r, err := range f.Client.PullRequests.ListReviewsIter(ctx, f.Owner, f.Repo, number, &gogithub.ListOptions{PerPage: 100}) {
@@ -334,6 +338,12 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 	}
 	var out []forge.PRComment
 	var nodes []string
+	var asked []int // the position in out of each of nodes
+	ask := func(node string, created, updated time.Time) {
+		if updated.After(created) {
+			nodes, asked = append(nodes, node), append(asked, len(out)-1)
+		}
+	}
 	iopts := &gogithub.IssueListCommentsOptions{}
 	iopts.PerPage = 100
 	for c, err := range f.Client.Issues.ListCommentsIter(ctx, f.Owner, f.Repo, number, iopts) {
@@ -341,7 +351,7 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 			return nil, fmt.Errorf("list the comments of %s: %w", f.at(number), err)
 		}
 		out = append(out, forge.PRComment{ID: c.GetID(), Author: author(c.GetUser()), Body: c.GetBody(), At: c.GetCreatedAt().Time})
-		nodes = append(nodes, c.GetNodeID())
+		ask(c.GetNodeID(), c.GetCreatedAt().Time, c.GetUpdatedAt().Time)
 	}
 	popts := &gogithub.PullRequestListCommentsOptions{}
 	popts.PerPage = 100
@@ -354,14 +364,14 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 			at = s
 		}
 		out = append(out, forge.PRComment{ID: c.GetID(), Author: author(c.GetUser()), Body: c.GetBody(), At: at, Path: c.GetPath()})
-		nodes = append(nodes, c.GetNodeID())
+		ask(c.GetNodeID(), c.GetCreatedAt().Time, c.GetUpdatedAt().Time)
 	}
 	edits, err := f.lastEdits(ctx, number, nodes)
 	if err != nil {
 		return nil, err
 	}
-	for i := range out {
-		out[i].Edit = edits[nodes[i]]
+	for i, n := range nodes {
+		out[asked[i]].Edit = edits[n]
 	}
 	slices.SortStableFunc(out, func(a, b forge.PRComment) int { return a.At.Compare(b.At) })
 	return out, nil

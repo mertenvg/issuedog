@@ -225,6 +225,51 @@ func TestReviewsAndCommentsCarryTheirLastEdit(t *testing.T) {
 	}
 }
 
+// A pull request's comments are asked for their last edit only when REST
+// says one was updated, so an unedited pull request costs no GraphQL
+// request.
+func TestOnlyUpdatedCommentsAreAskedForTheirEdit(t *testing.T) {
+	ctx := context.Background()
+	gh := githubtest.New(t, "acme/app", "issuedog")
+	f := &Forge{Client: gh.Client(t), Owner: "acme", Repo: "app"}
+	gh.SetGitRemote(remote(t, "issuedog/3-sign-in"))
+	pr := gh.OpenPRAs("issuedog[bot]", "issuedog/3-sign-in", "main", "feat: add sign-in", "Closes #3")
+	gh.ReviewPR(pr, "olga", "commented", "", []githubtest.ReviewLine{{Path: "a.go", Line: 1, Body: "here"}})
+	note := gh.AddComment(pr, "olga", "Looks good.")
+	read := func() ([]forge.PRComment, int) {
+		t.Helper()
+		before := len(gh.Requests())
+		notes, err := f.PRComments(ctx, pr)
+		is.NoErr(t, err)
+		is.Len(t, 2, notes)
+		count := 0
+		for _, r := range gh.Requests()[before:] {
+			if r.Path == "/graphql" {
+				count++
+			}
+		}
+		return notes, count
+	}
+
+	notes, asked := read()
+	is.Equal(t, 0, asked, "no comment updated")
+	for _, c := range notes {
+		is.True(t, c.Edit.At.IsZero())
+	}
+
+	gh.EditComment(note, "olga", "Looks great.")
+	notes, asked = read()
+	is.Equal(t, 1, asked)
+	for _, c := range notes {
+		if c.ID == note {
+			is.Equal(t, github.Author{Login: "olga", Type: "User"}, c.Edit.By)
+			is.False(t, c.Edit.At.IsZero())
+		} else {
+			is.True(t, c.Edit.At.IsZero(), "the line comment wasn't edited")
+		}
+	}
+}
+
 // A line comment drafted in a pending review before a turn and submitted
 // after it is read by the next turn, timed at the review's submission, not
 // left behind the record's seen by its draft time.
