@@ -95,6 +95,8 @@ type Loop struct {
 	AppSlug  string
 	// NewID names a run; each call must give a new name.
 	NewID func() string
+
+	idle idleLog
 }
 
 // ready reports whether a leaf can be built now, but for its blockers
@@ -127,13 +129,29 @@ func needsRecheck(n *node.Node) bool {
 
 // Pass builds the next ready leaf, if there is one, and reports whether it
 // built anything. The usage limit ends the pass with an error matching
-// ErrUsageLimit.
+// ErrUsageLimit. A pass that built, rechecked and stalled nothing logs the
+// idle line, when it is due (docs/running.md, Startup).
 func (l *Loop) Pass(ctx context.Context) (bool, error) {
+	var t tally
+	done, acted, err := l.pass(ctx, &t)
+	switch {
+	case done || acted:
+		l.idle.forget()
+	case err == nil:
+		l.idle.log(l.Forge.Now(), t)
+	}
+	return done, err
+}
+
+// pass is Pass, and also reports whether it stalled or took back a leaf. It
+// tallies the nodes it reads in t, for the idle line.
+func (l *Loop) pass(ctx context.Context, t *tally) (bool, bool, error) {
 	nodes, order, err := forge.Nodes(ctx, l.Forge, l.AppSlug)
 	if err != nil {
-		return false, fmt.Errorf("work pass: %w", err)
+		return false, false, fmt.Errorf("work pass: %w", err)
 	}
-	l.stalls(ctx, nodes, order)
+	acted := l.stalls(ctx, nodes, order)
+	t.count(nodes, order)
 	// A pull request the merge queue brought up to date is checked first: a
 	// merge is waiting on it (docs/merging.md).
 	for _, num := range order {
@@ -143,7 +161,7 @@ func (l *Loop) Pass(ctx context.Context) (bool, error) {
 		}
 		done, err := l.held(ctx, n.Number, func(ctx context.Context) (bool, error) { return l.recheck(ctx, n.Number) })
 		if done || err != nil {
-			return done, err
+			return done, acted, err
 		}
 	}
 	var cands []*node.Node
@@ -169,17 +187,18 @@ func (l *Loop) Pass(ctx context.Context) (bool, error) {
 	for _, n := range cands {
 		blocked, err := l.Forge.BlockersOpen(ctx, n.Number)
 		if err != nil {
-			return false, fmt.Errorf("work pass: #%d: %w", n.Number, err)
+			return false, acted, fmt.Errorf("work pass: #%d: %w", n.Number, err)
 		}
 		if blocked {
+			t.Blocked++
 			continue
 		}
 		done, err := l.held(ctx, n.Number, func(ctx context.Context) (bool, error) { return l.build(ctx, n.Number, nodes) })
 		if done || err != nil {
-			return done, err
+			return done, acted, err
 		}
 	}
-	return false, nil
+	return false, acted, nil
 }
 
 // held runs one job on a node under its build lock, which a stop can

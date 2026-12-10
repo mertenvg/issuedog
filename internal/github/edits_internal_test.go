@@ -156,3 +156,37 @@ func TestHistoryBadAnswers(t *testing.T) {
 		t.Errorf("history = %+v, %v, want none and no error", h, err)
 	}
 }
+
+// LastEdits takes a node as gone only as History does: null, with a
+// NOT_FOUND error at ["nodes", its index], and no other error listed. Any
+// other answer fails the read as a whole.
+func TestLastEditsBadAnswers(t *testing.T) {
+	notFound := `{"type":"NOT_FOUND","path":["nodes",%s],"message":"Could not resolve to a node with the global id of 'A'"}`
+	for _, tc := range []struct {
+		name, answer string
+		want         error
+	}{
+		{"another error too", `{"data":{"nodes":[null]},"errors":[` + fmt.Sprintf(notFound, "0") + `,{"message":"Something went wrong"}]}`, ErrGraphQL},
+		{"another index", `{"data":{"nodes":[null]},"errors":[` + fmt.Sprintf(notFound, "1") + `]}`, ErrGraphQL},
+		{"a node there", `{"data":{"nodes":[{"id":"A"}]},"errors":[` + fmt.Sprintf(notFound, "0") + `]}`, ErrGraphQL},
+		{"no type", `{"data":{"nodes":[null]},"errors":[{"path":["nodes",0],"message":"x"}]}`, ErrGraphQL},
+		{"null node, no error", `{"data":{"nodes":[null]}}`, errNoNode},
+		{"no nodes", `{"data":{"nodes":[]}}`, errNoNode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := graphQLAnswers(t, tc.answer).LastEdits(context.Background(), []string{"A"})
+			var g *LastEditsGoneError
+			if !errors.Is(err, tc.want) || errors.As(err, &g) || !strings.Contains(err.Error(), "last edits") {
+				t.Errorf("err = %v; want one wrapping %v, and no node gone", err, tc.want)
+			}
+		})
+	}
+	// A gone node above index 0 is found by its own index, and the node
+	// before it is read.
+	kept := `{"id":"B","lastEditedAt":"2026-10-12T01:00:00Z","editor":{"login":"mallory","__typename":"User"}}`
+	_, err := graphQLAnswers(t, `{"data":{"nodes":[`+kept+`,null]},"errors":[`+fmt.Sprintf(notFound, "1")+`]}`).
+		LastEdits(context.Background(), []string{"B", "A"})
+	if g := (*LastEditsGoneError)(nil); !errors.As(err, &g) || !slices.Equal(g.Nodes, []string{"A"}) || len(g.Read) != 1 || g.Read["B"].By.Login != "mallory" {
+		t.Errorf("err = %v; want A, at index 1, gone, and B's edit read", err)
+	}
+}
