@@ -490,3 +490,49 @@ func TestReviewTextAttributesAnEditToItsEditor(t *testing.T) {
 	is.Contains(t, text, "@olga (commented): Add a metric.", "an owner's edit is shown under the owner's login")
 	is.Contains(t, text, "@olga: Never edited.")
 }
+
+// TestAWriteThatFailsAfterTheBuildCountsAsAPass: when the daemon can't
+// finish a pass after the implementer's run, here as GitHub refuses the
+// check, the pass counts and says so on the issue, so the leaf isn't built
+// again for ever. The follow-ups are filed once, after the pass that ends
+// in review.
+func TestAWriteThatFailsAfterTheBuildCountsAsAPass(t *testing.T) {
+	w := newWorld(t)
+	parent := w.leaf("Accounts", 0, func(r *node.Record) { r.Kind = node.Parent })
+	n := w.leaf("Add sign-in", parent, nil)
+	w.b.builds = []any{Report{What: "Adds it."}, Report{What: "Adds it."}}
+	w.b.checks = []string{"", ""}
+	w.b.verdicts = []any{
+		Verdict{Pass: true, Followups: []Followup{{Title: "Rate-limit sign-in", Outcome: "Sign-in is limited."}}},
+		Verdict{Pass: true, Followups: []Followup{{Title: "Limit the rate of sign-in", Outcome: "Sign-in is limited."}}},
+	}
+	refuse := true
+	w.f.Fail = func(write string) error {
+		if refuse && strings.HasPrefix(write, "check passed on ") {
+			return errors.New("422 Validation Failed")
+		}
+		return nil
+	}
+
+	is.True(t, w.pass(), "the failure isn't the pass's error, which would hold every other leaf back")
+	r := w.rec(n)
+	is.Equal(t, node.Build, r.Step)
+	is.Equal(t, 1, r.Attempt)
+	is.True(t, r.PR != 0, "the pull request it opened is kept")
+	is.Contains(t, w.last(n), "Build pass 1 of 2 didn't pass.")
+	is.Contains(t, w.last(n), "I couldn't open the pull request and post its check")
+	is.NotContains(t, w.last(n), "422", "the cause stays in the log")
+	kids, err := w.f.Children(context.Background(), parent)
+	is.NoErr(t, err)
+	is.Len(t, 1, kids, "no follow-up is filed for a pass that didn't end in review")
+
+	refuse = false
+	is.True(t, w.pass())
+	again := w.rec(n)
+	is.Equal(t, node.Review, again.Step)
+	is.Equal(t, r.PR, again.PR)
+	kids, err = w.f.Children(context.Background(), parent)
+	is.NoErr(t, err)
+	is.Len(t, 2, kids, "the follow-up is filed once, though the verifier worded it anew")
+	is.Equal(t, "Limit the rate of sign-in", kids[1].Title)
+}

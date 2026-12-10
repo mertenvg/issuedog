@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -47,6 +48,7 @@ type Runner struct {
 	StateDir   string              // /state; results go to StateDir/runs/<run-id>.json
 	Credential *syscall.Credential // agent's, from UserCredential; nil (tests only) runs as the daemon
 	Stderr     io.Writer           // claude's stderr; nil discards it
+	Runs       *Runs               // the runs that overlap this one, which its cleanup spares; nil when none can
 
 	dirSyncFunc func(dir string) error // syncs the runs dir after a result's rename; nil (all but tests) uses dirsync.Sync
 	waitDelay   time.Duration          // bounds the wait for claude's output pipes; 0 (all but tests) uses DefaultWaitDelay
@@ -189,21 +191,60 @@ func SysProcAttr(cred *syscall.Credential) *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setpgid: true, Credential: cred}
 }
 
-// cleanup kills what claude left (KillLeftovers).
+// cleanup kills what claude left (Runs.KillLeftovers).
 func (r *Runner) cleanup(pgid int) error {
-	return KillLeftovers(r.Credential, pgid)
+	return r.Runs.KillLeftovers(r.Credential, pgid)
+}
+
+// Runs counts the runs that have agent processes now. The conversation
+// loop and the work loop each have one at a time, so two can overlap, and
+// killing every agent process as one ends would kill the other's claude,
+// its verify commands and its checkout's removal. A nil *Runs counts none:
+// its caller's run is the only one.
+type Runs struct {
+	mu sync.Mutex
+	n  int
+}
+
+// Enter counts one more run, from before its first agent process to after
+// its last, and returns what counts it out again. It waits for a
+// KillLeftovers under way, so a new run starts nothing that one would kill.
+func (r *Runs) Enter() (leave func()) {
+	if r == nil {
+		return func() {}
+	}
+	r.mu.Lock()
+	r.n++
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		r.n--
+		r.mu.Unlock()
+	}
 }
 
 // KillLeftovers kills what a process started with SysProcAttr(cred) left
-// once it's done: every process of the agent uid, even setsid ones, as only
-// one run is active (SPEC §8.2). The daemon's own uid (tests) gets just the
-// group, pgid.
-func KillLeftovers(cred *syscall.Credential, pgid int) error {
+// once it's done. When no other run is counted, that is every process of
+// the agent uid, even setsid ones. While another run is counted it is just
+// the group, pgid, and what escaped the group goes when a run next ends
+// alone. The daemon's own uid (tests) gets just the group too.
+func (r *Runs) KillLeftovers(cred *syscall.Credential, pgid int) error {
 	if cred == nil || cred.Uid == uint32(os.Getuid()) {
+		return KillGroup(cred, pgid)
+	}
+	if r == nil {
+		return KillAll(cred)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.others() {
 		return KillGroup(cred, pgid)
 	}
 	return KillAll(cred)
 }
+
+// others reports whether a run besides the caller's is counted; r.mu is held.
+func (r *Runs) others() bool { return r.n > 1 }
 
 // KillAll kills every process of cred's uid, even setsid ones. It refuses a
 // nil cred or the daemon's own uid, whose processes include the daemon.

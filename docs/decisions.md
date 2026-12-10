@@ -286,3 +286,23 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      Only a shadow run takes the flag; the daemon itself reads the default branch only, since what is merged there was reviewed.
 112. **A read that GitHub answers with 502, 503 or 504 is tried again**, after 1, 3 and 8 seconds, and so is the minting of an installation token.
      The owner's shadow runs stopped twice at startup on such answers. A write is never sent twice.
+
+## After the first hours of the live run
+
+113. **A run that ends kills every agent process only when no other run is under way** (`agent.Runs`).
+     v1 had one run at a time, so the kill was safe; v2's two loops overlap, and each turn that ended killed the build beside it, and the other way round.
+     On the live run that failed eight build passes, made #1385 give up after five, and failed the removal of six checkouts.
+     One run at a time would also fix it, but a turn would then wait for a whole build, which the two loops exist to avoid.
+     The cost: a process that left its run's group lives until a run next ends alone.
+114. **A check run's `details_url` is sent only when it is set.**
+     GitHub refuses an empty one with a 422, and the in-memory GitHub accepted it, so no test saw it. The in-memory GitHub now refuses it too.
+115. **A step of the daemon's own that fails after the implementer's run counts as a pass that didn't pass.**
+     The error used to end the work pass. The next pass then ran the implementer and the verifier again, with no count and nothing on the issue, and no other leaf was built meanwhile: #1383 went round eleven times in an hour on decision 114's fault.
+     The comment names the step and not the cause, since an error's text isn't written for a public thread.
+116. **The verifier's follow-ups are filed after the node is saved at Review**, and a failure to file one is logged, not tried again.
+     Filing them before the check meant every repeated pass filed them again, worded anew, so the match on the title didn't catch them: #1396 and #1397 are one follow-up.
+     The cost: a follow-up is lost if GitHub refuses it, which the log shows.
+117. **`OpenPR` looks for the leaf's open pull request before it opens one.**
+     A read is tried again on a 5xx and an opening isn't; GitHub answered two repeated openings on #1383 with a 500.
+118. **A failed build or verifier run logs its cause.**
+     The comment says only that the run failed, and the log said nothing, so the eight killed runs left no trace of why.

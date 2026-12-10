@@ -122,9 +122,12 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 	}
 	proxy := fmt.Sprintf("http://127.0.0.1:%d", proxyPort)
 	ws := &workspace.Workspace{Bare: d.clone.Dir(), RunsDir: filepath.Join(workDir, "runs"), ContextDir: runDir, Credential: uid}
+	// The two loops' runs overlap, and all are agent's processes: the
+	// count keeps one run's cleanup from killing the other's.
+	agentRuns := &agent.Runs{}
 	d.bench = &bench.Bench{
-		Repo: d.clone, Token: client.Token, Workspace: ws, AppSlug: slug, BundleDir: stateDir,
-		Runner: &agent.Runner{Claude: claudePath, StateDir: stateDir, Credential: uid},
+		Repo: d.clone, Token: client.Token, Workspace: ws, AppSlug: slug, BundleDir: stateDir, Runs: agentRuns,
+		Runner: &agent.Runner{Claude: claudePath, StateDir: stateDir, Credential: uid, Runs: agentRuns},
 		Env:    agent.Env(cred, proxy, agentHome),
 		Config: d.config, Now: client.Now,
 	}
@@ -146,7 +149,7 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 	// The verify commands run as agent, through the egress proxy, with no
 	// credential, under verify.command_timeout as the config gives it when
 	// each command starts.
-	d.bench.Commands = &verify.Commands{Workspace: ws, Credential: uid, Proxy: proxy, Timeout: func() time.Duration {
+	d.bench.Commands = &verify.Commands{Workspace: ws, Credential: uid, Proxy: proxy, Runs: agentRuns, Timeout: func() time.Duration {
 		if cfg, err := d.config(context.WithoutCancel(ctx)); err == nil {
 			return cfg.Verify.CommandTimeout
 		}

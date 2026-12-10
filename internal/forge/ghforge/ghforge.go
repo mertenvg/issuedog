@@ -238,7 +238,18 @@ func (f *Forge) BlockersOpen(ctx context.Context, number int) (bool, error) {
 
 // OpenPR opens the pull request, or returns the open one that head has
 // into base already, as after a crash between opening it and recording it.
+// It looks for that one first, so a pass that is tried again reads, which
+// is tried again on GitHub's 5xx, where opening isn't.
 func (f *Forge) OpenPR(ctx context.Context, head, base, title, body string) (int, error) {
+	have, err := f.Client.PullRequestsByHead(ctx, f.Owner, f.Repo, head)
+	if err != nil {
+		return 0, err
+	}
+	for _, p := range have {
+		if p.State == "open" && p.Base == base {
+			return p.Number, f.EditPR(ctx, p.Number, title, body)
+		}
+	}
 	pr, err := f.Client.CreatePullRequest(ctx, f.Owner, f.Repo, github.NewPullRequest{Title: title, Head: head, Base: base, Body: body})
 	if err == nil {
 		return pr.Number, nil

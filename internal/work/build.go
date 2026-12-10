@@ -13,6 +13,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/node"
 	"github.com/mertenvg/issuedog/internal/verify"
+	"github.com/mertenvg/logr/v2"
 )
 
 // build is one build pass on a leaf, under the node's lock: implement,
@@ -82,7 +83,10 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 		return err
 	}
 	if err != nil {
-		return l.fail(ctx, n, set, "The build run failed or returned something I couldn't read.")
+		// The cause goes to the log: it may hold what a public comment
+		// mustn't, and the comment alone tells nobody why.
+		logr.Errorf("work pass: #%d: the build run failed: %v", n.Number, err)
+		return l.fail(ctx, n, set, "The build run failed or returned something I couldn't read. The daemon's log has the cause.")
 	}
 	var report Report
 	if err := parse(raw, BuildSchema, &report); err != nil {
@@ -101,7 +105,7 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 	}
 	if head != tip {
 		if err := l.Bench.Push(ctx, head, branch, old); err != nil {
-			return fmt.Errorf("push %s: %w", branch, err)
+			return l.broke(ctx, n, set, "push the branch", fmt.Errorf("push %s: %w", branch, err))
 		}
 	}
 
@@ -111,7 +115,7 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 		return err
 	}
 	if err != nil {
-		return fmt.Errorf("verify commands: %w", err)
+		return l.broke(ctx, n, set, "run the verify commands", fmt.Errorf("verify commands: %w", err))
 	}
 	failed := failures(results)
 	if len(failed) > 0 {
@@ -130,13 +134,39 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 		err = parse(raw, VerifySchema, &verdict)
 	}
 	if err != nil {
-		return l.fail(ctx, n, set, "The verifier run failed or returned something I couldn't read.")
+		logr.Errorf("work pass: #%d: the verifier run failed: %v", n.Number, err)
+		return l.fail(ctx, n, set, "The verifier run failed or returned something I couldn't read. The daemon's log has the cause.")
 	}
 	if blocking := verdict.Blocking(); len(blocking) > 0 {
 		return l.fail(ctx, n, set, "The verifier found:\n\n- "+strings.Join(blocking, "\n- "))
 	}
 
-	return l.open(ctx, n, nodes, set, base, head, branch, report, verdict)
+	if err := l.open(ctx, n, set, base, head, branch, report); err != nil {
+		return l.broke(ctx, n, set, "open the pull request and post its check", err)
+	}
+	// The follow-ups come last, after the record says the leaf is in
+	// review: a failure here is logged and the pass isn't run again, which
+	// would have the verifier word them anew and file them twice.
+	if err := l.followUps(ctx, n, nodes, verdict.Followups); err != nil {
+		logr.Errorf("work pass: #%d: %v", n.Number, err)
+	}
+	return nil
+}
+
+// broke records a pass that the daemon itself couldn't finish, after the
+// implementer's run: a step of its own failed, as when GitHub refuses a
+// write. It counts as a failed pass, so the leaf is tried MaxAttempts times
+// and then a human is asked, where returning the error would run the
+// implementer and the verifier again on every pass, for ever, and hold
+// every other leaf back. The cause goes to the log, not the comment, as it
+// may hold what a public comment mustn't. A stop or the usage limit is
+// passed on as it is.
+func (l *Loop) broke(ctx context.Context, n *node.Node, set Settings, step string, err error) error {
+	if stop, herr := halted(ctx, err); stop {
+		return herr
+	}
+	logr.Errorf("work pass: #%d: %v", n.Number, err)
+	return l.fail(ctx, n, set, "The work was done, but I couldn't "+step+". That is a fault on my side or GitHub's, not in the change. The daemon's log has the cause.")
 }
 
 // reviewText is what humans said on the leaf's pull request, oldest first,
@@ -349,9 +379,9 @@ func (l *Loop) save(ctx context.Context, n *node.Node) error {
 }
 
 // open opens the leaf's pull request, or updates the one it has, assigns it
-// to the people who can approve it, files the verifier's follow-ups, and
-// moves the node to Review (docs/merging.md, The pull request).
-func (l *Loop) open(ctx context.Context, n *node.Node, nodes map[int]*node.Node, set Settings, base, head, branch string, report Report, verdict Verdict) error {
+// to the people who can approve it, posts the check, and moves the node to
+// Review (docs/merging.md, The pull request).
+func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head, branch string, report Report) error {
 	rec := &n.Summary.Record
 	title := n.Summary.Agreement.PRTitle
 	body := PRBody(n, report, set.Commands)
@@ -394,9 +424,6 @@ func (l *Loop) open(ctx context.Context, n *node.Node, nodes map[int]*node.Node,
 		if err := l.Forge.Assign(ctx, rec.PR, approvers, nil); err != nil {
 			return fmt.Errorf("assign the pull request: %w", err)
 		}
-	}
-	if err := l.followUps(ctx, n, nodes, verdict.Followups); err != nil {
-		return err
 	}
 	if err := l.Forge.Passed(ctx, head, "The verify commands and the verifier's review passed."); err != nil {
 		return fmt.Errorf("post the check: %w", err)
