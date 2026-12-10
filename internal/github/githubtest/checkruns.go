@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	gogithub "github.com/google/go-github/v92/github"
 )
@@ -163,7 +164,7 @@ func (f *Fake) createCheckRun(c *call) (int, any) {
 	var req struct {
 		Name       string                   `json:"name"`
 		HeadSHA    string                   `json:"head_sha"`
-		DetailsURL string                   `json:"details_url"`
+		DetailsURL *string                  `json:"details_url"`
 		ExternalID string                   `json:"external_id"`
 		Status     string                   `json:"status"`
 		Conclusion string                   `json:"conclusion"`
@@ -174,6 +175,15 @@ func (f *Fake) createCheckRun(c *call) (int, any) {
 	}
 	if req.Name == "" || req.HeadSHA == "" {
 		return http.StatusUnprocessableEntity, message("Validation Failed: a check run needs a name and a head_sha")
+	}
+	// As on GitHub, a details_url that is sent must be a web address: an
+	// empty one is refused, and one that isn't sent is fine.
+	details := ""
+	if req.DetailsURL != nil {
+		details = *req.DetailsURL
+		if !strings.HasPrefix(details, "http://") && !strings.HasPrefix(details, "https://") {
+			return http.StatusUnprocessableEntity, message("Validation Failed: details_url must use the http or https scheme")
+		}
 	}
 	if !checkRunSHA.MatchString(req.HeadSHA) {
 		return http.StatusUnprocessableEntity, message(fmt.Sprintf("Validation Failed: head_sha %q is not a full commit SHA", req.HeadSHA))
@@ -206,7 +216,7 @@ func (f *Fake) createCheckRun(c *call) (int, any) {
 	}
 	now := f.tick()
 	run := &checkRun{headSHA: req.HeadSHA, name: req.Name, status: req.Status, conclusion: req.Conclusion,
-		title: req.Output.GetTitle(), summary: req.Output.GetSummary(), detailsURL: req.DetailsURL, externalID: req.ExternalID,
+		title: req.Output.GetTitle(), summary: req.Output.GetSummary(), detailsURL: details, externalID: req.ExternalID,
 		appID: AppID, appSlug: f.slug, startedAt: now}
 	if run.status == "completed" {
 		run.completedAt = now

@@ -39,6 +39,9 @@ type Bench struct {
 	Runner    *agent.Runner
 	Commands  *verify.Commands
 	Gate      *agent.Gate
+	// Runs counts the runs under way, so one loop's run ending doesn't
+	// kill the other loop's. The Runner and the Commands share it.
+	Runs *agent.Runs
 	// Env is the agent's whole environment (agent.Env).
 	Env     []string
 	AppSlug string
@@ -148,6 +151,7 @@ func (b *Bench) Check(ctx context.Context, id, head string, cmds []string) ([]ve
 	if len(cmds) == 0 {
 		return nil, nil
 	}
+	defer b.Runs.Enter()()
 	return b.Commands.Run(ctx, id, head, cmds)
 }
 
@@ -191,6 +195,9 @@ func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string,
 	if !open {
 		return nil, "", fmt.Errorf("%w: runs wait until %s", errLimit, until.Format(time.RFC3339))
 	}
+	// Counted from before the checkout is made to after it is removed:
+	// both are agent processes, which a run ending alone would kill.
+	defer b.Runs.Enter()()
 	cfg, err := b.Config(ctx)
 	if err != nil {
 		return nil, "", err
