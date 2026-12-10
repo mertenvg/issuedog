@@ -1,0 +1,69 @@
+# Running the daemon
+
+One daemon serves one repo.
+It runs in the image the `Dockerfile` builds, as the `issuedog` user, and runs Claude and the verify commands as the `agent` user, behind a firewall and an egress proxy.
+
+## What the daemon needs
+
+| Setting | Meaning |
+|---|---|
+| `ISSUEDOG_REPO` | The repo, as `owner/name` |
+| `ISSUEDOG_APP_ID`, `ISSUEDOG_INSTALLATION_ID` | The GitHub App and its installation on the repo's owner |
+| `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` | Claude's credential; exactly one |
+| `/state/app-key.pem` | The App's private key, stored once with `issuedog key import < app-key.pem` |
+
+The key and the token are never written to a checkout and never reach a run's environment, except Claude's credential, which a run of Claude needs.
+
+## Startup
+
+The daemon stops with an error when a step fails:
+
+1. It reads the settings and the App's key.
+2. It reads the App's name and the repo's default branch from GitHub.
+3. It clones the repo, or fetches into the clone it has.
+4. It reads `.issuedog/config.yaml` from the default branch, and CODEOWNERS from the base branch.
+5. It checks the rules on `issuedog/*` branches.
+6. It removes what a crashed run left behind.
+7. It starts the firewall and the egress proxy, which allows the hosts in `network.allow`.
+
+Then it runs two loops until it gets SIGINT or SIGTERM:
+
+- the conversation loop, which also runs the merge queue after each pass;
+- the work loop.
+
+A loop that found nothing to do sleeps for `loop.idle_sleep`.
+A change to `network.allow` or `usage_limit.pattern` takes effect on a restart; every other key is read again on each pass.
+
+## Rate limits
+
+Each pass lists the open issues in one request.
+A thread is read again only when its issue's `updated_at` moved, or the daemon wrote to it.
+Reactions don't move `updated_at`, so the daemon asks for them on every pass; GitHub answers an unchanged list without counting it against the rate limit.
+
+## GitHub setup
+
+1. **The App** needs these repository permissions: Contents, Issues, Pull requests and Checks read and write, and Metadata read.
+   With CODEOWNERS teams it also needs the organization permission Members read.
+   It needs no admin permission.
+2. **CODEOWNERS** names who may approve which files.
+   The App is never a code owner.
+3. **A ruleset on the base branch** should:
+   - require a pull request with a code owner's approval;
+   - not dismiss approvals when new commits are pushed, or a clean update by the daemon would lose them ([merging.md](merging.md));
+   - require the `issuedog/verify` check, with the App as its source, so nothing merges that the daemon didn't verify;
+   - allow squash merges only, and block force pushes.
+   The App is not on its bypass list: GitHub itself refuses a merge that lacks the approval.
+4. **A ruleset on `issuedog/*`**, with the App and the repo admins on its bypass list, must restrict creations, restrict deletions and block force pushes.
+   The daemon won't start without those three rules.
+   So only the daemon creates and deletes its branches, and nobody rewrites them.
+5. **Labels.**
+   The `node:*` labels need no setup: GitHub creates each one the first time the daemon adds it.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `issuedog` | Runs the daemon |
+| `issuedog -version` | Prints the version |
+| `issuedog key import [-path file]` | Stores the App's key from stdin |
+| `issuedog key check [-path file]` | Checks that the stored key is usable |

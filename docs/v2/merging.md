@@ -41,7 +41,7 @@ When the next pull request to merge is behind the base branch, the daemon merges
 
 - If the merge is clean, the approval stands.
   The daemon made the merge itself, mechanically, so it records the merge commit as the commit the approval covers.
-  The work loop then runs the verify commands on the new head; the verifier doesn't run again, since the change is the one it saw.
+  The work loop then runs the verify commands on the new head, and posts the `issuedog/verify` check on it when they pass; the verifier doesn't run again, since the change is the one it saw.
 - If the merge conflicts, the node moves back to Build, and the implementer resolves the conflict.
   The result needs approval again, because the approval no longer covers what changed.
 - If anyone else pushes to the branch after the approval, the approval no longer covers the head, and the daemon says so on the pull request.

@@ -1,0 +1,224 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/mertenvg/logr/v2"
+
+	"github.com/mertenvg/issuedog/internal/agent"
+	"github.com/mertenvg/issuedog/internal/authority"
+	"github.com/mertenvg/issuedog/internal/bench"
+	"github.com/mertenvg/issuedog/internal/config"
+	"github.com/mertenvg/issuedog/internal/converse"
+	"github.com/mertenvg/issuedog/internal/forge"
+	"github.com/mertenvg/issuedog/internal/forge/ghforge"
+	"github.com/mertenvg/issuedog/internal/github"
+	"github.com/mertenvg/issuedog/internal/mergequeue"
+	"github.com/mertenvg/issuedog/internal/nodelock"
+	"github.com/mertenvg/issuedog/internal/repo"
+	"github.com/mertenvg/issuedog/internal/verify"
+	"github.com/mertenvg/issuedog/internal/work"
+	"github.com/mertenvg/issuedog/internal/workspace"
+)
+
+// daemon is the running program: the conversation loop with the merge
+// queue, and the work loop, each in its own goroutine, sharing the per-node
+// locks (docs/v2/README.md).
+type daemon struct {
+	clone         *repo.Repo
+	defaultBranch string
+	access        authority.GitHub
+	// allow is network.allow as of startup.
+	allow []string
+
+	bench *bench.Bench
+	talk  *converse.Loop
+	queue *mergequeue.Queue
+	work  *work.Loop
+}
+
+// config reads the config from the repo's default branch, as of the last
+// sync. base_branch defaults to that branch.
+func (d *daemon) config(ctx context.Context) (*config.Config, error) {
+	cfg, err := config.Load(ctx, repo.On{Repo: d.clone, Branch: d.defaultBranch})
+	if err != nil {
+		return nil, err
+	}
+	if cfg.BaseBranch == "" {
+		cfg.BaseBranch = d.defaultBranch
+	}
+	return cfg, nil
+}
+
+// roster reads who may do what, from CODEOWNERS on the base branch and the
+// repo's permissions. It is read again for every pass, so a change takes
+// effect on the next one.
+func (d *daemon) roster(ctx context.Context) (*authority.Roster, error) {
+	cfg, err := d.config(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return authority.Load(ctx, repo.On{Repo: d.clone, Branch: cfg.BaseBranch}, d.access)
+}
+
+// startDaemon runs the startup steps after the key check: the client, the
+// App's slug, the bare clone, synced, the config, the branch rules, and what
+// a crash left in the run dirs. It returns the daemon, ready to run.
+func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred) (*daemon, error) {
+	client, err := github.New(github.Config{AppID: set.appID, InstallationID: set.installationID, Key: key, BaseURL: apiURL})
+	if err != nil {
+		return nil, fmt.Errorf("creating the GitHub client: %w", err)
+	}
+	slug, err := client.AppSlug(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reading the App's slug: %w", err)
+	}
+	ghRepo, _, err := client.Repositories.Get(ctx, set.owner, set.name)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s/%s: %w", set.owner, set.name, err)
+	}
+	d := &daemon{
+		clone:         repo.New(gitRemote(set.owner, set.name), filepath.Join(workDir, set.name+".git")),
+		defaultBranch: ghRepo.GetDefaultBranch(),
+		access:        authority.GitHub{API: client.Client, Owner: set.owner, Repo: set.name},
+	}
+	if d.defaultBranch == "" {
+		return nil, fmt.Errorf("%s/%s has no default branch", set.owner, set.name)
+	}
+	uid, err := agentCredential(agentUser)
+	if err != nil {
+		return nil, fmt.Errorf("looking up %s: %w", agentUser, err)
+	}
+	proxy := fmt.Sprintf("http://127.0.0.1:%d", proxyPort)
+	ws := &workspace.Workspace{Bare: d.clone.Dir(), RunsDir: filepath.Join(workDir, "runs"), ContextDir: runDir, Credential: uid}
+	d.bench = &bench.Bench{
+		Repo: d.clone, Token: client.Token, Workspace: ws, AppSlug: slug, BundleDir: stateDir,
+		Runner: &agent.Runner{Claude: claudePath, StateDir: stateDir, Credential: uid},
+		Env:    agent.Env(cred, proxy, agentHome),
+		Config: d.config, Now: client.Now,
+	}
+	if err := d.bench.Sync(ctx); err != nil {
+		return nil, fmt.Errorf("syncing the clone: %w", err)
+	}
+	cfg, err := d.config(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("loading the config from %s: %w", d.defaultBranch, err)
+	}
+	if _, err := d.roster(ctx); err != nil {
+		return nil, fmt.Errorf("reading who may approve: %w", err)
+	}
+	// usage_limit.pattern is read once, so a change takes effect on restart.
+	if d.bench.Gate, err = agent.NewGate(cfg.UsageLimit.Pattern); err != nil {
+		return nil, fmt.Errorf("the usage-limit gate: %w", err)
+	}
+	d.allow = cfg.Network.Allow
+	// The verify commands run as agent, through the egress proxy, with no
+	// credential, under verify.command_timeout as the config gives it when
+	// each command starts.
+	d.bench.Commands = &verify.Commands{Workspace: ws, Credential: uid, Proxy: proxy, Timeout: func() time.Duration {
+		if cfg, err := d.config(context.WithoutCancel(ctx)); err == nil {
+			return cfg.Verify.CommandTimeout
+		}
+		return cfg.Verify.CommandTimeout
+	}}
+	if err := checkBranchRules(ctx, client, set.owner, set.name); err != nil {
+		return nil, fmt.Errorf("checking the issuedog branches ruleset: %w", err)
+	}
+	if err := ws.Sweep(ctx, ""); err != nil {
+		return nil, fmt.Errorf("removing what earlier runs left: %w", err)
+	}
+
+	var f forge.Forge = &ghforge.Forge{Client: client, Owner: set.owner, Repo: set.name}
+	locks := &nodelock.Locks{}
+	d.talk = &converse.Loop{Forge: f, Asker: d.bench, AppSlug: slug, Locks: locks, MaxAttempts: int(cfg.Loop.MaxAttempts),
+		Roles: func(ctx context.Context) (converse.Roles, error) { return d.roster(ctx) }}
+	d.queue = &mergequeue.Queue{Forge: f, Git: d.bench, AppSlug: slug, Locks: locks,
+		Roles: func(ctx context.Context) (mergequeue.Roles, error) { return d.roster(ctx) },
+		BaseBranch: func(ctx context.Context) (string, error) {
+			cfg, err := d.config(ctx)
+			if err != nil {
+				return "", err
+			}
+			return cfg.BaseBranch, nil
+		}}
+	var runs atomic.Int64
+	d.work = &work.Loop{Forge: f, Bench: d.bench, AppSlug: slug, Locks: locks,
+		Roles: func(ctx context.Context) (work.Roles, error) { return d.roster(ctx) },
+		Settings: func(ctx context.Context) (work.Settings, error) {
+			cfg, err := d.config(ctx)
+			if err != nil {
+				return work.Settings{}, err
+			}
+			return work.Settings{BaseBranch: cfg.BaseBranch, Commands: cfg.Verify.Commands, MaxAttempts: int(cfg.Loop.MaxAttempts)}, nil
+		},
+		NewID: func() string {
+			return fmt.Sprintf("%s-%d", client.Now().UTC().Format("20060102T150405"), runs.Add(1))
+		}}
+	logr.Infof("running as %s[bot] on %s/%s, with pull requests into %s", slug, set.owner, set.name, cfg.BaseBranch)
+	return d, nil
+}
+
+// run runs both loops until ctx is done.
+func (d *daemon) run(ctx context.Context) {
+	var wg sync.WaitGroup
+	wg.Go(func() { d.loop(ctx, "conversation", d.talkPass) })
+	wg.Go(func() { d.loop(ctx, "work", d.workPass) })
+	wg.Wait()
+}
+
+// loop makes passes until ctx is done. After a pass that did nothing, or
+// failed, it sleeps for loop.idle_sleep; after one that did something it
+// goes straight on, as there may be more to do.
+func (d *daemon) loop(ctx context.Context, name string, pass func(context.Context) (bool, error)) {
+	for ctx.Err() == nil {
+		busy, err := pass(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case errors.Is(err, converse.ErrUsageLimit), errors.Is(err, work.ErrUsageLimit):
+			logr.Warnf("%s loop: %v", name, err)
+			busy = false
+		case err != nil:
+			logr.Errorf("%s loop: %v", name, err)
+			busy = false
+		}
+		if busy {
+			continue
+		}
+		idle := time.Minute
+		if cfg, err := d.config(ctx); err == nil {
+			idle = cfg.Loop.IdleSleep
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(idle):
+		}
+	}
+}
+
+// talkPass is one pass of the conversation loop, then one of the merge
+// queue. The merge queue makes no runs of Claude, so it shares the
+// goroutine and never waits behind a build.
+func (d *daemon) talkPass(ctx context.Context) (bool, error) {
+	if err := d.bench.Sync(ctx); err != nil {
+		return false, fmt.Errorf("sync: %w", err)
+	}
+	cfg, err := d.config(ctx)
+	if err != nil {
+		return false, err
+	}
+	d.talk.MaxAttempts = int(cfg.Loop.MaxAttempts)
+	acted, talkErr := d.talk.Pass(ctx)
+	merged, mergeErr := d.queue.Pass(ctx)
+	return acted > 0 || merged, errors.Join(talkErr, mergeErr)
+}
+
+func (d *daemon) workPass(ctx context.Context) (bool, error) {
+	return d.work.Pass(ctx)
+}

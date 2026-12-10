@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -190,6 +191,7 @@ func TestBuildPassesAndOpensThePullRequest(t *testing.T) {
 	is.Equal(t, node.Review, r.Step)
 	is.Equal(t, 1, r.Attempt)
 	is.Equal(t, "m1+1", r.Passed)
+	is.Equal(t, []string{"m1+1"}, w.f.Checks, "the check a ruleset can require")
 	is.Equal(t, []string{"issuedog/2-add-sign-in=m1+1"}, w.b.pushes)
 	is.Equal(t, []string{"node:review"}, w.f.Issue(n).Labels)
 
@@ -404,6 +406,7 @@ func TestRecheckAfterAnUpdateAndReviewTextOnARebuild(t *testing.T) {
 	runs := len(w.b.runs)
 	is.True(t, w.pass())
 	is.Equal(t, "m2+x", w.rec(n).Passed)
+	is.True(t, slices.Contains(w.f.Checks, "m2+x"))
 	is.Len(t, runs, w.b.runs, "no implementer and no verifier")
 	is.False(t, w.pass())
 
