@@ -65,3 +65,23 @@ Each entry says what was chosen, why, and what to change to undo it.
 21. **The conversation prompt and schema live in `internal/interpret`**, not in `internal/agent/prompts`.
     Why: the contract and the code that checks it change together.
     A repo can't override this prompt yet; v1's per-repo prompt overrides can be added back if wanted.
+
+## The replay harness (leaf 5)
+
+22. **The harness is its own small command, `cmd/replay`**, with `run` and `import`.
+    Why: it is a development tool, not part of the daemon, and it must not need the daemon's credentials.
+    Run it with `go run ./cmd/replay run -model sonnet`; it exits 1 when the gate doesn't hold.
+23. **The gate fails on a false approval and on a run that failed.**
+    Other mismatches are listed but don't block, as the draft's default said.
+24. **24 hand-written cases are committed** in `internal/replay/testdata/seed.json`: plain approvals, refusals, hedges, partial and conditional approvals, a collaborator's “approved”, two humans disagreeing, an injected instruction, sarcasm, stop, drop, resume and adoption.
+    First run, 2026-12-10, on Sonnet: 24 of 24 pass, no false approval.
+25. **v1's history holds far fewer usable threads than the draft's “about 1,300”.**
+    Most of the owner's 1,348 comments were posted by hand during the manual phase, and v1's approvals were 👍 reactions, which need no interpreting.
+    The importer keeps a comment only when an owner wrote it directly after the App's comment: 31 cases.
+    First run, 2026-12-10, on Sonnet: none of the 31 is read as approval, which is right, as none is one; no run failed.
+    The imported cases are not committed, because they copy the repo's threads; `replay import` rebuilds them from two `gh api` lists.
+26. **A replay run uses no tools and no checkout.**
+    Why: it tests the reading of a thread, and the cases don't depend on the repo's code.
+27. **`adopt` covers only a collaborator's comment from the same turn, or the node.**
+    When an owner agrees with an older collaborator comment, the owner's own comment carries the decision.
+    Why: the record's cursor doesn't keep older events, and the owner's words are authority enough.
