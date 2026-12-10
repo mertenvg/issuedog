@@ -62,7 +62,7 @@ A pull request can merge when all of these hold:
 - its branch holds the base branch's tip;
 - the verify commands passed on its head;
 - GitHub accepts the merge, which includes the repo's required checks.
-- the leaf isn't stopped, and its pull request still targets the base branch.
+- the leaf isn't stopped, and its pull request still targets the base branch ([A pull request that targets another branch](#a-pull-request-that-targets-another-branch)).
 
 The daemon reads the leaf's record once more just before it merges, so a stop written during the pass wins.
 A review that was dismissed leaves its author with no review that counts.
@@ -83,6 +83,22 @@ The daemon squash-merges, with the pull request's title as the commit's subject.
   On any other base branch the daemon closes the leaf itself.
 - The daemon deletes the leaf's branch.
 - A pull request that a human merged by hand is finished the same way.
+
+## A pull request that targets another branch
+
+Someone can change a leaf's pull request to target another branch than the base branch.
+Merged there, the leaf's change wouldn't reach the base branch, so the daemon doesn't merge it.
+
+The first pass that finds the leaf's open pull request targeting another branch says so, once:
+
+- it assigns the repo's owners and records them in `asked`;
+- it posts one comment on the issue, not on the pull request, that names the pull request and both branches and says to change the pull request's base back to the base branch;
+- it sets `stalled=retargeted` in the record, so later passes on the same cause write nothing.
+
+The first pass that finds the pull request targeting the base branch again, or closed without merging, clears `stalled` and unassigns the people in `asked` who are still assigned, and nobody else.
+On that same pass the leaf goes on as before: a retargeted pull request is reviewed and can merge, and a closed one is left to a turn.
+A pull request merged into another branch stays stalled, and its leaf isn't finished, since its change isn't on the base branch.
+The merge queue changes `stalled` only when it says `retargeted`.
 
 ## A dropped leaf
 
