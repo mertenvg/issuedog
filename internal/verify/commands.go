@@ -35,6 +35,7 @@ type Commands struct {
 	Credential *syscall.Credential  // agent's; nil (tests only) runs as the daemon
 	Proxy      string               // the egress proxy's URL
 	Timeout    func() time.Duration // verify.command_timeout, read as each command starts
+	Runs       *agent.Runs          // the runs that overlap this one, which its cleanup spares; nil when none can
 
 	waitDelay time.Duration // bounds the wait for a command's output pipes; 0 (all but tests) uses agent.DefaultWaitDelay
 }
@@ -102,7 +103,7 @@ var errCommandTimeout = errors.New("command timed out")
 
 // run runs one command through /bin/sh in dir, as c.Credential, in its own
 // process group, which is killed when the timeout passes. Once it's done,
-// every agent process is killed (agent.KillLeftovers), as after a claude run.
+// what it left is killed (agent.Runs.KillLeftovers), as after a claude run.
 func (c *Commands) run(ctx context.Context, dir string, env []string, command string) (CommandResult, error) {
 	timeout := c.Timeout()
 	cmdCtx, cancel := context.WithTimeoutCause(ctx, timeout, errCommandTimeout)
@@ -122,7 +123,7 @@ func (c *Commands) run(ctx context.Context, dir string, env []string, command st
 		return CommandResult{}, fmt.Errorf("starting %q: %w", command, err)
 	}
 	waitErr := cmd.Wait()
-	if err := agent.KillLeftovers(c.Credential, cmd.Process.Pid); err != nil {
+	if err := c.Runs.KillLeftovers(c.Credential, cmd.Process.Pid); err != nil {
 		return CommandResult{}, fmt.Errorf("after %q: %w", command, err)
 	}
 	if err := ctx.Err(); err != nil {

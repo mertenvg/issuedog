@@ -91,8 +91,13 @@ func (c *Client) VerifyChecks(ctx context.Context, owner, repo, sha string) ([]C
 // CheckRuns first.
 func (c *Client) PostCheck(ctx context.Context, owner, repo, name string, run NewCheckRun) (CheckRun, error) {
 	opts := gogithub.CreateCheckRunOptions{
-		Name: name, HeadSHA: run.HeadSHA, DetailsURL: &run.DetailsURL, Status: new("completed"), Conclusion: &run.Conclusion,
+		Name: name, HeadSHA: run.HeadSHA, Status: new("completed"), Conclusion: &run.Conclusion,
 		Output: &gogithub.CheckRunOutput{Title: &run.Title, Summary: &run.Summary},
+	}
+	// GitHub refuses an empty details_url (422), so one that isn't set
+	// isn't sent.
+	if run.DetailsURL != "" {
+		opts.DetailsURL = &run.DetailsURL
 	}
 	if run.ExternalID != "" {
 		opts.ExternalID = &run.ExternalID

@@ -44,6 +44,17 @@ It records the commit that passed, and posts the `issuedog/verify` check on it, 
 The node moves to Review.
 [merging.md](merging.md) says what the pull request looks like and how it merges.
 
+A step of the daemon's own can fail after the implementer's run: pushing the branch, running the verify commands, opening the pull request or posting the check.
+That counts as a pass that didn't pass, with a comment that says which step failed, so it ends in the same question after `loop.max_attempts` passes.
+The cause is in the daemon's log, not in the comment.
+The verifier's follow-ups are filed last, once the node is in Review, so a pass that is tried again doesn't file them twice.
+
+## Runs that overlap
+
+A conversation turn and a build or a verify run can be under way at the same time, all as the agent user.
+When a run ends alone, the daemon kills every process of the agent user, so nothing a run started outlives it.
+When another run is under way, it kills only the ended run's own process group, and what escaped that group is killed when a run next ends alone.
+
 ## Changes during work
 
 - A revision to the node that is being built waits until the build pass ends.
