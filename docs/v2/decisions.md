@@ -36,3 +36,17 @@ Each entry says what was chosen, why, and what to change to undo it.
     Why: writing a second summary over a damaged one would lose the agreement silently.
 12. **An event's ID is a letter plus GitHub's own ID** (`c` comment, `r` reaction, `b` body, `v` review, `l` review comment, `s` sub-issue, `p` pull request).
     Why: short enough to list in the record's cursor.
+
+## Roles and authority (leaf 3)
+
+13. **A plan's path may be a glob, and it is matched against CODEOWNERS through a stand-in file path**: each wildcard segment becomes a plain name, so `internal/auth/**` is checked as `internal/auth/_`.
+    Why: CODEOWNERS matches file paths, and a plan names areas before any file is changed.
+    A pull request is checked against its real changed files, so the stand-in only decides who may approve a plan.
+14. **Before a plan names any path, any codeowner may steer or approve.**
+    Why: there is nothing to match yet, and the plan that follows needs its own approval anyway.
+15. **A user with write access who isn't in CODEOWNERS is a collaborator**, even on a repo without a CODEOWNERS file.
+    Why: the owner's rule is that only owners and codeowners approve.
+    v1 trusted every writer on a repo without CODEOWNERS; v2 doesn't.
+16. **`internal/authority` is new and doesn't reuse `internal/trust`.**
+    Why: v1's package answers one yes/no question about the owners of the CODEOWNERS file itself; v2 needs four roles and per-path matching.
+    `internal/trust` is removed with v1's daemon.
