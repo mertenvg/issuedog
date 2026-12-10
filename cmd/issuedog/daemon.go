@@ -18,6 +18,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/converse"
 	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/forge/ghforge"
+	"github.com/mertenvg/issuedog/internal/forge/shadow"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/mergequeue"
 	"github.com/mertenvg/issuedog/internal/nodelock"
@@ -36,6 +37,10 @@ type daemon struct {
 	access        authority.GitHub
 	// allow is network.allow as of startup.
 	allow []string
+
+	// shadow is a shadow run: the conversation loop alone, on a forge that
+	// writes nothing (docs/v2/running.md).
+	shadow bool
 
 	bench *bench.Bench
 	talk  *converse.Loop
@@ -67,10 +72,17 @@ func (d *daemon) roster(ctx context.Context) (*authority.Roster, error) {
 	return authority.Load(ctx, repo.On{Repo: d.clone, Branch: cfg.BaseBranch}, d.access)
 }
 
+// mode is how the daemon runs: for real, or as a shadow run, on every open
+// issue or only on those named.
+type mode struct {
+	shadow bool
+	issues []int
+}
+
 // startDaemon runs the startup steps after the key check: the client, the
 // App's slug, the bare clone, synced, the config, the branch rules, and what
 // a crash left in the run dirs. It returns the daemon, ready to run.
-func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred) (*daemon, error) {
+func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred, m mode) (*daemon, error) {
 	client, err := github.New(github.Config{AppID: set.appID, InstallationID: set.installationID, Key: key, BaseURL: apiURL})
 	if err != nil {
 		return nil, fmt.Errorf("creating the GitHub client: %w", err)
@@ -84,6 +96,7 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred)
 		return nil, fmt.Errorf("reading %s/%s: %w", set.owner, set.name, err)
 	}
 	d := &daemon{
+		shadow:        m.shadow,
 		clone:         repo.New(gitRemote(set.owner, set.name), filepath.Join(workDir, set.name+".git")),
 		defaultBranch: ghRepo.GetDefaultBranch(),
 		access:        authority.GitHub{API: client.Client, Owner: set.owner, Repo: set.name},
@@ -127,14 +140,21 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred)
 		}
 		return cfg.Verify.CommandTimeout
 	}}
-	if err := checkBranchRules(ctx, client, set.owner, set.name); err != nil {
-		return nil, fmt.Errorf("checking the issuedog branches ruleset: %w", err)
+	// A shadow run pushes nothing, so it needs no rules on its branches.
+	if !m.shadow {
+		if err := checkBranchRules(ctx, client, set.owner, set.name); err != nil {
+			return nil, fmt.Errorf("checking the issuedog branches ruleset: %w", err)
+		}
 	}
 	if err := ws.Sweep(ctx, ""); err != nil {
 		return nil, fmt.Errorf("removing what earlier runs left: %w", err)
 	}
 
 	var f forge.Forge = &ghforge.Forge{Client: client, Owner: set.owner, Repo: set.name}
+	if m.shadow {
+		f = &shadow.Forge{Real: f, AppSlug: slug, Only: m.issues}
+		logr.Infof("this is a shadow run: it writes nothing to GitHub, builds nothing and merges nothing, but each turn is a real run of Claude")
+	}
 	locks := &nodelock.Locks{}
 	d.talk = &converse.Loop{Forge: f, Asker: d.bench, AppSlug: slug, Locks: locks, MaxAttempts: int(cfg.Loop.MaxAttempts),
 		Roles: func(ctx context.Context) (converse.Roles, error) { return d.roster(ctx) }}
@@ -168,7 +188,9 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred)
 func (d *daemon) run(ctx context.Context) {
 	var wg sync.WaitGroup
 	wg.Go(func() { d.loop(ctx, "conversation", d.talkPass) })
-	wg.Go(func() { d.loop(ctx, "work", d.workPass) })
+	if !d.shadow {
+		wg.Go(func() { d.loop(ctx, "work", d.workPass) })
+	}
 	wg.Wait()
 }
 
@@ -215,6 +237,9 @@ func (d *daemon) talkPass(ctx context.Context) (bool, error) {
 	}
 	d.talk.MaxAttempts = int(cfg.Loop.MaxAttempts)
 	acted, talkErr := d.talk.Pass(ctx)
+	if d.shadow {
+		return acted > 0, talkErr
+	}
 	merged, mergeErr := d.queue.Pass(ctx)
 	return acted > 0 || merged, errors.Join(talkErr, mergeErr)
 }

@@ -34,6 +34,19 @@ Then it runs two loops until it gets SIGINT or SIGTERM:
 A loop that found nothing to do sleeps for `loop.idle_sleep`.
 A change to `network.allow` or `usage_limit.pattern` takes effect on a restart; every other key is read again on each pass.
 
+## A shadow run
+
+`issuedog -shadow` reads the repo and logs what the daemon would do, and writes nothing to GitHub.
+It is for looking at v2's decisions on a live repo before trusting it with one.
+
+- Only the conversation loop runs: nothing is built, pushed or merged.
+- Every comment, label, assignment, sub-issue and close it would make is logged, on a line that starts with `shadow: would`.
+- It remembers those writes until it stops, so a conversation goes on as it would have: the daemon sees its own summary, and plans the sub-issues it “opened”.
+- A conversation stops where it needs a human's answer or approval, since nobody can answer a comment that was never posted.
+- Each turn is a real run of Claude, so it costs what a turn costs.
+  `-issues 12,15` limits the run to those issues.
+- It needs the same settings as the daemon, but not the ruleset on `issuedog/*`.
+
 ## Rate limits
 
 Each pass lists the open issues in one request.
@@ -64,6 +77,7 @@ Reactions don't move `updated_at`, so the daemon asks for them on every pass; Gi
 | Command | What it does |
 |---|---|
 | `issuedog` | Runs the daemon |
+| `issuedog -shadow [-issues 12,15]` | Makes a shadow run |
 | `issuedog -version` | Prints the version |
 | `issuedog key import [-path file]` | Stores the App's key from stdin |
 | `issuedog key check [-path file]` | Checks that the stored key is usable |

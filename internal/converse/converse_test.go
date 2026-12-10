@@ -12,6 +12,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/authority"
 	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/forge/forgetest"
+	"github.com/mertenvg/issuedog/internal/forge/shadow"
 	"github.com/mertenvg/issuedog/internal/interpret"
 	"github.com/mertenvg/issuedog/internal/is"
 	"github.com/mertenvg/issuedog/internal/node"
@@ -577,4 +578,33 @@ func TestPullRequestEventsReachClaude(t *testing.T) {
 	})
 	is.Equal(t, 1, w.pass())
 	is.Equal(t, 0, w.pass())
+}
+
+// A shadow run: the loop goes on as it would, and the repo isn't touched.
+func TestAShadowRunWritesNothing(t *testing.T) {
+	w := newWorld(t)
+	n := w.f.Open("olga", "Accounts", "Users need accounts.")
+	w.f.Log = nil
+	w.loop.Forge = &shadow.Forge{Real: w.f, AppSlug: slug}
+
+	w.script(n, interpret.Decision{Decision: interpret.Ask, Questions: []string{"Which sign-in methods?"}})
+	is.Equal(t, 1, w.pass())
+	is.Equal(t, 0, w.pass(), "the loop sees its own summary, so it doesn't ask again")
+
+	w.f.Say(n, "olga", "Email only.")
+	w.script(n, func(turn interpret.Turn) interpret.Decision {
+		is.Len(t, 1, turn.Events)
+		is.Equal(t, "Email only.", turn.Events[0].Text)
+		is.Equal(t, []string{"Which sign-in methods?"}, turn.Node.Summary.Agreement.Questions)
+		return interpret.Decision{Decision: interpret.Build, Agreement: leafPlan(), BasedOn: turn.EventIDs()}
+	})
+	is.Equal(t, 1, w.pass())
+	is.Equal(t, 0, w.pass())
+
+	nd, err := forge.Node(context.Background(), w.loop.Forge, slug, n)
+	is.NoErr(t, err)
+	is.Equal(t, node.Plan, nd.Summary.Record.Step)
+	is.Equal(t, []string{"node:plan"}, nd.Labels)
+	is.Len(t, 0, w.f.Log, "nothing was written to the repo")
+	is.Len(t, 0, w.f.AppComments(n))
 }

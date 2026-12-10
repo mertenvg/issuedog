@@ -61,6 +61,8 @@ func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 	fs := flag.NewFlagSet("issuedog", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // usage goes through logr
 	showVersion := fs.Bool("version", false, "print the version and exit")
+	shadowRun := fs.Bool("shadow", false, "read the repo and log what the daemon would do, and write nothing")
+	only := fs.String("issues", "", "with -shadow: the only issues to look at, as numbers with commas between")
 	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return printOut(stdout, usage+"\n")
 	} else if err != nil {
@@ -73,6 +75,14 @@ func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 	// Commands don't need a Claude credential, so they run before its check.
 	if fs.NArg() > 0 {
 		return command(fs.Args(), stdin, stdout)
+	}
+	issues, err := parseIssues(*only)
+	if err == nil && len(issues) > 0 && !*shadowRun {
+		err = errors.New("-issues needs -shadow")
+	}
+	if err != nil {
+		logr.Errorf("issuedog: %v\n%s", err, usage)
+		return 2
 	}
 	cred, err := agent.Credential(environ)
 	if err != nil {
@@ -93,7 +103,7 @@ func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 	logr.Infof("loaded the App key from %s", appKeyPath)
 	ctx, stop := notifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	d, err := startDaemon(ctx, set, key, cred)
+	d, err := startDaemon(ctx, set, key, cred, mode{shadow: *shadowRun, issues: issues})
 	if err != nil && ctx.Err() != nil {
 		logr.Infof("stopping on a signal during startup: %v", err)
 		return 0
@@ -195,8 +205,25 @@ func printOut(stdout io.Writer, text string) int {
 	return 0
 }
 
+// parseIssues reads the -issues list.
+func parseIssues(list string) ([]int, error) {
+	var issues []int
+	for _, part := range strings.Split(list, ",") {
+		if part = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(part), "#")); part == "" {
+			continue
+		}
+		n, err := strconv.Atoi(part)
+		if err != nil || n <= 0 {
+			return nil, fmt.Errorf("-issues has %q, which is no issue number", part)
+		}
+		issues = append(issues, n)
+	}
+	return issues, nil
+}
+
 const usage = `usage:
   issuedog [-version]
+  issuedog -shadow [-issues 12,15]    log what the daemon would do; write nothing
   issuedog key import [-path file] < app-key.pem
   issuedog key check [-path file]     the file defaults to ` + appkey.DefaultPath
 
