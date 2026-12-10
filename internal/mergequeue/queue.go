@@ -39,7 +39,14 @@ type Git interface {
 // Roles is what the queue asks about people.
 type Roles interface {
 	MayApprove(ctx context.Context, login string, paths []string) (bool, error)
+	// Owners are the repo's owners, who are assigned to a stalled leaf.
+	Owners(ctx context.Context) ([]string, error)
 }
+
+// stalledRetargeted is the record's stalled for a leaf whose pull request
+// targets another branch than the base branch (docs/merging.md, A pull
+// request that targets another branch).
+const stalledRetargeted = "retargeted"
 
 // Queue is the merge queue for one repo.
 type Queue struct {
@@ -229,11 +236,29 @@ func (q *Queue) review(ctx context.Context, n *node.Node, roles Roles, baseBranc
 	if err != nil {
 		return nil, err
 	}
+	if n.Summary.Record.Stalled == stalledRetargeted && (pr.Base == baseBranch || !pr.Open && !pr.Merged) {
+		// Put right, by targeting the base branch again or by a close
+		// without a merge: the leaf goes on as before, on this pass.
+		err := q.locked(ctx, n, func(n *node.Node) (bool, error) {
+			return true, q.unstall(ctx, n)
+		})
+		if err != nil {
+			return nil, err
+		}
+		if n.Summary.Record.Stalled != "" {
+			return nil, nil // a build holds it, or it changed: the next pass
+		}
+	}
 	if pr.Base != baseBranch {
 		// Someone pointed the pull request at another branch. Merged
-		// there or not, the leaf's change isn't on the base branch.
-		logr.Errorf("merge pass: pull request #%d for #%d targets %s, not %s; it is left alone until that is put right", pr.Number, n.Number, pr.Base, baseBranch)
-		return nil, nil
+		// there or not, the leaf's change isn't on the base branch, so it
+		// stays stalled. It is said once, while the pull request is open.
+		if n.Summary.Record.Stalled == stalledRetargeted || !pr.Open {
+			return nil, nil
+		}
+		return nil, q.locked(ctx, n, func(n *node.Node) (bool, error) {
+			return true, q.stall(ctx, n, roles, pr, baseBranch)
+		})
 	}
 	if pr.Merged {
 		return nil, q.finish(ctx, n, pr)
@@ -286,6 +311,59 @@ func (q *Queue) review(ctx context.Context, n *node.Node, roles Roles, baseBranc
 		return nil, nil
 	}
 	return &cand{n: n, pr: pr, changed: changed, approved: approval.At}, nil
+}
+
+// stall assigns the owners to a leaf whose pull request targets another
+// branch, records them in asked, and says on the issue what is wrong and how
+// to put it right. The caller saves the record after, so a stall that fails
+// halfway is tried again on the next pass.
+func (q *Queue) stall(ctx context.Context, n *node.Node, roles Roles, pr forge.PR, baseBranch string) error {
+	owners, err := roles.Owners(ctx)
+	if err != nil {
+		return err
+	}
+	var add []string
+	for _, o := range owners {
+		if !slices.Contains(n.Assignees, o) {
+			add = append(add, o)
+		}
+	}
+	if len(add) > 0 {
+		if err := q.Forge.Assign(ctx, n.Number, add, nil); err != nil {
+			return fmt.Errorf("assign: %w", err)
+		}
+		n.Assignees = append(n.Assignees, add...)
+	}
+	note := fmt.Sprintf("Pull request #%d targets `%s`, not the base branch `%s`, so I won't merge it: merged there, this change wouldn't reach `%s`.\n\n"+
+		"To put it right, change the pull request's base back to `%s`. I'll go on with it once it targets `%s` again.",
+		pr.Number, pr.Base, baseBranch, baseBranch, baseBranch, baseBranch)
+	if _, err := q.Forge.Comment(ctx, n.Number, github.Escape(note)); err != nil {
+		return fmt.Errorf("comment: %w", err)
+	}
+	rec := &n.Summary.Record
+	rec.Stalled = stalledRetargeted
+	rec.Asked = slices.Sorted(slices.Values(owners))
+	return nil
+}
+
+// unstall takes back a leaf whose stall was put right: it unassigns the
+// people the stall assigned, if they still are, and leaves anyone else.
+func (q *Queue) unstall(ctx context.Context, n *node.Node) error {
+	rec := &n.Summary.Record
+	var remove []string
+	for _, a := range rec.Asked {
+		if slices.Contains(n.Assignees, a) {
+			remove = append(remove, a)
+		}
+	}
+	if len(remove) > 0 {
+		if err := q.Forge.Assign(ctx, n.Number, nil, remove); err != nil {
+			return fmt.Errorf("unassign: %w", err)
+		}
+		n.Assignees = slices.DeleteFunc(slices.Clone(n.Assignees), func(a string) bool { return slices.Contains(remove, a) })
+	}
+	rec.Stalled, rec.Asked = "", nil
+	return nil
 }
 
 // approval is the approving review that stands on a pull request, or nil:

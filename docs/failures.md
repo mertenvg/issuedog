@@ -76,3 +76,14 @@ Any of three things puts it right:
 
 The next work pass then clears `stalled`, unassigns the people it assigned, and builds the leaf as usual.
 [work.md](work.md) has the details.
+
+### A pull request that targets another branch
+
+When a leaf's open pull request targets another branch than the base branch, the merge queue doesn't merge it, since the change wouldn't reach the base branch.
+It assigns the owners and says so on the leaf once, naming the pull request and both branches, with `stalled=retargeted` in its record so it doesn't say it again.
+
+To put it right, change the pull request's base back to the base branch.
+The next merge pass then clears `stalled`, unassigns the people it assigned, and goes on with the pull request as usual.
+A pull request closed without merging is taken back the same way, and a turn decides what next.
+One merged into the other branch stays stalled, and the leaf isn't finished.
+[merging.md](merging.md) has the details.

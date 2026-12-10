@@ -3,6 +3,7 @@ package mergequeue
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -30,6 +31,8 @@ func (people) MayApprove(_ context.Context, login string, paths []string) (bool,
 	}
 	return false, nil
 }
+
+func (people) Owners(context.Context) ([]string, error) { return []string{"olga"}, nil }
 
 // git is a fake repo: a commit's name lists what it holds, so "m2+a" holds
 // m2, and merging base m2 into head "m1+a" gives "m2+a".
@@ -309,25 +312,100 @@ func TestAStoppedLeafIsNotMerged(t *testing.T) {
 	is.True(t, w.pass())
 }
 
-func TestADismissedReviewAndAMovedPullRequest(t *testing.T) {
+func TestADismissedReview(t *testing.T) {
 	w := newWorld(t)
-	n, pr := w.leaf("a", false, "a.go")
+	_, pr := w.leaf("a", false, "a.go")
 	// An approval, then the same person asks for changes, and someone
 	// dismisses that: the older approval doesn't come back.
 	w.f.Review(pr, "olga", forge.Approved, "")
 	w.f.Review(pr, "olga", forge.Dismissed, "")
 	is.False(t, w.pass())
 	is.False(t, w.pr(pr).Merged)
+}
 
-	// Approved again, but pointed at another branch: left alone, merged
-	// there or not.
+// retargeted files an approved leaf whose pull request targets scratch,
+// and runs the pass that stalls it.
+func (w *world) retargeted() (n, pr int) {
+	w.t.Helper()
+	n, pr = w.leaf("a", false, "a.go")
 	w.f.Review(pr, "olga", forge.Approved, "")
 	w.f.SetPR(pr, func(p *forge.PR) { p.Base = "scratch" })
-	is.False(t, w.pass())
+	is.False(w.t, w.pass())
+	is.Equal(w.t, stalledRetargeted, w.rec(n).Stalled)
+	return n, pr
+}
+
+func TestARetargetedPullRequestSaysSoOnce(t *testing.T) {
+	w := newWorld(t)
+	n, pr := w.retargeted()
 	is.False(t, w.pr(pr).Merged)
-	w.f.SetPR(pr, func(p *forge.PR) { p.Merged, p.Open = true, false })
+	r := w.rec(n)
+	is.Equal(t, []string{"olga"}, r.Asked)
+	is.Equal(t, []string{"olga"}, w.f.Issue(n).Assignees)
+	notes := w.f.AppComments(n)
+	is.Len(t, 2, notes, "the summary and one comment")
+	is.Contains(t, notes[1], fmt.Sprintf("Pull request #%d targets `scratch`, not the base branch `main`", pr))
+	is.Contains(t, notes[1], "change the pull request's base back to `main`")
+	is.Contains(t, notes[0], "stalled: retargeted")
+	is.Len(t, 0, w.f.AppComments(pr), "said on the issue, not on the pull request")
+
+	// Someone unassigns the owner, but the cause is the same: nothing
+	// more is said.
+	is.NoErr(t, w.f.Assign(context.Background(), n, nil, []string{"olga"}))
+	writes := len(w.f.Log)
 	is.False(t, w.pass())
-	is.False(t, w.f.Issue(n).Closed)
+	is.Len(t, writes, w.f.Log, "a later pass on the same cause writes nothing")
+	is.Len(t, 0, w.f.Issue(n).Assignees)
+}
+
+func TestARetargetedPullRequestGoesOnOnceTargetedBack(t *testing.T) {
+	w := newWorld(t)
+	n, pr := w.retargeted()
+	is.NoErr(t, w.f.Assign(context.Background(), n, []string{"wes"}, nil))
+
+	w.f.SetPR(pr, func(p *forge.PR) { p.Base = "main" })
+	is.True(t, w.pass(), "taken back and merged on the same pass")
+	is.True(t, w.pr(pr).Merged)
+	is.True(t, w.f.Issue(n).Closed)
+	r := w.rec(n)
+	is.Equal(t, "", r.Stalled)
+	is.Len(t, 0, r.Asked)
+	is.Equal(t, []string{"wes"}, w.f.Issue(n).Assignees, "only the people the stall assigned are unassigned")
+	is.Len(t, 2, w.f.AppComments(n), "nothing more is said")
+}
+
+func TestARetargetedPullRequestClosedWithoutMerging(t *testing.T) {
+	w := newWorld(t)
+	n, pr := w.retargeted()
+
+	w.f.SetPR(pr, func(p *forge.PR) { p.Open = false })
+	is.False(t, w.pass())
+	r := w.rec(n)
+	is.Equal(t, "", r.Stalled)
+	is.Len(t, 0, r.Asked)
+	is.Len(t, 0, w.f.Issue(n).Assignees)
+	is.False(t, w.f.Issue(n).Closed, "a turn decides what next")
+	is.Equal(t, node.Review, r.Step)
+	is.Len(t, 2, w.f.AppComments(n))
+}
+
+func TestAPullRequestMergedIntoAnotherBranchStaysStalled(t *testing.T) {
+	w := newWorld(t)
+	n, pr := w.retargeted()
+
+	w.f.SetPR(pr, func(p *forge.PR) { p.Merged, p.Open = true, false })
+	writes := len(w.f.Log)
+	is.False(t, w.pass())
+	is.Len(t, writes, w.f.Log)
+	is.Equal(t, stalledRetargeted, w.rec(n).Stalled)
+	is.Equal(t, []string{"olga"}, w.f.Issue(n).Assignees)
+	is.False(t, w.f.Issue(n).Closed, "the leaf's change isn't on the base branch")
+
+	// One merged there before a pass saw it open is left alone too.
+	m, pr2 := w.leaf("b", false, "b.go")
+	w.f.SetPR(pr2, func(p *forge.PR) { p.Base, p.Merged, p.Open = "scratch", true, false })
+	is.False(t, w.pass())
+	is.False(t, w.f.Issue(m).Closed)
 }
 
 // A stop written after the pass read the leaf, and before its merge, wins.
