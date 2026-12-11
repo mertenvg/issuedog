@@ -74,10 +74,8 @@ func (p *pass) write(ctx context.Context, n *node.Node, c *change) error {
 			"Revision %d of the plan is in the [summary](#issuecomment-%d). Approve it with a 👍 on this comment or on the summary, or tell me what to change.\n\n%s",
 			rec.Rev, n.SummaryID, m))
 	}
-	if len(say) > 0 {
-		if _, err := p.Forge.Comment(ctx, n.Number, strings.Join(say, "\n\n")); err != nil {
-			return fmt.Errorf("comment: %w", err)
-		}
+	if err := p.say(ctx, n, c, strings.Join(say, "\n\n")); err != nil {
+		return err
 	}
 	if c.parentNote != "" && n.Parent != 0 {
 		note := fmt.Sprintf("A note from #%d: %s", n.Number, c.parentNote)
@@ -138,6 +136,37 @@ func (p *pass) write(ctx context.Context, n *node.Node, c *change) error {
 		return nil
 	}
 	return p.tidy(ctx, n)
+}
+
+// say posts the turn's one comment, if it has one. A turn on the pull
+// request's events alone answers there, unless it changes the agreement,
+// asks a question or asks for approval: those belong on the issue, where
+// the summary is, and the pull request then gets a note that links to the
+// issue's comment (docs/turns.md, A turn).
+func (p *pass) say(ctx context.Context, n *node.Node, c *change, body string) error {
+	if body == "" {
+		return nil
+	}
+	rec := c.sum.Record
+	pr := rec.PR
+	if c.allPR && pr != 0 && rec.Rev == n.Summary.Record.Rev && len(c.sum.Agreement.Questions) == 0 && !c.ask {
+		if _, err := p.Forge.Comment(ctx, pr, body); err != nil {
+			return fmt.Errorf("comment on pull request #%d: %w", pr, err)
+		}
+		return nil
+	}
+	id, err := p.Forge.Comment(ctx, n.Number, body)
+	if err != nil {
+		return fmt.Errorf("comment: %w", err)
+	}
+	if !c.anyPR || pr == 0 {
+		return nil
+	}
+	note := fmt.Sprintf("I answered this on #%d, in [this comment](%s). The discussion continues there.", n.Number, p.Forge.CommentURL(n.Number, id))
+	if _, err := p.Forge.Comment(ctx, pr, note); err != nil {
+		return fmt.Errorf("note on pull request #%d: %w", pr, err)
+	}
+	return nil
 }
 
 // split creates the sub-issues of a parent's plan that don't exist yet,

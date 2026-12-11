@@ -3,6 +3,7 @@ package converse
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -248,4 +249,131 @@ func TestDroppingClosesTheLeafsPullRequest(t *testing.T) {
 	is.False(t, got.Open)
 	is.False(t, got.Merged)
 	is.Equal(t, []string{"issuedog/2-a"}, w.f.Deleted)
+}
+
+// reviewing sets up a leaf, #1, at Review with its pull request open.
+func reviewing(t *testing.T) (w *world, n, pr int) {
+	t.Helper()
+	w = newWorld(t)
+	n = w.f.Open("olga", "Sign in", "x")
+	w.script(n, interpret.Decision{Decision: interpret.Build, Agreement: leafPlan()})
+	w.pass()
+	w.f.ThumbComment(w.node(n).SummaryID, "olga")
+	w.pass()
+
+	ctx := context.Background()
+	pr, err := w.f.OpenPR(ctx, "issuedog/1-sign-in", "main", "feat: add sign-in", "b")
+	is.NoErr(t, err)
+	nd := w.node(n)
+	nd.Summary.Record.PR, nd.Summary.Record.Step = pr, node.Review
+	body, err := nd.Summary.Render()
+	is.NoErr(t, err)
+	is.NoErr(t, w.f.EditComment(ctx, nd.SummaryID, body))
+	is.Equal(t, 0, w.pass())
+	return w, n, pr
+}
+
+// lastID is the ID of the App's newest comment on an issue.
+func (w *world) lastID(n int) int64 {
+	w.t.Helper()
+	cs := w.f.Issue(n).Comments
+	for i := len(cs) - 1; i >= 0; i-- {
+		if cs[i].Author.Type == "Bot" {
+			return cs[i].ID
+		}
+	}
+	w.t.Fatalf("no comment by the App on #%d", n)
+	return 0
+}
+
+// A turn on the pull request's events alone answers on the pull request,
+// and posts nothing on the issue; a failed run's notice stays on the issue.
+func TestAPullRequestOnlyTurnAnswersOnThePullRequest(t *testing.T) {
+	w, n, pr := reviewing(t)
+	onIssue := len(w.f.AppComments(n))
+
+	w.f.Review(pr, "olga", forge.Commented, "Why a global?")
+	w.f.Note(pr, "carl", "login.go", "And why here?")
+	w.script(n, func(turn interpret.Turn) interpret.Decision {
+		is.Equal(t, pr, turn.PR)
+		p := turn.Prompt()
+		is.Contains(t, p, `from="pull_request"`)
+		is.Contains(t, p, fmt.Sprintf("Every new event is from pull request #%d, so your reply is posted there", pr))
+		return interpret.Decision{Decision: interpret.None, Reply: "It is read once, at start-up."}
+	})
+	is.Equal(t, 1, w.pass())
+	is.Equal(t, []string{"It is read once, at start-up."}, w.f.AppComments(pr))
+	is.Len(t, onIssue, w.f.AppComments(n), "nothing on the issue")
+	is.Equal(t, 0, w.pass())
+
+	w.f.Note(pr, "olga", "", "Rename it?")
+	w.script(n, errors.New("boom"), errors.New("boom"))
+	w.pass()
+	w.pass()
+	is.Len(t, onIssue+1, w.f.AppComments(n))
+	is.Contains(t, w.last(n), "I failed 2 times in a row")
+	is.Len(t, 1, w.f.AppComments(pr), "a failure's notice goes on the issue alone")
+}
+
+// A turn on the pull request's events that revises the agreement, asks a
+// question or asks for approval answers on the issue, and links to that
+// answer from the pull request.
+func TestAPullRequestTurnThatRevisesAnswersOnTheIssue(t *testing.T) {
+	for name, d := range map[string]func(interpret.Turn) interpret.Decision{
+		"revise": func(turn interpret.Turn) interpret.Decision {
+			return interpret.Decision{Decision: interpret.Revise, BasedOn: turn.EventIDs(), Reply: "Noted.", Agreement: &node.Agreement{Outcome: "With SSO."}}
+		},
+		"ask": func(turn interpret.Turn) interpret.Decision {
+			return interpret.Decision{Decision: interpret.Ask, Questions: []string{"Which provider?"}}
+		},
+		"approval": func(turn interpret.Turn) interpret.Decision {
+			return interpret.Decision{Decision: interpret.Build, BasedOn: turn.EventIDs(), Agreement: leafPlan("internal/sso/**")}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, n, pr := reviewing(t)
+			onIssue := len(w.f.AppComments(n))
+			w.f.Review(pr, "olga", forge.ChangesRequested, "Add SSO too.")
+			w.script(n, d)
+			w.pass()
+			is.Len(t, onIssue+1, w.f.AppComments(n))
+			is.Equal(t, []string{
+				fmt.Sprintf("I answered this on #%d, in [this comment](%s). The discussion continues there.", n, w.f.CommentURL(n, w.lastID(n))),
+			}, w.f.AppComments(pr))
+		})
+	}
+}
+
+// A turn on events from both the issue and the pull request answers on the
+// issue, and links to that answer from the pull request.
+func TestAMixedTurnAnswersOnTheIssue(t *testing.T) {
+	w, n, pr := reviewing(t)
+	onIssue := len(w.f.AppComments(n))
+	w.f.Say(n, "olga", "Is the handler done?")
+	w.f.Note(pr, "carl", "", "Looks close.")
+	w.script(n, func(turn interpret.Turn) interpret.Decision {
+		is.Equal(t, 0, turn.PR)
+		is.Contains(t, turn.Prompt(), "Your reply is posted on the issue.")
+		return interpret.Decision{Decision: interpret.None, Reply: "It is, but for the tests."}
+	})
+	is.Equal(t, 1, w.pass())
+	is.Len(t, onIssue+1, w.f.AppComments(n))
+	is.Equal(t, "It is, but for the tests.", w.last(n))
+	is.Equal(t, []string{
+		fmt.Sprintf("I answered this on #%d, in [this comment](%s). The discussion continues there.", n, w.f.CommentURL(n, w.lastID(n))),
+	}, w.f.AppComments(pr))
+}
+
+// A turn on the issue's events alone writes nothing on the pull request.
+func TestAnIssueOnlyTurnLeavesThePullRequestAlone(t *testing.T) {
+	w, n, pr := reviewing(t)
+	w.f.Say(n, "olga", "Is the handler done?")
+	w.script(n, func(turn interpret.Turn) interpret.Decision {
+		is.Equal(t, 0, turn.PR)
+		is.Contains(t, turn.Prompt(), "Your reply is posted on the issue.")
+		return interpret.Decision{Decision: interpret.Ask, Reply: "Nearly.", Questions: []string{"Should it log?"}}
+	})
+	is.Equal(t, 1, w.pass())
+	is.Contains(t, w.last(n), "Nearly.")
+	is.Len(t, 0, w.f.AppComments(pr))
 }

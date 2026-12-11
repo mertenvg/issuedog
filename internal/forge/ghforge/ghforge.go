@@ -157,6 +157,12 @@ func (f *Forge) EditComment(ctx context.Context, comment int64, body string) err
 	return nil
 }
 
+// CommentURL is the comment's address on github.com; GitHub sends one under
+// /issues/ on to /pull/ for a pull request.
+func (f *Forge) CommentURL(number int, comment int64) string {
+	return fmt.Sprintf("https://github.com/%s/%s/issues/%d#issuecomment-%d", f.Owner, f.Repo, number, comment)
+}
+
 // React moves no issue's updated_at, as no reaction does, so it keeps the
 // snapshots. GitHub answers a reaction the App has already with that one.
 func (f *Forge) React(ctx context.Context, comment int64, onLine bool, content string) (int64, error) {

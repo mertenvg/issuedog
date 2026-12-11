@@ -60,6 +60,18 @@ An issue's `updated_at` doesn't move for a reaction, so the daemon reads the rea
 Steps 4 to 7 are at most one new comment and one edit: the reading, the reply and the questions go in the same comment.
 Claude stays quiet when an event needs no reply.
 
+Where the comment goes depends on where the new events came from:
+
+- When every new event came from the leaf's pull request, and the turn changes no agreement, lists no open question and asks for no approval, the comment is posted on the pull request.
+  Nothing is posted on the issue beyond the summary edit.
+- When such a turn revises the agreement, asks a question or asks for approval, the comment is posted on the issue, where the summary is.
+  The pull request then gets one note that links to that comment and says the discussion continues there.
+- When the new events came from both the issue and the pull request, the comment is posted on the issue, with the same note on the pull request.
+- When every new event came from the issue, the comment is posted on the issue, and nothing is posted on the pull request.
+  A failed run's notice goes on the issue alone too.
+
+The turn's prompt marks each event from the pull request and tells Claude where its reply will be posted.
+
 ## Reactions
 
 The daemon reacts to each comment it gives Claude, so its author sees without reading the thread that it was seen and dealt with.
