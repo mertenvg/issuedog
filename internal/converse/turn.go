@@ -10,6 +10,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/agent"
 	"github.com/mertenvg/issuedog/internal/authority"
 	"github.com/mertenvg/issuedog/internal/forge"
+	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/interpret"
 	"github.com/mertenvg/issuedog/internal/node"
 )
@@ -267,7 +268,9 @@ func (p *pass) ask(ctx context.Context, j *job, c *change, rest []interpret.Said
 }
 
 // earlier are the comments just before the first new event, without
-// outsiders' (docs/turns.md, A turn).
+// outsiders' or other bots': the issue's, and when a new event is the pull
+// request's, the pull request's reviews and comments too, the newest
+// EarlierShown of each, merged oldest first (docs/turns.md, A turn).
 func (p *pass) earlier(ctx context.Context, n *node.Node, rest []interpret.Said) ([]interpret.Remark, error) {
 	isNew := map[string]bool{}
 	for _, e := range rest {
@@ -283,28 +286,69 @@ func (p *pass) earlier(ctx context.Context, n *node.Node, rest []interpret.Said)
 		if !c.Edit.At.IsZero() {
 			by = c.Edit.By
 		}
-		r := interpret.Remark{Author: by.Login, Time: c.CreatedAt, Text: c.Body}
-		if n.AppWrote(c) {
-			r.ByClaude = true
-		} else {
-			if n.IsApp(by) || by.Type != "User" {
-				continue
-			}
-			role, err := p.roles.Role(ctx, by.Login)
-			if err != nil {
-				return nil, err
-			}
-			if role == authority.Outsider {
-				continue
-			}
-			r.Role = role
+		r, ok, err := p.remark(ctx, n, by, n.AppWrote(c))
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, r)
+		if ok {
+			r.Time, r.Text = c.CreatedAt, c.Body
+			out = append(out, r)
+		}
 	}
-	if len(out) > EarlierShown {
-		out = out[len(out)-EarlierShown:]
+	out = newest(out)
+
+	pr := n.Summary.Record.PR
+	if _, some := fromPR(rest); !some || pr == 0 {
+		return out, nil
 	}
+	words, err := p.prWords(ctx, n, pr)
+	if err != nil {
+		return nil, err
+	}
+	var onPR []interpret.Remark
+	for _, w := range words {
+		// One newer than the pass reads up to is a new event next pass.
+		if isNew[w.ID] || w.Time.After(p.upTo) {
+			continue
+		}
+		r, ok, err := p.remark(ctx, n, w.by, w.mine)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			r.Time, r.Text, r.PR = w.Time, w.Text, pr
+			onPR = append(onPR, r)
+		}
+	}
+	slices.SortStableFunc(onPR, func(a, b interpret.Remark) int { return a.Time.Compare(b.Time) })
+	out = append(out, newest(onPR)...)
+	slices.SortStableFunc(out, func(a, b interpret.Remark) int { return a.Time.Compare(b.Time) })
 	return out, nil
+}
+
+// remark is an earlier comment's author, by whose words it is: the daemon
+// when mine, or a human's with their role. It reports false for an
+// outsider's or a bot's.
+func (p *pass) remark(ctx context.Context, n *node.Node, by github.Author, mine bool) (interpret.Remark, bool, error) {
+	if mine {
+		return interpret.Remark{Author: by.Login, ByClaude: true}, true, nil
+	}
+	if n.IsApp(by) || by.Type != "User" {
+		return interpret.Remark{}, false, nil
+	}
+	role, err := p.roles.Role(ctx, by.Login)
+	if err != nil || role == authority.Outsider {
+		return interpret.Remark{}, false, err
+	}
+	return interpret.Remark{Author: by.Login, Role: role}, true, nil
+}
+
+// newest are the last EarlierShown of the remarks.
+func newest(rs []interpret.Remark) []interpret.Remark {
+	if len(rs) > EarlierShown {
+		return rs[len(rs)-EarlierShown:]
+	}
+	return rs
 }
 
 // behind are the authors of the events a decision rests on.
