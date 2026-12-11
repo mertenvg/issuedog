@@ -40,6 +40,9 @@ type Remark struct {
 	ByClaude bool
 	Time     time.Time
 	Text     string
+	// PR is the number of the pull request the comment is on; 0 is the
+	// issue.
+	PR int
 }
 
 // ParentView is what a turn shows of the node's parent.
@@ -117,13 +120,17 @@ func (t Turn) Prompt() string {
 	}
 
 	if len(t.Earlier) > 0 {
-		b.WriteString("## Earlier comments, for context only\n\n")
+		b.WriteString("## Earlier comments, for context only\n\nThey come from the issue and, when a new event is from its pull request, from the pull request too: each one's `thread` says which.\n\n")
 		for _, r := range t.Earlier {
 			who := fmt.Sprintf("@%s (%s)", r.Author, r.Role)
 			if r.ByClaude {
 				who = "you"
 			}
-			fmt.Fprintf(&b, "<comment by=%q at=%q>\n%s\n</comment>\n\n", who, r.Time.UTC().Format(time.RFC3339), quote(r.Text))
+			thread := fmt.Sprintf("issue #%d", n.Number)
+			if r.PR != 0 {
+				thread = fmt.Sprintf("pull request #%d", r.PR)
+			}
+			fmt.Fprintf(&b, "<comment by=%q at=%q thread=%q>\n%s\n</comment>\n\n", who, r.Time.UTC().Format(time.RFC3339), thread, quote(r.Text))
 		}
 	}
 

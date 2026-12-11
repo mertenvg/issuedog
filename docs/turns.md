@@ -42,6 +42,9 @@ An issue's `updated_at` doesn't move for a reaction, so the daemon reads the rea
 1. **Gather.**
    The daemon collects the node's title and body, its summary comment, the new events, and the parent's summary comment.
    It adds the comments just before the new events, up to a bound, for context.
+   When a new event came from the leaf's pull request, it adds the pull request's reviews and comments just before the new events too, up to the same bound, merged with the issue's oldest first.
+   These earlier comments are humans' and the daemon's own, the daemon's marked as its; outsiders' and other bots' are left out, and so is any that is one of the new events.
+   Each earlier comment says which thread it is from: the issue or the pull request.
    Each event carries its author's role, as the daemon read it.
 2. **Interpret.**
    Claude runs in a read-only checkout of the base branch and returns one decision.
