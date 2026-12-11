@@ -377,3 +377,61 @@ func TestAnIssueOnlyTurnLeavesThePullRequestAlone(t *testing.T) {
 	is.Contains(t, w.last(n), "Nearly.")
 	is.Len(t, 0, w.f.AppComments(pr))
 }
+
+// A turn on the pull request's events is shown the pull request's earlier
+// reviews and comments, the daemon's own as its, an outsider's not, up to
+// the bound; a turn on the issue's events alone is shown none of them.
+func TestAPullRequestTurnShowsThePullRequestsEarlierComments(t *testing.T) {
+	w, n, pr := reviewing(t)
+	for i := range 4 {
+		w.f.Note(pr, "wes", "", fmt.Sprintf("Also %d.", i+1))
+	}
+	w.script(n, interpret.Decision{Decision: interpret.None})
+	is.Equal(t, 1, w.pass())
+	w.f.Review(pr, "olga", forge.ChangesRequested, "Rename the handler.")
+	w.script(n, interpret.Decision{Decision: interpret.None, Reply: "Will do."})
+	is.Equal(t, 1, w.pass())
+	w.f.Note(pr, "stranger", "", "nice")
+	w.f.Note(pr, "wes", "", "And log failures.")
+	w.script(n, interpret.Decision{Decision: interpret.None})
+	is.Equal(t, 1, w.pass())
+
+	w.f.Note(pr, "carl", "login.go", "Why a global?")
+	w.f.Review(pr, "olga", forge.Commented, "One more thing.")
+	w.script(n, func(turn interpret.Turn) interpret.Decision {
+		is.Len(t, 2, turn.Events)
+		var onPR []string
+		for i, r := range turn.Earlier {
+			if i > 0 {
+				is.False(t, r.Time.Before(turn.Earlier[i-1].Time), "oldest first")
+			}
+			if r.PR == 0 {
+				continue
+			}
+			is.Equal(t, pr, r.PR)
+			who := "@" + r.Author
+			if r.ByClaude {
+				who = "you"
+			}
+			onPR = append(onPR, who+": "+r.Text)
+		}
+		is.Equal(t, []string{
+			"@wes: Also 2.", "@wes: Also 3.", "@wes: Also 4.", "@olga: Rename the handler.", "you: Will do.", "@wes: And log failures.",
+		}, onPR, "the newest EarlierShown, without the outsider's or the new events")
+		is.True(t, len(turn.Earlier) > len(onPR), "the issue's are shown too")
+		is.Contains(t, turn.Prompt(), fmt.Sprintf("thread=\"pull request #%d\">\nWill do.\n</comment>", pr))
+		return interpret.Decision{Decision: interpret.None}
+	})
+	is.Equal(t, 1, w.pass())
+
+	w.f.Say(n, "olga", "Is the handler done?")
+	w.script(n, func(turn interpret.Turn) interpret.Decision {
+		is.True(t, len(turn.Earlier) > 0)
+		for _, r := range turn.Earlier {
+			is.Equal(t, 0, r.PR, "no pull request comment on an issue-only turn")
+		}
+		is.False(t, strings.Contains(turn.Prompt(), `thread="pull request`))
+		return interpret.Decision{Decision: interpret.None}
+	})
+	is.Equal(t, 1, w.pass())
+}

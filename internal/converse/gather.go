@@ -95,7 +95,7 @@ func (p *pass) gather(ctx context.Context, n *node.Node) ([]interpret.Said, erro
 		}
 	}
 	if rec.PR != 0 {
-		if err := p.pullRequest(ctx, rec.PR, add, &out); err != nil {
+		if err := p.pullRequest(ctx, n, rec.PR, add, &out); err != nil {
 			return nil, err
 		}
 	}
@@ -165,39 +165,20 @@ func (p *pass) childrenDone(ctx context.Context, n *node.Node) (bool, error) {
 // says something or asks for changes, each comment, and its closing without
 // a merge. A bare approval is the merge queue's to read, not Claude's
 // (docs/merging.md, Approval).
-func (p *pass) pullRequest(ctx context.Context, number int, add func(node.Event) error, out *[]interpret.Said) error {
+func (p *pass) pullRequest(ctx context.Context, n *node.Node, number int, add func(node.Event) error, out *[]interpret.Said) error {
 	pr, err := p.Forge.PR(ctx, number)
 	if err != nil {
 		return fmt.Errorf("read pull request #%d: %w", number, err)
 	}
-	reviews, err := p.Forge.Reviews(ctx, number)
+	words, err := p.prWords(ctx, n, number)
 	if err != nil {
-		return fmt.Errorf("read the reviews of #%d: %w", number, err)
+		return err
 	}
-	for _, r := range reviews {
-		by := lastEditor(r.Author, r.Edit)
-		if by.Type != "User" || (strings.TrimSpace(r.Body) == "" && r.State != forge.ChangesRequested) {
+	for _, w := range words {
+		if w.by.Type != "User" {
 			continue
 		}
-		e := node.Event{ID: node.ReviewID(r.ID), Kind: node.Reviewed, Author: by.Login, Time: r.At, Text: r.Body, State: r.State, PR: true}
-		if err := add(e); err != nil {
-			return err
-		}
-	}
-	comments, err := p.Forge.PRComments(ctx, number)
-	if err != nil {
-		return fmt.Errorf("read the comments of #%d: %w", number, err)
-	}
-	for _, c := range comments {
-		by := lastEditor(c.Author, c.Edit)
-		if by.Type != "User" {
-			continue
-		}
-		e := node.Event{ID: node.CommentID(c.ID), Kind: node.Commented, Author: by.Login, Time: c.At, Text: c.Body, PR: true}
-		if c.Path != "" {
-			e.ID, e.Kind, e.Text = node.ReviewCommentID(c.ID), node.ReviewCommented, "On `"+c.Path+"`: "+c.Body
-		}
-		if err := add(e); err != nil {
+		if err := add(w.Event); err != nil {
 			return err
 		}
 	}
@@ -210,6 +191,50 @@ func (p *pass) pullRequest(ctx context.Context, number int, add func(node.Event)
 		}})
 	}
 	return nil
+}
+
+// prWord is a review or comment of a pull request, as an event in its last
+// editor's name.
+type prWord struct {
+	node.Event
+	// by is whose words they are: the last editor's.
+	by github.Author
+	// mine says the daemon wrote them and nobody else edited them since.
+	mine bool
+}
+
+// prWords are a pull request's reviews that say something or ask for
+// changes, then its comments, a line comment's prefixed with its path.
+// Everyone's are listed, the daemon's own and other bots' too.
+func (p *pass) prWords(ctx context.Context, n *node.Node, number int) ([]prWord, error) {
+	reviews, err := p.Forge.Reviews(ctx, number)
+	if err != nil {
+		return nil, fmt.Errorf("read the reviews of #%d: %w", number, err)
+	}
+	var out []prWord
+	for _, r := range reviews {
+		if strings.TrimSpace(r.Body) == "" && r.State != forge.ChangesRequested {
+			continue
+		}
+		by := lastEditor(r.Author, r.Edit)
+		out = append(out, prWord{
+			Event: node.Event{ID: node.ReviewID(r.ID), Kind: node.Reviewed, Author: by.Login, Time: r.At, Text: r.Body, State: r.State, PR: true},
+			by:    by, mine: n.AppWrote(github.Comment{Author: r.Author, Edit: r.Edit}),
+		})
+	}
+	comments, err := p.Forge.PRComments(ctx, number)
+	if err != nil {
+		return nil, fmt.Errorf("read the comments of #%d: %w", number, err)
+	}
+	for _, c := range comments {
+		by := lastEditor(c.Author, c.Edit)
+		e := node.Event{ID: node.CommentID(c.ID), Kind: node.Commented, Author: by.Login, Time: c.At, Text: c.Body, PR: true}
+		if c.Path != "" {
+			e.ID, e.Kind, e.Text = node.ReviewCommentID(c.ID), node.ReviewCommented, "On `"+c.Path+"`: "+c.Body
+		}
+		out = append(out, prWord{Event: e, by: by, mine: n.AppWrote(github.Comment{Author: c.Author, Edit: c.Edit})})
+	}
+	return out, nil
 }
 
 // lastEditor is whose words a pull request's review or comment are: its last
