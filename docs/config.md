@@ -23,6 +23,10 @@ network:
   allow: [api.anthropic.com]
 usage_limit:
   pattern: "(?i)usage limit"
+app:
+  start: npm run dev
+  url: http://127.0.0.1:3000
+  ready_timeout: 2m
 ```
 
 | Key | Meaning | Default |
@@ -36,6 +40,13 @@ usage_limit:
 | `loop.max_attempts` | Build passes per revision, and failed runs in a row, before a human is assigned | `5` |
 | `network.allow` | Hosts a sandboxed run may reach | `api.anthropic.com` |
 | `usage_limit.pattern` | The pattern that marks a run's failure as a usage limit | As in v1 |
+| `app.start` | The shell command that starts the repo's app in a checkout; required in an `app` section | None |
+| `app.url` | Where the app answers once it is up: an `http` or `https` URL on `127.0.0.1`, `localhost` or `::1`; required in an `app` section | None |
+| `app.ready_timeout` | How long the app may take to answer at `app.url` | `2m` |
+
+The `app` section is optional.
+A repo without it has no app and is verified as before.
+A `url` on any other host is an error that names `app.url`, as a missing `start` or `url` names its key.
 
 There are three kinds of run:
 

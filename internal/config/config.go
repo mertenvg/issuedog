@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -38,6 +39,9 @@ type Config struct {
 	Loop       Loop       `yaml:"loop"`
 	Network    Network    `yaml:"network"`
 	UsageLimit UsageLimit `yaml:"usage_limit"`
+	// App is how to start the repo's app and where it listens; nil when the
+	// repo has no app section.
+	App *App `yaml:"app"`
 }
 
 type VerifyConf struct {
@@ -82,6 +86,18 @@ type Network struct {
 type UsageLimit struct {
 	Pattern string `yaml:"pattern"`
 }
+
+// DefaultReadyTimeout is the default of app.ready_timeout.
+const DefaultReadyTimeout = 2 * time.Minute
+
+type App struct {
+	Start        string        `yaml:"start"`
+	URL          string        `yaml:"url"`
+	ReadyTimeout time.Duration `yaml:"ready_timeout"`
+}
+
+// loopback is the hosts app.url may name.
+var loopback = []string{"127.0.0.1", "localhost", "::1"}
 
 // Int is an int that must be written as one, since yaml.v3 truncates 1.5 to 1.
 type Int int
@@ -147,6 +163,9 @@ func Parse(data []byte) (*Config, error) {
 	case !errors.Is(err, io.EOF):
 		return nil, fmt.Errorf("parse %s: %w", Path, err)
 	}
+	if c.App != nil && c.App.ReadyTimeout == 0 {
+		c.App.ReadyTimeout = DefaultReadyTimeout
+	}
 	if err := c.validate(); err != nil {
 		return nil, fmt.Errorf("validate %s: %w", Path, err)
 	}
@@ -193,6 +212,32 @@ func (c *Config) validate() error {
 		if h == "" || strings.ContainsAny(h, " /:") {
 			return fmt.Errorf("network.allow has %q, which is no host name", h)
 		}
+	}
+	if c.App != nil {
+		return c.App.validate()
+	}
+	return nil
+}
+
+func (a *App) validate() error {
+	if strings.TrimSpace(a.Start) == "" {
+		return errors.New("app.start is missing")
+	}
+	if a.URL == "" {
+		return errors.New("app.url is missing")
+	}
+	u, err := url.Parse(a.URL)
+	if err != nil {
+		return fmt.Errorf("app.url %q is no URL: %w", a.URL, err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("app.url %q is no HTTP URL", a.URL)
+	}
+	if !slices.Contains(loopback, u.Hostname()) {
+		return fmt.Errorf("app.url %q is not on %s", a.URL, strings.Join(loopback, ", "))
+	}
+	if a.ReadyTimeout <= 0 {
+		return errors.New("app.ready_timeout must be more than 0")
 	}
 	return nil
 }

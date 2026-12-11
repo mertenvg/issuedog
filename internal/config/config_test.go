@@ -36,6 +36,26 @@ network: { allow: [api.anthropic.com, proxy.golang.org] }
 	is.Equal(t, Int(3), c.Loop.MaxAttempts)
 	is.Equal(t, time.Minute, c.Loop.IdleSleep)
 	is.Len(t, 2, c.Network.Allow)
+	is.True(t, c.App == nil, "no app section leaves the app settings empty")
+}
+
+func TestParseApp(t *testing.T) {
+	c, err := Parse([]byte(`
+app:
+  start: npm start
+  url: http://127.0.0.1:3000
+  ready_timeout: 5m
+`))
+	is.NoErr(t, err)
+	is.Equal(t, &App{Start: "npm start", URL: "http://127.0.0.1:3000", ReadyTimeout: 5 * time.Minute}, c.App)
+
+	c, err = Parse([]byte("app: { start: npm start, url: 'http://[::1]:8080/' }"))
+	is.NoErr(t, err)
+	is.Equal(t, 2*time.Minute, c.App.ReadyTimeout, "ready_timeout defaults to 2m")
+
+	c, err = Parse([]byte("app: { start: npm start, url: 'https://localhost' }"))
+	is.NoErr(t, err)
+	is.Equal(t, "https://localhost", c.App.URL)
 }
 
 func TestParseRefuses(t *testing.T) {
@@ -50,6 +70,15 @@ func TestParseRefuses(t *testing.T) {
 		"a URL as a host":     {"network: { allow: ['https://x.io'] }", "network.allow"},
 		"two documents":       {"loop: {}\n---\nloop: {}", "more than one"},
 		"an empty command":    {"verify: { commands: [''] }", "empty command"},
+		"an empty app":        {"app: {}", "app.start"},
+		"no app start":        {"app: { url: 'http://127.0.0.1:3000' }", "app.start"},
+		"a blank app start":   {"app: { start: ' ', url: 'http://127.0.0.1:3000' }", "app.start"},
+		"no app url":          {"app: { start: x }", "app.url"},
+		"a remote app url":    {"app: { start: x, url: 'http://example.com:3000' }", "app.url"},
+		"a non-HTTP app url":  {"app: { start: x, url: 'ftp://127.0.0.1:3000' }", "app.url"},
+		"a bare app url":      {"app: { start: x, url: '127.0.0.1:3000' }", "app.url"},
+		"a negative ready":    {"app: { start: x, url: 'http://127.0.0.1:3000', ready_timeout: -1m }", "app.ready_timeout"},
+		"an unknown app key":  {"app: { start: x, url: 'http://127.0.0.1:3000', port: 3000 }", "field port not found"},
 	} {
 		_, err := Parse([]byte(tc.yaml))
 		t.Log(name)
