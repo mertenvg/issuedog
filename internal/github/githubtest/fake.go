@@ -35,13 +35,13 @@ var Start = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 // blocked-by links added and removed by the issue's ID, which every issue has apart from its number
 // (children.go, dependencies.go), a created issue's labels and type, a
 // transferred issue's 301s and new home (transfer.go), the
-// GraphQL queries for their edits, deleted
-// comments and pins, and the pinIssue mutation, and the issue search for
+// GraphQL queries for their edits and deleted
+// comments, and the issue search for
 // blocked issues (search.go), and pull requests, with their heads from a
 // real git repo (pulls.go), their reviews (reviews.go) and their merges,
 // check runs on that repo's commits (checkruns.go), and deletes of its
-// branches (refs.go). Its API writes, comment edits, created issues and
-// pins included, are made by the App, "<slug>[bot]" of type Bot. A GET whose
+// branches (refs.go). Its API writes, comment edits and created issues
+// included, are made by the App, "<slug>[bot]" of type Bot. A GET whose
 // answer hasn't changed gets a 304, which, unlike any other answer, costs
 // no rate limit (RateRemaining). Every write (any method but GET, and a
 // GraphQL mutation) is logged, and FailWrite can fail one.
@@ -68,9 +68,6 @@ type Fake struct {
 	notModified int
 	rateUsed    map[string]int   // the answers that cost each rate resource a request (rateLimits)
 	gqlErrors   []string         // for the next GraphQL answer
-	pinFailure  string           // see FailPin
-	pinStatus   int              // see FailPinStatus
-	pinnedFail  int              // see FailIsPinned
 	beforeGQL   func()           // runs before the next GraphQL answer
 	histories   int              // edit history queries answered
 	historyCap  int              // see HistoryCap
@@ -127,7 +124,6 @@ type issue struct {
 	lastEdit       lastEdit
 	history        []lastEdit
 	labelEvents    []*gogithub.Timeline            // labeled, unlabeled, renamed, closed, reopened and issue-type events, oldest first
-	pinned         bool                            // to the repo's issue list (PinIssue)
 	typeEvents     map[int64]issueTypeRevertChange // the types of each issue-type event, by its ID
 	gqlEvents      []gqlEvent                      // CommentDeletedEvents and SubIssueRemovedEvents, oldest first (DeleteCommentBy, UnlinkBy)
 	closingClosers map[int64]closingCloser         // how each closed event was made, by its ID (closingAnswer)

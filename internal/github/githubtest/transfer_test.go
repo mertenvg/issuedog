@@ -14,8 +14,6 @@ import (
 	"time"
 
 	gogithub "github.com/google/go-github/v92/github"
-
-	"github.com/mertenvg/issuedog/internal/github"
 )
 
 // transferFake is o/r with issue 1, moved, which has a label, two
@@ -371,41 +369,12 @@ func transferGraphQLHistory(t *testing.T, f *Fake, ids ...string) ([]bool, []str
 	return answered, errs
 }
 
-// pinMovedMutation sends f the pinIssue mutation for the node id, and
-// returns whether the answer says it's pinned, and the errors as "TYPE
-// message".
-func pinMovedMutation(t *testing.T, f *Fake, id string) (bool, []string) {
-	t.Helper()
-	c := f.Client(t)
-	req, err := c.NewRequest(context.Background(), "POST", "graphql", map[string]any{"query": answeredPin,
-		"variables": map[string]any{"id": id}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out struct {
-		Data struct {
-			PinIssue *struct{ Issue *struct{ IsPinned bool } }
-		}
-		Errors []struct{ Type, Message string }
-	}
-	if _, err := c.Do(req, &out); err != nil {
-		t.Fatal(err)
-	}
-	var errs []string
-	for _, e := range out.Errors {
-		errs = append(errs, e.Type+" "+e.Message)
-	}
-	p := out.Data.PinIssue
-	return p != nil && p.Issue != nil && p.Issue.IsPinned, errs
-}
-
 // GraphQL treats a transferred issue's number as not this repo's (#239),
-// as GitHub treats one it can't find: the comments and isPinned queries
-// answer NOT_FOUND for it. Lookups by node answer from its new repo
-// (#413), as node IDs are global: the history query answers its node and
-// its comment's, the closer query its closed event, and the pinIssue
-// mutation pins it there. PinIssue, which reads the issue first, finds it
-// moved and pins nothing. The issue that stays is answered as before.
+// as GitHub treats one it can't find: the comments query answers
+// NOT_FOUND for it. Lookups by node answer from its new repo (#413), as
+// node IDs are global: the history query answers its node and its
+// comment's, and the closer query its closed event. The issue that stays
+// is answered as before.
 func TestTransferGraphQL(t *testing.T) {
 	t.Parallel()
 	f, comments, closes := transferGraphQLFake(t)
@@ -418,12 +387,6 @@ func TestTransferGraphQL(t *testing.T) {
 	if here := gqlQuery(t, f, answered, 2, nil); here.Data.Repository == nil || here.Data.Repository.Issue == nil ||
 		len(here.Data.Repository.Issue.Comments.Nodes) != 1 || len(here.Errors) != 0 {
 		t.Errorf("the comments query for the issue that stays = %+v; want it, with its comment", here)
-	}
-	if pinned, err := c.IsPinned(ctx, "o", "r", 1); err == nil || !strings.Contains(err.Error(), "Could not resolve to an Issue with the number of 1.") {
-		t.Errorf("IsPinned of the moved issue = %t, %v; want NOT_FOUND", pinned, err)
-	}
-	if pinned, err := c.IsPinned(ctx, "o", "r", 2); err != nil || pinned {
-		t.Errorf("IsPinned of the issue that stays = %t, %v; want false", pinned, err)
 	}
 	ids := []string{issueNode(1), commentNode(comments[0]), issueNode(2), commentNode(comments[1])}
 	nodes, errs := transferGraphQLHistory(t, f, ids...)
@@ -441,29 +404,6 @@ func TestTransferGraphQL(t *testing.T) {
 	if by, err := c.ClosingCloser(ctx, "o", "r", fmt.Sprintf("CE_%d", closes[0])); err != nil || !by.Merge {
 		t.Errorf("ClosingCloser of the moved issue's close = %+v, %v; want the merge, read by its node", by, err)
 	}
-	writes, from := len(f.Writes()), len(f.Requests())
-	if err := c.PinIssue(ctx, "o", "r", 1); !errors.Is(err, github.ErrTransferred) ||
-		!strings.Contains(err.Error(), "pin o/r#1: transferred: answered by GET /repositories/2/issues/1") {
-		t.Errorf("PinIssue of the moved issue = %v; want it transferred, found by its read", err)
-	}
-	if got := statuses(f, from); !slices.Equal(got, []string{"GET /issues/1 301", "GET /repositories/2/issues/1 200"}) {
-		t.Errorf("PinIssue of the moved issue sent %q; want its read alone, redirected, and no mutation", got)
-	}
-	if got := f.Writes()[writes:]; len(got) != 0 || f.State().Issues[0].Pinned {
-		t.Errorf("writes = %+v, pinned %t; want none, and no pin", got, f.State().Issues[0].Pinned)
-	}
-	if pinned, errs := pinMovedMutation(t, f, issueNode(1)); !pinned || errs != nil {
-		t.Errorf("the pinIssue mutation for the moved issue's node = %t, %q; want it pinned in its new repo", pinned, errs)
-	}
-	if got := f.Writes()[writes:]; len(got) != 1 || got[0].Path != "/graphql" || got[0].Failed {
-		t.Errorf("writes = %+v; want the pinIssue mutation, logged", got)
-	}
-	if err := c.PinIssue(ctx, "o", "r", 2); err != nil {
-		t.Errorf("PinIssue of the issue that stays: %v", err)
-	}
-	if is := f.State().Issues; !is[0].Pinned || !is[1].Pinned {
-		t.Errorf("pinned = %t, %t; want both, the moved issue in its new repo", is[0].Pinned, is[1].Pinned)
-	}
 }
 
 // A transfer back makes GraphQL answer for the issue again.
@@ -479,11 +419,5 @@ func TestTransferGraphQLBack(t *testing.T) {
 	}
 	if data, types := closingAsk(t, f, "o", "r", fmt.Sprintf("CE_%d", closes[0])); data["node"] == nil || types != nil {
 		t.Errorf("the closer of its close = %v, %q; want its node", data, types)
-	}
-	if err := f.Client(t).PinIssue(context.Background(), "o", "r", 1); err != nil {
-		t.Errorf("PinIssue of the issue brought back: %v", err)
-	}
-	if !f.State().Issues[0].Pinned {
-		t.Error("the issue brought back isn't pinned; want it pinned")
 	}
 }

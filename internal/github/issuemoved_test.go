@@ -56,26 +56,6 @@ func TestIssueMoved(t *testing.T) {
 	}
 }
 
-// IsPinned of an issue transferred to another repo, or of none, is
-// GitHub's NOT_FOUND for the issue, an HTTP 200, so its error wraps
-// ErrIssueNotFound. One that stays isn't (#428).
-func TestIsPinnedTransferredNotFound(t *testing.T) {
-	t.Parallel()
-	f := githubtest.New(t, "o/r", "issuedog")
-	f.AddIssue("issuedog[bot]", "issuedog digest", "")
-	f.AddIssue("owner", "Stays", "")
-	f.Transfer(1, "o/elsewhere")
-	ctx, c := context.Background(), f.Client(t)
-	for _, n := range []int{1, 3} {
-		if pinned, err := c.IsPinned(ctx, "o", "r", n); !errors.Is(err, github.ErrIssueNotFound) || !errors.Is(err, github.ErrGraphQL) {
-			t.Errorf("IsPinned(%d) = %t, %v; want ErrIssueNotFound, with ErrGraphQL", n, pinned, err)
-		}
-	}
-	if pinned, err := c.IsPinned(ctx, "o", "r", 2); err != nil || pinned {
-		t.Errorf("IsPinned of the issue that stays = %t, %v; want false", pinned, err)
-	}
-}
-
 // Snapshot of an issue transferred to another repo fails, its error
 // wrapping ErrTransferred, as the GET followed GitHub's 301 to the issue
 // in its new repo, whose repository_url names that repo (IssueMoved). It
