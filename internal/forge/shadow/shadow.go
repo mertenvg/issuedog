@@ -203,6 +203,23 @@ func (f *Forge) EditComment(_ context.Context, comment int64, body string) error
 	return nil
 }
 
+func (f *Forge) React(_ context.Context, comment int64, onLine bool, content string) (int64, error) {
+	would("react %s to %s %d", content, commentKind(onLine), comment)
+	return 0, nil
+}
+
+func (f *Forge) Unreact(_ context.Context, comment int64, onLine bool, reaction int64) error {
+	would("remove its reaction %d from %s %d", reaction, commentKind(onLine), comment)
+	return nil
+}
+
+func commentKind(onLine bool) string {
+	if onLine {
+		return "review comment"
+	}
+	return "comment"
+}
+
 func (f *Forge) OpenChild(_ context.Context, parent int, title, body string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

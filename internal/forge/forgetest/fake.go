@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,7 +39,7 @@ type Fake struct {
 	issues    map[int]*Issue
 	order     []int
 	nextID    int64
-	reactions map[string][]github.Reaction // by "body:N" or "comment:ID"
+	reactions map[string][]github.Reaction // by "body:N", "comment:ID", or "line:ID" for a review comment on a line
 	prs       map[int]*forge.PR
 	reviews   map[int][]forge.Review
 	prNotes   map[int][]forge.PRComment
@@ -138,11 +139,54 @@ func (f *Fake) ThumbComment(comment int64, login string) {
 	f.react(fmt.Sprintf("comment:%d", comment), login)
 }
 
+// ThumbBodyAsApp adds a 👍 to an issue's body as the App.
+func (f *Fake) ThumbBodyAsApp(number int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.add(fmt.Sprintf("body:%d", number), f.app(), "+1")
+}
+
 func (f *Fake) react(key, login string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.add(key, user(login), "+1")
+}
+
+// add adds a reaction by who, unless who has it there already, and returns
+// its ID.
+func (f *Fake) add(key string, who github.Author, content string) int64 {
+	for _, r := range f.reactions[key] {
+		if r.User == who && r.Content == content {
+			return r.ID
+		}
+	}
 	f.nextID++
-	f.reactions[key] = append(f.reactions[key], github.Reaction{ID: f.nextID, User: user(login), Content: "+1", CreatedAt: f.tick()})
+	f.reactions[key] = append(f.reactions[key], github.Reaction{ID: f.nextID, User: who, Content: content, CreatedAt: f.tick()})
+	return f.nextID
+}
+
+// commentKey is the reactions' key of a comment: of one on a line with
+// onLine, else of one on a conversation.
+func commentKey(comment int64, onLine bool) string {
+	if onLine {
+		return fmt.Sprintf("line:%d", comment)
+	}
+	return fmt.Sprintf("comment:%d", comment)
+}
+
+// AppReactions are the contents of the App's reactions to a comment, such
+// as "eyes", oldest first: to a review comment on a line with onLine, else
+// to a comment on an issue's or a pull request's conversation.
+func (f *Fake) AppReactions(comment int64, onLine bool) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, r := range f.reactions[commentKey(comment, onLine)] {
+		if r.User == f.app() {
+			out = append(out, r.Content)
+		}
+	}
+	return out
 }
 
 // SetClosed closes or reopens an issue, as a human would.
@@ -291,6 +335,27 @@ func (f *Fake) EditComment(_ context.Context, comment int64, body string) error 
 		}
 	}
 	return fmt.Errorf("comment %d: not found", comment)
+}
+
+func (f *Fake) React(_ context.Context, comment int64, onLine bool, content string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := commentKey(comment, onLine)
+	if err := f.write("react %s to %s", content, strings.Replace(key, ":", " ", 1)); err != nil {
+		return 0, err
+	}
+	return f.add(key, f.app(), content), nil
+}
+
+func (f *Fake) Unreact(_ context.Context, comment int64, onLine bool, reaction int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := commentKey(comment, onLine)
+	if err := f.write("unreact %d from %s", reaction, strings.Replace(key, ":", " ", 1)); err != nil {
+		return err
+	}
+	f.reactions[key] = slices.DeleteFunc(f.reactions[key], func(r github.Reaction) bool { return r.ID == reaction && r.User == f.app() })
+	return nil
 }
 
 func (f *Fake) OpenChild(_ context.Context, parent int, title, body string) (int, error) {

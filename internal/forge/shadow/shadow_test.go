@@ -71,6 +71,15 @@ func TestNothingIsWrittenAndEverythingIsSeen(t *testing.T) {
 	_, err = s.OpenPR(ctx, "issuedog/1-x", "main", "t", "b")
 	is.ErrIs(t, err, shadow.ErrShadow)
 	is.ErrIs(t, s.Merge(ctx, 1, "sha"), shadow.ErrShadow)
+	said := real.Say(a, "olga", "Go ahead.")
+	real.Log = nil
+	eyes, err := s.React(ctx, said, false, "eyes")
+	is.NoErr(t, err)
+	is.NoErr(t, s.Unreact(ctx, said, false, eyes))
+	_, err = s.React(ctx, said, true, "+1")
+	is.NoErr(t, err)
+	is.Len(t, 0, real.AppReactions(said, false))
+	is.Len(t, 0, real.AppReactions(said, true))
 
 	// The real repo is as it was.
 	is.Len(t, 0, real.Log)
