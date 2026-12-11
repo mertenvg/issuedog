@@ -25,9 +25,6 @@ type Forge struct {
 	Client *github.Client
 	Owner  string
 	Repo   string
-	// URL is the repo's web address, as GitHub gives it, such as
-	// https://github.com/acme/app.
-	URL string
 
 	// A snapshot is kept until its issue's updated_at moves, as the list
 	// of open issues gives it, or the daemon writes to the issue. Reading
@@ -500,10 +497,4 @@ func (f *Forge) BlobURL(sha, path string) string {
 		segs[i] = url.PathEscape(s)
 	}
 	return fmt.Sprintf("https://github.com/%s/%s/blob/%s/%s?raw=true", url.PathEscape(f.Owner), url.PathEscape(f.Repo), url.PathEscape(sha), strings.Join(segs, "/"))
-}
-
-// CommentURL is the comment's address under the repo's web address. An
-// issue's address shows a pull request too, so one form serves both.
-func (f *Forge) CommentURL(number int, comment int64) string {
-	return fmt.Sprintf("%s/issues/%d#issuecomment-%d", strings.TrimSuffix(f.URL, "/"), number, comment)
 }

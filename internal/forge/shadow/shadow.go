@@ -324,7 +324,3 @@ func (f *Forge) DeleteBranch(_ context.Context, branch string) error {
 }
 
 func (f *Forge) BlobURL(sha, path string) string { return f.Real.BlobURL(sha, path) }
-
-func (f *Forge) CommentURL(number int, comment int64) string {
-	return f.Real.CommentURL(number, comment)
-}

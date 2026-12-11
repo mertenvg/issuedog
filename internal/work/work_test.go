@@ -491,7 +491,7 @@ func TestRecheckAfterAnUpdateAndReviewTextOnARebuild(t *testing.T) {
 	is.Contains(t, w.last(n), "After the base branch was merged in")
 	// The pull request links the findings on the issue.
 	findings := w.f.Issue(n).Comments[len(w.f.Issue(n).Comments)-1].ID
-	is.Equal(t, []string{fmt.Sprintf("Build pass 1 of 2 didn't pass. The findings are on the issue: https://forge.test/issues/%d#issuecomment-%d.", n, findings)},
+	is.Equal(t, []string{fmt.Sprintf("Build pass 1 of 2 didn't pass. The findings are on the issue: https://github.com/owner/repo/issues/%d#issuecomment-%d.", n, findings)},
 		w.f.AppComments(r.PR))
 
 	// The rebuild is given the review, and says on the pull request what it
@@ -528,7 +528,7 @@ func TestRecheckAfterAnUpdateAndReviewTextOnARebuild(t *testing.T) {
 	is.Contains(t, w.last(n), "Build pass 3 of 2 didn't pass.")
 	findings = w.f.Issue(n).Comments[len(w.f.Issue(n).Comments)-1].ID
 	is.Len(t, 3, w.f.AppComments(r.PR))
-	is.Equal(t, fmt.Sprintf("Build pass 3 of 2 didn't pass. The findings are on the issue: https://forge.test/issues/%d#issuecomment-%d. "+
+	is.Equal(t, fmt.Sprintf("Build pass 3 of 2 didn't pass. The findings are on the issue: https://github.com/owner/repo/issues/%d#issuecomment-%d. "+
 		"I've stopped trying and asked there how to go on.", n, findings), w.last(r.PR))
 }
 
