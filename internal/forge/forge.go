@@ -141,6 +141,9 @@ type Forge interface {
 	Passed(ctx context.Context, sha, summary string) error
 	// DeleteBranch deletes a branch; one that is gone already is no error.
 	DeleteBranch(ctx context.Context, branch string) error
+	// BlobURL is the URL of the file at path in commit sha, raw, as an
+	// image in a comment can show it.
+	BlobURL(sha, path string) string
 }
 
 // V1Label is the prefix of v1's stage labels. An open issue that still

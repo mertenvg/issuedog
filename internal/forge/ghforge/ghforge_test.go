@@ -358,3 +358,10 @@ func TestCommentURL(t *testing.T) {
 	f := &Forge{Owner: "acme", Repo: "app"}
 	is.Equal(t, "https://github.com/acme/app/issues/12#issuecomment-345", f.CommentURL(12, 345))
 }
+
+func TestBlobURL(t *testing.T) {
+	f := &Forge{Owner: "acme", Repo: "app"}
+	is.Equal(t, "https://github.com/acme/app/blob/0123abc/.issuedog/screenshots/start-page.png?raw=true",
+		f.BlobURL("0123abc", ".issuedog/screenshots/start-page.png"))
+	is.Equal(t, "https://github.com/acme/app/blob/0123abc/a%20b/c%3Fd.png?raw=true", f.BlobURL("0123abc", "a b/c?d.png"))
+}

@@ -61,7 +61,8 @@ type Bench interface {
 	Tip(ctx context.Context, branch string) (string, bool, error)
 	// Run runs Claude in a fresh checkout and returns the run's raw result
 	// and the commit the checkout's HEAD ended at, which is Start when the
-	// run committed nothing.
+	// run committed nothing. For a verify run with an AppURL, that is the
+	// commit the bench made of the screenshots that changed, if any did.
 	Run(ctx context.Context, run Run) (raw []byte, head string, err error)
 	// Check runs the verify commands in a fresh checkout of head.
 	Check(ctx context.Context, id, head string, cmds []string) ([]verify.CommandResult, error)

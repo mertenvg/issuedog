@@ -305,3 +305,5 @@ func (f *Forge) Passed(_ context.Context, sha, _ string) error {
 func (f *Forge) DeleteBranch(_ context.Context, branch string) error {
 	return fmt.Errorf("delete %s: %w", branch, ErrShadow)
 }
+
+func (f *Forge) BlobURL(sha, path string) string { return f.Real.BlobURL(sha, path) }
