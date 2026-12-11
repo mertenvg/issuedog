@@ -3,6 +3,8 @@ package bench
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -29,9 +31,15 @@ import (
 )
 
 // claude is a fake: it reads the task file its prompt names, and does what
-// the task's first line says.
+// the task's first line says. Any other task succeeds and reports what the
+// run got, with, base64, the MCP configuration file it was given, and
+// whether only that file's servers load.
 const claude = `#!/bin/sh
-for a; do case "$a" in "Your task is in the file "*) prompt="$a" ;; esac; done
+for a; do
+	case "$a" in "Your task is in the file "*) prompt="$a" ;; --strict-mcp-config) strict=yes ;; esac
+	[ "$prev" = --mcp-config ] && mcp=$(base64 -w0 <"$a")
+	prev=$a
+done
 task=$(printf '%s' "$prompt" | sed -n 's/^Your task is in the file \(.*\)\. Read all.*/\1/p')
 case "$(head -n1 "$task")" in
 commit)
@@ -44,7 +52,7 @@ fail)
 	echo '{"type":"result","subtype":"error_max_turns","is_error":true}'
 	exit 1 ;;
 *)
-	echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"structured_output\":{\"home\":\"$HOME\",\"target\":\"$(git rev-parse -q --verify refs/heads/target)\",\"app\":\"$(cat "$HOME/app" 2>/dev/null)\"}}" ;;
+	echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"structured_output\":{\"home\":\"$HOME\",\"target\":\"$(git rev-parse -q --verify refs/heads/target)\",\"app\":\"$(cat "$HOME/app" 2>/dev/null)\",\"mcp\":\"$mcp\",\"strict\":\"$strict\"}}" ;;
 esac
 `
 
@@ -301,4 +309,69 @@ func TestAVerifyRunStartsTheAppAndStopsIt(t *testing.T) {
 		left = slices.DeleteFunc(left, func(e os.DirEntry) bool { return e.Name() == ".agent.gitconfig" })
 		is.Len(t, 0, left, d)
 	}
+}
+
+func TestAVerifyRunWithAnAppGetsTheBrowser(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	b := f.b
+	b.Commands.Proxy = "http://127.0.0.1:3128"
+	base, _, err := b.Tip(ctx, "main")
+	is.NoErr(t, err)
+	got := func(raw []byte) (mcp []byte, strict string) {
+		t.Helper()
+		var res struct {
+			Out struct {
+				MCP    string `json:"mcp"`
+				Strict string `json:"strict"`
+			} `json:"structured_output"`
+		}
+		is.NoErr(t, json.Unmarshal(raw, &res), string(raw))
+		mcp, err := base64.StdEncoding.DecodeString(res.Out.MCP)
+		is.NoErr(t, err)
+		return mcp, res.Out.Strict
+	}
+
+	// Without an app's URL, claude gets no MCP flag.
+	run := work.Run{ID: "r8-verify", Kind: work.VerifyRun, Start: base, Target: base,
+		Prompt: "look\n", System: []byte("sys"), Schema: []byte(`{"type":"object"}`)}
+	raw, _, err := b.Run(ctx, run)
+	is.NoErr(t, err)
+	mcp, strict := got(raw)
+	is.Len(t, 0, mcp)
+	is.Equal(t, "", strict)
+
+	// With one, its MCP configuration is the browser's server alone.
+	run.ID, run.AppURL = "r9-verify", "http://127.0.0.1:3000/"
+	raw, _, err = b.Run(ctx, run)
+	is.NoErr(t, err)
+	mcp, strict = got(raw)
+	is.Equal(t, "yes", strict)
+	var conf struct {
+		Servers map[string]struct {
+			Command string   `json:"command"`
+			Args    []string `json:"args"`
+		} `json:"mcpServers"`
+	}
+	is.NoErr(t, json.Unmarshal(mcp, &conf), string(mcp))
+	is.Len(t, 1, conf.Servers)
+	server, ok := conf.Servers["playwright"]
+	is.True(t, ok, string(mcp))
+	is.Equal(t, "mcp-server-playwright", server.Command)
+	is.Equal(t, []string{
+		"--headless", "--isolated", "--browser", "chromium", "--no-sandbox",
+		"--viewport-size", "1280,720",
+		"--proxy-server", "http://127.0.0.1:3128",
+		"--proxy-bypass", "localhost,127.0.0.1,[::1]",
+		"--output-dir", filepath.Join(b.Workspace.Dir("r9-verify"), ".issuedog", "screenshots"),
+	}, server.Args)
+
+	// A build run gets no browser, whatever it is given.
+	run = work.Run{ID: "r10-build", Kind: work.BuildRun, Start: base, Target: base,
+		Prompt: "look\n", System: []byte("sys"), Schema: []byte(`{"type":"object"}`), AppURL: "http://127.0.0.1:3000/"}
+	raw, _, err = b.Run(ctx, run)
+	is.NoErr(t, err)
+	mcp, strict = got(raw)
+	is.Len(t, 0, mcp)
+	is.Equal(t, "", strict)
 }

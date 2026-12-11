@@ -40,6 +40,9 @@ type Stage struct {
 	Model          string
 	Effort         string
 	FallbackModels []string // tried in order, passed comma-joined
+	// MCPConfig is the path of the run's MCP configuration, whose servers
+	// are then the only ones claude loads; empty leaves the flags out.
+	MCPConfig string
 }
 
 // Runner starts stage runs.
@@ -176,6 +179,9 @@ func args(prompt string, s Stage) []string {
 	}
 	if len(s.FallbackModels) > 0 {
 		a = append(a, "--fallback-model", strings.Join(s.FallbackModels, ","))
+	}
+	if s.MCPConfig != "" {
+		a = append(a, "--mcp-config", s.MCPConfig, "--strict-mcp-config")
 	}
 	return a
 }

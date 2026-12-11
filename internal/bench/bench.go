@@ -157,7 +157,7 @@ func (b *Bench) Check(ctx context.Context, id, head string, cmds []string) ([]ve
 
 // Run runs the implementer or the verifier (work.Bench).
 func (b *Bench) Run(ctx context.Context, run work.Run) ([]byte, string, error) {
-	raw, head, err := b.run(ctx, string(run.Kind), run.ID, run.Start, run.Target, run.Prompt, run.System, run.Schema)
+	raw, head, err := b.run(ctx, string(run.Kind), run.ID, run.Start, run.Target, run.Prompt, run.System, run.Schema, run.AppURL)
 	if errors.Is(err, errLimit) {
 		return raw, head, fmt.Errorf("%w: %w", work.ErrUsageLimit, err)
 	}
@@ -176,7 +176,7 @@ func (b *Bench) Ask(ctx context.Context, turn interpret.Turn) ([]byte, error) {
 		return nil, fmt.Errorf("the base branch %s: found=%v: %w", cfg.BaseBranch, ok, err)
 	}
 	id := fmt.Sprintf("turn-%d-%d", turn.Node.Number, b.Now().UnixNano())
-	raw, _, err := b.run(ctx, config.Converse, id, base, "", turn.Prompt(), interpret.System, interpret.Schema)
+	raw, _, err := b.run(ctx, config.Converse, id, base, "", turn.Prompt(), interpret.System, interpret.Schema, "")
 	if errors.Is(err, errLimit) {
 		return raw, fmt.Errorf("%w: %w", converse.ErrUsageLimit, err)
 	}
@@ -188,7 +188,7 @@ var errLimit = errors.New("the usage limit of Claude")
 // run makes one run of Claude: a fresh checkout of start, the task in its
 // context dir, claude as the agent user, and, for a build, the commits the
 // run made, taken into the bare clone. The checkout is removed afterwards.
-func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string, system, schema []byte) (raw []byte, head string, err error) {
+func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string, system, schema []byte, appURL string) (raw []byte, head string, err error) {
 	b.gate.Lock()
 	open, until := b.Gate.Open(b.Now()), b.Gate.OpenAt()
 	b.gate.Unlock()
@@ -209,6 +209,16 @@ func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string,
 		"task.md":   []byte(prompt),
 		"system.md": system,
 		"prompt.md": []byte("Your task is in the file " + task + ". Read all of it first, then do what it says.\n"),
+	}
+	mcp := ""
+	if kind == config.Verify && appURL != "" {
+		// The verifier of a repo with an app gets its browser.
+		conf, err := mcpConfig(b.Commands.Proxy, filepath.Join(b.Workspace.Dir(id), screenshotsDir))
+		if err != nil {
+			return nil, "", fmt.Errorf("write the MCP configuration of run %s: %w", id, err)
+		}
+		files["mcp.json"] = conf
+		mcp = filepath.Join(b.Workspace.Context(id), "mcp.json")
 	}
 	if err := b.Workspace.Prepare(ctx, id, workspace.Commits{Start: start, Target: target}, files); err != nil {
 		return nil, "", fmt.Errorf("prepare the checkout of run %s: %w", id, err)
@@ -253,7 +263,7 @@ func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string,
 	raw, runErr := runner.Run(ctx, agent.Stage{
 		RunID: id, Dir: b.Workspace.Dir(id), ContextDir: b.Workspace.Context(id), Schema: schema, Env: env,
 		MaxTurns: int(cfg.Runs.MaxTurns.Of(kind)), Timeout: cfg.Runs.Timeouts.Of(kind),
-		Model: cfg.Runs.Model.Of(kind), Effort: cfg.Runs.Effort.Of(kind),
+		Model: cfg.Runs.Model.Of(kind), Effort: cfg.Runs.Effort.Of(kind), MCPConfig: mcp,
 	})
 	if ctx.Err() != nil {
 		return nil, "", ctx.Err()
@@ -283,6 +293,42 @@ func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string,
 		return raw, "", fmt.Errorf("take the commits of run %s: %w", id, err)
 	}
 	return raw, head, nil
+}
+
+// screenshotsDir is where in a verifier's checkout the screenshots of the
+// flows it went through are saved (docs/work.md, Verifying a leaf).
+const screenshotsDir = ".issuedog/screenshots"
+
+// playwrightServer is the command, on the agent's PATH, that starts the
+// Playwright MCP server the image installs (Dockerfile), and
+// playwrightFlags the browser flags it is started with, the ones
+// sandbox/test.sh checks the browser with: Playwright's own Chromium, not
+// the Chrome channel the server defaults to, headless, in a fresh profile
+// each time, and without Chromium's own sandbox, whose namespaces Docker's
+// seccomp profile denies; the agent user and the firewall are the sandbox.
+const playwrightServer = "mcp-server-playwright"
+
+var playwrightFlags = []string{"--headless", "--isolated", "--browser", "chromium", "--no-sandbox"}
+
+// mcpConfig is Claude Code's MCP configuration for a verifier's browser:
+// the one server, playwright, with the browser at a fixed 1280×720
+// viewport, through the egress proxy at proxy but for loopback, which it
+// reaches directly and is all it can reach, and saving what it writes,
+// screenshots included, in outputDir.
+func mcpConfig(proxy, outputDir string) ([]byte, error) {
+	args := append(slices.Clone(playwrightFlags),
+		"--viewport-size", "1280,720",
+		"--proxy-server", proxy,
+		"--proxy-bypass", "localhost,127.0.0.1,[::1]",
+		"--output-dir", outputDir,
+	)
+	type server struct {
+		Command string   `json:"command"`
+		Args    []string `json:"args"`
+	}
+	return json.MarshalIndent(map[string]any{
+		"mcpServers": map[string]server{"playwright": {Command: playwrightServer, Args: args}},
+	}, "", "  ")
 }
 
 // handOff takes the commits a run made past start into the bare clone and

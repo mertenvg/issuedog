@@ -25,6 +25,40 @@ var (
 	VerifySchema []byte
 )
 
+// VerifyAppSchema is the verifier's result schema for a repo with an app:
+// VerifySchema with the flows it went through in the app's browser.
+var VerifyAppSchema []byte
+
+// flowsSchema is the property VerifyAppSchema adds: each flow's name,
+// whether it passed, and its screenshot under .issuedog/screenshots/,
+// named after it in lowercase words joined by hyphens.
+const flowsSchema = `{
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["name", "passed", "screenshot"],
+    "additionalProperties": false,
+    "properties": {
+      "name": { "type": "string", "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$" },
+      "passed": { "type": "boolean" },
+      "screenshot": { "type": "string", "pattern": "^\\.issuedog/screenshots/[a-z0-9]+(-[a-z0-9]+)*\\.png$" }
+    }
+  }
+}`
+
+func init() {
+	var s map[string]any
+	if err := json.Unmarshal(VerifySchema, &s); err != nil {
+		panic(fmt.Sprintf("verify.json: %v", err))
+	}
+	s["properties"].(map[string]any)["flows"] = json.RawMessage(flowsSchema)
+	out, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		panic(fmt.Sprintf("the verify schema with flows: %v", err))
+	}
+	VerifyAppSchema = out
+}
+
 // Report is what the implementer returns.
 type Report struct {
 	What    string `json:"what"`
@@ -45,6 +79,17 @@ type Verdict struct {
 		Blocking bool   `json:"blocking"`
 	} `json:"findings,omitempty"`
 	Followups []Followup `json:"followups,omitempty"`
+	// Flows are the flows it went through in the app's browser, for a
+	// repo with an app.
+	Flows []Flow `json:"flows,omitempty"`
+}
+
+// Flow is one flow the verifier went through in the app's browser, with
+// the path of its screenshot in the verifier's checkout.
+type Flow struct {
+	Name       string `json:"name"`
+	Passed     bool   `json:"passed"`
+	Screenshot string `json:"screenshot"`
 }
 
 // Followup is a defect the verifier found that doesn't block the leaf
@@ -56,8 +101,10 @@ type Followup struct {
 }
 
 // Blocking are the verdict's reasons the leaf can't go on: its blocking
-// findings and its unmet done-when items. A verdict that says it doesn't
-// pass and names no reason still blocks.
+// findings, its unmet done-when items and the flows that didn't pass. A
+// flow from the leaf's outcome that doesn't work is the outcome not met,
+// which blocks as an unmet done-when item does. A verdict that says it
+// doesn't pass and names no reason still blocks.
 func (v Verdict) Blocking() []string {
 	var out []string
 	for _, c := range v.Checks {
@@ -68,6 +115,11 @@ func (v Verdict) Blocking() []string {
 	for _, f := range v.Findings {
 		if f.Blocking {
 			out = append(out, strings.TrimSpace(f.Text))
+		}
+	}
+	for _, f := range v.Flows {
+		if !f.Passed {
+			out = append(out, fmt.Sprintf("The flow %q didn't pass; its screenshot is `%s`.", strings.TrimSpace(f.Name), f.Screenshot))
 		}
 	}
 	if !v.Pass && len(out) == 0 {
@@ -136,10 +188,20 @@ func buildPrompt(n *node.Node, parent *interpret.ParentView, cmds []string, find
 
 // verifyPrompt is the verifier's prompt.
 // filed are the follow-ups filed from this leaf on earlier passes, which
-// it mustn't report again.
-func verifyPrompt(n *node.Node, parent *interpret.ParentView, base string, filed []string) string {
+// it mustn't report again. appURL is where the repo's app runs, for the
+// flow check in its browser; "" leaves that section out.
+func verifyPrompt(n *node.Node, parent *interpret.ParentView, base string, filed []string, appURL string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Verify #%d\n\nThe change is `git diff %s...HEAD`.\n\n%s", n.Number, base, brief(n, parent))
+	if appURL != "" {
+		fmt.Fprintf(&b, "\n## The app\n\n"+
+			"The app is running from this checkout at %s. You have a browser to use it with: the tools of the `playwright` MCP server. The browser reaches only this machine's loopback.\n\n"+
+			"Go through each flow the leaf's outcome describes in the browser, as a user would. When the outcome describes none, check that the start page at %[1]s renders, as the flow `start page`.\n"+
+			"Before each screenshot, wait until the page has settled: it has loaded, nothing on it is still moving or loading, and what the flow ends on shows.\n"+
+			"Save one screenshot per flow, of where the flow ends, as `.issuedog/screenshots/<flow>.png`, where `<flow>` is the flow's name in lowercase words joined by hyphens: `start-page.png` for the start page. Give the browser's screenshot tool only the file name, `<flow>.png`: it saves under `.issuedog/screenshots/` in this checkout. These screenshots are the only files you write.\n"+
+			"Return each flow in `flows`, with its `name`, whether it `passed`, and its path, `.issuedog/screenshots/<flow>.png`, as its `screenshot`. When a flow didn't pass, say in `findings` what went wrong.\n",
+			appURL)
+	}
 	if len(filed) > 0 {
 		b.WriteString("\n## Follow-ups filed already\n\nAn earlier pass on this leaf filed these as issues. Don't return a follow-up for a defect one of them names, however you would word it.\n\n<followups>\n")
 		for _, f := range filed {

@@ -61,10 +61,18 @@ The work loop changes `stalled` only when it says `unlisted`.
 3. The verifier runs on the diff against the base branch.
    It checks each done-when item and reports findings.
    When the run ends, also when it fails or the pass is cancelled, the app's process group is killed.
-4. A finding blocks only when it is a defect that users would commonly meet.
+4. With an app, the verifier also checks its flows in a browser.
+   Its run gets one MCP server, and only that one: the Playwright MCP server, with Playwright's Chromium headless at a fixed 1280×720 viewport, through the egress proxy but for loopback, which it reaches directly.
+   Its prompt names `app.url` and asks it to go through each flow the leaf's outcome describes, or, when the outcome describes none, to check that the start page renders.
+   Before each screenshot it waits until the page has settled.
+   It saves one screenshot per flow in its checkout, as `.issuedog/screenshots/<flow>.png`, the flow's name in lowercase words joined by hyphens: `start-page.png` for the start page.
+   Its result lists each flow with its name, whether it passed and its screenshot's path.
+   A flow that didn't pass blocks, as an unmet done-when item does, and is listed with its screenshot in the findings.
+   A repo without the section gets no browser, and the verifier's prompt and result are as they are without one.
+5. A finding blocks only when it is a defect that users would commonly meet.
    A rarer edge case becomes a follow-up, as [failures.md](failures.md) describes.
 
-If a command fails, the app isn't ready or a finding blocks, the node moves back to Build.
+If a command fails, the app isn't ready, a flow fails or a finding blocks, the node moves back to Build.
 The daemon posts the findings on the leaf's thread, and the next pass is given them.
 After `loop.max_attempts` passes on one revision, the daemon stops trying and asks on the thread how to go on.
 It assigns the people who can approve the leaf, and the question stays open in the summary until one of them answers.

@@ -127,9 +127,14 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 	if err != nil {
 		return l.broke(ctx, n, set, "read the follow-ups filed already", err)
 	}
+	schema := VerifySchema
+	if set.AppURL != "" {
+		schema = VerifyAppSchema
+	}
 	raw, _, err = l.Bench.Run(ctx, Run{
 		ID: id + "-verify", Kind: VerifyRun, Start: head, Target: base,
-		Prompt: verifyPrompt(n, parent, base, filed), System: VerifySystem, Schema: VerifySchema,
+		Prompt: verifyPrompt(n, parent, base, filed, set.AppURL), System: VerifySystem, Schema: schema,
+		AppURL: set.AppURL,
 	})
 	if stop, err := halted(ctx, err); stop {
 		return err
@@ -140,7 +145,7 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 	}
 	var verdict Verdict
 	if err == nil {
-		err = parse(raw, VerifySchema, &verdict)
+		err = parse(raw, schema, &verdict)
 	}
 	if err != nil {
 		logr.Errorf("work pass: #%d: the verifier run failed: %v", n.Number, err)
