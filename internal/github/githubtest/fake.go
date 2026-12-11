@@ -199,6 +199,7 @@ func New(t testing.TB, repo, slug string) *Fake {
 	f.handle("PATCH /issues/comments/{id}", f.editComment)
 	f.handle("GET /issues/comments/{id}/reactions", f.listReactions)
 	f.handle("POST /issues/comments/{id}/reactions", f.addReaction)
+	f.handle("DELETE /issues/comments/{id}/reactions/{reaction}", f.deleteReaction)
 	f.handle("GET /issues/{n}/reactions", f.listIssueReactions)
 	f.handle("POST /issues/{n}/labels", f.addLabels)
 	f.handle("DELETE /issues/{n}/labels/{name}", f.removeLabel)
