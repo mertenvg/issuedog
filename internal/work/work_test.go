@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mertenvg/issuedog/internal/authority"
 	"github.com/mertenvg/issuedog/internal/forge"
@@ -355,6 +356,35 @@ func (s *stopDuringBuild) Run(ctx context.Context, run Run) ([]byte, string, err
 	}()
 	<-ctx.Done()
 	return s.Bench.Run(ctx, run)
+}
+
+func TestAnAppThatIsntReadyFailsThePass(t *testing.T) {
+	w := newWorld(t)
+	n := w.leaf("Sign in", 0, nil)
+	w.b.builds = []any{Report{What: "First try."}, Report{What: "Second try."}}
+	w.b.checks = []string{"", ""}
+	w.b.verdicts = []any{
+		fmt.Errorf("start the app of run run1-verify: %w", &verify.AppNotReadyError{
+			URL: "http://127.0.0.1:3000/", Timeout: 2 * time.Minute, Output: "listening soon\n```\n<!-- x -->\n",
+		}),
+		fmt.Errorf("start the app of run run2-verify: %w", &verify.AppNotReadyError{
+			URL: "http://127.0.0.1:3000/", Timeout: 2 * time.Minute, Exited: true, Output: "Error: no such module\n",
+		}),
+	}
+
+	is.True(t, w.pass())
+	r := w.rec(n)
+	is.Equal(t, node.Build, r.Step)
+	is.Equal(t, 1, r.Attempt)
+	is.Contains(t, w.last(n), "Build pass 1 of 2 didn't pass.")
+	is.Contains(t, w.last(n), "The app at http://127.0.0.1:3000/ didn't answer within 2m0s. The end of its output:\n\n```\nlistening soon\n'''\n&lt;!-- x -->\n```")
+	is.NotContains(t, w.last(n), "The verifier run failed")
+
+	is.True(t, w.pass())
+	r = w.rec(n)
+	is.Equal(t, node.Build, r.Step)
+	is.Contains(t, w.last(n), "The app at http://127.0.0.1:3000/ exited before it answered. The end of its output:\n\n```\nError: no such module\n```")
+	is.Equal(t, 0, r.PR, "no pull request")
 }
 
 func TestBlockedNothingCommittedAndRebuild(t *testing.T) {

@@ -232,6 +232,20 @@ func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string,
 			return nil, "", fmt.Errorf("prepare the HOME of run %s: %w", id, err)
 		}
 		env = agent.WithHome(env, b.Workspace.Dir(homeID))
+		if cfg.App != nil {
+			app, aerr := b.Commands.StartApp(ctx, b.Workspace.Dir(id), b.Workspace.Dir(homeID), *cfg.App)
+			if aerr != nil {
+				return nil, "", fmt.Errorf("start the app of run %s: %w", id, aerr)
+			}
+			// Deferred after the checkout's cleanup, so it runs first: the
+			// app goes before its checkout does, also when the run fails
+			// or the daemon is stopping.
+			defer func() {
+				if serr := app.Stop(); serr != nil {
+					err = errors.Join(err, fmt.Errorf("stop the app of run %s: %w", id, serr))
+				}
+			}()
+		}
 	}
 	stderr := agent.NewTail(4096)
 	runner := *b.Runner
