@@ -96,6 +96,9 @@ type Forge interface {
 	// comment's body.
 	Comment(ctx context.Context, number int, body string) (int64, error)
 	EditComment(ctx context.Context, comment int64, body string) error
+	// CommentURL is the web address of a comment on an issue or a pull
+	// request, built without asking GitHub.
+	CommentURL(number int, comment int64) string
 	// React adds the App's reaction, such as "eyes" or "+1", to a comment
 	// on an issue's or a pull request's conversation, or with onLine to a
 	// review comment on a line of a pull request, and returns its ID. One

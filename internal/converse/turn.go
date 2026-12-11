@@ -33,6 +33,9 @@ type change struct {
 	close, done bool
 	// parentNote is posted on the parent.
 	parentNote string
+	// allPR is set when every event the turn decides on is the node's pull
+	// request's, and anyPR when one is.
+	allPR, anyPR bool
 }
 
 // turn handles one job: the 👍s plain code can read, then Claude's turn on
@@ -42,6 +45,7 @@ func (p *pass) turn(ctx context.Context, j *job) error {
 	n := j.n
 	held := p.Locks.Building(n.Number)
 	c := &change{sum: n.Summary}
+	c.allPR, c.anyPR = fromPR(j.unseen)
 
 	var rest []interpret.Said
 	for _, e := range j.unseen {
@@ -158,6 +162,16 @@ func (p *pass) lock(ctx context.Context, n *node.Node) (bool, error) {
 	return true, nil
 }
 
+// fromPR reports whether every one of the events is the pull request's,
+// and whether one is. No events are not all the pull request's.
+func fromPR(said []interpret.Said) (all, some bool) {
+	all = len(said) > 0
+	for _, s := range said {
+		all, some = all && s.PR, some || s.PR
+	}
+	return all, some
+}
+
 func events(said []interpret.Said) []node.Event {
 	out := make([]node.Event, len(said))
 	for i, s := range said {
@@ -225,6 +239,9 @@ func (p *pass) ask(ctx context.Context, j *job, c *change, rest []interpret.Said
 	n := *j.n
 	n.Summary = c.sum
 	t := interpret.Turn{Task: j.task, Node: n, AuthorRole: j.authorRole, Events: rest, Now: p.Forge.Now()}
+	if c.allPR {
+		t.PR = n.Summary.Record.PR
+	}
 	if n.Parent != 0 {
 		if parent, ok := p.nodes[n.Parent]; ok && !parent.IsNew() {
 			t.Parent = &interpret.ParentView{Number: parent.Number, Title: parent.Title, Summary: parent.Summary}

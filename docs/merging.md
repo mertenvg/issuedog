@@ -38,7 +38,8 @@ Closes #NNN
 - The repo's branch protection should require one approval too, so nothing merges around the daemon.
   The daemon merges as the App, without an admin bypass.
 - A review that asks for changes or says something, a review comment or a comment on the pull request is an event on the node, handled by a turn.
-  Claude answers on the node's thread.
+  When all of a turn's new events came from the pull request, and it changes no agreement, asks no question and asks for no approval, its comment is posted on the pull request, and nothing on the issue.
+  Otherwise the comment is posted on the issue, and when any new event came from the pull request, the pull request gets one note that links to that comment and says the discussion continues there (turns.md, A turn).
 - A bare approval is read by the merge queue alone.
 - An approval covers the commit it was given on, and every commit the daemon itself adds after it, as the next section says.
 

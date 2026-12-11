@@ -337,6 +337,11 @@ func (f *Fake) EditComment(_ context.Context, comment int64, body string) error 
 	return fmt.Errorf("comment %d: not found", comment)
 }
 
+// CommentURL is an address in the fake's own repo, owner/repo.
+func (f *Fake) CommentURL(number int, comment int64) string {
+	return fmt.Sprintf("https://github.com/owner/repo/issues/%d#issuecomment-%d", number, comment)
+}
+
 func (f *Fake) React(_ context.Context, comment int64, onLine bool, content string) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

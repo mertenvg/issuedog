@@ -61,7 +61,10 @@ type Turn struct {
 	// Events are the new events, oldest first. None of them is an
 	// outsider's.
 	Events []Said
-	Now    time.Time
+	// PR is the number of the node's pull request when every new event is
+	// its, so the reply may be posted there; else 0.
+	PR  int
+	Now time.Time
 }
 
 // EventIDs are the IDs of the turn's new events, for Decision.Check.
@@ -145,11 +148,25 @@ func attrs(e Said) string {
 	if e.State != "" {
 		s += fmt.Sprintf(" state=%q", e.State)
 	}
+	if e.PR {
+		s += ` from="pull_request"`
+	}
 	return s
 }
 
-// ask is the turn's closing instruction.
+// ask is the turn's closing instruction, and where its reply is posted.
 func (t Turn) ask() string {
+	where := "Your reply is posted on the issue."
+	if t.PR != 0 {
+		where = fmt.Sprintf("Every new event is from pull request #%d, so your reply is posted there, "+
+			"unless you revise the agreement, ask a question or the plan needs approval: "+
+			"then it is posted on the issue, and the pull request gets a note that links to it.", t.PR)
+	}
+	return t.instruction() + "\n\n" + where
+}
+
+// instruction is what the turn asks of Claude.
+func (t Turn) instruction() string {
 	r := t.Node.Summary.Record
 	switch {
 	case t.Task == CheckOutcome:

@@ -179,7 +179,7 @@ func (p *pass) pullRequest(ctx context.Context, number int, add func(node.Event)
 		if by.Type != "User" || (strings.TrimSpace(r.Body) == "" && r.State != forge.ChangesRequested) {
 			continue
 		}
-		e := node.Event{ID: node.ReviewID(r.ID), Kind: node.Reviewed, Author: by.Login, Time: r.At, Text: r.Body, State: r.State}
+		e := node.Event{ID: node.ReviewID(r.ID), Kind: node.Reviewed, Author: by.Login, Time: r.At, Text: r.Body, State: r.State, PR: true}
 		if err := add(e); err != nil {
 			return err
 		}
@@ -193,7 +193,7 @@ func (p *pass) pullRequest(ctx context.Context, number int, add func(node.Event)
 		if by.Type != "User" {
 			continue
 		}
-		e := node.Event{ID: node.CommentID(c.ID), Kind: node.Commented, Author: by.Login, Time: c.At, Text: c.Body}
+		e := node.Event{ID: node.CommentID(c.ID), Kind: node.Commented, Author: by.Login, Time: c.At, Text: c.Body, PR: true}
 		if c.Path != "" {
 			e.ID, e.Kind, e.Text = node.ReviewCommentID(c.ID), node.ReviewCommented, "On `"+c.Path+"`: "+c.Body
 		}
@@ -206,7 +206,7 @@ func (p *pass) pullRequest(ctx context.Context, number int, add func(node.Event)
 		// Claude is only told, and asks what to do.
 		*out = append(*out, interpret.Said{Role: authority.Collaborator, Event: node.Event{
 			ID: node.PRID(number), Kind: node.PRClosed, Author: "someone", Time: pr.ClosedAt,
-			Text: fmt.Sprintf("Pull request #%d was closed without being merged.", number),
+			Text: fmt.Sprintf("Pull request #%d was closed without being merged.", number), PR: true,
 		}})
 	}
 	return nil

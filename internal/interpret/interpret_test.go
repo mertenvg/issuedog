@@ -179,3 +179,21 @@ func TestPromptAsks(t *testing.T) {
 	long := Turn{Node: node.Node{Body: strings.Repeat("é", MaxText)}}
 	is.Contains(t, long.Prompt(), "[cut: the text went on]")
 }
+
+// The closing instruction says where the reply is posted, and an event of
+// the pull request's says so.
+func TestPromptSaysWhereTheReplyGoes(t *testing.T) {
+	n := node.Node{Number: 2, SummaryID: 1, Summary: node.Summary{Record: node.Record{Step: node.Review, Rev: 1, Seen: t0, PR: 9}}}
+	review := Said{Event: node.Event{ID: "v5", Kind: node.Reviewed, Author: "olga", Time: t0, State: "commented", PR: true}, Role: authority.Owner}
+	onIssue := Turn{Node: n, Events: []Said{review}, Now: t0}
+	p := onIssue.Prompt()
+	is.Contains(t, p, `<event id="v5" kind="review" by="@olga" role="owner" at="2026-12-10T09:00:00Z" state="commented" from="pull_request">`)
+	is.Contains(t, p, "Decide on the new events.\n\nYour reply is posted on the issue.")
+
+	onPR := onIssue
+	onPR.PR = 9
+	p = onPR.Prompt()
+	is.Contains(t, p, "Every new event is from pull request #9, so your reply is posted there")
+	is.Contains(t, p, "then it is posted on the issue, and the pull request gets a note that links to it.")
+	is.False(t, strings.Contains(p, "Your reply is posted on the issue."))
+}

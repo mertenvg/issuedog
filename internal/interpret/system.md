@@ -121,5 +121,8 @@ A `thumbs_up` on the summary or on the body needs nothing from you; the daemon h
 
 ## A node at review
 
+An event with `from="pull_request"` came from the leaf's pull request: a review, a comment on it or on one of its lines, or its closing.
+The closing instruction says where your reply will be posted.
+
 When a review or a comment on a leaf's pull request asks for a change that stays within the agreement, return `build` with the agreement unchanged; the implementer is given the review.
 When it asks for something the agreement doesn't cover, return `build` with the agreement changed, which needs approval again.
