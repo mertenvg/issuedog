@@ -2,13 +2,10 @@ package githubtest
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"testing"
-
-	"github.com/mertenvg/issuedog/internal/github"
 )
 
 // As on GitHub, the fake never gives a new issue a deleted issue's
@@ -48,11 +45,12 @@ func TestFakeNumbersNotReused(t *testing.T) {
 		if status, msg := fakeNumberAnswer(t, c, http.MethodGet, fmt.Sprintf("/issues/%d", gone), nil); status != http.StatusNotFound {
 			t.Errorf("GET of the deleted #%d: %d %q; want a 404", gone, status, msg)
 		}
-		if _, err := c.IsPinned(ctx, "o", "r", gone); !errors.Is(err, github.ErrIssueNotFound) {
-			t.Errorf("IsPinned of the deleted #%d = %v; want ErrIssueNotFound", gone, err)
+		if a := gqlQuery(t, f, answered, gone, nil); a.Data.Repository == nil || a.Data.Repository.Issue != nil || len(a.Errors) != 1 ||
+			a.Errors[0].Type != "NOT_FOUND" || !slices.Equal(a.Errors[0].Path, []any{"repository", "issue"}) {
+			t.Errorf("the comments query for the deleted #%d = %+v; want a null issue and NOT_FOUND at its path", gone, a)
 		}
 	}
-	if pinned, err := c.IsPinned(ctx, "o", "r", last); err != nil || pinned {
-		t.Errorf("IsPinned of #%d = %t, %v; want false, nil", last, pinned, err)
+	if s, err := c.Snapshot(ctx, "o", "r", last); err != nil || s.Title != "Last" {
+		t.Errorf("Snapshot of #%d = %+v, %v; want it read", last, s, err)
 	}
 }

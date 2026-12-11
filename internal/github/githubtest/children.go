@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 )
 
 // firstIssueID is one less than the first issue's ID. As on GitHub, an
@@ -128,4 +129,43 @@ func (f *Fake) subIssueNumbers(parent int) []int {
 		numbers = append(numbers, is.GetNumber())
 	}
 	return numbers
+}
+
+// createIssue files an issue as the App, with the labels it names, which the
+// App adds, and the issue type it names, which the App sets with an
+// issue_type_added event (issueTypeRevertSet). Only the title is required,
+// as on GitHub. A type name the org has no type of, ignoring case, gets a
+// 422 and files nothing: the org has the types SetType, SetTypeBy and
+// IssueTypeID gave an ID, less those RenameOrgIssueType renamed away. So
+// does a type fakeTypeRefusal refuses: any on a personal account, and one
+// the org disabled. The type is set by the name the org shows, so "task"
+// is the org's Task. Under DropTypeChanges, the issue is filed with no
+// type. The reply gives the issue with its issue_dependencies_summary
+// (withDependencies), as GitHub's does.
+func (f *Fake) createIssue(c *call) (int, any) {
+	var req struct {
+		Title  string
+		Body   string
+		Labels []string
+		Type   *string
+	}
+	if status, msg := c.decode(&req); msg != nil {
+		return status, msg
+	}
+	if req.Title == "" {
+		return http.StatusUnprocessableEntity, message("Validation Failed: title is missing")
+	}
+	if req.Type != nil {
+		if _, ok := f.orgTypes[strings.ToLower(*req.Type)]; !ok {
+			return http.StatusUnprocessableEntity, message(fmt.Sprintf("Validation Failed: the org has no issue type %q", *req.Type))
+		}
+		if status, msg := f.fakeTypeRefusal(*req.Type); msg != nil {
+			return status, msg
+		}
+	}
+	is := f.fileIssue(f.slug+"[bot]", req.Title, req.Body, req.Labels)
+	if req.Type != nil && !f.dropTypes {
+		f.issueTypeRevertSet(is, f.slug+"[bot]", *req.Type)
+	}
+	return http.StatusCreated, f.withDependencies(is)
 }

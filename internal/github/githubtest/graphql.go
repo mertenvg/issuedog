@@ -54,9 +54,9 @@ func (f *Fake) serveGraphQL(w http.ResponseWriter, r *http.Request) {
 
 // answered is every field graphql answers for the comments query, which a
 // query must name, with the one argument it checks (eventsFilter), so it
-// can be sent as a query itself. answeredHistory, answeredEdits,
-// answeredPinned and answeredPin are the same for the history query, the
-// last edits query, the isPinned query and the pinIssue mutation.
+// can be sent as a query itself. answeredHistory, answeredEdits and
+// answeredCloser are the same for the history query, the last edits query
+// and the closer query.
 const (
 	answered = `query { repository { issue { id body lastEditedAt editor { login __typename }
 	comments { pageInfo { hasNextPage endCursor } nodes { id fullDatabaseId body createdAt updatedAt authorAssociation
@@ -68,8 +68,6 @@ const (
 	pageInfo { hasNextPage endCursor } nodes { editedAt editor { login __typename } } } }
 	... on Issue { userContentEdits { nodes { diff } } } } }`
 	answeredEdits  = `query { nodes { id ... on Comment { lastEditedAt editor { login __typename } } } }`
-	answeredPinned = `query { repository { issue { isPinned } } }`
-	answeredPin    = `mutation { pinIssue { issue { isPinned } } }`
 	answeredCloser = `query { repository { nameWithOwner defaultBranchRef { name } } node { ... on ClosedEvent { stateReason
 	closer { __typename ... on PullRequest { merged baseRefName baseRepository { nameWithOwner } }
 	... on Commit { repository { nameWithOwner } } } } } }`
@@ -78,7 +76,6 @@ const (
 var (
 	answeredFields, historyFields = fields(answered), fields(answeredHistory)
 	editsFields                   = fields(answeredEdits)
-	pinnedFields, pinFields       = fields(answeredPinned), fields(answeredPin)
 	closerFields                  = fields(answeredCloser)
 )
 
@@ -92,12 +89,11 @@ func (f *Fake) HistoryQueries() int {
 // graphql answers internal/github's comments query for the fake's repo,
 // paging comments by 100 and, as its timelineItems, CommentDeletedEvents
 // and SubIssueRemovedEvents by 100 (gqlEventsPage), its history query (see
-// history), its last edits query (see lastEdits), its isPinned query and
-// its pinIssue mutation (see pinIssue), each of which answers an HTTP
-// status alone under FailIsPinned or FailPinStatus. It refuses a query
-// that doesn't name every field in answered, or answeredEdits for a query
-// of nodes' lastEditedAt, answeredHistory for another query of nodes,
-// answeredPinned for one of isPinned, or answeredPin for a mutation.
+// history), its last edits query (see lastEdits) and its closer query (see
+// closingAnswer). It refuses a query that doesn't name every field in
+// answered, or answeredEdits for a query of nodes' lastEditedAt,
+// answeredHistory for another query of nodes, or answeredCloser for a
+// query of a node. It answers no mutation: one names only unknown fields.
 // As on GitHub, a Bot's login has no "[bot]", IDs are BigInt strings, a
 // missing issue or a pull request is a NOT_FOUND error, and errors come
 // with data.
@@ -109,7 +105,7 @@ func (f *Fake) graphql(c *call) (int, any) {
 			Cursor        *string
 			DeletedCursor *string // the comments query's timelineItems
 			IDs           []string
-			ID            string // pinIssue's issue
+			ID            string // the closer query's closed event
 			Owner, Name   string // the closer query's repo
 		}
 	}
@@ -134,13 +130,11 @@ func (f *Fake) graphql(c *call) (int, any) {
 	named, want := fields(req.Query), answeredFields
 	switch {
 	case named["mutation"]:
-		want = pinFields
+		want = nil
 	case named["query.nodes.... on Comment.lastEditedAt"]:
 		want = editsFields
 	case named["query.nodes"]:
 		want = historyFields
-	case named["query.repository.issue.isPinned"]:
-		want = pinnedFields
 	case named["query.node"]:
 		want = closerFields
 	}
@@ -188,17 +182,6 @@ func (f *Fake) graphql(c *call) (int, any) {
 		errs = append(errs, notFound...)
 		return reply(data)
 	}
-	if named["mutation"] && f.pinStatus != 0 {
-		return f.pinStatus, message(http.StatusText(f.pinStatus))
-	}
-	if named["query.repository.issue.isPinned"] && f.pinnedFail != 0 {
-		return f.pinnedFail, message(http.StatusText(f.pinnedFail))
-	}
-	if named["mutation"] {
-		data, failed := f.pinIssue(req.Variables.ID)
-		errs = append(errs, failed...)
-		return reply(data)
-	}
 	// A transferred issue's number isn't this repo's to answer for
 	// (transfer.go). As on GitHub, the error's path names the issue.
 	is := f.issueNumbered(v.Number)
@@ -206,9 +189,6 @@ func (f *Fake) graphql(c *call) (int, any) {
 		errs = append(errs, map[string]any{"type": "NOT_FOUND", "path": []any{"repository", "issue"},
 			"message": fmt.Sprintf("Could not resolve to an Issue with the number of %d.", v.Number)})
 		return reply(map[string]any{"repository": map[string]any{"issue": nil}})
-	}
-	if named["query.repository.issue.isPinned"] {
-		return reply(map[string]any{"repository": map[string]any{"issue": map[string]any{"isPinned": is.pinned}}})
 	}
 	var list []*comment
 	for _, cm := range f.comments {
