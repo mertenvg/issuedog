@@ -187,7 +187,9 @@ var errLimit = errors.New("the usage limit of Claude")
 
 // run makes one run of Claude: a fresh checkout of start, the task in its
 // context dir, claude as the agent user, and, for a build, the commits the
-// run made, taken into the bare clone. The checkout is removed afterwards.
+// run made, taken into the bare clone; for the verifier of a repo with an
+// app, the commit of the screenshots that changed, made by the daemon. The
+// checkout is removed afterwards.
 func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string, system, schema []byte, appURL string) (raw []byte, head string, err error) {
 	b.gate.Lock()
 	open, until := b.Gate.Open(b.Now()), b.Gate.OpenAt()
@@ -213,7 +215,7 @@ func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string,
 	mcp := ""
 	if kind == config.Verify && appURL != "" {
 		// The verifier of a repo with an app gets its browser.
-		conf, err := mcpConfig(b.Commands.Proxy, filepath.Join(b.Workspace.Dir(id), screenshotsDir))
+		conf, err := mcpConfig(b.Commands.Proxy, filepath.Join(b.Workspace.Dir(id), workspace.ScreenshotsDir))
 		if err != nil {
 			return nil, "", fmt.Errorf("write the MCP configuration of run %s: %w", id, err)
 		}
@@ -232,8 +234,7 @@ func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string,
 	}()
 	switch kind {
 	case config.Build:
-		name := b.AppSlug + "[bot]"
-		email := name + "@users.noreply.github.com"
+		name, email := b.identity()
 		env = append(slices.Clone(env), "GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email, "GIT_COMMITTER_NAME="+name, "GIT_COMMITTER_EMAIL="+email)
 	case config.Verify:
 		// The verifier gets an empty HOME, so nothing an implementer left
@@ -285,7 +286,15 @@ func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string,
 		}
 		return raw, "", fmt.Errorf("run %s: %w", id, runErr)
 	}
-	if kind != config.Build {
+	switch {
+	case kind == config.Verify && appURL != "":
+		// The screenshots that changed are the daemon's own commit, handed
+		// off as a build run's commits are (docs/work.md, Screenshots).
+		name, email := b.identity()
+		if _, err := b.Workspace.CommitScreenshots(ctx, id, start, name, email); err != nil {
+			return raw, "", err
+		}
+	case kind != config.Build:
 		return raw, start, nil
 	}
 	head, err = b.handOff(ctx, id, start)
@@ -294,10 +303,6 @@ func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string,
 	}
 	return raw, head, nil
 }
-
-// screenshotsDir is where in a verifier's checkout the screenshots of the
-// flows it went through are saved (docs/work.md, Verifying a leaf).
-const screenshotsDir = ".issuedog/screenshots"
 
 // playwrightServer is the command, on the agent's PATH, that starts the
 // Playwright MCP server the image installs (Dockerfile), and
@@ -329,6 +334,12 @@ func mcpConfig(proxy, outputDir string) ([]byte, error) {
 	return json.MarshalIndent(map[string]any{
 		"mcpServers": map[string]server{"playwright": {Command: playwrightServer, Args: args}},
 	}, "", "  ")
+}
+
+// identity is the name and email the App's commits are made under.
+func (b *Bench) identity() (name, email string) {
+	name = b.AppSlug + "[bot]"
+	return name, name + "@users.noreply.github.com"
 }
 
 // handOff takes the commits a run made past start into the bare clone and
