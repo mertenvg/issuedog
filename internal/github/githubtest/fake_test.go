@@ -174,7 +174,10 @@ type gqlAnswer struct {
 			}
 		}
 	}
-	Errors []struct{ Type, Message string }
+	Errors []struct {
+		Type, Message string
+		Path          []any
+	}
 }
 
 // gqlQuery sends query to f for issue number from cursor.
@@ -244,6 +247,24 @@ func TestGraphQLHistoryFragment(t *testing.T) {
 	}
 	if n := f.HistoryQueries(); n != 0 {
 		t.Errorf("history queries = %d, want a refused one not counted", n)
+	}
+}
+
+// The fake answers no mutation: one is logged as a write, then refused as
+// naming unknown fields.
+func TestGraphQLMutationRefused(t *testing.T) {
+	f := New(t, "o/r", "issuedog")
+	f.AddIssue("owner", "Title", "body")
+	a := gqlQuery(t, f, `mutation { closeIssue(input: {issueId: "I_1"}) { issue { id } } }`, 1, nil)
+	if want := "githubtest: the query names unknown mutation, mutation.closeIssue,"; len(a.Errors) != 1 ||
+		!strings.HasPrefix(a.Errors[0].Message, want) || a.Data.Repository != nil {
+		t.Errorf("the mutation = %+v, want no data and one error that starts %q", a, want)
+	}
+	if w := f.Writes(); len(w) != 1 || w[0].Method != http.MethodPost || w[0].Path != "/graphql" || w[0].Failed {
+		t.Errorf("writes = %+v, want the mutation, logged", w)
+	}
+	if f.State().Issues[0].Closed {
+		t.Error("the issue was closed; want nothing changed")
 	}
 }
 
@@ -470,7 +491,6 @@ func TestFakeNumberUnknown(t *testing.T) {
 		{"ClosePR", func() { f.ClosePR(9, "owner") }},
 		{"ReopenPR", func() { f.ReopenPR(9, "owner") }},
 		{"SetAssignees", func() { f.SetAssignees(9, "owner") }},
-		{"SetPinned", func() { f.SetPinned(9, true) }},
 		{"EditBody", func() { f.EditBody(9, "owner", "new") }},
 		{"AddComment", func() { f.AddComment(9, "owner", "hi") }},
 		{"DeleteRevision", func() { f.DeleteRevision(9, 0) }},

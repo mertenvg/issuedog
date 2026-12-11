@@ -31,17 +31,15 @@ import (
 // moved issue keeps its number there, which GitHub doesn't promise.
 //
 // GraphQL treats a transferred issue's number as not this repo's (#239),
-// with GitHub's answer for one it can't find: the comments and isPinned
-// queries, by its number, answer a null issue with a NOT_FOUND error at
-// its path, repository.issue.
+// with GitHub's answer for one it can't find: the comments query, by its
+// number, answers a null issue with a NOT_FOUND error at its path,
+// repository.issue.
 // Node IDs are global, so a lookup by node answers from the issue's new
 // repo (#413). What GitHub answers for one, with an installation that
 // covers that repo and with one that doesn't, is to be confirmed live
 // (SPEC §16). Here the history query, for its node or one of its
 // comments', and the closer query, for one of its closed events, answer
-// as for any issue, and the pinIssue mutation pins it there. So a caller
-// that pins by a node ID it read must first check the issue is still
-// this repo's, as PinIssue does.
+// as for any issue.
 
 // Transfer moves issue number to repo ("owner/name"), as GitHub's
 // transfer does (see the top of this file). A transfer to this repo, in

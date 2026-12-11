@@ -36,7 +36,7 @@ func TestFakeRateLimitHeaders(t *testing.T) {
 			map[string]int{"core": 4999, "search": 30, "graphql": 5000}},
 		{"a search", http.MethodGet, search, "", false, http.StatusOK, "search",
 			map[string]int{"core": 4999, "search": 29, "graphql": 5000}},
-		{"a GraphQL read", http.MethodPost, "/graphql", `{"query":"query { repository { issue { isPinned } } }"}`, false, http.StatusOK, "graphql",
+		{"a GraphQL read", http.MethodPost, "/graphql", `{"query":"query { nodes { id ... on Comment { lastEditedAt editor { login __typename } } } }"}`, false, http.StatusOK, "graphql",
 			map[string]int{"core": 4999, "search": 29, "graphql": 4999}},
 		{"a write", http.MethodPost, issue + "/comments", `{"body":"hi"}`, false, http.StatusCreated, "core",
 			map[string]int{"core": 4998, "search": 29, "graphql": 4999}},

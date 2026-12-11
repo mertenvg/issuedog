@@ -71,7 +71,7 @@ func TestRateMeterCountsByResource(t *testing.T) {
 	if _, err := c.ReadyBlocked(ctx, "o", "r"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.IsPinned(ctx, "o", "r", n); err != nil {
+	if _, err := c.History(ctx, []string{"I_1"}); err != nil { // #1's body, by its node ID
 		t.Fatal(err)
 	}
 	requests := len(f.Requests())

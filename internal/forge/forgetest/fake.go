@@ -3,6 +3,7 @@ package forgetest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -191,10 +192,13 @@ func (f *Fake) write(format string, args ...any) error {
 	return nil
 }
 
+// errNoIssue is wrapped by the error of a call about an issue the fake hasn't got.
+var errNoIssue = errors.New("no such issue")
+
 func (f *Fake) get(number int) (*Issue, error) {
 	is, ok := f.issues[number]
 	if !ok {
-		return nil, fmt.Errorf("issue #%d: %w", number, github.ErrIssueNotFound)
+		return nil, fmt.Errorf("issue #%d: %w", number, errNoIssue)
 	}
 	return is, nil
 }

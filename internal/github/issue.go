@@ -168,10 +168,10 @@ type Reaction struct {
 // ErrPullRequest is wrapped by Snapshot's error for a pull request.
 var ErrPullRequest = errors.New("a pull request, not an issue")
 
-// ErrTransferred is wrapped by the error of Snapshot, of the assignee
-// writes (assignAnswer) and of PinIssue, for an issue moved to another
-// repo. The daemon's digest edits wrap it too (digestMoved). Each finds the
-// move with IssueMoved.
+// ErrTransferred is wrapped by the error of Snapshot and of the assignee
+// writes (assignAnswer), for an issue moved to another repo. The daemon's
+// digest edits wrap it too (digestMoved). Each finds the move with
+// IssueMoved.
 var ErrTransferred = errors.New("transferred")
 
 // IssueMoved returns an error that wraps ErrTransferred if resp, GitHub's
@@ -183,8 +183,8 @@ var ErrTransferred = errors.New("transferred")
 // one for a PATCH or a POST with a GET, which may well succeed: so an
 // answer from anywhere but this repo's path is moved. So is an issue whose
 // repository_url names another repo. Both compare the repo in any case,
-// as GitHub's names are. It's the one check of Snapshot, assignAnswer,
-// PinIssue and the daemon's digestMoved (#428).
+// as GitHub's names are. It's the one check of Snapshot, assignAnswer
+// and the daemon's digestMoved (#428).
 func IssueMoved(owner, repo string, resp *gogithub.Response, is *gogithub.Issue) error {
 	if resp != nil && resp.Response != nil && resp.Request != nil && resp.Request.URL != nil &&
 		!strings.Contains(strings.ToLower(resp.Request.URL.Path), strings.ToLower("/repos/"+owner+"/"+repo+"/")) {
@@ -325,3 +325,27 @@ func reactionsOf(all []*gogithub.Reaction) []Reaction {
 func authorOf(u *gogithub.User) Author {
 	return Author{Login: u.GetLogin(), Type: u.GetType()}
 }
+
+// CreateIssue files an issue as the App and returns its number. Its body is
+// written as given, so text the App didn't write must be escaped first
+// (SPEC §5.1). It isn't idempotent: a caller that may replay looks for the
+// issue before it creates one (SPEC §5.2). It is CreateChild with no labels
+// and no type.
+func (c *Client) CreateIssue(ctx context.Context, owner, repo, title, body string) (int, error) {
+	is, err := c.CreateChild(ctx, owner, repo, NewChild{Title: title, Body: body})
+	if err != nil {
+		return 0, err
+	}
+	return is.GetNumber(), nil
+}
+
+// ReopenIssue reopens an issue, with a PATCH of its state. Reopening an open
+// issue changes nothing, so a replay is safe.
+func (c *Client) ReopenIssue(ctx context.Context, owner, repo string, number int) error {
+	if _, _, err := c.Issues.Update(ctx, owner, repo, number, gogithub.UpdateIssueRequest{State: new("open")}); err != nil {
+		return fmt.Errorf("reopen %s/%s#%d: %w", owner, repo, number, err)
+	}
+	return nil
+}
+
+var errNoNumber = errors.New("GitHub gave the new issue no number")

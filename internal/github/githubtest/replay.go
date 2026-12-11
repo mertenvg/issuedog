@@ -73,9 +73,8 @@ type IssueState struct {
 	// as a set (assign.go).
 	Assignees []string
 
-	// Closed and Pinned are whether the issue is closed, and pinned to the
-	// repo's issue list.
-	Closed, Pinned bool
+	// Closed is whether the issue is closed.
+	Closed bool
 }
 
 // CommentState is one comment in a State.
@@ -96,7 +95,7 @@ func (f *Fake) State() State {
 	for _, is := range f.issues {
 		st := IssueState{Number: is.GetNumber(), Title: is.GetTitle(), Body: is.GetBody(), Author: is.GetUser().GetLogin(),
 			Type: is.GetType().GetName(), BodyEditedBy: is.lastEdit.by, Parent: is.parent,
-			Closed: is.GetState() == "closed", Pinned: is.pinned,
+			Closed:    is.GetState() == "closed",
 			SubIssues: f.subIssueNumbers(is.GetNumber()), BlockedBy: slices.Sorted(slices.Values(is.blockedBy))}
 		for _, l := range is.Labels {
 			st.Labels = append(st.Labels, l.GetName())
