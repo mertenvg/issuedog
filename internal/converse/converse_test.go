@@ -632,9 +632,15 @@ func TestAV1IssueWaitsUntilItsStageLabelIsRemoved(t *testing.T) {
 // parent's plan doesn't list it, and assigned olga to.
 func (w *world) stalledLeaf(paths ...string) int {
 	w.t.Helper()
+	return w.stalledLeafAt(node.Build, 0, paths...)
+}
+
+// stalledLeafAt is stalledLeaf at the given step and attempt.
+func (w *world) stalledLeafAt(step node.Step, attempt int, paths ...string) int {
+	w.t.Helper()
 	ctx := context.Background()
 	n := w.f.Open("olga", "Moved", "Please add sign-in.")
-	rec := node.Record{Step: node.Build, Kind: node.Leaf, Rev: 2, Scope: node.ScopeParent, Changed: w.f.Now(),
+	rec := node.Record{Step: step, Attempt: attempt, Kind: node.Leaf, Rev: 2, Scope: node.ScopeParent, Changed: w.f.Now(),
 		Seen: w.f.Now(), SeenIDs: []string{node.BodyID(n)}, Stalled: node.StalledUnlisted, Asked: []string{"olga"}}
 	body, err := node.Summary{Record: rec, Agreement: *leafPlan(paths...)}.Render()
 	is.NoErr(w.t, err)
@@ -664,6 +670,23 @@ func TestAStalledLeafKeepsItsAssigneesAndTakesAnApprovalInWords(t *testing.T) {
 	is.Equal(t, node.StalledUnlisted, r.Stalled, "the work loop takes it back")
 	is.Equal(t, []string{"olga", "carl"}, w.f.Issue(n).Assignees, "they stay assigned until then")
 	is.Equal(t, []string{"carl", "olga"}, r.Asked)
+}
+
+// A leaf stalled at Verify keeps its step and attempt when approved, so it
+// is re-verified rather than rebuilt.
+func TestAStalledLeafAtVerifyStaysThereWhenApproved(t *testing.T) {
+	w := newWorld(t)
+	n := w.stalledLeafAt(node.Verify, 2, "internal/auth/**")
+
+	w.f.Say(n, "olga", "Approved as it is.")
+	w.script(n, basedOnAll(interpret.Approve))
+	is.Equal(t, 1, w.pass())
+	r := w.rec(n)
+	is.True(t, r.IsApproved())
+	is.Equal(t, "olga", r.By)
+	is.Equal(t, node.Verify, r.Step, "it is re-verified, not rebuilt")
+	is.Equal(t, 2, r.Attempt)
+	is.Equal(t, node.StalledUnlisted, r.Stalled, "the work loop takes it back")
 }
 
 func TestAStalledLeafTakesAThumbOnItsSummary(t *testing.T) {

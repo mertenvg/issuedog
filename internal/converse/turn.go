@@ -193,12 +193,16 @@ func (p *pass) adopt(c *change, by string) {
 	c.sum.Record.Waiting, c.sum.Record.Adopted, c.sum.Record.Owed = false, by, true
 }
 
-// approve records the approval of the current revision and moves the node
-// on: a leaf to Build, a parent to its split.
+// approve records the approval of the current revision and moves a node at
+// Plan on: a leaf to Build, a parent to its split. A leaf past Plan, as a
+// stalled one is, keeps its step and attempt, so the work loop goes on from
+// where it stalled (docs/work.md, A leaf its parent's plan doesn't list).
 func (p *pass) approve(c *change, by string) {
 	r := &c.sum.Record
 	r.Approved, r.By = r.Rev, by
-	p.advance(c)
+	if r.Step == node.Plan {
+		p.advance(c)
+	}
 }
 
 // advance moves a planned node whose plan may go ahead to Build.

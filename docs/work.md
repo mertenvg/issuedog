@@ -36,7 +36,8 @@ While the leaf is stalled, a conversation turn keeps the people in `asked` assig
 A turn that changes the leaf's terms while it is stalled makes a new revision that has no approval either, so the turn's comment says so once: it names the new revision and the same three ways to put it right.
 A turn that keeps the terms, or after which the revision is approved, says nothing of it.
 The first work pass that finds the leaf covered again clears `stalled`, unassigns the people in `asked` who are still assigned, and leaves anyone else.
-The leaf is then built as usual, on that pass when nobody else is assigned to it.
+The leaf then goes on from the step it stalled at, on that pass when nobody else is assigned to it.
+An approval doesn't move it back to Build or reset its attempts, so a leaf stalled at Verify is re-verified rather than rebuilt.
 The work loop changes `stalled` only when it says `unlisted`.
 
 ## A build pass
