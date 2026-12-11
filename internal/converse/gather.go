@@ -175,10 +175,11 @@ func (p *pass) pullRequest(ctx context.Context, number int, add func(node.Event)
 		return fmt.Errorf("read the reviews of #%d: %w", number, err)
 	}
 	for _, r := range reviews {
-		if r.Author.Type != "User" || (strings.TrimSpace(r.Body) == "" && r.State != forge.ChangesRequested) {
+		by := lastEditor(r.Author, r.Edit)
+		if by.Type != "User" || (strings.TrimSpace(r.Body) == "" && r.State != forge.ChangesRequested) {
 			continue
 		}
-		e := node.Event{ID: node.ReviewID(r.ID), Kind: node.Reviewed, Author: r.Author.Login, Time: r.At, Text: r.Body, State: r.State}
+		e := node.Event{ID: node.ReviewID(r.ID), Kind: node.Reviewed, Author: by.Login, Time: r.At, Text: r.Body, State: r.State}
 		if err := add(e); err != nil {
 			return err
 		}
@@ -188,10 +189,11 @@ func (p *pass) pullRequest(ctx context.Context, number int, add func(node.Event)
 		return fmt.Errorf("read the comments of #%d: %w", number, err)
 	}
 	for _, c := range comments {
-		if c.Author.Type != "User" {
+		by := lastEditor(c.Author, c.Edit)
+		if by.Type != "User" {
 			continue
 		}
-		e := node.Event{ID: node.CommentID(c.ID), Kind: node.Commented, Author: c.Author.Login, Time: c.At, Text: c.Body}
+		e := node.Event{ID: node.CommentID(c.ID), Kind: node.Commented, Author: by.Login, Time: c.At, Text: c.Body}
 		if c.Path != "" {
 			e.ID, e.Kind, e.Text = node.ReviewCommentID(c.ID), node.ReviewCommented, "On `"+c.Path+"`: "+c.Body
 		}
@@ -208,4 +210,15 @@ func (p *pass) pullRequest(ctx context.Context, number int, add func(node.Event)
 		}})
 	}
 	return nil
+}
+
+// lastEditor is whose words a pull request's review or comment are: its last
+// editor's, as in a thread (node.ThreadEvents), since anyone with write
+// access can edit another's and must not borrow their role. An editor GitHub
+// doesn't name is nobody, so those words are no event.
+func lastEditor(author github.Author, edit github.Edit) github.Author {
+	if !edit.At.IsZero() {
+		return edit.By
+	}
+	return author
 }
