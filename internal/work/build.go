@@ -134,6 +134,10 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 	if stop, err := halted(ctx, err); stop {
 		return err
 	}
+	var notReady *verify.AppNotReadyError
+	if errors.As(err, &notReady) {
+		return l.fail(ctx, n, set, appFindings(notReady))
+	}
 	var verdict Verdict
 	if err == nil {
 		err = parse(raw, VerifySchema, &verdict)
@@ -293,6 +297,17 @@ func failures(results []verify.CommandResult) []string {
 		}
 	}
 	return failed
+}
+
+// appFindings is the report of an app that didn't answer before the
+// verifier run, with the end of its output.
+func appFindings(e *verify.AppNotReadyError) string {
+	why := fmt.Sprintf("didn't answer within %s", e.Timeout)
+	if e.Exited {
+		why = "exited before it answered"
+	}
+	out := strings.ReplaceAll(strings.TrimSpace(e.Output), "```", "'''")
+	return fmt.Sprintf("The app at %s %s. The end of its output:\n\n```\n%s\n```", e.URL, why, out)
 }
 
 // halted reports whether a pass must end without writing: it was cancelled,

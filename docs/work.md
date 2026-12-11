@@ -52,12 +52,19 @@ The work loop changes `stalled` only when it says `unlisted`.
 ## Verifying a leaf
 
 1. The verify commands from the config run on the branch's head, in the sandbox.
-2. If they pass, the verifier runs on the diff against the base branch.
+2. If they pass and the config has an `app` section, the daemon starts the app in the verifier's checkout.
+   `app.start` runs through the shell as the agent user, in its own process group, with the environment the verify commands get.
+   The daemon asks `app.url`, through no proxy, until any HTTP response comes.
+   An app that hasn't answered within `app.ready_timeout` is killed and fails the pass; one that exits before it answers fails it at once.
+   Its findings say so and quote the last 1,000 characters of its output.
+   A repo without the section starts no app.
+3. The verifier runs on the diff against the base branch.
    It checks each done-when item and reports findings.
-3. A finding blocks only when it is a defect that users would commonly meet.
+   When the run ends, also when it fails or the pass is cancelled, the app's process group is killed.
+4. A finding blocks only when it is a defect that users would commonly meet.
    A rarer edge case becomes a follow-up, as [failures.md](failures.md) describes.
 
-If a command fails or a finding blocks, the node moves back to Build.
+If a command fails, the app isn't ready or a finding blocks, the node moves back to Build.
 The daemon posts the findings on the leaf's thread, and the next pass is given them.
 After `loop.max_attempts` passes on one revision, the daemon stops trying and asks on the thread how to go on.
 It assigns the people who can approve the leaf, and the question stays open in the summary until one of them answers.

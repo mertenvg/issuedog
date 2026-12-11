@@ -1,13 +1,18 @@
 package bench
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -39,7 +44,7 @@ fail)
 	echo '{"type":"result","subtype":"error_max_turns","is_error":true}'
 	exit 1 ;;
 *)
-	echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"structured_output\":{\"home\":\"$HOME\",\"target\":\"$(git rev-parse -q --verify refs/heads/target)\"}}" ;;
+	echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"structured_output\":{\"home\":\"$HOME\",\"target\":\"$(git rev-parse -q --verify refs/heads/target)\",\"app\":\"$(cat "$HOME/app" 2>/dev/null)\"}}" ;;
 esac
 `
 
@@ -222,4 +227,78 @@ func TestATurnAFailureAndTheLimit(t *testing.T) {
 	run.ID, run.Prompt = "r4-build", "commit\n"
 	_, _, err = b.Run(stopped, run)
 	is.ErrIs(t, err, context.Canceled)
+}
+
+// waitDead fails the test unless pid exits (or is a zombie) within a
+// minute.
+func waitDead(t *testing.T, pid int) {
+	t.Helper()
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+		if err != nil {
+			return
+		}
+		if i := bytes.LastIndexByte(stat, ')'); i > 0 && len(stat) > i+2 && (stat[i+2] == 'Z' || stat[i+2] == 'X') {
+			return
+		}
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+	t.Errorf("process %d outlived the run", pid)
+}
+
+func TestAVerifyRunStartsTheAppAndStopsIt(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	b := f.b
+	base, _, err := b.Tip(ctx, "main")
+	is.NoErr(t, err)
+	run := work.Run{ID: "r5-verify", Kind: work.VerifyRun, Start: base, Target: base,
+		Prompt: "look\n", System: []byte("sys"), Schema: []byte(`{"type":"object"}`)}
+	cfg := config.Defaults()
+	cfg.BaseBranch = "main"
+	b.Config = func(context.Context) (*config.Config, error) { return cfg, nil }
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	// The app tells the verifier it runs through the HOME they share.
+	start := `echo $$ >` + pidFile + `; echo running >"$HOME/app"; exec sleep 60`
+
+	// Without an app section, no app starts.
+	raw, _, err := b.Run(ctx, run)
+	is.NoErr(t, err)
+	is.Contains(t, string(raw), `"app":""`)
+	_, err = os.Stat(pidFile)
+	is.ErrIs(t, err, os.ErrNotExist)
+
+	// With one, the app runs while the verifier does, and is stopped after.
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	cfg.App = &config.App{Start: start, URL: srv.URL, ReadyTimeout: time.Minute}
+	run.ID = "r6-verify"
+	raw, _, err = b.Run(ctx, run)
+	is.NoErr(t, err)
+	is.Contains(t, string(raw), `"app":"running"`)
+	raw2, err := os.ReadFile(pidFile)
+	is.NoErr(t, err)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw2)))
+	is.NoErr(t, err)
+	waitDead(t, pid)
+
+	// An app that never answers fails the run before the verifier runs,
+	// with the end of its output.
+	url := srv.URL
+	srv.Close()
+	cfg.App = &config.App{Start: "echo not yet; exec sleep 60", URL: url, ReadyTimeout: 500 * time.Millisecond}
+	run.ID = "r7-verify"
+	raw, _, err = b.Run(ctx, run)
+	var notReady *verify.AppNotReadyError
+	is.True(t, errors.As(err, &notReady), err)
+	is.Equal(t, verify.AppNotReadyError{URL: url, Timeout: 500 * time.Millisecond, Output: "not yet\n"}, *notReady)
+	is.Len(t, 0, raw, "the verifier didn't run")
+
+	// Nothing is left behind.
+	for _, d := range []string{b.Workspace.RunsDir, b.Workspace.ContextDir} {
+		left, err := os.ReadDir(d)
+		is.NoErr(t, err)
+		left = slices.DeleteFunc(left, func(e os.DirEntry) bool { return e.Name() == ".agent.gitconfig" })
+		is.Len(t, 0, left, d)
+	}
 }
