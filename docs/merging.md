@@ -19,8 +19,14 @@ Closes #NNN
 ```
 
 - One line each for what, why and checks.
+- When the verifier took screenshots of the app's flows, the Checks line ends `verifier review ✓ · screens ✓`; otherwise it is as above.
 - Details stay in the linked issue and the check logs, not in the body.
 - The daemon assigns the pull request to the people who can approve it, and not the issue.
+  Who they are is worked out from the paths the pull request changes, leaving out `.issuedog/screenshots/**`: the screenshots are the daemon's, so they ask nobody's approval.
+- When the verifier took screenshots, the daemon writes one comment on the pull request that shows each of them, with the flow's name and ✓ or ✗.
+  Each image's URL names the branch's head after the pass, so the comment shows the screens as the pull request has them.
+  The comment carries the marker `<!-- issuedog:screens -->`; a later pass finds it by that marker and edits it, and writes nothing when it would say the same.
+  [work.md](work.md#screenshots) says how the screenshots are committed.
 
 ## Approval
 

@@ -514,10 +514,21 @@ func (f *Fake) Reviews(_ context.Context, number int) ([]forge.Review, error) {
 	return slices.Clone(f.reviews[number]), nil
 }
 
+// PRComments lists the comments posted on a pull request with Comment or
+// Say, which are on its conversation, and those Note made, as GitHub lists
+// both kinds, oldest first.
 func (f *Fake) PRComments(_ context.Context, number int) ([]forge.PRComment, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return slices.Clone(f.prNotes[number]), nil
+	var out []forge.PRComment
+	if _, ok := f.prs[number]; ok {
+		for _, c := range f.issues[number].Comments {
+			out = append(out, forge.PRComment{ID: c.ID, Author: c.Author, Body: c.Body, At: c.CreatedAt, Edit: c.Edit})
+		}
+	}
+	out = append(out, f.prNotes[number]...)
+	slices.SortStableFunc(out, func(a, b forge.PRComment) int { return a.At.Compare(b.At) })
+	return out, nil
 }
 
 func (f *Fake) Merge(_ context.Context, number int, sha string) error {
@@ -559,4 +570,10 @@ func (f *Fake) Passed(_ context.Context, sha, _ string) error {
 		f.Checks = append(f.Checks, sha)
 	}
 	return nil
+}
+
+// BlobURL is the file's URL on a host of the fake's own, naming sha and
+// path as they are.
+func (f *Fake) BlobURL(sha, path string) string {
+	return "https://forge.test/blob/" + sha + "/" + path
 }

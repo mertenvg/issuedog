@@ -77,14 +77,34 @@ The daemon posts the findings on the leaf's thread, and the next pass is given t
 After `loop.max_attempts` passes on one revision, the daemon stops trying and asks on the thread how to go on.
 It assigns the people who can approve the leaf, and the question stays open in the summary until one of them answers.
 
+### Screenshots
+
+When the verifier's run of a repo with an `app` section ends without failing, the daemon looks at what it saved under `.issuedog/screenshots/` in its checkout, which is the branch's head, so a screenshot lands over the version already on the branch.
+
+1. Each screenshot that has a version at HEAD is compared with it, both decoded as PNG.
+   When the two are the same size and fewer than one pixel in ten thousand differs by more than 16 of 255 in any channel, the difference is rendering noise: the HEAD version is restored and the screenshot isn't committed.
+   One that differs more, differs in size, isn't a PNG or has no version at HEAD is committed.
+   A deleted screenshot is restored, and anything but a regular file is left out.
+2. What still differs is committed as one commit on the checkout's HEAD, by the App's bot identity, the one a build run commits under, and holds nothing outside `.issuedog/screenshots/`.
+   The daemon makes it as the agent user, as it bundles a build run's commits, and hands it off the same way.
+   When no screenshot changed, no commit is made.
+3. If the verifier's result blocks, nothing more happens: the commit isn't pushed.
+   Otherwise the daemon pushes it to the leaf's branch, on the implementer's head.
+   It is the commit that passed: the daemon records it and posts the `issuedog/verify` check on it.
+   The verify commands don't run again, since it differs from the commit they checked only under `.issuedog/screenshots/`.
+   When no commit was made, the implementer's head is the commit that passed.
+
+The screenshots merge with the change, so a later pull request that changes a screen shows its before and after in the Files tab.
+The pull request shows them in a comment of their own, as [merging.md](merging.md) describes.
+
 ## Opening the pull request
 
 When the checks pass, the daemon opens a pull request from the branch into the base branch, or updates the one the leaf has.
-It records the commit that passed, and posts the `issuedog/verify` check on it, so a ruleset can require that check.
+It records the commit that passed, the screenshot commit when there is one, and posts the `issuedog/verify` check on it, so a ruleset can require that check.
 The node moves to Review.
 [merging.md](merging.md) says what the pull request looks like and how it merges.
 
-A step of the daemon's own can fail after the implementer's run: pushing the branch, running the verify commands, opening the pull request or posting the check.
+A step of the daemon's own can fail after the implementer's run: pushing the branch, running the verify commands, pushing the screenshots, opening the pull request, writing its screenshots comment or posting the check.
 That counts as a pass that didn't pass, with a comment that says which step failed, so it ends in the same question after `loop.max_attempts` passes.
 The cause is in the daemon's log, not in the comment.
 The verifier's follow-ups are filed last, once the node is in Review, so a pass that is tried again doesn't file them twice.

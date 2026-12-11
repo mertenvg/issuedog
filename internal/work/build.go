@@ -13,6 +13,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/node"
 	"github.com/mertenvg/issuedog/internal/verify"
+	"github.com/mertenvg/issuedog/internal/workspace"
 	"github.com/mertenvg/logr/v2"
 )
 
@@ -131,7 +132,8 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 	if set.AppURL != "" {
 		schema = VerifyAppSchema
 	}
-	raw, _, err = l.Bench.Run(ctx, Run{
+	var shots string
+	raw, shots, err = l.Bench.Run(ctx, Run{
 		ID: id + "-verify", Kind: VerifyRun, Start: head, Target: base,
 		Prompt: verifyPrompt(n, parent, base, filed, set.AppURL), System: VerifySystem, Schema: schema,
 		AppURL: set.AppURL,
@@ -155,7 +157,17 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 		return l.fail(ctx, n, set, "The verifier found:\n\n- "+strings.Join(blocking, "\n- "))
 	}
 
-	if err := l.open(ctx, n, set, base, head, branch, report); err != nil {
+	if shots != head {
+		// The screenshots that changed, which the bench committed on head as
+		// the App. They differ from what the verify commands and the
+		// verifier checked only under .issuedog/screenshots/, so nothing
+		// runs again for them (docs/work.md, Screenshots).
+		if err := l.Bench.Push(ctx, shots, branch, head); err != nil {
+			return l.broke(ctx, n, set, "push the screenshots", fmt.Errorf("push %s: %w", branch, err))
+		}
+		head = shots
+	}
+	if err := l.open(ctx, n, set, base, head, branch, report, verdict.Flows); err != nil {
 		return l.broke(ctx, n, set, "open the pull request and post its check", err)
 	}
 	// The follow-ups come last, after the record says the leaf is in
@@ -404,12 +416,13 @@ func (l *Loop) save(ctx context.Context, n *node.Node) error {
 }
 
 // open opens the leaf's pull request, or updates the one it has, assigns it
-// to the people who can approve it, posts the check, and moves the node to
-// Review (docs/merging.md, The pull request).
-func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head, branch string, report Report) error {
+// to the people who can approve it, shows the verifier's screenshots of
+// flows on it, posts the check, and moves the node to Review
+// (docs/merging.md, The pull request).
+func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head, branch string, report Report, flows []Flow) error {
 	rec := &n.Summary.Record
 	title := n.Summary.Agreement.PRTitle
-	body := PRBody(n, report, set.Commands)
+	body := PRBody(n, report, set.Commands, len(flows) > 0)
 
 	if rec.PR != 0 {
 		pr, err := l.Forge.PR(ctx, rec.PR)
@@ -436,6 +449,9 @@ func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head,
 	if err != nil {
 		return fmt.Errorf("changed paths: %w", err)
 	}
+	// The screenshots are the daemon's, not the change's, so they ask
+	// nobody's approval.
+	changed = slices.DeleteFunc(changed, func(p string) bool { return strings.HasPrefix(p, workspace.ScreenshotsDir+"/") })
 	roles, err := l.Roles(ctx)
 	if err != nil {
 		return err
@@ -450,6 +466,9 @@ func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head,
 			return fmt.Errorf("assign the pull request: %w", err)
 		}
 	}
+	if err := l.screens(ctx, n, rec.PR, head, flows); err != nil {
+		return err
+	}
 	if err := l.Forge.Passed(ctx, head, "The verify commands and the verifier's review passed."); err != nil {
 		return fmt.Errorf("post the check: %w", err)
 	}
@@ -457,9 +476,70 @@ func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head,
 	return l.save(ctx, n)
 }
 
+// ScreensKind is the kind of the marker in the pull request's comment that
+// shows the verifier's screenshots: <!-- issuedog:screens -->.
+const ScreensKind = "screens"
+
+// screens writes the comment on the pull request that shows the screenshot
+// of each flow the verifier went through, by its URL at head, with the
+// flow's name and verdict. It edits the comment an earlier pass wrote,
+// found by its marker, and writes nothing when that comment says it all
+// already, or when there are no flows (docs/merging.md, The pull request).
+func (l *Loop) screens(ctx context.Context, n *node.Node, pr int, head string, flows []Flow) error {
+	if len(flows) == 0 {
+		return nil
+	}
+	marker, err := github.FormatMarker(github.Marker{Kind: ScreensKind})
+	if err != nil {
+		return fmt.Errorf("format the screens marker: %w", err)
+	}
+	var b strings.Builder
+	b.WriteString("The verifier's screenshots of the flows it went through:\n\n")
+	for _, f := range flows {
+		verdict := "✓"
+		if !f.Passed {
+			verdict = "✗"
+		}
+		name := mdEscape(oneLine(f.Name))
+		fmt.Fprintf(&b, "%s **%s** ![%s](%s)\n\n", verdict, name, name, l.Forge.BlobURL(head, f.Screenshot))
+	}
+	body := b.String() + marker
+	comments, err := l.Forge.PRComments(ctx, pr)
+	if err != nil {
+		return fmt.Errorf("read the comments of #%d: %w", pr, err)
+	}
+	// The newest of the App's own: one someone else edited last is theirs.
+	for _, c := range slices.Backward(comments) {
+		if c.Path != "" || !n.IsApp(c.Author) || (!c.Edit.At.IsZero() && !n.IsApp(c.Edit.By)) ||
+			!slices.ContainsFunc(github.ParseMarkers(c.Body), func(m github.Marker) bool { return m.Kind == ScreensKind }) {
+			continue
+		}
+		if c.Body == body {
+			return nil
+		}
+		if err := l.Forge.EditComment(ctx, c.ID, body); err != nil {
+			return fmt.Errorf("edit the screenshots comment: %w", err)
+		}
+		return nil
+	}
+	if _, err := l.Forge.Comment(ctx, pr, body); err != nil {
+		return fmt.Errorf("comment the screenshots: %w", err)
+	}
+	return nil
+}
+
+// mdEscape keeps the punctuation markdown reads in text, which is
+// oneLine's, from being read as markdown, so a flow's name can't end the
+// image's alt text or start a link of its own.
+var mdEscape = strings.NewReplacer(
+	`\`, `\\`, "`", "\\`", `*`, `\*`, `_`, `\_`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`,
+	`<`, `\<`, `>`, `\>`, `!`, `\!`, `#`, `\#`, `|`, `\|`,
+).Replace
+
 // PRBody is a pull request's body: one line each for what, why and checks,
-// then the line that closes the leaf on merge.
-func PRBody(n *node.Node, report Report, cmds []string) string {
+// then the line that closes the leaf on merge. screens is whether the
+// verifier took screenshots of the app's flows.
+func PRBody(n *node.Node, report Report, cmds []string, screens bool) string {
 	why := firstSentence(n.Summary.Agreement.Outcome)
 	if n.Parent != 0 {
 		why += fmt.Sprintf(" (part of #%d)", n.Parent)
@@ -469,6 +549,9 @@ func PRBody(n *node.Node, report Report, cmds []string) string {
 		checks = append(checks, "`"+c+"` ✓")
 	}
 	checks = append(checks, "verifier review ✓")
+	if screens {
+		checks = append(checks, "screens ✓")
+	}
 	return fmt.Sprintf("**What:** %s\n**Why:** %s\n**Checks:** %s\n\nCloses #%d\n",
 		oneLine(report.What), why, strings.Join(checks, " · "), n.Number)
 }

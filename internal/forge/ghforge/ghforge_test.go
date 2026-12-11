@@ -352,3 +352,10 @@ func TestALineCommentIsTimedByItsReviewsSubmission(t *testing.T) {
 	is.Equal(t, "Rename it.", unseen[0].Text)
 	is.Equal(t, revs[0].At, unseen[0].Time)
 }
+
+func TestBlobURL(t *testing.T) {
+	f := &Forge{Owner: "acme", Repo: "app"}
+	is.Equal(t, "https://github.com/acme/app/blob/0123abc/.issuedog/screenshots/start-page.png?raw=true",
+		f.BlobURL("0123abc", ".issuedog/screenshots/start-page.png"))
+	is.Equal(t, "https://github.com/acme/app/blob/0123abc/a%20b/c%3Fd.png?raw=true", f.BlobURL("0123abc", "a b/c?d.png"))
+}

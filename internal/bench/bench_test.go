@@ -45,6 +45,9 @@ case "$(head -n1 "$task")" in
 commit)
 	echo "$GIT_AUTHOR_NAME" > made.txt && git add made.txt && git commit -q -m "feat: make it" || exit 3
 	echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"what":"Made it."}}' ;;
+screenshot)
+	mkdir -p .issuedog/screenshots && echo shown > .issuedog/screenshots/start-page.png && echo stray > stray.txt || exit 3
+	echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"pass":true}}' ;;
 limit)
 	echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You have hit your usage limit"}'
 	exit 1 ;;
@@ -374,4 +377,40 @@ func TestAVerifyRunWithAnAppGetsTheBrowser(t *testing.T) {
 	mcp, strict = got(raw)
 	is.Len(t, 0, mcp)
 	is.Equal(t, "", strict)
+}
+
+// TestAVerifyRunCommitsItsScreenshots: the screenshots the verifier of a
+// repo with an app saved are committed by the App on the run's start and
+// handed off, and the run's head is that commit; nothing else it wrote goes
+// in. A run that changed no screenshot, or a verifier with no app, makes no
+// commit, and its head is its start.
+func TestAVerifyRunCommitsItsScreenshots(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	b := f.b
+	base, _, err := b.Tip(ctx, "main")
+	is.NoErr(t, err)
+	run := work.Run{ID: "r11-verify", Kind: work.VerifyRun, Start: base, Target: base, AppURL: "http://127.0.0.1:3000/",
+		Prompt: "screenshot\n", System: []byte("sys"), Schema: []byte(`{"type":"object"}`)}
+
+	_, head, err := b.Run(ctx, run)
+	is.NoErr(t, err)
+	is.True(t, head != base && len(head) == len(base))
+	is.Equal(t, base, f.git(b.Repo.Dir(), "log", "-1", "--format=%P", head))
+	is.Equal(t, "issuedog[bot] issuedog[bot]@users.noreply.github.com", f.git(b.Repo.Dir(), "log", "-1", "--format=%an %ae", head), "the commit is the App's")
+	changed, err := b.Changed(ctx, base, head)
+	is.NoErr(t, err)
+	is.Equal(t, []string{".issuedog/screenshots/start-page.png"}, changed)
+
+	// The same screenshot again changes nothing.
+	run.ID, run.Start = "r12-verify", head
+	_, again, err := b.Run(ctx, run)
+	is.NoErr(t, err)
+	is.Equal(t, head, again)
+
+	// Without an app, nothing the verifier wrote is committed.
+	run.ID, run.Start, run.AppURL = "r13-verify", base, ""
+	_, none, err := b.Run(ctx, run)
+	is.NoErr(t, err)
+	is.Equal(t, base, none)
 }

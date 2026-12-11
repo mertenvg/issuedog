@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -453,4 +454,15 @@ func (f *Forge) Passed(ctx context.Context, sha, summary string) error {
 		HeadSHA: sha, Conclusion: "success", Title: "Verified", Summary: summary,
 	})
 	return err
+}
+
+// BlobURL is github.com's page of the file at path in commit sha, with
+// ?raw=true, which redirects to the raw file. GitHub renders an image from
+// it in a comment on a private repo too, for anyone who can read the repo.
+func (f *Forge) BlobURL(sha, path string) string {
+	segs := strings.Split(path, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	return fmt.Sprintf("https://github.com/%s/%s/blob/%s/%s?raw=true", url.PathEscape(f.Owner), url.PathEscape(f.Repo), url.PathEscape(sha), strings.Join(segs, "/"))
 }

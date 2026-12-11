@@ -38,6 +38,9 @@ func (people) Role(_ context.Context, login string) (authority.Role, error) {
 }
 func (people) Approvers(_ context.Context, paths []string) ([]string, error) {
 	for _, p := range paths {
+		if strings.HasPrefix(p, ".issuedog/") {
+			return []string{"sam"}, nil
+		}
 		if strings.HasPrefix(p, "internal/auth") {
 			return []string{"carl"}, nil
 		}
@@ -56,6 +59,11 @@ type bench struct {
 	runs     []Run
 	pushes   []string
 	conflict bool
+	// shoot has each verify run commit screenshots, as the bench does for
+	// a verifier that saved changed ones.
+	shoot bool
+	// changed, when set, are the paths Changed gives.
+	changed []string
 }
 
 func result(t *testing.T, v any) []byte {
@@ -81,6 +89,9 @@ func (b *bench) Run(ctx context.Context, run Run) ([]byte, string, error) {
 		b.verdicts = b.verdicts[1:]
 		if err, ok := v.(error); ok {
 			return nil, run.Start, err
+		}
+		if b.shoot {
+			return result(b.t, v), run.Start + "+s" + fmt.Sprint(len(b.runs)), nil
 		}
 		return result(b.t, v), run.Start, nil
 	}
@@ -110,6 +121,9 @@ func (b *bench) Check(_ context.Context, _, _ string, cmds []string) ([]verify.C
 }
 
 func (b *bench) Changed(context.Context, string, string) ([]string, error) {
+	if b.changed != nil {
+		return b.changed, nil
+	}
 	return []string{"internal/auth/login.go"}, nil
 }
 
@@ -218,6 +232,7 @@ func TestBuildPassesAndOpensThePullRequest(t *testing.T) {
 		"**Checks:** `go vet ./...` ✓ · `go test ./...` ✓ · verifier review ✓\n\nCloses #2\n", pr.Body)
 	is.Equal(t, []string{"carl"}, w.f.Issue(r.PR).Assignees, "the pull request is assigned to whoever owns the changed files")
 	is.Len(t, 0, w.f.Issue(n).Assignees, "and the issue isn't")
+	is.Len(t, 0, w.f.AppComments(r.PR), "no screenshots comment without flows")
 
 	// The follow-up is a sub-issue of the parent that waits for adoption.
 	kids, err := w.f.Children(context.Background(), parent)
@@ -764,6 +779,15 @@ func TestAnAppsFlowsPass(t *testing.T) {
 	is.Equal(t, "m1+1", r.Passed)
 	is.Equal(t, []string{"m1+1"}, w.f.Checks)
 	is.Len(t, 1, w.f.AppComments(n), "the summary alone, as without an app")
+	// No screenshot changed: no commit, and the verified commit passed.
+	is.Equal(t, []string{"issuedog/1-add-sign-in=m1+1"}, w.b.pushes)
+	pr, err := w.f.PR(context.Background(), r.PR)
+	is.NoErr(t, err)
+	is.Contains(t, pr.Body, "**Checks:** `go vet ./...` ✓ · `go test ./...` ✓ · verifier review ✓ · screens ✓\n")
+	is.Equal(t, []string{"The verifier's screenshots of the flows it went through:\n\n"+
+		"✓ **Sign in** ![Sign in](https://forge.test/blob/m1+1/.issuedog/screenshots/sign-in.png)\n\n"+
+		"✓ **Sign out** ![Sign out](https://forge.test/blob/m1+1/.issuedog/screenshots/sign-out.png)\n\n"+
+		"<!-- issuedog:screens -->"}, w.f.AppComments(r.PR))
 
 	build, ver := w.b.runs[0], w.b.runs[1]
 	is.Equal(t, "", build.AppURL, "the implementer gets no browser")
@@ -783,6 +807,7 @@ func TestAnAppsFlowsPass(t *testing.T) {
 func TestAFailedFlowBlocks(t *testing.T) {
 	w := newWorld(t)
 	w.withApp("http://127.0.0.1:3000/")
+	w.b.shoot = true
 	n := w.leaf("Add sign-in!", 0, nil)
 	w.b.builds = []any{Report{What: "Adds sign-in."}}
 	w.b.checks = []string{""}
@@ -803,6 +828,7 @@ func TestAFailedFlowBlocks(t *testing.T) {
 	is.Len(t, 2, w.f.AppComments(n), "the summary and one findings comment")
 	is.Contains(t, w.last(n), "Build pass 1 of 2 didn't pass.\n\nThe verifier found:\n\n- The flow \"Sign in\" didn't pass; its screenshot is `.issuedog/screenshots/sign-in.png`.")
 	is.NotContains(t, w.last(n), "start-page.png")
+	is.Equal(t, []string{"issuedog/1-add-sign-in=m1+1"}, w.b.pushes, "the screenshots of a pass that didn't pass aren't pushed")
 }
 
 func TestTheVerifySchemaWithFlows(t *testing.T) {
@@ -833,4 +859,96 @@ func TestTheVerifySchemaWithFlows(t *testing.T) {
 	is.NoErr(t, json.Unmarshal(VerifySchema, &without))
 	delete(with["properties"].(map[string]any), "flows")
 	is.Equal(t, without, with)
+}
+
+// TestChangedScreenshotsAreCommittedAndShown: the screenshot commit the
+// verify run made is pushed on the implementer's head, passes without the
+// verify commands running again, and carries the check. The pull request
+// shows the screenshots at that commit in one comment, which a later pass
+// edits, and asks no approval for them.
+func TestChangedScreenshotsAreCommittedAndShown(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	w.withApp("http://127.0.0.1:3000/")
+	w.b.shoot = true
+	w.b.changed = []string{".issuedog/screenshots/sign-in.png", "README.md"}
+	n := w.leaf("Add sign-in!", 0, nil)
+	branch := "issuedog/1-add-sign-in"
+	flows := []Flow{{Name: "Sign in [twice](x) *now*", Passed: true, Screenshot: ".issuedog/screenshots/sign-in.png"}}
+	w.b.builds = []any{Report{What: "Adds sign-in."}}
+	w.b.checks = []string{""} // a second Check would find none and panic
+	w.b.verdicts = []any{Verdict{Pass: true, Flows: flows}}
+
+	is.True(t, w.pass())
+	r := w.rec(n)
+	is.Equal(t, node.Review, r.Step)
+	is.Equal(t, []string{branch + "=m1+1", branch + "=m1+1+s2"}, w.b.pushes)
+	is.Equal(t, "m1+1+s2", r.Passed, "the screenshot commit is the one that passed")
+	is.Equal(t, []string{"m1+1+s2"}, w.f.Checks, "and it carries the check")
+	is.Equal(t, "", r.Covers)
+	is.Equal(t, []string{"olga"}, w.f.Issue(r.PR).Assignees, "the screenshots' owner isn't asked")
+	pr, err := w.f.PR(ctx, r.PR)
+	is.NoErr(t, err)
+	is.Contains(t, pr.Body, "verifier review ✓ · screens ✓\n")
+	comments := w.f.AppComments(r.PR)
+	is.Len(t, 1, comments)
+	is.Equal(t, "The verifier's screenshots of the flows it went through:\n\n"+
+		`✓ **Sign in \[twice\]\(x\) \*now\*** ![Sign in \[twice\]\(x\) \*now\*](https://forge.test/blob/m1+1+s2/.issuedog/screenshots/sign-in.png)`+"\n\n"+
+		"<!-- issuedog:screens -->", comments[0])
+
+	// A later pass edits that comment, naming its own head.
+	w.edit(n, func(s *node.Summary) { s.Record.Step = node.Build })
+	w.b.builds = []any{Report{What: "Adds sign-in."}}
+	w.b.checks = []string{""}
+	w.b.verdicts = []any{Verdict{Pass: true, Flows: flows}}
+	is.True(t, w.pass())
+	r = w.rec(n)
+	is.Equal(t, "m1+1+s2+3+s4", r.Passed)
+	comments = w.f.AppComments(r.PR)
+	is.Len(t, 1, comments, "edited, not added")
+	is.Contains(t, comments[0], "(https://forge.test/blob/m1+1+s2+3+s4/.issuedog/screenshots/sign-in.png)")
+	is.True(t, slices.Contains(w.f.Log, fmt.Sprintf("edit comment on #%d", r.PR)))
+
+	// The same screenshots at the same head write nothing.
+	nd, err := forge.Node(ctx, w.f, slug, n)
+	is.NoErr(t, err)
+	writes := len(w.f.Log)
+	is.NoErr(t, w.loop.screens(ctx, nd, r.PR, "m1+1+s2+3+s4", flows))
+	is.Len(t, writes, w.f.Log)
+	// One someone else edited last is theirs, so the App writes its own.
+	w.f.Rewrite(w.f.Issue(r.PR).Comments[0].ID, "olga", comments[0])
+	is.NoErr(t, w.loop.screens(ctx, nd, r.PR, "m1+1+s2+3+s4", flows))
+	is.Len(t, 2, w.f.AppComments(r.PR))
+}
+
+// TestAScreenshotPushThatFailsCountsAsAPass: the branch moved under the
+// pass, so the screenshot commit can't be pushed; nothing is opened or
+// checked.
+func TestAScreenshotPushThatFailsCountsAsAPass(t *testing.T) {
+	w := newWorld(t)
+	w.withApp("http://127.0.0.1:3000/")
+	n := w.leaf("Add sign-in!", 0, nil)
+	w.b.builds = []any{Report{What: "Adds sign-in."}}
+	w.b.checks = []string{""}
+	w.b.verdicts = []any{Verdict{Pass: true, Flows: []Flow{{Name: "Start page", Passed: true, Screenshot: ".issuedog/screenshots/start-page.png"}}}}
+	w.loop.Bench = &moveBeforeShots{bench: w.b}
+	w.b.shoot = true
+
+	is.True(t, w.pass())
+	r := w.rec(n)
+	is.Equal(t, node.Build, r.Step)
+	is.Equal(t, 0, r.PR)
+	is.Len(t, 0, w.f.Checks)
+	is.Contains(t, w.last(n), "I couldn't push the screenshots")
+}
+
+// moveBeforeShots has someone push to the leaf's branch while the verifier
+// runs.
+type moveBeforeShots struct{ *bench }
+
+func (m *moveBeforeShots) Run(ctx context.Context, run Run) ([]byte, string, error) {
+	if run.Kind == VerifyRun {
+		m.tips["issuedog/1-add-sign-in"] = "someone"
+	}
+	return m.bench.Run(ctx, run)
 }
