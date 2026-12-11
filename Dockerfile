@@ -1,5 +1,17 @@
 # syntax=docker/dockerfile:1
 
+# Node, for Claude Code's npm package and for the Playwright MCP server, in
+# one exact version for both stages and the runtime image: an LTS release.
+ARG NODE_VERSION=26.15.0
+# The Playwright MCP server, and the playwright-core it depends on. That
+# playwright-core names the Chromium build Playwright installs (its
+# browsers.json), so it pins Chromium too. Bump them together:
+# PLAYWRIGHT_VERSION is the exact version of playwright-core in the
+# dependencies of that release of @playwright/mcp, as
+# `npm view @playwright/mcp@<version> dependencies` prints them.
+ARG PLAYWRIGHT_MCP_VERSION=0.0.83
+ARG PLAYWRIGHT_VERSION=1.64.0-alpha-1790635538000
+
 FROM golang:1.27.2-trixie AS build
 WORKDIR /src
 # golangci-lint is built with this stage's Go, which the runtime image
@@ -15,12 +27,22 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=${VERSION}" -o /o
 
 # The npm package's postinstall swaps bin/claude.exe for the native binary of
 # the build platform, so only that one file is copied into the runtime image.
-FROM node:22-trixie-slim AS claude
+FROM node:${NODE_VERSION}-trixie-slim AS claude
 ARG CLAUDE_CODE_VERSION=2.1.287
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
  && mkdir /out \
  && cp "$(npm root -g)/@anthropic-ai/claude-code/bin/claude.exe" /out/claude \
  && /out/claude --version | grep -F "${CLAUDE_CODE_VERSION}"
+
+# The Playwright MCP server, with Playwright's Chromium and its headless shell
+# inside playwright-core's own tree (PLAYWRIGHT_BROWSERS_PATH=0), so the one
+# package directory holds all of it. playwright-core's own CLI installs them,
+# so they are the builds the installed playwright-core names. npx would fetch
+# whatever playwright the registry has instead.
+FROM node:${NODE_VERSION}-trixie-slim AS playwright
+ARG PLAYWRIGHT_MCP_VERSION
+RUN npm install -g "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" \
+ && PLAYWRIGHT_BROWSERS_PATH=0 node "$(npm root -g)/@playwright/mcp/node_modules/playwright-core/cli.js" install chromium
 
 FROM debian:trixie-slim
 RUN apt-get update \
@@ -40,6 +62,42 @@ RUN groupadd --system --gid 10001 issuedog \
  && install -d -o issuedog -g issuedog -m 0755 /run/issuedog
 
 COPY --from=claude /out/claude /usr/local/bin/claude
+
+# Node, the Playwright MCP server and Playwright's Chromium, for a browser an
+# agent run can drive, root-owned and world-readable. An agent run gets only
+# /usr/local/bin, /usr/bin and /bin on PATH and no other environment
+# (agent.CommandEnv), so mcp-server-playwright is a script there that sets
+# the PLAYWRIGHT_BROWSERS_PATH the browsers were installed with; without it,
+# Playwright looks in the user's ~/.cache. Chromium's system libraries come
+# from playwright-core's install-deps, while this stage is still root.
+COPY --from=playwright /usr/local/bin/node /usr/local/bin/node
+COPY --from=playwright /usr/local/lib/node_modules/@playwright/mcp /usr/local/lib/node_modules/@playwright/mcp
+COPY --chmod=0755 <<'EOF' /usr/local/bin/mcp-server-playwright
+#!/bin/sh
+PLAYWRIGHT_BROWSERS_PATH=0 exec /usr/local/bin/node /usr/local/lib/node_modules/@playwright/mcp/cli.js "$@"
+EOF
+RUN apt-get update \
+ && node /usr/local/lib/node_modules/@playwright/mcp/node_modules/playwright-core/cli.js install-deps chromium \
+ && rm -rf /var/lib/apt/lists/*
+
+# Each pin is checked on what the image holds: Node, the MCP server, its
+# playwright-core, and the Chromium builds that playwright-core names, which
+# must be the only ones installed.
+ARG NODE_VERSION
+ARG PLAYWRIGHT_MCP_VERSION
+ARG PLAYWRIGHT_VERSION
+RUN node --version | grep -Fx "v${NODE_VERSION}" \
+ && mcp-server-playwright --version | grep -Fx "Version ${PLAYWRIGHT_MCP_VERSION}" \
+ && core=/usr/local/lib/node_modules/@playwright/mcp/node_modules/playwright-core \
+ && node -p "require('$core/package.json').version" | grep -Fx "${PLAYWRIGHT_VERSION}" \
+ && want=$(node -e "for (const b of require('$core/browsers.json').browsers) if (b.name === 'chromium' || b.name === 'chromium-headless-shell') console.log(b.name.replace(/-/g, '_') + '-' + b.revision)" | sort) \
+ && echo "$want" | grep -qx 'chromium-[0-9]*' \
+ && echo "$want" | grep -qx 'chromium_headless_shell-[0-9]*' \
+ && browsers=$(find /usr/local/lib/node_modules/@playwright/mcp -type d -name .local-browsers) \
+ && test "$(echo "$browsers" | wc -l)" -eq 1 \
+ && got=$(ls "$browsers" | grep '^chromium' | sort) \
+ && echo "Chromium builds: want" $want "got" $got \
+ && test "$got" = "$want"
 
 # The toolchain this repo's verify.commands need (`go vet ./...`,
 # `golangci-lint run` and `go test ./...`), which run as agent with only

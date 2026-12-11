@@ -329,6 +329,133 @@ check "issuedog can connect to an address directly" as issuedog openssl s_client
 check_not "agent can't connect to an address directly" as agent openssl s_client -connect 1.1.1.1:443 </dev/null
 check_not "agent can't resolve names" as agent getent hosts api.anthropic.com
 
+# Browser. Node, the Playwright MCP server and Playwright's Chromium run as
+# agent with only a HOME and the fixed PATH of agent.CommandEnv, as
+# go_as_agent runs Go, in a fresh HOME that is also the working directory.
+# The browser is driven through the MCP server over stdio, as an agent run
+# will drive it, behind the firewall and the proxy above.
+bhome=$(mktemp -d /tmp/sandbox-test-browser-home.XXXXXX)
+chown agent:agent "$bhome"
+node_version=v26.15.0
+playwright_mcp_version=0.0.83
+
+# browser_as_agent <command...> runs the command as agent in the fresh HOME,
+# with agent.CommandEnv's fixed PATH and nothing else.
+browser_as_agent() {
+	setpriv --reuid=agent --regid=agent --init-groups -- env -i HOME="$bhome" \
+		PATH=/usr/local/bin:/usr/bin:/bin sh -c 'cd "$HOME" && exec "$@"' sh "$@"
+}
+
+expect "agent runs the pinned Node" "$node_version" browser_as_agent node --version
+expect "agent runs the pinned Playwright MCP server" "Version $playwright_mcp_version" \
+	browser_as_agent mcp-server-playwright --version
+
+# A page on 127.0.0.1, served by agent on a port the kernel picks, whose
+# body holds a marker. It runs as browser_as_agent runs its command, but not
+# through a function, so $! is the server's own pid.
+marker=sandbox-test-page-$$
+page_log=$bhome/page.log
+setpriv --reuid=agent --regid=agent --init-groups -- env -i HOME="$bhome" \
+	PATH=/usr/local/bin:/usr/bin:/bin node -e '
+require("http").createServer((req, res) => {
+	res.setHeader("Content-Type", "text/html");
+	res.end("<!doctype html><title>sandbox test</title><p>" + process.argv[1] + "</p>");
+}).listen(0, "127.0.0.1", function () { console.log("listening on " + this.address().port); });
+' "$marker" >"$page_log" 2>&1 &
+page_pid=$!
+i=0
+until grep -q '^listening on ' "$page_log" || [ "$i" -ge 50 ]; do
+	sleep 0.1
+	i=$((i + 1))
+done
+page_port=$(sed -n 's/^listening on //p' "$page_log")
+check "agent serves a page on 127.0.0.1" test -n "$page_port"
+
+# The MCP client: it starts the MCP server headless, with the proxy above
+# and the proxy bypassed for loopback only, sends initialize,
+# notifications/initialized and a browser_navigate to the URL it is given,
+# and prints the text of the reply. It exits 0 when the navigation
+# succeeded, 3 when the reply is a tool error, and 1 when there is no reply
+# in 90 seconds. The server and its browser are in a process group of their
+# own, which the client kills before it exits. --browser chromium is
+# Playwright's Chromium, not the Chrome channel the server defaults to, and
+# --no-sandbox because Docker's seccomp profile denies Chromium the
+# namespaces its own sandbox needs; the agent user and the firewall are the
+# sandbox here.
+mcp_client='
+const { spawn } = require("child_process");
+const url = process.argv[1];
+const server = spawn("mcp-server-playwright", ["--headless", "--isolated", "--browser", "chromium", "--no-sandbox",
+	"--proxy-server", "http://127.0.0.1:3128", "--proxy-bypass", "127.0.0.1,localhost,[::1]"],
+	{ detached: true, stdio: ["pipe", "pipe", "inherit"] });
+const stop = (code) => {
+	try { process.kill(-server.pid, "SIGKILL"); } catch (err) { /* already gone */ }
+	process.exit(code);
+};
+const send = (msg) => server.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
+setTimeout(() => { console.log("no reply in 90 seconds"); stop(1); }, 90000);
+server.on("exit", (code) => { console.log("the MCP server exited with " + code); stop(1); });
+let buf = "";
+server.stdout.on("data", (data) => {
+	buf += data;
+	let nl;
+	while ((nl = buf.indexOf("\n")) >= 0) {
+		const line = buf.slice(0, nl);
+		buf = buf.slice(nl + 1);
+		let msg;
+		try { msg = JSON.parse(line); } catch (err) { continue; }
+		if (msg.id === 1) {
+			send({ method: "notifications/initialized" });
+			send({ id: 2, method: "tools/call", params: { name: "browser_navigate", arguments: { url } } });
+		} else if (msg.id === 2) {
+			if (!msg.result) { console.log(JSON.stringify(msg)); stop(1); }
+			console.log(msg.result.content.map((part) => part.text || "").join("\n"));
+			stop(msg.result.isError ? 3 : 0);
+		}
+	}
+});
+send({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {},
+	clientInfo: { name: "sandbox-test", version: "1" } } });
+'
+
+# navigate <url> sets nav_out to what the MCP client printed for url, and
+# nav_status to its exit status. timeout is a backstop for the client's own.
+navigate() {
+	nav_out=$(browser_as_agent timeout 120 node -e "$mcp_client" "$1" 2>&1)
+	nav_status=$?
+}
+
+navigate "http://127.0.0.1:$page_port/"
+if [ "$nav_status" -eq 0 ] && printf '%s' "$nav_out" | grep -qF "$marker"; then
+	pass "agent's headless browser loads the page on 127.0.0.1"
+else
+	fail "agent's headless browser loads the page on 127.0.0.1: exit status $nav_status, got '$nav_out'"
+fi
+
+# The refusals below pass offline too, so they only mean something when the
+# loopback page loads. They are https, so the proxy's refusal of the tunnel
+# is a navigation error. Over http the proxy answers the request itself,
+# which the last check shows: the page is the proxy's refusal, not the
+# address's.
+for url in https://example.com/ https://1.1.1.1/; do
+	navigate "$url"
+	if [ "$nav_status" -eq 3 ] && printf '%s' "$nav_out" | grep -qF 'net::ERR_'; then
+		pass "agent's browser gets no answer from $url"
+	else
+		fail "agent's browser gets no answer from $url: exit status $nav_status, got '$nav_out'"
+	fi
+done
+navigate http://1.1.1.1/
+if [ "$nav_status" -eq 0 ] && printf '%s' "$nav_out" | grep -qF 'egress not allowed'; then
+	pass "agent's browser gets only the proxy's refusal from http://1.1.1.1/"
+else
+	fail "agent's browser gets only the proxy's refusal from http://1.1.1.1/: exit status $nav_status, got '$nav_out'"
+fi
+
+kill "$page_pid" 2>/dev/null
+wait "$page_pid" 2>/dev/null
+rm -rf "$bhome"
+
 if [ "$failed" -ne 0 ]; then
 	echo "Some checks failed."
 	exit 1
