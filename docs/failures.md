@@ -74,6 +74,7 @@ Any of three things puts it right:
 - someone moves the leaf back under the issue whose plan lists it;
 - the parent's plan is revised to list it.
 
+A turn that changes the stalled leaf's terms makes a revision that has no approval either, so that turn's comment says so once, with the new revision's number and the same three remedies; the people in `asked` stay assigned.
 The next work pass then clears `stalled`, unassigns the people it assigned, and builds the leaf as usual.
 [work.md](work.md) has the details.
 
