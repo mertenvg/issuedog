@@ -96,6 +96,9 @@ type Forge interface {
 	// comment's body.
 	Comment(ctx context.Context, number int, body string) (int64, error)
 	EditComment(ctx context.Context, comment int64, body string) error
+	// CommentURL is the web address of a comment on an issue or a pull
+	// request, built without asking GitHub.
+	CommentURL(number int, comment int64) string
 	// OpenChild files a new issue as a sub-issue of parent and returns its
 	// number. It isn't idempotent: the caller looks for the child first.
 	OpenChild(ctx context.Context, parent int, title, body string) (int, error)

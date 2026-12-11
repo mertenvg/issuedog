@@ -63,6 +63,9 @@ type Event struct {
 	// State is a review's state: "approved", "changes_requested" or
 	// "commented".
 	State string
+	// PR says the event is the node's pull request's: a review, a comment
+	// on it or on one of its lines, or its closing.
+	PR bool
 }
 
 // Event IDs, each with GitHub's ID of the thing.

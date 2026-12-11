@@ -352,3 +352,9 @@ func TestALineCommentIsTimedByItsReviewsSubmission(t *testing.T) {
 	is.Equal(t, "Rename it.", unseen[0].Text)
 	is.Equal(t, revs[0].At, unseen[0].Time)
 }
+
+// A comment's address is built from the repo alone, without a call.
+func TestCommentURL(t *testing.T) {
+	f := &Forge{Owner: "acme", Repo: "app"}
+	is.Equal(t, "https://github.com/acme/app/issues/12#issuecomment-345", f.CommentURL(12, 345))
+}

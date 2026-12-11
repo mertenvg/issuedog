@@ -203,6 +203,10 @@ func (f *Forge) EditComment(_ context.Context, comment int64, body string) error
 	return nil
 }
 
+func (f *Forge) CommentURL(number int, comment int64) string {
+	return f.Real.CommentURL(number, comment)
+}
+
 func (f *Forge) OpenChild(_ context.Context, parent int, title, body string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -156,6 +156,12 @@ func (f *Forge) EditComment(ctx context.Context, comment int64, body string) err
 	return nil
 }
 
+// CommentURL is the comment's address on github.com; GitHub sends one under
+// /issues/ on to /pull/ for a pull request.
+func (f *Forge) CommentURL(number int, comment int64) string {
+	return fmt.Sprintf("https://github.com/%s/%s/issues/%d#issuecomment-%d", f.Owner, f.Repo, number, comment)
+}
+
 func (f *Forge) OpenChild(ctx context.Context, parent int, title, body string) (int, error) {
 	defer f.forget(parent)
 	is, err := f.Client.CreateChild(ctx, f.Owner, f.Repo, github.NewChild{Title: title, Body: body})
