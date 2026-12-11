@@ -323,6 +323,10 @@ func (f *Forge) Reviews(ctx context.Context, number int) ([]forge.Review, error)
 // created when drafted but seen only once the review is submitted, so
 // timed by its draft it could fall behind a record's seen
 // (docs/record.md, Rules).
+//
+// Only a comment whose updated_at is later than its created_at is asked
+// for its last edit, so a pull request with none edited costs no GraphQL
+// request; the others keep the zero Edit (docs/decisions.md, 107).
 func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, error) {
 	submitted := map[int64]time.Time{}
 	for r, err := range f.Client.PullRequests.ListReviewsIter(ctx, f.Owner, f.Repo, number, &gogithub.ListOptions{PerPage: 100}) {
@@ -332,7 +336,15 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 		submitted[r.GetID()] = r.GetSubmittedAt().Time
 	}
 	var out []forge.PRComment
-	var nodes []string
+	var nodes []string // the node ID of each of out, or "" for one not asked for its last edit
+	var asked []string
+	ask := func(node string, created, updated time.Time) {
+		if !updated.After(created) {
+			nodes = append(nodes, "")
+			return
+		}
+		nodes, asked = append(nodes, node), append(asked, node)
+	}
 	iopts := &gogithub.IssueListCommentsOptions{}
 	iopts.PerPage = 100
 	for c, err := range f.Client.Issues.ListCommentsIter(ctx, f.Owner, f.Repo, number, iopts) {
@@ -340,7 +352,7 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 			return nil, fmt.Errorf("list the comments of %s: %w", f.at(number), err)
 		}
 		out = append(out, forge.PRComment{ID: c.GetID(), Author: author(c.GetUser()), Body: c.GetBody(), At: c.GetCreatedAt().Time})
-		nodes = append(nodes, c.GetNodeID())
+		ask(c.GetNodeID(), c.GetCreatedAt().Time, c.GetUpdatedAt().Time)
 	}
 	popts := &gogithub.PullRequestListCommentsOptions{}
 	popts.PerPage = 100
@@ -353,9 +365,9 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 			at = s
 		}
 		out = append(out, forge.PRComment{ID: c.GetID(), Author: author(c.GetUser()), Body: c.GetBody(), At: at, Path: c.GetPath()})
-		nodes = append(nodes, c.GetNodeID())
+		ask(c.GetNodeID(), c.GetCreatedAt().Time, c.GetUpdatedAt().Time)
 	}
-	edits, err := f.lastEdits(ctx, number, nodes)
+	edits, err := f.lastEdits(ctx, number, asked)
 	if err != nil {
 		return nil, err
 	}
@@ -393,15 +405,18 @@ func (f *Forge) lastEdits(ctx context.Context, number int, nodes []string) (map[
 
 // withEdits sets each item's last edit, by the node ID at its index in
 // nodes, with set, and leaves out each item whose node edits hasn't got,
-// which GitHub couldn't resolve (lastEdits).
+// which GitHub couldn't resolve (lastEdits). An item whose node is "", not
+// asked for its last edit, is kept with the zero Edit.
 func withEdits[T any](items []T, nodes []string, edits map[string]github.Edit, set func(*T, github.Edit)) []T {
 	kept := items[:0]
 	for i, it := range items {
-		e, ok := edits[nodes[i]]
-		if !ok {
-			continue
+		if nodes[i] != "" {
+			e, ok := edits[nodes[i]]
+			if !ok {
+				continue
+			}
+			set(&it, e)
 		}
-		set(&it, e)
 		kept = append(kept, it)
 	}
 	return kept
