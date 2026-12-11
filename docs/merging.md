@@ -27,6 +27,10 @@ Closes #NNN
   Each image's URL names the branch's head after the pass, so the comment shows the screens as the pull request has them.
   The comment carries the marker `<!-- issuedog:screens -->`; a later pass finds it by that marker and edits it, and writes nothing when it would say the same.
   [work.md](work.md#screenshots) says how the screenshots are committed.
+- A later pass that pushes new commits to the open pull request and passes its checks posts one comment on it that says what they change and for whose review: `Build pass 2 pushed new commits for the review by @olga and @carl: Renames the handler.`
+  It names the owners and codeowners whose reviews and comments the implementer was given, each once, in the order they spoke; a pass given none says only what changed.
+  The pass that opens the pull request posts no such comment.
+- A pass that fails while the pull request is open posts its findings on the issue, as [work.md](work.md#verifying-a-leaf) says, and one comment on the pull request that links them: `Build pass 2 of 3 didn't pass. The findings are on the issue: <link>.`
 
 ## Approval
 

@@ -149,6 +149,9 @@ type Forge interface {
 	// BlobURL is the URL of the file at path in commit sha, raw, as an
 	// image in a comment can show it.
 	BlobURL(sha, path string) string
+	// CommentURL is the web address of a comment on an issue's or a pull
+	// request's conversation, for a link to it from another thread.
+	CommentURL(number int, comment int64) string
 }
 
 // V1Label is the prefix of v1's stage labels. An open issue that still

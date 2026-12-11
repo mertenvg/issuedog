@@ -165,7 +165,7 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 		return nil, fmt.Errorf("removing what earlier runs left: %w", err)
 	}
 
-	var f forge.Forge = &ghforge.Forge{Client: client, Owner: set.owner, Repo: set.name}
+	var f forge.Forge = &ghforge.Forge{Client: client, Owner: set.owner, Repo: set.name, URL: ghRepo.GetHTMLURL()}
 	if m.shadow {
 		f = &shadow.Forge{Real: f, AppSlug: slug, Only: m.issues}
 		logr.Infof("this is a shadow run: it writes nothing to GitHub, builds nothing and merges nothing, but each turn is a real run of Claude")

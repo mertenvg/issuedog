@@ -642,3 +642,8 @@ func (f *Fake) Passed(_ context.Context, sha, _ string) error {
 func (f *Fake) BlobURL(sha, path string) string {
 	return "https://forge.test/blob/" + sha + "/" + path
 }
+
+// CommentURL is the comment's address on a host of the fake's own.
+func (f *Fake) CommentURL(number int, comment int64) string {
+	return fmt.Sprintf("https://forge.test/issues/%d#issuecomment-%d", number, comment)
+}

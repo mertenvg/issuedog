@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mertenvg/issuedog/internal/authority"
 	"github.com/mertenvg/issuedog/internal/forge"
@@ -72,7 +73,7 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 	parent := parentView(n, nodes)
 	id := l.NewID()
 
-	review, err := l.reviewText(ctx, rec.PR)
+	review, reviewers, err := l.reviewText(ctx, rec.PR)
 	if err != nil {
 		return err
 	}
@@ -105,7 +106,8 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 	if exists {
 		old = tip
 	}
-	if head != tip {
+	pushed := head != tip
+	if pushed {
 		if err := l.Bench.Push(ctx, head, branch, old); err != nil {
 			return l.broke(ctx, n, set, "push the branch", fmt.Errorf("push %s: %w", branch, err))
 		}
@@ -167,7 +169,7 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 		}
 		head = shots
 	}
-	if err := l.open(ctx, n, set, base, head, branch, report, verdict.Flows); err != nil {
+	if err := l.open(ctx, n, set, base, head, branch, report, verdict.Flows, pushed, reviewers); err != nil {
 		return l.broke(ctx, n, set, "open the pull request and post its check", err)
 	}
 	// The follow-ups come last, after the record says the leaf is in
@@ -196,22 +198,23 @@ func (l *Loop) broke(ctx context.Context, n *node.Node, set Settings, step strin
 }
 
 // reviewText is what humans said on the leaf's pull request, oldest first,
-// for the implementer of a rebuild; "" when it has none.
-func (l *Loop) reviewText(ctx context.Context, pr int) (string, error) {
+// for the implementer of a rebuild, and who said it: each login once, in the
+// order they first spoke. It is "" and nil when the pull request has none.
+func (l *Loop) reviewText(ctx context.Context, pr int) (string, []string, error) {
 	if pr == 0 {
-		return "", nil
+		return "", nil, nil
 	}
 	reviews, err := l.Forge.Reviews(ctx, pr)
 	if err != nil {
-		return "", fmt.Errorf("read the reviews of #%d: %w", pr, err)
+		return "", nil, fmt.Errorf("read the reviews of #%d: %w", pr, err)
 	}
 	comments, err := l.Forge.PRComments(ctx, pr)
 	if err != nil {
-		return "", fmt.Errorf("read the comments of #%d: %w", pr, err)
+		return "", nil, fmt.Errorf("read the comments of #%d: %w", pr, err)
 	}
 	roles, err := l.Roles(ctx)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	// Only an owner's or a codeowner's words reach the implementer: on a
 	// public repo anyone can comment on a pull request. Edited words are
@@ -228,20 +231,26 @@ func (l *Loop) reviewText(ctx context.Context, pr int) (string, error) {
 		role, err := roles.Role(ctx, a.Login)
 		return a.Login, role >= authority.Codeowner, err
 	}
+	type spoke struct {
+		who string
+		at  time.Time
+	}
 	var parts []string
+	var spoken []spoke
 	for _, r := range reviews {
 		who, ok, err := may(r.Author, r.Edit)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if ok && strings.TrimSpace(r.Body) != "" {
 			parts = append(parts, fmt.Sprintf("@%s (%s): %s", who, r.State, strings.TrimSpace(r.Body)))
+			spoken = append(spoken, spoke{who, r.At})
 		}
 	}
 	for _, c := range comments {
 		who, ok, err := may(c.Author, c.Edit)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if !ok {
 			continue
@@ -251,8 +260,16 @@ func (l *Loop) reviewText(ctx context.Context, pr int) (string, error) {
 			where = " on `" + c.Path + "`"
 		}
 		parts = append(parts, fmt.Sprintf("@%s%s: %s", who, where, strings.TrimSpace(c.Body)))
+		spoken = append(spoken, spoke{who, c.At})
 	}
-	return clip(strings.Join(parts, "\n\n")), nil
+	slices.SortStableFunc(spoken, func(a, b spoke) int { return a.at.Compare(b.at) })
+	var who []string
+	for _, s := range spoken {
+		if !slices.Contains(who, s.who) {
+			who = append(who, s.who)
+		}
+	}
+	return clip(strings.Join(parts, "\n\n")), who, nil
 }
 
 // recheck runs the verify commands on a pull request's head after the merge
@@ -341,7 +358,8 @@ func halted(ctx context.Context, err error) (bool, error) {
 
 // fail records a pass whose checks failed: the findings go on the thread
 // for the next pass, and after MaxAttempts passes on one revision a human
-// is asked how to go on (docs/work.md, Verifying a leaf).
+// is asked how to go on. A leaf with an open pull request gets a comment
+// there that links the findings (docs/work.md, Verifying a leaf).
 func (l *Loop) fail(ctx context.Context, n *node.Node, set Settings, findings string) error {
 	rec := &n.Summary.Record
 	rec.Step = node.Build
@@ -377,10 +395,34 @@ func (l *Loop) fail(ctx context.Context, n *node.Node, set Settings, findings st
 		}
 		rec.Asked = askees
 	}
-	if _, err := l.Forge.Comment(ctx, n.Number, body+"\n\n"+marker); err != nil {
+	id, err := l.Forge.Comment(ctx, n.Number, body+"\n\n"+marker)
+	if err != nil {
 		return fmt.Errorf("comment: %w", err)
 	}
-	return l.save(ctx, n)
+	if err := l.save(ctx, n); err != nil {
+		return err
+	}
+	// The leaf's open pull request links the findings, so its reviewers
+	// see the pass failed. It comes after the save, so a failure here
+	// doesn't have the pass's findings posted twice.
+	if rec.PR == 0 {
+		return nil
+	}
+	pr, err := l.Forge.PR(ctx, rec.PR)
+	if err != nil {
+		return fmt.Errorf("read pull request #%d: %w", rec.PR, err)
+	}
+	if !pr.Open {
+		return nil
+	}
+	note := fmt.Sprintf("Build pass %d of %d didn't pass. The findings are on the issue: %s.", rec.Attempt, set.MaxAttempts, l.Forge.CommentURL(n.Number, id))
+	if rec.Attempt >= set.MaxAttempts {
+		note += " I've stopped trying and asked there how to go on."
+	}
+	if _, err := l.Forge.Comment(ctx, rec.PR, note); err != nil {
+		return fmt.Errorf("comment the findings' link on #%d: %w", rec.PR, err)
+	}
+	return nil
 }
 
 // MaxFindings bounds the findings a comment holds, in bytes; the end is
@@ -418,17 +460,22 @@ func (l *Loop) save(ctx context.Context, n *node.Node) error {
 // open opens the leaf's pull request, or updates the one it has, assigns it
 // to the people who can approve it, shows the verifier's screenshots of
 // flows on it, posts the check, and moves the node to Review
-// (docs/merging.md, The pull request).
-func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head, branch string, report Report, flows []Flow) error {
+// (docs/merging.md, The pull request). On a pull request that was open
+// already, a pass that pushed new commits then says on it what they change
+// and for whose review: reviewers, the logins whose words the implementer
+// was given.
+func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head, branch string, report Report, flows []Flow, pushed bool, reviewers []string) error {
 	rec := &n.Summary.Record
 	title := n.Summary.Agreement.PRTitle
 	body := PRBody(n, report, set.Commands, len(flows) > 0)
 
+	updated := false
 	if rec.PR != 0 {
 		pr, err := l.Forge.PR(ctx, rec.PR)
 		if err != nil {
 			return err
 		}
+		updated = pr.Open
 		if !pr.Open {
 			rec.PR = 0
 		} else if pr.Title != title || pr.Body != body {
@@ -472,8 +519,36 @@ func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head,
 	if err := l.Forge.Passed(ctx, head, "The verify commands and the verifier's review passed."); err != nil {
 		return fmt.Errorf("post the check: %w", err)
 	}
+	if updated && pushed {
+		if _, err := l.Forge.Comment(ctx, rec.PR, pushedNote(rec.Attempt, report, reviewers)); err != nil {
+			return fmt.Errorf("comment what the pass pushed: %w", err)
+		}
+	}
 	rec.Step, rec.Passed = node.Review, head
 	return l.save(ctx, n)
+}
+
+// pushedNote is the comment on a pull request that a pass updated: what its
+// commits change, from the implementer's report, and the reviewers whose
+// words it was given, if any.
+func pushedNote(attempt int, report Report, reviewers []string) string {
+	whose := ""
+	if len(reviewers) > 0 {
+		at := make([]string, len(reviewers))
+		for i, r := range reviewers {
+			at[i] = "@" + r
+		}
+		whose = " for the review by " + and(at)
+	}
+	return fmt.Sprintf("Build pass %d pushed new commits%s: %s", attempt, whose, oneLine(report.What))
+}
+
+// and joins words as a sentence lists them: "a", "a and b", "a, b and c".
+func and(words []string) string {
+	if len(words) <= 1 {
+		return strings.Join(words, "")
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
 }
 
 // ScreensKind is the kind of the marker in the pull request's comment that

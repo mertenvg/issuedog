@@ -76,6 +76,9 @@ If a command fails, the app isn't ready, a flow fails or a finding blocks, the n
 The daemon posts the findings on the leaf's thread, and the next pass is given them.
 After `loop.max_attempts` passes on one revision, the daemon stops trying and asks on the thread how to go on.
 It assigns the people who can approve the leaf, and the question stays open in the summary until one of them answers.
+When the leaf has an open pull request, the daemon also posts one comment on it that links the findings comment, so its reviewers see the pass failed: `Build pass 2 of 3 didn't pass. The findings are on the issue: <link>.`
+When it stops trying, that comment ends `I've stopped trying and asked there how to go on.`
+This holds for every failed pass: one whose checks failed, a failed re-check after the base branch was merged in, and one where a step of the daemon's own failed.
 
 ### Screenshots
 
@@ -102,9 +105,11 @@ The pull request shows them in a comment of their own, as [merging.md](merging.m
 When the checks pass, the daemon opens a pull request from the branch into the base branch, or updates the one the leaf has.
 It records the commit that passed, the screenshot commit when there is one, and posts the `issuedog/verify` check on it, so a ruleset can require that check.
 The node moves to Review.
+When the leaf had an open pull request already and the pass pushed new commits, the daemon then posts one comment on it that says what they change, from the implementer's report, and names the owners and codeowners whose reviews and comments the implementer was given, each once, in the order they spoke: `Build pass 2 pushed new commits for the review by @olga and @carl: Renames the handler.`
+A pass given no review words says only what changed; the pass that opens the pull request posts no such comment.
 [merging.md](merging.md) says what the pull request looks like and how it merges.
 
-A step of the daemon's own can fail after the implementer's run: pushing the branch, running the verify commands, pushing the screenshots, opening the pull request, writing its screenshots comment or posting the check.
+A step of the daemon's own can fail after the implementer's run: pushing the branch, running the verify commands, pushing the screenshots, opening the pull request, writing its screenshots comment, posting the check or posting the comment that says what the pass pushed.
 That counts as a pass that didn't pass, with a comment that says which step failed, so it ends in the same question after `loop.max_attempts` passes.
 The cause is in the daemon's log, not in the comment.
 The verifier's follow-ups are filed last, once the node is in Review, so a pass that is tried again doesn't file them twice.
