@@ -190,7 +190,11 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 			if err != nil {
 				return work.Settings{}, err
 			}
-			return work.Settings{BaseBranch: cfg.BaseBranch, Commands: cfg.Verify.Commands, MaxAttempts: int(cfg.Loop.MaxAttempts)}, nil
+			set := work.Settings{BaseBranch: cfg.BaseBranch, Commands: cfg.Verify.Commands, MaxAttempts: int(cfg.Loop.MaxAttempts)}
+			if cfg.App != nil {
+				set.AppURL = cfg.App.URL
+			}
+			return set, nil
 		},
 		NewID: func() string {
 			return fmt.Sprintf("%s-%d", client.Now().UTC().Format("20060102T150405"), runs.Add(1))

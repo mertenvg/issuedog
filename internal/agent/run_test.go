@@ -89,6 +89,23 @@ func TestRunSuccess(t *testing.T) {
 	}
 }
 
+// TestArgsMCPConfig checks that an MCP configuration is passed, as the only
+// one claude loads, after the other flags, and that without one the
+// arguments are as they were.
+func TestArgsMCPConfig(t *testing.T) {
+	s := Stage{Model: "opus"}
+	base := args("p", s)
+	if slices.ContainsFunc(base, func(a string) bool { return strings.Contains(a, "mcp") }) {
+		t.Errorf("args without an MCP config = %q, want no MCP flag", base)
+	}
+	s.MCPConfig = "/run/issuedog/r1-verify/mcp.json"
+	got := args("p", s)
+	want := append(slices.Clone(base), "--mcp-config", "/run/issuedog/r1-verify/mcp.json", "--strict-mcp-config")
+	if !slices.Equal(got, want) {
+		t.Errorf("args = %q, want %q", got, want)
+	}
+}
+
 // TestArgsModelFlags checks that --model, --effort and --fallback-model are
 // passed only when set, after the fixed flags.
 func TestArgsModelFlags(t *testing.T) {

@@ -47,6 +47,9 @@ type Run struct {
 	Prompt        string
 	System        []byte
 	Schema        []byte
+	// AppURL is, for a verify run of a repo with an app, the URL its
+	// browser opens; empty for any other run, which gets no browser.
+	AppURL string
 }
 
 // Bench is the sandbox and the repo as the work loop needs them.
@@ -83,6 +86,9 @@ type Settings struct {
 	BaseBranch  string
 	Commands    []string
 	MaxAttempts int
+	// AppURL is where the repo's app listens, from the config's app
+	// section; empty without one.
+	AppURL string
 }
 
 // Loop is the work loop for one repo.

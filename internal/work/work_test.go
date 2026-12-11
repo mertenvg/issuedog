@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -715,4 +716,121 @@ func TestARebuiltLeafDoesntFileItsFollowUpsAgain(t *testing.T) {
 	prompt, kids = pass("Third")
 	is.Contains(t, prompt, ": Second 2\n")
 	is.Equal(t, 4+MaxFollowups, kids, "no more than MaxFollowups are filed from one leaf")
+}
+
+// withApp has the world's repo run its app at url.
+func (w *world) withApp(url string) {
+	set, err := w.loop.Settings(context.Background())
+	is.NoErr(w.t, err)
+	set.AppURL = url
+	w.loop.Settings = func(context.Context) (Settings, error) { return set, nil }
+}
+
+func TestWithoutAnAppTheVerifierGetsWhatItDid(t *testing.T) {
+	w := newWorld(t)
+	w.leaf("Add sign-in!", 0, nil)
+	w.b.builds = []any{Report{What: "Adds sign-in."}}
+	w.b.checks = []string{""}
+	w.b.verdicts = []any{Verdict{Pass: true}}
+
+	is.True(t, w.pass())
+	ver := w.b.runs[1]
+	is.Equal(t, "# Verify #1\n\nThe change is `git diff m1...HEAD`.\n\n## The leaf: #1\n\n### Outcome\n\nUsers can sign in. It is safe.\n\n"+
+		"### Done when\n\n- A user signs in\n\n### Plan\n\nAdd a handler.\n\nPull request: `feat: add sign-in`\n\nTouches: `internal/auth/**`\n\n"+
+		"### Open questions\n\n_None._\n\n---\nStep: **verify** · leaf · revision 2 · approved by @olga\n", ver.Prompt)
+	verifyJSON, err := os.ReadFile("verify.json")
+	is.NoErr(t, err)
+	is.Equal(t, string(verifyJSON), string(ver.Schema))
+	verifyMD, err := os.ReadFile("verify.md")
+	is.NoErr(t, err)
+	is.Equal(t, string(verifyMD), string(ver.System))
+	is.Equal(t, "", ver.AppURL, "no browser")
+}
+
+func TestAnAppsFlowsPass(t *testing.T) {
+	w := newWorld(t)
+	w.withApp("http://127.0.0.1:3000/")
+	n := w.leaf("Add sign-in!", 0, nil)
+	w.b.builds = []any{Report{What: "Adds sign-in."}}
+	w.b.checks = []string{""}
+	w.b.verdicts = []any{Verdict{Pass: true, Flows: []Flow{
+		{Name: "Sign in", Passed: true, Screenshot: ".issuedog/screenshots/sign-in.png"},
+		{Name: "Sign out", Passed: true, Screenshot: ".issuedog/screenshots/sign-out.png"},
+	}}}
+
+	is.True(t, w.pass())
+	r := w.rec(n)
+	is.Equal(t, node.Review, r.Step)
+	is.Equal(t, "m1+1", r.Passed)
+	is.Equal(t, []string{"m1+1"}, w.f.Checks)
+	is.Len(t, 1, w.f.AppComments(n), "the summary alone, as without an app")
+
+	build, ver := w.b.runs[0], w.b.runs[1]
+	is.Equal(t, "", build.AppURL, "the implementer gets no browser")
+	is.NotContains(t, build.Prompt, "## The app")
+	is.Equal(t, "http://127.0.0.1:3000/", ver.AppURL)
+	is.Equal(t, string(VerifyAppSchema), string(ver.Schema))
+	is.Equal(t, string(VerifySystem), string(ver.System))
+	is.Contains(t, ver.Prompt, "\n## The app\n\nThe app is running from this checkout at http://127.0.0.1:3000/.")
+	is.Contains(t, ver.Prompt, "Go through each flow the leaf's outcome describes")
+	is.Contains(t, ver.Prompt, "When the outcome describes none, check that the start page at http://127.0.0.1:3000/ renders")
+	is.Contains(t, ver.Prompt, "wait until the page has settled")
+	is.Contains(t, ver.Prompt, "`.issuedog/screenshots/<flow>.png`")
+	is.Contains(t, ver.Prompt, "`start-page.png` for the start page")
+	is.Contains(t, ver.Prompt, "Return each flow in `flows`")
+}
+
+func TestAFailedFlowBlocks(t *testing.T) {
+	w := newWorld(t)
+	w.withApp("http://127.0.0.1:3000/")
+	n := w.leaf("Add sign-in!", 0, nil)
+	w.b.builds = []any{Report{What: "Adds sign-in."}}
+	w.b.checks = []string{""}
+	w.b.verdicts = []any{Verdict{Pass: true,
+		Findings: []struct {
+			Text     string `json:"text"`
+			Blocking bool   `json:"blocking"`
+		}{{Text: "Sign in shows a blank page after the form is sent.", Blocking: false}},
+		Flows: []Flow{
+			{Name: "Sign in", Passed: false, Screenshot: ".issuedog/screenshots/sign-in.png"},
+			{Name: "Start page", Passed: true, Screenshot: ".issuedog/screenshots/start-page.png"},
+		}}}
+
+	is.True(t, w.pass())
+	r := w.rec(n)
+	is.Equal(t, node.Build, r.Step)
+	is.Equal(t, 0, r.PR, "no pull request")
+	is.Len(t, 2, w.f.AppComments(n), "the summary and one findings comment")
+	is.Contains(t, w.last(n), "Build pass 1 of 2 didn't pass.\n\nThe verifier found:\n\n- The flow \"Sign in\" didn't pass; its screenshot is `.issuedog/screenshots/sign-in.png`.")
+	is.NotContains(t, w.last(n), "start-page.png")
+}
+
+func TestTheVerifySchemaWithFlows(t *testing.T) {
+	flow := `{"name":"Start page","passed":true,"screenshot":".issuedog/screenshots/start-page.png"}`
+	verdict := func(flows string) []byte {
+		return []byte(`{"type":"result","subtype":"success","is_error":false,"structured_output":{"pass":true,"flows":[` + flows + `]}}`)
+	}
+	var v Verdict
+	is.NoErr(t, parse(verdict(flow), VerifyAppSchema, &v))
+	is.Equal(t, []Flow{{Name: "Start page", Passed: true, Screenshot: ".issuedog/screenshots/start-page.png"}}, v.Flows)
+	is.Len(t, 0, v.Blocking())
+
+	for _, bad := range []string{
+		`{"name":"Start page","passed":true}`,
+		`{"name":"Start page","screenshot":".issuedog/screenshots/start-page.png"}`,
+		`{"passed":true,"screenshot":".issuedog/screenshots/start-page.png"}`,
+		`{"name":"Start page","passed":true,"screenshot":".issuedog/screenshots/start-page.png","note":"x"}`,
+		`{"name":"Start page","passed":true,"screenshot":"../start-page.png"}`,
+		`{"name":"Start page","passed":true,"screenshot":".issuedog/screenshots/Start Page.png"}`,
+	} {
+		is.True(t, parse(verdict(bad), VerifyAppSchema, &Verdict{}) != nil, bad)
+	}
+	// Without an app, a verdict has no flows.
+	is.True(t, parse(verdict(flow), VerifySchema, &Verdict{}) != nil)
+	// The rest of the schema is the one without an app.
+	var with, without map[string]any
+	is.NoErr(t, json.Unmarshal(VerifyAppSchema, &with))
+	is.NoErr(t, json.Unmarshal(VerifySchema, &without))
+	delete(with["properties"].(map[string]any), "flows")
+	is.Equal(t, without, with)
 }
