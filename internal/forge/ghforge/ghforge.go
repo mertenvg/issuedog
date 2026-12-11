@@ -163,6 +163,32 @@ func (f *Forge) CommentURL(number int, comment int64) string {
 	return fmt.Sprintf("https://github.com/%s/%s/issues/%d#issuecomment-%d", f.Owner, f.Repo, number, comment)
 }
 
+// React moves no issue's updated_at, as no reaction does, so it keeps the
+// snapshots. GitHub answers a reaction the App has already with that one.
+func (f *Forge) React(ctx context.Context, comment int64, onLine bool, content string) (int64, error) {
+	create, kind := f.Client.Client.Reactions.CreateIssueCommentReaction, "comment"
+	if onLine {
+		create, kind = f.Client.Client.Reactions.CreatePullRequestCommentReaction, "review comment"
+	}
+	r, _, err := create(ctx, f.Owner, f.Repo, comment, content)
+	if err != nil {
+		return 0, fmt.Errorf("react %s to %s %d of %s/%s: %w", content, kind, comment, f.Owner, f.Repo, err)
+	}
+	return r.GetID(), nil
+}
+
+func (f *Forge) Unreact(ctx context.Context, comment int64, onLine bool, reaction int64) error {
+	remove, kind := f.Client.Client.Reactions.DeleteIssueCommentReaction, "comment"
+	if onLine {
+		remove, kind = f.Client.Client.Reactions.DeletePullRequestCommentReaction, "review comment"
+	}
+	resp, err := remove(ctx, f.Owner, f.Repo, comment, reaction)
+	if err != nil && (resp == nil || resp.StatusCode != http.StatusNotFound) {
+		return fmt.Errorf("remove reaction %d from %s %d of %s/%s: %w", reaction, kind, comment, f.Owner, f.Repo, err)
+	}
+	return nil
+}
+
 func (f *Forge) OpenChild(ctx context.Context, parent int, title, body string) (int, error) {
 	defer f.forget(parent)
 	is, err := f.Client.CreateChild(ctx, f.Owner, f.Repo, github.NewChild{Title: title, Body: body})

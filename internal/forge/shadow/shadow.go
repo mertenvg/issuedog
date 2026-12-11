@@ -207,6 +207,23 @@ func (f *Forge) CommentURL(number int, comment int64) string {
 	return f.Real.CommentURL(number, comment)
 }
 
+func (f *Forge) React(_ context.Context, comment int64, onLine bool, content string) (int64, error) {
+	would("react %s to %s %d", content, commentKind(onLine), comment)
+	return 0, nil
+}
+
+func (f *Forge) Unreact(_ context.Context, comment int64, onLine bool, reaction int64) error {
+	would("remove its reaction %d from %s %d", reaction, commentKind(onLine), comment)
+	return nil
+}
+
+func commentKind(onLine bool) string {
+	if onLine {
+		return "review comment"
+	}
+	return "comment"
+}
+
 func (f *Forge) OpenChild(_ context.Context, parent int, title, body string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

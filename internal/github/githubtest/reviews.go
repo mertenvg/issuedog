@@ -36,6 +36,7 @@ type review struct {
 	pending   bool
 	lastEdit  lastEdit
 	lineEdits map[int64]lastEdit
+	reactions map[int64][]*gogithub.Reaction // to each line comment, by its ID (reaction.go)
 }
 
 // submitted is a pull request's submitted reviews, oldest first.
@@ -69,6 +70,8 @@ func (f *Fake) handleReviews() {
 		return http.StatusOK, &gogithub.Repository{Name: new(f.repo[strings.Index(f.repo, "/")+1:]), DefaultBranch: new("main")}
 	})
 	f.handle("GET /pulls/{n}/comments", f.listReviewComments)
+	f.handle("POST /pulls/comments/{line}/reactions", f.addLineReaction)
+	f.handle("DELETE /pulls/comments/{line}/reactions/{reaction}", f.deleteLineReaction)
 }
 
 // listReviews serves pull request {n}'s submitted reviews, oldest first,

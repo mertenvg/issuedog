@@ -99,6 +99,14 @@ type Forge interface {
 	// CommentURL is the web address of a comment on an issue or a pull
 	// request, built without asking GitHub.
 	CommentURL(number int, comment int64) string
+	// React adds the App's reaction, such as "eyes" or "+1", to a comment
+	// on an issue's or a pull request's conversation, or with onLine to a
+	// review comment on a line of a pull request, and returns its ID. One
+	// the App has there already is no error, and its ID is returned.
+	// Unreact removes one of the App's reactions from such a comment by
+	// its ID; one that is gone already is no error.
+	React(ctx context.Context, comment int64, onLine bool, content string) (int64, error)
+	Unreact(ctx context.Context, comment int64, onLine bool, reaction int64) error
 	// OpenChild files a new issue as a sub-issue of parent and returns its
 	// number. It isn't idempotent: the caller looks for the child first.
 	OpenChild(ctx context.Context, parent int, title, body string) (int, error)

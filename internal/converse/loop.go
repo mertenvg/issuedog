@@ -69,6 +69,10 @@ type Loop struct {
 	// new event and not one per pass. It is a cache: losing it costs one
 	// run.
 	heldAsked map[int]string
+	// eyes are the IDs of the daemon's 👀 reactions, by the event ID of the
+	// comment each is on, until the turn that handles it is written. It is
+	// a cache: a 👀 it lost is looked for on the comment.
+	eyes map[string]int64
 }
 
 // pass is one pass's view of the repo.

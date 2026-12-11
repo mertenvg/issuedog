@@ -72,6 +72,27 @@ Where the comment goes depends on where the new events came from:
 
 The turn's prompt marks each event from the pull request and tells Claude where its reply will be posted.
 
+## Reactions
+
+The daemon reacts to each comment it gives Claude, so its author sees without reading the thread that it was seen and dealt with.
+That is a comment on the node, a comment on its pull request, or a review comment on a line of the pull request.
+
+- **👀** goes on each new comment just before Claude runs the turn that is first given it.
+  While a build holds the node, Claude is asked again when a new event lands, but a comment that has its 👀 already isn't reacted to again.
+- **👍** replaces the 👀 once the turn's writes are done and the record's `seen` has moved past the comment.
+
+A turn that fails leaves the 👀 and adds no 👍, and so does a turn that writes nothing because a build holds the node, or a stop that cancels a build without moving `seen`.
+The comment is new again on the next pass, and the turn that handles it swaps the reactions.
+A reaction that GitHub refuses is logged and doesn't fail the turn.
+The daemon remembers its 👀 reactions only in memory; after a restart, it finds its 👀 on the comment again.
+A crash between the turn's writes and the reactions leaves a stale 👀 on a comment that was handled.
+
+Nothing else gets a reaction.
+A review has none on GitHub, and neither has the pull request's closing; a 👍 is a reaction already.
+The node's body gets none either, since the summary comment is the sign that it was seen.
+
+The daemon's reactions are the App's, and only a person's 👍 counts as an approval or an adoption, so its own 👍 never reads as one.
+
 ## Decisions
 
 A decision names the events it rests on.

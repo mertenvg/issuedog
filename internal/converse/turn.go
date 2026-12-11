@@ -39,7 +39,8 @@ type change struct {
 }
 
 // turn handles one job: the 👍s plain code can read, then Claude's turn on
-// the rest, then the writes.
+// the rest, then the writes. The comments Claude is given carry the
+// daemon's 👀 from before its run, and its 👍 once the writes are done.
 func (p *pass) turn(ctx context.Context, j *job) error {
 	n := j.n
 	held := p.Locks.Building(n.Number)
@@ -81,6 +82,7 @@ func (p *pass) turn(ctx context.Context, j *job) error {
 	stopHeld := false
 	owed := c.sum.Record.Owed || j.task == interpret.CheckOutcome
 	if len(rest) > 0 || owed {
+		p.eye(ctx, rest)
 		d, t, err := p.ask(ctx, j, c, rest)
 		switch {
 		case errors.Is(err, ErrUsageLimit):
@@ -126,7 +128,11 @@ func (p *pass) turn(ctx context.Context, j *job) error {
 		c.sum.Record = c.sum.Record.Saw(events(j.unseen))
 	}
 	c.sum.Record.Fails = 0
-	return p.write(ctx, n, c)
+	if err := p.write(ctx, n, c); err != nil {
+		return err
+	}
+	p.handled(ctx, c.sum.Record, rest)
+	return nil
 }
 
 // lock takes the node's lock for the turn's writes and reads the node
