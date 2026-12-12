@@ -137,7 +137,7 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 	var shots string
 	raw, shots, err = l.Bench.Run(ctx, Run{
 		ID: id + "-verify", Kind: VerifyRun, Start: head, Target: base,
-		Prompt: verifyPrompt(n, parent, base, filed, set.AppURL), System: VerifySystem, Schema: schema,
+		Prompt: verifyPrompt(n, parent, base, filed, set.AppURL, set.Attention), System: VerifySystem, Schema: schema,
 		AppURL: set.AppURL,
 	})
 	if stop, err := halted(ctx, err); stop {
@@ -169,7 +169,7 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 		}
 		head = shots
 	}
-	if err := l.open(ctx, n, set, base, head, branch, report, verdict.Flows, pushed, reviewers); err != nil {
+	if err := l.open(ctx, n, set, base, head, branch, report, verdict.Flows, verdict.Attention, pushed, reviewers); err != nil {
 		return l.broke(ctx, n, set, "open the pull request and post its check", err)
 	}
 	// The follow-ups come last, after the record says the leaf is in
@@ -459,13 +459,14 @@ func (l *Loop) save(ctx context.Context, n *node.Node) error {
 
 // open opens the leaf's pull request, or updates the one it has, assigns it
 // to the people who can approve it, comments on the files the attention
-// rules match and labels it, shows the verifier's screenshots of flows on
-// it, posts the check, and moves the node to Review
+// rules match and on those the verifier's looks name, and labels it,
+// shows the verifier's screenshots of flows on it, posts the check, and
+// moves the node to Review
 // (docs/merging.md, The pull request). On a pull request that was open
 // already, a pass that pushed new commits then says on it what they change
 // and for whose review: reviewers, the logins whose words the implementer
 // was given.
-func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head, branch string, report Report, flows []Flow, pushed bool, reviewers []string) error {
+func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head, branch string, report Report, flows []Flow, looks []Look, pushed bool, reviewers []string) error {
 	rec := &n.Summary.Record
 	title := n.Summary.Agreement.PRTitle
 	body := PRBody(n, report, set.Commands, len(flows) > 0)
@@ -514,7 +515,7 @@ func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head,
 			return fmt.Errorf("assign the pull request: %w", err)
 		}
 	}
-	if err := l.attention(ctx, n, rec.PR, head, set.Attention, changed); err != nil {
+	if err := l.attention(ctx, n, rec.PR, base, head, set.Attention, looks, changed); err != nil {
 		return err
 	}
 	if err := l.screens(ctx, n, rec.PR, head, flows); err != nil {

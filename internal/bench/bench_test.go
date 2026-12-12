@@ -208,6 +208,25 @@ func TestABuildRunsCommitsReachTheRemote(t *testing.T) {
 	}
 }
 
+func TestLinesAreThoseThePullRequestAddsOrChanges(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	b := f.b
+	f.commit("main", "lines.txt", "one\ntwo\nthree\n")
+	f.git(f.work, "push", "-q", "origin", "main:issuedog/1-x")
+	f.git(f.work, "fetch", "-q", "origin")
+	head := f.commit("issuedog/1-x", "lines.txt", "one\n2\nthree\nfour\n")
+	base := f.commit("main", "lines.txt", "zero\none\ntwo\nthree\n")
+	is.NoErr(t, b.Sync(ctx))
+
+	lines, err := b.Lines(ctx, base, head, "lines.txt")
+	is.NoErr(t, err)
+	is.Equal(t, []int{2, 4}, lines, "the changed line and the added one, from the merge base and not main's tip")
+	lines, err = b.Lines(ctx, base, head, "a.txt")
+	is.NoErr(t, err)
+	is.Len(t, 0, lines, "a file the diff doesn't change")
+}
+
 func TestATurnAFailureAndTheLimit(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

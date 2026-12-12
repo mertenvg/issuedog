@@ -30,6 +30,19 @@
         }
       }
     },
+    "attention": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "why"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string", "pattern": "\\S" },
+          "why": { "type": "string", "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$" },
+          "line": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
     "followups": {
       "type": "array",
       "maxItems": 3,

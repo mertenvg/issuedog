@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/mertenvg/issuedog/internal/agent"
+	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/interpret"
 	"github.com/mertenvg/issuedog/internal/node"
 )
@@ -79,6 +80,9 @@ type Verdict struct {
 		Blocking bool   `json:"blocking"`
 	} `json:"findings,omitempty"`
 	Followups []Followup `json:"followups,omitempty"`
+	// Attention are the changed files no attention rule names whose change
+	// deserves a closer look; they never block.
+	Attention []Look `json:"attention,omitempty"`
 	// Flows are the flows it went through in the app's browser, for a
 	// repo with an app.
 	Flows []Flow `json:"flows,omitempty"`
@@ -90,6 +94,15 @@ type Flow struct {
 	Name       string `json:"name"`
 	Passed     bool   `json:"passed"`
 	Screenshot string `json:"screenshot"`
+}
+
+// Look is a changed file the verifier says deserves a closer look, with
+// why in one line, and the line of the file at the head it points at, or 0
+// (docs/work.md, Verifying a leaf).
+type Look struct {
+	Path string `json:"path"`
+	Why  string `json:"why"`
+	Line int    `json:"line,omitempty"`
 }
 
 // Followup is a defect the verifier found that doesn't block the leaf
@@ -189,8 +202,9 @@ func buildPrompt(n *node.Node, parent *interpret.ParentView, cmds []string, find
 // verifyPrompt is the verifier's prompt.
 // filed are the follow-ups filed from this leaf on earlier passes, which
 // it mustn't report again. appURL is where the repo's app runs, for the
-// flow check in its browser; "" leaves that section out.
-func verifyPrompt(n *node.Node, parent *interpret.ParentView, base string, filed []string, appURL string) string {
+// flow check in its browser; "" leaves that section out. rules are the
+// config's attention rules, which the verifier's own attention items add to.
+func verifyPrompt(n *node.Node, parent *interpret.ParentView, base string, filed []string, appURL string, rules []config.AttentionRule) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Verify #%d\n\nThe change is `git diff %s...HEAD`.\n\n%s", n.Number, base, brief(n, parent))
 	if appURL != "" {
@@ -202,6 +216,22 @@ func verifyPrompt(n *node.Node, parent *interpret.ParentView, base string, filed
 			"Return each flow in `flows`, with its `name`, whether it `passed`, and its path, `.issuedog/screenshots/<flow>.png`, as its `screenshot`. When a flow didn't pass, say in `findings` what went wrong.\n",
 			appURL)
 	}
+	b.WriteString("\n## Attention\n\n")
+	if len(rules) == 0 {
+		b.WriteString("The repo has no attention rules.\n")
+	} else {
+		b.WriteString("The repo's attention rules name the paths whose changes deserve a closer look, CODEOWNERS-style, with why. The daemon comments on each changed file they name already:\n\n")
+		for _, r := range rules {
+			paths := make([]string, len(r.Paths))
+			for i, p := range r.Paths {
+				paths[i] = "`" + p + "`"
+			}
+			b.WriteString("- " + strings.Join(paths, ", ") + ": " + defuse(r.Why) + "\n")
+		}
+	}
+	b.WriteString("\nReturn in `attention` each changed file whose change deserves a closer look from the person who approves it and that no rule names: its `path`, `why` in one line, and, when you point at one, the `line` in the file at HEAD. " +
+		"The daemon comments on the pull request with each, on that line when the diff adds or changes it, else on the file. " +
+		"These never block: what blocks goes in `findings`. Leave `attention` out when nothing deserves it.\n")
 	if len(filed) > 0 {
 		b.WriteString("\n## Follow-ups filed already\n\nAn earlier pass on this leaf filed these as issues. Don't return a follow-up for a defect one of them names, however you would word it.\n\n<followups>\n")
 		for _, f := range filed {
