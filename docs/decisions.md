@@ -383,9 +383,19 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      Holding one back to leave the other room would be a priority between repos, which nobody has asked for.
      To undo: share the gate's reopening time between daemons on one credential, for instance in a volume both mount.
 
+## Updating in place
+
+132. **The image's binary is the only file with capabilities, and it hands them to an updated binary in the work volume as ambient capabilities** (#1459).
+     `go install` run as issuedog in the container puts an updated binary at `/work/go/bin/issuedog`, which the Dockerfile names in `ISSUEDOG_UPDATE_BIN`. When a file is there and isn't the running binary, `/usr/local/bin/issuedog` checks it and execs it with the same arguments and environment, with CAP_SETUID, CAP_SETGID and CAP_NET_ADMIN added to its inheritable set and raised in its ambient set, as the firewall already raises CAP_NET_ADMIN for `iptables-restore`. The updated binary has no file capabilities, so it holds the three only through that exec.
+     Why not start the entrypoint as root, or `setcap` the updated binary at start: either needs something in the container to run as root, and nothing does. A file with capabilities of its own in the work volume would also give them to whoever could replace it.
+     The guards: the file must be a regular file, not a symlink, owned by the daemon's uid or root, and writable by nobody else, or the daemon stops with an error naming the path and the reason, before it does anything else. No file there means the image's binary runs on, and with `ISSUEDOG_UPDATE_BIN` unset, as outside a container, nothing is handed over. Every binary empties its inheritable and ambient sets on every thread as its first act, since a child inherits the ambient set even across the switch to agent; the capabilities stay in its permitted and effective sets, and the firewall and the uid switch work as before. That needs `syscall.AllThreadsSyscall`, which a binary built with cgo can't use, so such a binary stops there when it has inherited capabilities. Go turns cgo off where there is no C compiler, as in the image; `CGO_ENABLED=0` makes sure.
+     Every start but `--version`, `-h` and the unlisted `as-agent`, whose output is plain, logs `starting issuedog <version> from <path>, image <version>` first. The image's binary logs nothing before the exec, so the first line is the updated binary's own.
+     As with decision 73, `make sandbox-test` needs Docker, which this session has none of, so its new checks were not run. The owner should run it.
+     To undo: unset `ISSUEDOG_UPDATE_BIN` in the Dockerfile, and nothing is handed over.
+
 ## Labels
 
-132. **The daemon's labels start with `issuedog:`, not `node:`** (#1488), so the prefix tells a reader whose labels they are.
+133. **The daemon's labels start with `issuedog:`, not `node:`** (#1488), so the prefix tells a reader whose labels they are.
      The label sync removes the old `node:<step>` and `node:urgent` labels from any node that carries them, open or closed, so every open node loses them on its next pass and none needs tending by hand. `node.OldLabelPrefix` exists only for that removal; nothing ever adds an old label.
      The repo's old `node:*` label definitions are left in its label list: the daemon only adds labels to issues and removes them, and never deletes a label definition (decision 70), so a human deletes them once no node carries them.
      To undo: set `node.LabelPrefix` back to `node:` and drop the removal of the old labels from `node.Node.StepLabels`.

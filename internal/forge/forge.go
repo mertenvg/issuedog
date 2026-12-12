@@ -32,6 +32,7 @@ type PR struct {
 	Base    string
 	Title   string
 	Body    string
+	Labels  []string
 	Open    bool
 	Merged  bool
 	// ClosedAt is when it closed or merged; zero while it is open.
@@ -61,14 +62,16 @@ type Review struct {
 }
 
 // PRComment is a comment on a pull request: on its conversation, or, with
-// Path set, on a line of its diff. At is when it was written, or for one on
-// a line, when its review was submitted if that is later.
+// Path set, on its diff: on Line of the file, or on the whole file when
+// Line is 0. At is when it was written, or for one on the diff, when its
+// review was submitted if that is later.
 type PRComment struct {
 	ID     int64
 	Author github.Author
 	Body   string
 	At     time.Time
 	Path   string
+	Line   int
 	// Edit is who last edited the comment, and when; the zero Edit means
 	// never edited.
 	Edit github.Edit
@@ -138,6 +141,13 @@ type Forge interface {
 	// as a comment deleted since it was listed, is left out.
 	Reviews(ctx context.Context, number int) ([]Review, error)
 	PRComments(ctx context.Context, number int) ([]PRComment, error)
+	// ReviewComment posts a review comment on path of pull request pr at
+	// commit sha, its head, and returns its ID: on the whole file when line
+	// is 0, else on that line of the file as the diff at sha has it.
+	// DeleteReviewComment deletes one of the App's review comments; one
+	// that is gone already is no error.
+	ReviewComment(ctx context.Context, pr int, sha, path string, line int, body string) (int64, error)
+	DeleteReviewComment(ctx context.Context, id int64) error
 	// Merge squash-merges a pull request whose head is still sha, with the
 	// pull request's title as the commit's subject. GitHub refusing it,
 	// as for a missing approval or a failing required check, is an error
@@ -223,4 +233,55 @@ func Node(ctx context.Context, f Forge, appSlug string, number int) (*node.Node,
 		return nil, err
 	}
 	return &n, nil
+}
+
+// IssueState is what became of an issue in another repo, as Repos.State
+// reads it.
+type IssueState string
+
+// The states of an issue in another repo. A closed issue whose
+// state_reason isn't completed, as a duplicate, is StateNotPlanned.
+// StateGone is GitHub's 404 or 410 for it, as for one deleted, and
+// StateMoved is one GitHub answers from another repo, as for one
+// transferred.
+const (
+	StateOpen       IssueState = "open"
+	StateCompleted  IssueState = "completed"
+	StateNotPlanned IssueState = "not planned"
+	StateGone       IssueState = "gone"
+	StateMoved      IssueState = "moved"
+)
+
+// Filed is an issue the App filed in another repo, as Repos.Filed lists
+// it: StateOpen, StateCompleted or StateNotPlanned.
+type Filed struct {
+	Number int
+	Title  string
+	State  IssueState
+}
+
+// ErrBlockRefused is wrapped by the error of Repos.BlockBy when GitHub
+// refuses the link, as it may between two repos, so a caller can log it
+// and go on.
+var ErrBlockRefused = errors.New("GitHub refused the blocked-by link")
+
+// Repos reaches repos beside the daemon's own, each named as owner/name,
+// through the App's installation there. Every write is the daemon's own
+// and is made as the App.
+type Repos interface {
+	// Installed reports whether the App is installed on repo.
+	Installed(ctx context.Context, repo string) (bool, error)
+	// File files an issue in repo and returns its number. It isn't
+	// idempotent: the caller looks for the issue first (Filed).
+	File(ctx context.Context, repo, title, body string) (int, error)
+	// Filed lists the issues, open and closed, that the App filed in repo
+	// and whose body holds marker.
+	Filed(ctx context.Context, repo, marker string) ([]Filed, error)
+	// State reads what became of issue number of repo. A failure to read
+	// it, other than its being gone or moved, is an error.
+	State(ctx context.Context, repo string, number int) (IssueState, error)
+	// BlockBy makes the daemon's own issue number blocked by issue by of
+	// repo. A link that exists already is no error, and one GitHub
+	// refuses is an error matching ErrBlockRefused.
+	BlockBy(ctx context.Context, number int, repo string, by int) error
 }

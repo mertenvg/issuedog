@@ -16,6 +16,7 @@ import (
 	"github.com/mertenvg/logr/v2"
 
 	"github.com/mertenvg/issuedog/internal/authority"
+	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/interpret"
@@ -90,6 +91,8 @@ type Settings struct {
 	// AppURL is where the repo's app listens, from the config's app
 	// section; empty without one.
 	AppURL string
+	// Attention is the config's attention rules.
+	Attention []config.AttentionRule
 }
 
 // Loop is the work loop for one repo.

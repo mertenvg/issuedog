@@ -1,4 +1,4 @@
-.PHONY: vet lint test test-log image-test sandbox-test image shadow run logs stop
+.PHONY: vet lint test test-log image-test sandbox-test image shadow run update logs stop
 
 vet:
 	go vet ./...
@@ -116,6 +116,23 @@ run: need-env image
 		docker stop $(NAME) >/dev/null && docker rm $(NAME) >/dev/null; \
 	fi
 	$(DOCKER_RUN) -d --name $(NAME) --restart unless-stopped -v $(NAME)-work:/work $(RUN_IMAGE)
+
+# Updates the running daemon $(NAME) to issuedog at REF, a branch, tag or
+# commit, without a rebuild: make update REF=v2.1.0. REF is main when unset.
+# docker exec $(NAME) go install github.com/mertenvg/issuedog/cmd/issuedog@$(REF)
+# runs as the image's user, issuedog, whose HOME is /work, so the binary lands
+# at /work/go/bin/issuedog in the work volume. docker restart $(NAME) then
+# starts the container again, where the image's binary hands over to that
+# file, which logs its path, its own version and the image's as it starts.
+# Last, docker exec $(NAME) issuedog --version prints the two versions.
+# The file outlives make run, which keeps the work volume. To go back to the
+# image's binary: docker exec $(NAME) rm /work/go/bin/issuedog, then
+# docker restart $(NAME).
+REF ?= main
+update:
+	docker exec $(NAME) go install github.com/mertenvg/issuedog/cmd/issuedog@$(REF)
+	docker restart $(NAME)
+	docker exec $(NAME) issuedog --version
 
 # Follows the daemon's log, and writes it to $(LIVE_LOG) too.
 logs:

@@ -14,15 +14,24 @@ The body is a short summary, so a reviewer can take it in at a glance:
 **What:** Adds the `conversation.v2` feature flag, off by default.
 **Why:** Lets the conversation loop ship dark (part of #NNN).
 **Checks:** go vet ✓ · golangci-lint ✓ · go test ✓ · verifier review ✓
+**Claude config:** CLAUDE.md · .claude/settings.json
 
 Closes #NNN
 ```
 
 - One line each for what, why and checks.
 - When the verifier took screenshots of the app's flows, the Checks line ends `verifier review ✓ · screens ✓`; otherwise it is as above.
+- When the change touches Claude's configuration ([config.md](config.md#claudes-configuration)), the body has one more line after Checks that lists those files, such as the Claude config line above, so the person approving sees that the change alters the instructions runs work under.
+  A pull request that touches none has no such line.
 - Details stay in the linked issue and the check logs, not in the body.
 - The daemon assigns the pull request to the people who can approve it, and not the issue.
   Who they are is worked out from the paths the pull request changes, leaving out `.issuedog/screenshots/**`: the screenshots are the daemon's, so they ask nobody's approval.
+- The daemon matches the same paths against the config's `attention` rules ([config.md](config.md)), so the approver meets the warning where the change is.
+  On each matched file it posts one review comment, on the file and not on a line, that starts `**Look closer:**`, gives the reason of every rule the file matched, each on its own line, and carries the marker `<!-- issuedog:attention -->`.
+  Each pass that opens or updates the pull request writes them from its diff: a comment of the daemon's with that marker that says the same on the same file is kept, one whose file no longer matches a rule or left the diff is deleted, and a matched file without one gets one.
+  A comment of the daemon's whose marker has fields isn't a rule's, and the pass leaves it alone.
+  While any attention comment of the daemon's is on the pull request, it carries the label `pr:attention`, so it stands out in the list of pull requests; the pass removes the label when none is.
+  The body gets no list, and the comments and the label change neither who is assigned nor what a merge needs.
 - When the verifier took screenshots, the daemon writes one comment on the pull request that shows each of them, with the flow's name and ✓ or ✗.
   Each image's URL names the branch's head after the pass, so the comment shows the screens as the pull request has them.
   The comment carries the marker `<!-- issuedog:screens -->`; a later pass finds it by that marker and edits it, and writes nothing when it would say the same.
