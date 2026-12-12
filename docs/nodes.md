@@ -10,6 +10,9 @@ There are no fixed epic, story or task levels.
 - A sub-issue of a node is a node, whoever opened it, once the rules below let it start.
 - An issue or sub-issue opened by a collaborator, or opened by the daemon as a follow-up, is a node that waits.
   Claude discusses it, but plans nothing until an owner or a codeowner adopts it with a 👍 on the issue body.
+- An issue the daemon's App filed here from another repo, whose body ends with the hidden marker that names that repo, is a node that waits when this repo's `repos` list in [config.md](config.md) names that repo.
+  When the list doesn't name it, the issue is not a node, and the daemon leaves it alone as it does an outsider's.
+  An issue by the App whose body someone else edited since carries no marker the daemon trusts, so it is a node that waits.
 - An issue opened by anyone else is not a node, and the daemon leaves it alone.
 - A pull request is never a node.
 
@@ -62,15 +65,16 @@ The state record in the summary comment decides, as [record.md](record.md) descr
 
 | Label | Meaning |
 |---|---|
-| `node:discuss` | The outcome is being agreed |
-| `node:plan` | A plan is being written or waits for approval |
-| `node:build` | A leaf is being built, or a parent's sub-issues are in progress |
-| `node:verify` | The node is being checked |
-| `node:review` | A leaf's pull request waits for approval or for its merge |
-| `node:urgent` | An owner or codeowner said the node is urgent |
+| `issuedog:discuss` | The outcome is being agreed |
+| `issuedog:plan` | A plan is being written or waits for approval |
+| `issuedog:build` | A leaf is being built, or a parent's sub-issues are in progress |
+| `issuedog:verify` | The node is being checked |
+| `issuedog:review` | A leaf's pull request waits for approval or for its merge |
+| `issuedog:urgent` | An owner or codeowner said the node is urgent |
 
 The daemon sets exactly one step label on an open node and removes the others.
 A label a human changes by hand is put back on the next pass.
+The daemon's labels started with `node:` before; it removes the old `node:*` step and urgent labels from a node, open or closed, on its next pass.
 
 ## Issues from v1
 

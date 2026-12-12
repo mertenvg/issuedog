@@ -152,7 +152,7 @@ func snapshot(t *testing.T, sum Summary) *github.Snapshot {
 	is.NoErr(t, err)
 	return &github.Snapshot{
 		Number: 4, Title: "Sign in", Body: "Please add sign-in.", Author: alice, CreatedAt: t0, Parent: 2,
-		Labels: []string{"bug", "node:discuss", "node:urgent"},
+		Labels: []string{"bug", "issuedog:discuss", "issuedog:urgent"},
 		Comments: []github.Comment{
 			{ID: 1, Author: alice, Body: "First thought", CreatedAt: t0.Add(time.Minute)},
 			{ID: 2, Author: app, Body: body, CreatedAt: t0.Add(2 * time.Minute)},
@@ -187,22 +187,39 @@ func TestFromSnapshot(t *testing.T) {
 	is.False(t, ok)
 
 	add, remove := n.StepLabels()
-	is.Equal(t, []string{"node:plan"}, add)
-	is.Equal(t, []string{"node:discuss", "node:urgent"}, remove)
+	is.Equal(t, []string{"issuedog:plan"}, add)
+	is.Equal(t, []string{"issuedog:discuss", "issuedog:urgent"}, remove)
 }
 
 func TestFromSnapshotNewNodeAndBrokenSummary(t *testing.T) {
-	s := &github.Snapshot{Number: 1, Author: alice, CreatedAt: t0, Labels: []string{"node:plan"}}
+	s := &github.Snapshot{Number: 1, Author: alice, CreatedAt: t0, Labels: []string{"issuedog:plan"}}
 	n, err := FromSnapshot(s, slug)
 	is.NoErr(t, err)
 	is.True(t, n.IsNew())
 	add, remove := n.StepLabels()
 	is.Len(t, 0, add)
-	is.Equal(t, []string{"node:plan"}, remove)
+	is.Equal(t, []string{"issuedog:plan"}, remove)
 
 	s.Comments = []github.Comment{{ID: 9, Author: app, Body: "<!-- issuedog:node step=nowhere rev=1 scope=own -->"}}
 	_, err = FromSnapshot(s, slug)
 	is.Err(t, err, "comment 9")
+}
+
+func TestStepLabelsRemovesOldLabels(t *testing.T) {
+	s := snapshot(t, Summary{Agreement: agreement(), Record: Record{Step: Build, Kind: Leaf, Rev: 2, Changed: t0, Scope: ScopeOwn}})
+	s.Labels = []string{"bug", "node:build", "node:urgent"}
+	n, err := FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	add, remove := n.StepLabels()
+	is.Equal(t, []string{"issuedog:build"}, add)
+	is.Equal(t, []string{"node:build", "node:urgent"}, remove)
+
+	s.Closed = true
+	n, err = FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	add, remove = n.StepLabels()
+	is.Len(t, 0, add)
+	is.Equal(t, []string{"node:build", "node:urgent"}, remove)
 }
 
 func TestFromSnapshotTamperedSummary(t *testing.T) {
@@ -258,4 +275,54 @@ func TestStalledMarkers(t *testing.T) {
 	comments[1].Edit = github.Edit{}
 	n := Node{Thread: append(comments, github.Comment{ID: 4, Author: app, Body: other}), appSlug: slug}
 	is.Equal(t, []string{"olga", "carl", "bob"}, n.TamperedAsked())
+}
+
+func TestFiledMarker(t *testing.T) {
+	m, err := FiledMarker("acme/site")
+	is.NoErr(t, err)
+	is.Equal(t, "<!-- issuedog:filed from=acme/site -->", m)
+	_, err = FiledMarker("")
+	is.Err(t, err, "filed marker")
+
+	s := &github.Snapshot{Number: 1, Author: app, Body: "Outcome.\n\n" + m, CreatedAt: t0}
+	n, err := FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	from, ok := n.FiledFrom()
+	is.True(t, ok)
+	is.Equal(t, "acme/site", from)
+	_, ok = n.Born()
+	is.False(t, ok, "a filed issue is no sub-issue")
+
+	s.BodyEdit = github.Edit{By: alice, At: t0.Add(time.Minute)}
+	n, err = FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	_, ok = n.FiledFrom()
+	is.False(t, ok, "a body someone edited since isn't the daemon's word")
+
+	s.BodyEdit = github.Edit{By: app, At: t0.Add(time.Minute)}
+	n, err = FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	_, ok = n.FiledFrom()
+	is.True(t, ok, "the daemon's own edit keeps it")
+
+	s.BodyEdit = github.Edit{}
+	s.Author = alice
+	n, err = FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	_, ok = n.FiledFrom()
+	is.False(t, ok, "a human's copy of the marker is no marker")
+
+	s.Author = app
+	for _, bad := range []string{"acme", "acme/", "/site", "acme/site/x"} {
+		s.Body = "<!-- issuedog:filed from=" + bad + " -->"
+		n, err = FromSnapshot(s, slug)
+		is.NoErr(t, err)
+		_, ok = n.FiledFrom()
+		is.False(t, ok, bad)
+	}
+	s.Body = "<!-- issuedog:filed -->"
+	n, err = FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	_, ok = n.FiledFrom()
+	is.False(t, ok, "no from")
 }

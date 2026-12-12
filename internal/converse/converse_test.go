@@ -184,7 +184,7 @@ func TestRootIsDiscussedPlannedAndApprovedByThumb(t *testing.T) {
 	is.Equal(t, node.Discuss, r.Step)
 	is.Equal(t, []string{"olga"}, r.Asked)
 	is.Equal(t, []string{"olga"}, w.f.Issue(n).Assignees)
-	is.Equal(t, []string{"node:discuss"}, w.f.Issue(n).Labels)
+	is.Equal(t, []string{"issuedog:discuss"}, w.f.Issue(n).Labels)
 	is.Contains(t, w.last(n), "One thing first.")
 	is.Contains(t, w.last(n), "1. Which provider?")
 	is.Equal(t, 0, w.pass(), "nothing new, so no turn")
@@ -198,7 +198,7 @@ func TestRootIsDiscussedPlannedAndApprovedByThumb(t *testing.T) {
 	is.Equal(t, 2, r.Rev)
 	is.False(t, r.IsApproved())
 	is.Contains(t, w.last(n), "Revision 2 of the plan")
-	is.Equal(t, []string{"node:plan"}, w.f.Issue(n).Labels)
+	is.Equal(t, []string{"issuedog:plan"}, w.f.Issue(n).Labels)
 	is.Equal(t, []string{"olga"}, w.f.Issue(n).Assignees)
 	is.Len(t, 0, w.node(n).Summary.Agreement.Questions)
 
@@ -247,7 +247,7 @@ func TestApprovalInWordsAndAuthority(t *testing.T) {
 	is.Equal(t, "carl", r.By)
 	is.True(t, r.Urgent)
 	is.Contains(t, w.last(n), "I read this as approve.")
-	is.Equal(t, []string{"node:build", "node:urgent"}, w.f.Issue(n).Labels)
+	is.Equal(t, []string{"issuedog:build", "issuedog:urgent"}, w.f.Issue(n).Labels)
 
 	// A revision after approval needs approval again.
 	w.f.Say(n, "olga", "Also support SSO.")
@@ -646,7 +646,7 @@ func TestAShadowRunWritesNothing(t *testing.T) {
 	nd, err := forge.Node(context.Background(), w.loop.Forge, slug, n)
 	is.NoErr(t, err)
 	is.Equal(t, node.Plan, nd.Summary.Record.Step)
-	is.Equal(t, []string{"node:plan"}, nd.Labels)
+	is.Equal(t, []string{"issuedog:plan"}, nd.Labels)
 	is.Len(t, 0, w.f.Log, "nothing was written to the repo")
 	is.Len(t, 0, w.f.AppComments(n))
 }

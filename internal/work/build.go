@@ -458,8 +458,9 @@ func (l *Loop) save(ctx context.Context, n *node.Node) error {
 }
 
 // open opens the leaf's pull request, or updates the one it has, assigns it
-// to the people who can approve it, shows the verifier's screenshots of
-// flows on it, posts the check, and moves the node to Review
+// to the people who can approve it, comments on the files the attention
+// rules match and labels it, shows the verifier's screenshots of flows on
+// it, posts the check, and moves the node to Review
 // (docs/merging.md, The pull request). On a pull request that was open
 // already, a pass that pushed new commits then says on it what they change
 // and for whose review: reviewers, the logins whose words the implementer
@@ -467,7 +468,14 @@ func (l *Loop) save(ctx context.Context, n *node.Node) error {
 func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head, branch string, report Report, flows []Flow, pushed bool, reviewers []string) error {
 	rec := &n.Summary.Record
 	title := n.Summary.Agreement.PRTitle
-	body := PRBody(n, report, set.Commands, len(flows) > 0)
+	changed, err := l.Bench.Changed(ctx, base, head)
+	if err != nil {
+		return fmt.Errorf("changed paths: %w", err)
+	}
+	// The screenshots are the daemon's, not the change's, so they ask
+	// nobody's approval.
+	changed = slices.DeleteFunc(changed, func(p string) bool { return strings.HasPrefix(p, workspace.ScreenshotsDir+"/") })
+	body := PRBody(n, report, set.Commands, len(flows) > 0, ClaudeConfig(changed))
 
 	updated := false
 	if rec.PR != 0 {
@@ -492,13 +500,6 @@ func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head,
 		rec.PR = pr
 	}
 
-	changed, err := l.Bench.Changed(ctx, base, head)
-	if err != nil {
-		return fmt.Errorf("changed paths: %w", err)
-	}
-	// The screenshots are the daemon's, not the change's, so they ask
-	// nobody's approval.
-	changed = slices.DeleteFunc(changed, func(p string) bool { return strings.HasPrefix(p, workspace.ScreenshotsDir+"/") })
 	roles, err := l.Roles(ctx)
 	if err != nil {
 		return err
@@ -512,6 +513,9 @@ func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head,
 		if err := l.Forge.Assign(ctx, rec.PR, approvers, nil); err != nil {
 			return fmt.Errorf("assign the pull request: %w", err)
 		}
+	}
+	if err := l.attention(ctx, n, rec.PR, head, set.Attention, changed); err != nil {
+		return err
 	}
 	if err := l.screens(ctx, n, rec.PR, head, flows); err != nil {
 		return err
@@ -611,10 +615,28 @@ var mdEscape = strings.NewReplacer(
 	`<`, `\<`, `>`, `\>`, `!`, `\!`, `#`, `\#`, `|`, `\|`,
 ).Replace
 
+// ClaudeConfig picks Claude's configuration out of a change's paths: every
+// CLAUDE.md and CLAUDE.local.md and every file under a .claude/ directory,
+// at any depth, and .mcp.json at the root (docs/config.md). They come
+// sorted.
+func ClaudeConfig(paths []string) []string {
+	var config []string
+	for _, p := range paths {
+		elems := strings.Split(p, "/")
+		last := elems[len(elems)-1]
+		if p == ".mcp.json" || last == "CLAUDE.md" || last == "CLAUDE.local.md" || slices.Contains(elems[:len(elems)-1], ".claude") {
+			config = append(config, p)
+		}
+	}
+	slices.Sort(config)
+	return config
+}
+
 // PRBody is a pull request's body: one line each for what, why and checks,
-// then the line that closes the leaf on merge. screens is whether the
-// verifier took screenshots of the app's flows.
-func PRBody(n *node.Node, report Report, cmds []string, screens bool) string {
+// a line that lists the Claude configuration files the change touches when
+// there are any, then the line that closes the leaf on merge. screens is
+// whether the verifier took screenshots of the app's flows.
+func PRBody(n *node.Node, report Report, cmds []string, screens bool, config []string) string {
 	why := firstSentence(n.Summary.Agreement.Outcome)
 	if n.Parent != 0 {
 		why += fmt.Sprintf(" (part of #%d)", n.Parent)
@@ -627,8 +649,16 @@ func PRBody(n *node.Node, report Report, cmds []string, screens bool) string {
 	if screens {
 		checks = append(checks, "screens ✓")
 	}
-	return fmt.Sprintf("**What:** %s\n**Why:** %s\n**Checks:** %s\n\nCloses #%d\n",
-		oneLine(report.What), why, strings.Join(checks, " · "), n.Number)
+	files := ""
+	if len(config) > 0 {
+		quoted := make([]string, len(config))
+		for i, p := range config {
+			quoted[i] = "`" + oneLine(p) + "`"
+		}
+		files = "**Claude configuration:** " + strings.Join(quoted, " · ") + "\n"
+	}
+	return fmt.Sprintf("**What:** %s\n**Why:** %s\n**Checks:** %s\n%s\nCloses #%d\n",
+		oneLine(report.What), why, strings.Join(checks, " · "), files, n.Number)
 }
 
 func oneLine(s string) string { return github.Escape(strings.Join(strings.Fields(s), " ")) }

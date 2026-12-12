@@ -298,3 +298,80 @@ func TestDraftReview(t *testing.T) {
 		}
 	}
 }
+
+// A review comment the App posts is filed, as GitHub files it, as a
+// submitted review of the App's in the state commented on the commit it
+// names, and is served with the others until it's deleted.
+func TestAddAndDeleteReviewComment(t *testing.T) {
+	t.Parallel()
+	f, _ := pullFake(t, "a")
+	n := pullOpen(t, f, "A", "a", "main", "")
+	post := func(req map[string]any) (*gogithub.PullRequestComment, int, string) {
+		t.Helper()
+		var cm gogithub.PullRequestComment
+		status, msg := pullDo(t, f, "POST", fmt.Sprintf("repos/o/r/pulls/%d/comments", n), req, &cm)
+		return &cm, status, msg
+	}
+	file, status, msg := post(map[string]any{"body": "Look.", "commit_id": "abc", "path": "a.go", "subject_type": "file"})
+	if status != http.StatusCreated {
+		t.Fatalf("on the file: %d %s; want 201", status, msg)
+	}
+	line, status, msg := post(map[string]any{"body": "Here.", "commit_id": "abc", "path": "b.go", "line": 3, "side": "RIGHT"})
+	if status != http.StatusCreated {
+		t.Fatalf("on a line: %d %s; want 201", status, msg)
+	}
+	for name, req := range map[string]map[string]any{
+		"no body":             {"commit_id": "abc", "path": "a.go", "subject_type": "file"},
+		"no commit":           {"body": "x", "path": "a.go", "subject_type": "file"},
+		"no path":             {"body": "x", "commit_id": "abc", "subject_type": "file"},
+		"a file with a line":  {"body": "x", "commit_id": "abc", "path": "a.go", "subject_type": "file", "line": 1},
+		"a line with no line": {"body": "x", "commit_id": "abc", "path": "a.go"},
+		"the left side":       {"body": "x", "commit_id": "abc", "path": "a.go", "line": 1, "side": "LEFT"},
+	} {
+		if _, status, _ := post(req); status != http.StatusUnprocessableEntity {
+			t.Errorf("%s: %d; want 422", name, status)
+		}
+	}
+
+	var reviews []*gogithub.PullRequestReview
+	pullDo(t, f, "GET", fmt.Sprintf("repos/o/r/pulls/%d/reviews", n), nil, &reviews)
+	if len(reviews) != 2 {
+		t.Fatalf("%d reviews; want one for each comment", len(reviews))
+	}
+	for i, r := range reviews {
+		if r.GetUser().GetLogin() != "issuedog[bot]" || r.GetState() != "COMMENTED" || r.GetCommitID() != "abc" || r.GetBody() != "" {
+			t.Errorf("review %d: %s %s on %q with %q; want the App's, COMMENTED, on abc, with no body", i, r.GetUser().GetLogin(), r.GetState(), r.GetCommitID(), r.GetBody())
+		}
+	}
+	listed := func() []string {
+		t.Helper()
+		var comments []*gogithub.PullRequestComment
+		pullDo(t, f, "GET", fmt.Sprintf("repos/o/r/pulls/%d/comments", n), nil, &comments)
+		var out []string
+		for _, cm := range comments {
+			out = append(out, fmt.Sprintf("%s %s:%d %s %s", cm.GetUser().GetLogin(), cm.GetPath(), cm.GetLine(), cm.GetSubjectType(), cm.GetBody()))
+		}
+		return out
+	}
+	want := []string{"issuedog[bot] a.go:0 file Look.", "issuedog[bot] b.go:3 line Here."}
+	if got := listed(); !slices.Equal(got, want) {
+		t.Errorf("listed %q; want %q", got, want)
+	}
+	if file.GetPullRequestReviewID() != reviews[0].GetID() || line.GetPullRequestReviewID() != reviews[1].GetID() {
+		t.Errorf("the comments are on reviews %d and %d; want %d and %d", file.GetPullRequestReviewID(), line.GetPullRequestReviewID(), reviews[0].GetID(), reviews[1].GetID())
+	}
+
+	path := fmt.Sprintf("repos/o/r/pulls/comments/%d", file.GetID())
+	if status, msg := pullDo(t, f, "DELETE", path, nil, nil); status != http.StatusNoContent {
+		t.Fatalf("delete: %d %s; want 204", status, msg)
+	}
+	if got := listed(); !slices.Equal(got, want[1:]) {
+		t.Errorf("listed %q after the delete; want %q", got, want[1:])
+	}
+	if status, _ := pullDo(t, f, "DELETE", path, nil, nil); status != http.StatusNotFound {
+		t.Errorf("delete again: %d; want 404", status)
+	}
+	if status, _ := pullDo(t, f, "POST", "repos/o/r/pulls/999/comments", map[string]any{"body": "x", "commit_id": "abc", "path": "a.go", "subject_type": "file"}, nil); status != http.StatusNotFound {
+		t.Errorf("on no such pull request: %d; want 404", status)
+	}
+}

@@ -76,7 +76,7 @@ func TestAgainstTheFakeGitHub(t *testing.T) {
 
 	gh.SetPermission("olga", "admin")
 	is.NoErr(t, f.Assign(ctx, kid, []string{"olga"}, nil))
-	is.NoErr(t, f.Label(ctx, kid, []string{"node:build"}, []string{"node:plan"}))
+	is.NoErr(t, f.Label(ctx, kid, []string{"issuedog:build"}, []string{"issuedog:plan"}))
 	is.NoErr(t, f.Close(ctx, other, false))
 	blocked, err = f.BlockersOpen(ctx, kid)
 	is.NoErr(t, err)
@@ -86,7 +86,7 @@ func TestAgainstTheFakeGitHub(t *testing.T) {
 	is.NoErr(t, err)
 	is.Equal(t, parent, n.Parent)
 	is.Equal(t, []string{"olga"}, n.Assignees)
-	is.Equal(t, []string{"node:build"}, n.Labels)
+	is.Equal(t, []string{"issuedog:build"}, n.Labels)
 	is.True(t, n.IsNew())
 	snap, err := f.Snapshot(ctx, parent)
 	is.NoErr(t, err)
@@ -374,6 +374,45 @@ func TestALineCommentIsTimedByItsReviewsSubmission(t *testing.T) {
 	is.Len(t, 1, unseen)
 	is.Equal(t, "Rename it.", unseen[0].Text)
 	is.Equal(t, revs[0].At, unseen[0].Time)
+}
+
+// A review comment goes on a whole file or on a line, is listed with its
+// line, 0 for the file, and is deleted; one gone already is no error.
+func TestReviewCommentOnAFileAndALine(t *testing.T) {
+	ctx := context.Background()
+	gh := githubtest.New(t, "acme/app", "issuedog")
+	f := &Forge{Client: gh.Client(t), Owner: "acme", Repo: "app"}
+	gh.SetGitRemote(remote(t, "issuedog/3-sign-in"))
+	pr := gh.OpenPRAs("issuedog[bot]", "issuedog/3-sign-in", "main", "feat: add sign-in", "Closes #3")
+	got, err := f.PR(ctx, pr)
+	is.NoErr(t, err)
+
+	onFile, err := f.ReviewComment(ctx, pr, got.HeadSHA, ".issuedog/config.yaml", 0, "**Look closer:** the config")
+	is.NoErr(t, err)
+	onLine, err := f.ReviewComment(ctx, pr, got.HeadSHA, "a.go", 7, "this line")
+	is.NoErr(t, err)
+	app := github.Author{Login: "issuedog[bot]", Type: "Bot"}
+	notes, err := f.PRComments(ctx, pr)
+	is.NoErr(t, err)
+	is.Len(t, 2, notes)
+	is.Equal(t, forge.PRComment{ID: onFile, Author: app, Body: "**Look closer:** the config", At: notes[0].At, Path: ".issuedog/config.yaml"}, notes[0])
+	is.Equal(t, forge.PRComment{ID: onLine, Author: app, Body: "this line", At: notes[1].At, Path: "a.go", Line: 7}, notes[1])
+	revs, err := f.Reviews(ctx, pr)
+	is.NoErr(t, err)
+	is.Len(t, 2, revs, "each is a review of the App's")
+	is.Equal(t, forge.Commented, revs[0].State)
+	is.Equal(t, got.HeadSHA, revs[0].Commit)
+
+	is.NoErr(t, f.DeleteReviewComment(ctx, onFile))
+	is.NoErr(t, f.DeleteReviewComment(ctx, onFile), "one gone already is no error")
+	notes, err = f.PRComments(ctx, pr)
+	is.NoErr(t, err)
+	is.Len(t, 1, notes)
+	is.Equal(t, onLine, notes[0].ID)
+	is.NoErr(t, f.Label(ctx, pr, []string{"pr:attention"}, nil))
+	got, err = f.PR(ctx, pr)
+	is.NoErr(t, err)
+	is.Equal(t, []string{"pr:attention"}, got.Labels, "a pull request is read with its labels")
 }
 
 // A comment's address is built from the repo alone, without a call.

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mertenvg/issuedog/internal/github"
@@ -41,6 +42,45 @@ func (n Node) Born() (Scope, bool) {
 		}
 	}
 	return "", false
+}
+
+// FiledKind is the kind of the marker at the end of an issue the daemon
+// filed in another repo for a plan's sub-issue there:
+// <!-- issuedog:filed from=owner/name -->, naming the repo it came from.
+// The repo filed into treats it as a node that waits only when its config
+// lists that repo (docs/nodes.md, Which issues are nodes).
+const FiledKind = "filed"
+
+// FiledMarker is the marker for the body of an issue the daemon files in
+// another repo from the repo from, as owner/name.
+func FiledMarker(from string) (string, error) {
+	m, err := github.FormatMarker(github.Marker{Kind: FiledKind, Fields: map[string]string{"from": from}})
+	if err != nil {
+		return "", fmt.Errorf("format filed marker: %w", err)
+	}
+	return m, nil
+}
+
+// FiledFrom returns the repo, as owner/name, that the daemon filed the
+// issue from, as its body's marker names it. It is false for an issue
+// anyone else opened, one whose body someone edited since, and one whose
+// marker names no owner/name.
+func (n Node) FiledFrom() (string, bool) {
+	if !n.IsApp(n.BodyBy) {
+		return "", false // someone edited the body, so its marker isn't the daemon's word
+	}
+	for _, m := range github.TrustedMarkers(n.Author, n.Body, n.appSlug) {
+		if from := m.Fields["from"]; m.Kind == FiledKind && isRepo(from) {
+			return from, true
+		}
+	}
+	return "", false
+}
+
+// isRepo reports whether s is exactly owner/name.
+func isRepo(s string) bool {
+	owner, name, ok := strings.Cut(s, "/")
+	return ok && owner != "" && name != "" && !strings.Contains(name, "/")
 }
 
 // Node is one issue as the v2 loops see it.
@@ -229,7 +269,8 @@ func AskMarker(rev int) (string, error) {
 
 // StepLabels returns the labels to add to and remove from the node so that
 // it carries exactly its step's label, and the urgent label when it is
-// urgent (docs/nodes.md, Labels). A closed node carries none.
+// urgent (docs/nodes.md, Labels). A closed node carries none. The labels
+// the daemon set before their rename are removed from any node.
 func (n Node) StepLabels() (add, remove []string) {
 	want := map[string]bool{}
 	if !n.Closed && !n.IsNew() {
@@ -249,6 +290,14 @@ func (n Node) StepLabels() (add, remove []string) {
 	}
 	if have[UrgentLabel] && !want[UrgentLabel] {
 		remove = append(remove, UrgentLabel)
+	}
+	for _, s := range Steps {
+		if l := OldLabelPrefix + string(s); have[l] {
+			remove = append(remove, l)
+		}
+	}
+	if l := OldLabelPrefix + "urgent"; have[l] {
+		remove = append(remove, l)
 	}
 	for _, s := range Steps {
 		if l := s.Label(); want[l] && !have[l] {

@@ -105,7 +105,7 @@ func (w *world) leaf(name string, urgent bool, paths ...string) (issue, pr int) 
 	is.NoErr(w.t, err)
 	_, err = w.f.Comment(ctx, issue, body)
 	is.NoErr(w.t, err)
-	is.NoErr(w.t, w.f.Label(ctx, issue, []string{"node:review"}, nil))
+	is.NoErr(w.t, w.f.Label(ctx, issue, []string{"issuedog:review"}, nil))
 	return issue, pr
 }
 
@@ -225,7 +225,7 @@ func TestAnApprovalStandsThroughTheDaemonsOwnCommits(t *testing.T) {
 	is.Equal(t, "", rc.Covers)
 	is.Contains(t, w.f.AppComments(prC)[0], "conflicts with this change in `z.go`")
 	is.Contains(t, w.f.AppComments(prC)[0], "The approval stands")
-	is.Equal(t, []string{"node:build"}, w.f.Issue(c).Labels)
+	is.Equal(t, []string{"issuedog:build"}, w.f.Issue(c).Labels)
 	is.False(t, w.pass())
 
 	// The work loop resolves the conflict and its checks pass on the new
