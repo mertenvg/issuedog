@@ -32,6 +32,12 @@ Closes #NNN
   A comment of the daemon's whose marker has fields isn't a rule's, and the pass leaves it alone.
   While any attention comment of the daemon's is on the pull request, it carries the label `pr:attention`, so it stands out in the list of pull requests; the pass removes the label when none is.
   The body gets no list, and the comments and the label change neither who is assigned nor what a merge needs.
+- The comments and the label follow the branch when someone else pushes to it, too.
+  On each pass the merge queue reads every open pull request of a leaf at Review and the paths it changes, and matches them, leaving out `.issuedog/screenshots/**`, against the `attention` rules.
+  It deletes the rules' comments that no longer hold, posts the ones missing at the head, and sets or removes `pr:attention` the same way as above, so a push by a person that adds or takes away a match shows on the next merge pass.
+  The merge pass has no verifier's result, so it keeps the verifier's comments ([work.md](work.md#opening-the-pull-request)) as they are, and deletes one only when its file left the diff.
+  A pull request whose comments and label are right already gets no write, and a leaf a build pass holds is left to that pass, which writes them itself.
+  A failure on the way is logged and holds nothing: nothing in the queue reads the comments or the label to decide a merge, and the merge order and approval rules are as below.
 - When the verifier took screenshots, the daemon writes one comment on the pull request that shows each of them, with the flow's name and ✓ or ✗.
   Each image's URL names the branch's head after the pass, so the comment shows the screens as the pull request has them.
   The comment carries the marker `<!-- issuedog:screens -->`; a later pass finds it by that marker and edits it, and writes nothing when it would say the same.

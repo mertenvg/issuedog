@@ -13,10 +13,13 @@ import (
 
 	"github.com/mertenvg/logr/v2"
 
+	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/node"
 	"github.com/mertenvg/issuedog/internal/nodelock"
+	"github.com/mertenvg/issuedog/internal/work"
+	"github.com/mertenvg/issuedog/internal/workspace"
 )
 
 // Git is the repo as the queue needs it.
@@ -55,8 +58,10 @@ type Queue struct {
 	Roles func(ctx context.Context) (Roles, error)
 	// BaseBranch reads base_branch from the config.
 	BaseBranch func(ctx context.Context) (string, error)
-	Locks      *nodelock.Locks
-	AppSlug    string
+	// Attention reads the attention rules from the config.
+	Attention func(ctx context.Context) ([]config.AttentionRule, error)
+	Locks     *nodelock.Locks
+	AppSlug   string
 }
 
 // cand is a leaf whose pull request is approved and whose approval covers
@@ -271,6 +276,10 @@ func (q *Queue) review(ctx context.Context, n *node.Node, roles Roles, baseBranc
 		return nil, err
 	}
 	open[n.Number] = changed
+	if err := q.attend(ctx, n, pr, changed); err != nil {
+		// A comment or a label never holds a merge.
+		logr.Errorf("merge pass: #%d: the attention comments on #%d: %v", n.Number, pr.Number, err)
+	}
 	approval, err := q.approval(ctx, pr, roles, changed)
 	if err != nil {
 		return nil, err
@@ -311,6 +320,25 @@ func (q *Queue) review(ctx context.Context, n *node.Node, roles Roles, baseBranc
 		return nil, nil
 	}
 	return &cand{n: n, pr: pr, changed: changed, approved: approval.At}, nil
+}
+
+// attend puts right the attention comments and the label on a leaf's open
+// pull request against its changed paths, the screenshots left out, so a
+// push by a person shows on the next pass (docs/merging.md, The pull
+// request). The verifier's comments are kept unless their file left the
+// diff. Nothing in the queue reads them to decide a merge. A leaf a build
+// holds is left to it: its pass writes them itself.
+func (q *Queue) attend(ctx context.Context, n *node.Node, pr forge.PR, changed []string) error {
+	if !q.Locks.TryLock(n.Number, nil) {
+		return nil
+	}
+	defer q.Locks.Unlock(n.Number)
+	rules, err := q.Attention(ctx)
+	if err != nil {
+		return err
+	}
+	changed = slices.DeleteFunc(slices.Clone(changed), func(p string) bool { return strings.HasPrefix(p, workspace.ScreenshotsDir+"/") })
+	return work.Attention(ctx, q.Forge, n, pr.Number, pr.HeadSHA, rules, changed)
 }
 
 // stall assigns the owners to a leaf whose pull request targets another

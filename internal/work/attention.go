@@ -62,6 +62,44 @@ func (l *Loop) attention(ctx context.Context, n *node.Node, pr int, base, head s
 	if err != nil {
 		return fmt.Errorf("read the comments of #%d: %w", pr, err)
 	}
+	return putRight(ctx, l.Forge, n, pr, head, comments, rule, verifier)
+}
+
+// Attention puts right the attention comments on a pull request whose
+// head may have moved, on a pass that has no verifier's result, as the
+// merge queue's (docs/merging.md, The pull request): the rules' comments as
+// a build pass writes them, and the verifier's kept as they are unless
+// their file left the diff. It labels the pull request AttentionLabel
+// while any attention comment of the App's is on it. changed are the paths
+// the pull request changes, the screenshots left out, and head is its head
+// commit. A pull request that is right already gets no write.
+func Attention(ctx context.Context, f forge.Forge, n *node.Node, pr int, head string, rules []config.AttentionRule, changed []string) error {
+	rule, err := ruleComments(rules, changed)
+	if err != nil {
+		return err
+	}
+	comments, err := f.PRComments(ctx, pr)
+	if err != nil {
+		return fmt.Errorf("read the comments of #%d: %w", pr, err)
+	}
+	var verifier []onFile
+	for _, c := range comments {
+		at := onFile{c.Path, c.Line, c.Body}
+		if attentionOf(n, c) == verifierAttention && slices.Contains(changed, c.Path) && !slices.Contains(verifier, at) {
+			verifier = append(verifier, at)
+		}
+	}
+	return putRight(ctx, f, n, pr, head, comments, rule, verifier)
+}
+
+// putRight makes the App's attention comments among comments, those on
+// pull request pr, the rule and verifier comments, and labels the pull
+// request AttentionLabel while any attention comment of the App's is on
+// it. A comment of the App's of either kind that says the same on the same
+// file and line already is kept; every other one of that kind is deleted,
+// and those missing are posted at head. One with fields in its marker is
+// neither, and is left alone.
+func putRight(ctx context.Context, f forge.Forge, n *node.Node, pr int, head string, comments []forge.PRComment, rule, verifier []onFile) error {
 	kept := map[onFile]bool{}
 	others := false
 	for _, c := range comments {
@@ -80,7 +118,7 @@ func (l *Loop) attention(ctx context.Context, n *node.Node, pr int, base, head s
 			kept[at] = true
 			continue
 		}
-		if err := l.Forge.DeleteReviewComment(ctx, c.ID); err != nil {
+		if err := f.DeleteReviewComment(ctx, c.ID); err != nil {
 			return fmt.Errorf("delete the attention comment on %s: %w", c.Path, err)
 		}
 	}
@@ -88,20 +126,20 @@ func (l *Loop) attention(ctx context.Context, n *node.Node, pr int, base, head s
 		if kept[at] {
 			continue
 		}
-		if _, err := l.Forge.ReviewComment(ctx, pr, head, at.path, at.line, at.body); err != nil {
+		if _, err := f.ReviewComment(ctx, pr, head, at.path, at.line, at.body); err != nil {
 			return fmt.Errorf("comment on %s: %w", at.path, err)
 		}
 	}
-	got, err := l.Forge.PR(ctx, pr)
+	got, err := f.PR(ctx, pr)
 	if err != nil {
 		return fmt.Errorf("read pull request #%d: %w", pr, err)
 	}
 	marked, has := len(rule)+len(verifier) > 0 || others, slices.Contains(got.Labels, AttentionLabel)
 	switch {
 	case marked && !has:
-		err = l.Forge.Label(ctx, pr, []string{AttentionLabel}, nil)
+		err = f.Label(ctx, pr, []string{AttentionLabel}, nil)
 	case !marked && has:
-		err = l.Forge.Label(ctx, pr, nil, []string{AttentionLabel})
+		err = f.Label(ctx, pr, nil, []string{AttentionLabel})
 	}
 	if err != nil {
 		return fmt.Errorf("label the pull request: %w", err)
