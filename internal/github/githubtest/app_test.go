@@ -3,6 +3,7 @@ package githubtest
 import (
 	"context"
 	"errors"
+	"net/http"
 	"reflect"
 	"slices"
 	"testing"
@@ -120,5 +121,40 @@ func TestRequestLog(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("requests = %+v, want %+v", got, want)
+	}
+}
+
+// The repo installation endpoint, like GET /app, needs the App's JWT: an
+// installation token gets a 401. With the JWT, the fake's own repo is
+// installation 1 and any other a 404.
+func TestRepoInstallationNeedsTheJWT(t *testing.T) {
+	f := New(t, "o/r", "issuedog")
+	ctx, c := context.Background(), f.Client(t)
+	_, resp, err := c.Apps.GetRepositoryInstallation(ctx, "o", "r")
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("the lookup with an installation token = %v, %v; want a 401", resp, err)
+	}
+	if id, err := c.RepositoryInstallation(ctx, "o", "r"); id != 1 || err != nil {
+		t.Errorf("RepositoryInstallation(o/r) = %d, %v; want 1", id, err)
+	}
+	if id, err := c.RepositoryInstallation(ctx, "o", "other"); id != 0 || err != nil {
+		t.Errorf("RepositoryInstallation(o/other) = %d, %v; want 0", id, err)
+	}
+}
+
+// The issue list's creator= keeps the issues by that login alone, in any
+// case.
+func TestListIssuesByCreator(t *testing.T) {
+	f := New(t, "o/r", "issuedog")
+	f.AddIssue("olga", "Hers", "")
+	c := f.Client(t)
+	filed, err := c.CreateChild(context.Background(), "o", "r", github.NewChild{Title: "Filed", Body: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := &gogithub.IssueListByRepoOptions{State: "all", Creator: "IssueDog[bot]"}
+	got, _, err := c.Issues.ListByRepo(context.Background(), "o", "r", opts)
+	if err != nil || len(got) != 1 || got[0].GetNumber() != filed.GetNumber() {
+		t.Errorf("the App's issues = %v, %v; want #%d alone", got, err, filed.GetNumber())
 	}
 }

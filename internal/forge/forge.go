@@ -224,3 +224,54 @@ func Node(ctx context.Context, f Forge, appSlug string, number int) (*node.Node,
 	}
 	return &n, nil
 }
+
+// IssueState is what became of an issue in another repo, as Repos.State
+// reads it.
+type IssueState string
+
+// The states of an issue in another repo. A closed issue whose
+// state_reason isn't completed, as a duplicate, is StateNotPlanned.
+// StateGone is GitHub's 404 or 410 for it, as for one deleted, and
+// StateMoved is one GitHub answers from another repo, as for one
+// transferred.
+const (
+	StateOpen       IssueState = "open"
+	StateCompleted  IssueState = "completed"
+	StateNotPlanned IssueState = "not planned"
+	StateGone       IssueState = "gone"
+	StateMoved      IssueState = "moved"
+)
+
+// Filed is an issue the App filed in another repo, as Repos.Filed lists
+// it: StateOpen, StateCompleted or StateNotPlanned.
+type Filed struct {
+	Number int
+	Title  string
+	State  IssueState
+}
+
+// ErrBlockRefused is wrapped by the error of Repos.BlockBy when GitHub
+// refuses the link, as it may between two repos, so a caller can log it
+// and go on.
+var ErrBlockRefused = errors.New("GitHub refused the blocked-by link")
+
+// Repos reaches repos beside the daemon's own, each named as owner/name,
+// through the App's installation there. Every write is the daemon's own
+// and is made as the App.
+type Repos interface {
+	// Installed reports whether the App is installed on repo.
+	Installed(ctx context.Context, repo string) (bool, error)
+	// File files an issue in repo and returns its number. It isn't
+	// idempotent: the caller looks for the issue first (Filed).
+	File(ctx context.Context, repo, title, body string) (int, error)
+	// Filed lists the issues, open and closed, that the App filed in repo
+	// and whose body holds marker.
+	Filed(ctx context.Context, repo, marker string) ([]Filed, error)
+	// State reads what became of issue number of repo. A failure to read
+	// it, other than its being gone or moved, is an error.
+	State(ctx context.Context, repo string, number int) (IssueState, error)
+	// BlockBy makes the daemon's own issue number blocked by issue by of
+	// repo. A link that exists already is no error, and one GitHub
+	// refuses is an error matching ErrBlockRefused.
+	BlockBy(ctx context.Context, number int, repo string, by int) error
+}
