@@ -32,6 +32,19 @@ A sub-issue's record starts with `scope=parent`, so its plan needs no approval o
 
 If the daemon stops halfway through a split, the next pass finds the sub-issues already created by their title and parent, and creates only the missing ones.
 
+### A sub-issue in another repo
+
+A sub-issue whose `repo` names another repo, as `owner/name`, is filed there as an issue of that repo, not as a sub-issue of the parent.
+Its title is the sub-issue's title.
+Its body is the sub-issue's outcome, a `### Done when` list and the filed marker, `<!-- issuedog:filed from=owner/name -->`, naming the daemon's own repo, and nothing else.
+It has no `Part of` line, no link to the source issue, no paths and no `scope` marker, so nothing of this repo shows in the other one but what the plan's approval covered.
+The parent's summary shows that text word for word until it is filed, and the issue's `owner/name#N` once it is.
+The daemon records the issue as `filed`, `owner/name#N`, on the sub-issue in the parent's agreement, which keeps the revision and its approval.
+Before filing, the daemon lists the issues the App filed in that repo whose body holds the filed marker naming this repo, and takes one with the same title as filed already.
+That way a split that stopped halfway files nothing twice.
+After filing, each local sibling whose `after` names the external sub-issue is made blocked by the filed issue.
+GitHub may refuse a link between two repos; a refusal is logged as a warning and the split goes on.
+
 ## Changing a plan later
 
 - A revision to a parent's plan may add, change or drop sub-issues.

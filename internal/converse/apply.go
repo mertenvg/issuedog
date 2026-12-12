@@ -208,10 +208,15 @@ func unlistedRevision(rev int, summary int64) string {
 
 // carry gives the sub-issues of a new plan the numbers of the ones that
 // exist already, matched by number or else by title. A number Claude made
-// up is dropped.
+// up is dropped. A sub-issue in another repo keeps the issue filed for it,
+// matched by its repo and title.
 func carry(old, new []node.Child) []node.Child {
 	byTitle, byNumber := map[string]int{}, map[int]bool{}
+	filed := map[string]string{}
 	for _, c := range old {
+		if c.Repo != "" && c.Filed != "" {
+			filed[strings.ToLower(c.Repo)+" "+strings.TrimSpace(c.Title)] = c.Filed
+		}
 		if c.Number != 0 {
 			byTitle[strings.TrimSpace(c.Title)] = c.Number
 			byNumber[c.Number] = true
@@ -220,6 +225,11 @@ func carry(old, new []node.Child) []node.Child {
 	kept := map[int]bool{}
 	var out []node.Child
 	for _, c := range new {
+		if c.Repo != "" {
+			c.Number, c.Filed = 0, filed[strings.ToLower(c.Repo)+" "+strings.TrimSpace(c.Title)]
+			out = append(out, c)
+			continue
+		}
 		if !byNumber[c.Number] || kept[c.Number] {
 			c.Number = byTitle[strings.TrimSpace(c.Title)]
 			if kept[c.Number] {

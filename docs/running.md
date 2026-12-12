@@ -206,6 +206,8 @@ It is for looking at v2's decisions on a live repo before trusting it with one.
 
 - Only the conversation loop runs: nothing is built, pushed or merged.
 - Every comment, label, assignment, sub-issue and close it would make is logged, on a line that starts with `shadow: would`.
+- So is each issue it would file in another repo for a sub-issue there, as `shadow: would file in owner/name: title`, followed by the body it would file.
+  Nothing is written to that repo either, and a blocked-by link to such an issue is logged the same way.
 - It remembers those writes until it stops, so a conversation goes on as it would have: the daemon sees its own summary, and plans the sub-issues it “opened”.
 - A conversation stops where it needs a human's answer or approval, since nobody can answer a comment that was never posted.
 - Each turn is a real run of Claude, so it costs what a turn costs.

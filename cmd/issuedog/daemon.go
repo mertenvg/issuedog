@@ -183,6 +183,7 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 	}
 	locks := &nodelock.Locks{}
 	d.talk = &converse.Loop{Forge: f, Asker: d.bench, AppSlug: slug, Locks: locks, MaxAttempts: int(cfg.Loop.MaxAttempts), Settle: 2 * time.Second,
+		Others: d.repos, Own: d.own,
 		Roles: func(ctx context.Context) (converse.Roles, error) { return d.roster(ctx) }}
 	d.queue = &mergequeue.Queue{Forge: f, Git: d.bench, AppSlug: slug, Locks: locks,
 		Roles: func(ctx context.Context) (mergequeue.Roles, error) { return d.roster(ctx) },
