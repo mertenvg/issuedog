@@ -458,8 +458,9 @@ func (l *Loop) save(ctx context.Context, n *node.Node) error {
 }
 
 // open opens the leaf's pull request, or updates the one it has, assigns it
-// to the people who can approve it, shows the verifier's screenshots of
-// flows on it, posts the check, and moves the node to Review
+// to the people who can approve it, comments on the files the attention
+// rules match and labels it, shows the verifier's screenshots of flows on
+// it, posts the check, and moves the node to Review
 // (docs/merging.md, The pull request). On a pull request that was open
 // already, a pass that pushed new commits then says on it what they change
 // and for whose review: reviewers, the logins whose words the implementer
@@ -512,6 +513,9 @@ func (l *Loop) open(ctx context.Context, n *node.Node, set Settings, base, head,
 		if err := l.Forge.Assign(ctx, rec.PR, approvers, nil); err != nil {
 			return fmt.Errorf("assign the pull request: %w", err)
 		}
+	}
+	if err := l.attention(ctx, n, rec.PR, head, set.Attention, changed); err != nil {
+		return err
 	}
 	if err := l.screens(ctx, n, rec.PR, head, flows); err != nil {
 		return err
