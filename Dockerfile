@@ -115,6 +115,11 @@ RUN ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
 # The kernel refuses to start the binary unless the container grants every
 # one of these, so run the image with --cap-add NET_ADMIN, and without
 # --security-opt no-new-privileges, which ignores file capabilities.
+#
+# An updated binary at ISSUEDOG_UPDATE_BIN gets no capabilities of its own:
+# this binary hands these three on to it as ambient capabilities when it
+# starts, and the updated binary clears its inheritable and ambient sets
+# first thing, so they reach no child it doesn't raise them for.
 COPY --from=build /out/issuedog /usr/local/bin/issuedog
 RUN chown root:issuedog /usr/local/bin/issuedog \
  && chmod 0750 /usr/local/bin/issuedog \
@@ -123,6 +128,12 @@ RUN chown root:issuedog /usr/local/bin/issuedog \
 # Nothing in the container runs as root.
 USER issuedog
 ENV HOME=/work
+# `go install` run as issuedog in the container puts an updated binary here,
+# under HOME, in the work volume, so it outlives the container. When a file
+# is there, owned by issuedog or root and writable by nobody else, the
+# image's binary execs it with its own capabilities; with none there, the
+# image's binary runs on.
+ENV ISSUEDOG_UPDATE_BIN=/work/go/bin/issuedog
 # The image's version, which `issuedog --version` prints beside the binary's
 # own: the same VERSION the build stage builds into the binary, and the
 # environment carries it to any binary the container later runs.

@@ -151,8 +151,8 @@ func (f *Fake) BeforeRequest(match func(Request) bool, do func()) {
 	}
 }
 
-// handleApp registers GET /app, the issue list, the repo labels and the
-// permission endpoint.
+// handleApp registers GET /app, the App's installation on a repo, the issue
+// list, the repo labels and the permission endpoint.
 func (f *Fake) handleApp() {
 	f.mux.HandleFunc("GET /app", func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
@@ -163,10 +163,29 @@ func (f *Fake) handleApp() {
 			return http.StatusOK, gogithub.App{ID: new(int64(1)), Slug: &f.slug, Name: &f.slug}
 		})
 	})
+	f.mux.HandleFunc("GET /repos/{owner}/{name}/installation", f.repoInstallation)
 	f.handle("GET /issues", f.listIssues)
 	f.handle("GET /labels", func(c *call) (int, any) { return page(c, f.labels) })
 	f.handle("POST /labels", f.createLabel)
 	f.handle("GET /collaborators/{user}/permission", f.permission)
+}
+
+// repoInstallation serves the App's installation on a repo
+// (GET /repos/{owner}/{repo}/installation), which, like GET /app, needs the
+// App's JWT: installation 1, a Client's (Client), for the fake's own repo,
+// named in any case, and a 404 for any other, as for a repo the App isn't
+// installed on.
+func (f *Fake) repoInstallation(w http.ResponseWriter, r *http.Request) {
+	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+		send(w, http.StatusUnauthorized, message("GET /repos/{owner}/{repo}/installation needs the App's JWT"))
+		return
+	}
+	f.serve(w, r, false, func(*call) (int, any) {
+		if !strings.EqualFold(r.PathValue("owner")+"/"+r.PathValue("name"), f.repo) {
+			return http.StatusNotFound, message("Not Found")
+		}
+		return http.StatusOK, gogithub.Installation{ID: new(int64(1)), AppID: new(AppID), AppSlug: &f.slug}
+	})
 }
 
 // logged adds each request to the log once it's answered. One whose
@@ -229,8 +248,8 @@ func (r *recorder) Write(b []byte) (int, error) {
 }
 
 // listIssues serves the repo's issues and pull requests, open ones unless
-// state= says otherwise, from since= on, by number or, for sort=updated, by
-// update in direction=, each with its issue_dependencies_summary
+// state= says otherwise, from since= on, by creator= alone if given, in any
+// case, by number or, for sort=updated, by update in direction=, each with its issue_dependencies_summary
 // (withDependencies). A transferred issue isn't listed (transfer.go).
 // A sub-issue is listed with its parent's URL as its parent_issue_url, as
 // GitHub lists it, and an issue with no parent with none. An open pull
@@ -255,7 +274,9 @@ func (f *Fake) listIssues(c *call) (int, any) {
 		if err := f.pullFollow(c.r.Context(), is); err != nil {
 			return http.StatusInternalServerError, message(err.Error())
 		}
-		if is.listed() && (state == "all" || is.GetState() == state) && !is.GetUpdatedAt().Before(from) {
+		creator := q.Get("creator")
+		if is.listed() && (state == "all" || is.GetState() == state) && !is.GetUpdatedAt().Before(from) &&
+			(creator == "" || strings.EqualFold(is.GetUser().GetLogin(), creator)) {
 			listed := f.withDependencies(is)
 			if is.parent != 0 {
 				listed.ParentIssueURL = new(fmt.Sprintf("%s/repos/%s/issues/%d", f.srv.URL, f.repo, is.parent))

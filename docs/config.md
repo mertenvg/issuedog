@@ -32,6 +32,7 @@ attention:
     paths: [.issuedog/config.yaml]
   - why: the merge rules decide what ships
     paths: [/internal/mergequeue/, "*.sql"]
+repos: [mertenvg/site]
 ```
 
 | Key | Meaning | Default |
@@ -49,6 +50,7 @@ attention:
 | `app.url` | Where the app answers once it is up: an `http` or `https` URL on `127.0.0.1`, `localhost` or `::1`; required in an `app` section | None |
 | `app.ready_timeout` | How long the app may take to answer at `app.url` | `2m` |
 | `attention` | Rules that name the paths whose changes deserve a closer look, each with a one-line `why` and one or more CODEOWNERS-style `paths` | One rule for `.issuedog/config.yaml` |
+| `repos` | Other repos, as `owner/name`, a plan may file sub-issues into | None |
 
 The `app` section is optional.
 A repo without it has no app and is verified as before.
@@ -60,6 +62,11 @@ A repo's own list replaces the default, as every list in the config does, so a r
 Each rule needs a `why` of one line and at least one path; a rule without either, a `why` of more than one line or a path that is no pattern is an error that names the rule by its position, as `attention[1]`.
 A path is a pattern as in CODEOWNERS and matches as it does there: `docs/` matches every file under any `docs` directory, `*.md` every Markdown file, `/internal/config/**` every file under `internal/config` at the root and `.issuedog/config.yaml` that one file.
 A changed file can match more than one rule; it then has the `why` of each, each once.
+
+Each entry in `repos` is exactly `owner/name`, with one slash, both sides non-empty and no spaces.
+An entry that isn't, an entry listed twice, or the daemon's own repo, as `ISSUEDOG_REPO` gives it, is an error that names `repos`.
+Case doesn't count in either comparison, as GitHub ignores it in repo names.
+Nothing reads the list yet.
 
 There are three kinds of run:
 
