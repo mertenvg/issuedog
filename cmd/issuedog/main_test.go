@@ -602,7 +602,7 @@ func TestEgressCommandStopsOnSignal(t *testing.T) {
 		return egress.Listen(0)
 	}
 	done := make(chan int, 1)
-	go func() { done <- command([]string{"egress"}, nil, io.Discard) }()
+	go func() { done <- command([]string{"egress"}, nil, nil, io.Discard) }()
 	<-listening
 	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 		t.Fatal(err)

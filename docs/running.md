@@ -36,11 +36,46 @@ The `Makefile` has a recipe for each step. They need Docker.
 5. `make run` builds it and starts the daemon in the background, as the container `issuedog`.
    Docker starts it again when it stops with an error.
    A daemon that is running already is stopped and replaced.
-   `docker logs -f issuedog` follows it, and `docker stop issuedog` stops it.
+   `make logs` follows it, and writes what it logs to `logs/live.out` too; `make stop` stops it.
 
 The daemon keeps its clone and its runs in the volume `issuedog-work`.
 A shadow run has its own, `issuedog-shadow-work`, so it can run beside the daemon.
 Both read the key from `issuedog-state`.
+
+`NAME` names the daemon, and is `issuedog` when unset.
+The container is `$NAME` and the shadow run's `$NAME-shadow`, and the volumes are `$NAME-state`, `$NAME-work` and `$NAME-shadow-work`.
+For any other name the settings file is `$NAME.env` and `make logs` writes to `logs/live-$NAME.out`; `ENV_FILE=path` still names another settings file.
+`make run`, `make shadow`, `make logs` and `make stop` each take it: `make run NAME=other`.
+
+## More than one daemon on one machine
+
+One daemon serves one repo, so a second repo needs a second daemon.
+It runs beside the first under its own `NAME`, and has its own:
+
+- **settings file**, `other.env` for `NAME=other`, with its own `ISSUEDOG_REPO`.
+  Git and the image's build context leave out `.env` but not `other.env`, so keep it out of commits, or keep it outside the checkout and name it with `ENV_FILE=path`;
+- **state volume**, `other-state`, which holds the App's key, the lease and the run results;
+- **work volume**, `other-work`, which holds its clone and its runs, and `other-shadow-work` for its shadow runs.
+
+One App serves both repos.
+When both are under one owner, one installation of it on that owner covers both, if it is given access to both, and both settings files name it.
+Repos under different owners need an installation on each owner, and each settings file names its own `ISSUEDOG_INSTALLATION_ID`.
+
+The key goes into each state volume once:
+
+```
+docker run --rm -i --cap-add NET_ADMIN -v other-state:/state issuedog key import < app-key.pem
+```
+
+Then `make run NAME=other` starts the second daemon, `make logs NAME=other` follows it and `make stop NAME=other` stops it.
+`make run NAME=other` replaces a running `other` and leaves `issuedog` alone.
+
+Two daemons that use the same Claude credential share its usage pool, and each runs of Claude whenever it has work.
+When a run hits the usage limit, the daemon that made it makes no more runs of Claude, in either of its loops, until the reset time in the limit's message, or, when it names none, for its own backoff, which starts at 15 minutes and doubles with each limit in a row up to 2 hours.
+Its merge queue, which runs no Claude, goes on meanwhile.
+The other daemon doesn't hear of it: it finds the limit when its own next run hits it, and then waits the same way.
+There is no rule between them: neither waits for the other, and neither holds back to leave the other room ([decisions](decisions.md), 131).
+To give each repo a pool of its own, give each daemon its own credential.
 
 ## Startup
 
