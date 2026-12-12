@@ -33,18 +33,20 @@ import (
 // claude is a fake: it reads the task file its prompt names, and does what
 // the task's first line says. Any other task succeeds and reports what the
 // run got, with, base64, the MCP configuration file it was given, and
-// whether only that file's servers load.
+// whether only that file's servers load. A commit, and any other task,
+// report the run's HOME and what was in it as the run started.
 const claude = `#!/bin/sh
 for a; do
 	case "$a" in "Your task is in the file "*) prompt="$a" ;; --strict-mcp-config) strict=yes ;; esac
 	[ "$prev" = --mcp-config ] && mcp=$(base64 -w0 <"$a")
 	prev=$a
 done
+has=$(ls -A "$HOME" | tr "\n" " ")
 task=$(printf '%s' "$prompt" | sed -n 's/^Your task is in the file \(.*\)\. Read all.*/\1/p')
 case "$(head -n1 "$task")" in
 commit)
 	echo "$GIT_AUTHOR_NAME" > made.txt && git add made.txt && git commit -q -m "feat: make it" || exit 3
-	echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"what":"Made it."}}' ;;
+	echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"what":"Made it.","home":"'"$HOME"'","has":"'"$has"'"}}' ;;
 screenshot)
 	mkdir -p .issuedog/screenshots && echo shown > .issuedog/screenshots/start-page.png && echo stray > stray.txt || exit 3
 	echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"pass":true}}' ;;
@@ -55,7 +57,7 @@ fail)
 	echo '{"type":"result","subtype":"error_max_turns","is_error":true}'
 	exit 1 ;;
 *)
-	echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"structured_output\":{\"home\":\"$HOME\",\"target\":\"$(git rev-parse -q --verify refs/heads/target)\",\"app\":\"$(cat "$HOME/app" 2>/dev/null)\",\"mcp\":\"$mcp\",\"strict\":\"$strict\"}}" ;;
+	echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"structured_output\":{\"home\":\"$HOME\",\"has\":\"$has\",\"target\":\"$(git rev-parse -q --verify refs/heads/target)\",\"app\":\"$(cat "$HOME/app" 2>/dev/null)\",\"mcp\":\"$mcp\",\"strict\":\"$strict\"}}" ;;
 esac
 `
 
@@ -127,6 +129,23 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+// ownHome checks that the run whose output is raw had an empty HOME of its
+// own, RunsDir/<id>-home with id starting with prefix, empty but for the tmp
+// dir as the run started, and that it is gone now the run is over.
+func ownHome(t *testing.T, b *Bench, raw []byte, prefix string) {
+	t.Helper()
+	var res struct {
+		Out struct{ Home, Has string } `json:"structured_output"`
+	}
+	is.NoErr(t, json.Unmarshal(raw, &res), string(raw))
+	home := res.Out.Home
+	is.Equal(t, b.Workspace.RunsDir, filepath.Dir(home), "the HOME is in the runs dir")
+	is.True(t, strings.HasPrefix(filepath.Base(home), prefix) && strings.HasSuffix(home, verify.HomeSuffix), home)
+	is.Equal(t, "tmp ", res.Out.Has, "the HOME is empty but for its tmp dir")
+	_, err := os.Stat(home)
+	is.ErrIs(t, err, os.ErrNotExist)
+}
+
 func TestABuildRunsCommitsReachTheRemote(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -142,6 +161,7 @@ func TestABuildRunsCommitsReachTheRemote(t *testing.T) {
 		Prompt: "commit\n", System: []byte("sys"), Schema: []byte(`{"type":"object"}`)})
 	is.NoErr(t, err)
 	is.Contains(t, string(raw), "Made it.")
+	ownHome(t, b, raw, "r1-build")
 	is.True(t, head != base && len(head) == len(base))
 	is.Equal(t, "issuedog[bot]", f.git(b.Repo.Dir(), "log", "-1", "--format=%an", head), "the commit is the App's")
 
@@ -165,7 +185,7 @@ func TestABuildRunsCommitsReachTheRemote(t *testing.T) {
 	is.NoErr(t, err)
 	is.Equal(t, head, vhead)
 	is.Contains(t, string(raw), `"target":"`+base+`"`)
-	is.Contains(t, string(raw), "r1-verify"+verify.HomeSuffix)
+	ownHome(t, b, raw, "r1-verify")
 
 	// main moves: the branch is behind, merges cleanly, and the merge
 	// commit fast-forwards it.
@@ -235,6 +255,7 @@ func TestATurnAFailureAndTheLimit(t *testing.T) {
 	raw, err := b.Ask(ctx, turn)
 	is.NoErr(t, err)
 	is.Contains(t, string(raw), `"structured_output"`)
+	ownHome(t, b, raw, "turn-7-")
 
 	base, _, err := b.Tip(ctx, "main")
 	is.NoErr(t, err)

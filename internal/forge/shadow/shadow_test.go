@@ -31,7 +31,7 @@ func TestNothingIsWrittenAndEverythingIsSeen(t *testing.T) {
 	id, err := s.Comment(ctx, a, "summary one")
 	is.NoErr(t, err)
 	is.NoErr(t, s.EditComment(ctx, id, "summary two"))
-	is.NoErr(t, s.Label(ctx, a, []string{"node:plan"}, []string{"stage:intake", "node:discuss"}))
+	is.NoErr(t, s.Label(ctx, a, []string{"issuedog:plan"}, []string{"stage:intake", "issuedog:discuss"}))
 	is.NoErr(t, s.Assign(ctx, a, []string{"olga"}, nil))
 	kid, err := s.OpenChild(ctx, a, "Sign in", "child body")
 	is.NoErr(t, err)
@@ -41,7 +41,7 @@ func TestNothingIsWrittenAndEverythingIsSeen(t *testing.T) {
 
 	n, err := forge.Node(ctx, s, "issuedog", a)
 	is.NoErr(t, err)
-	is.Equal(t, []string{"node:plan"}, n.Labels)
+	is.Equal(t, []string{"issuedog:plan"}, n.Labels)
 	is.Equal(t, []string{"olga"}, n.Assignees)
 	snap, err := s.Snapshot(ctx, a)
 	is.NoErr(t, err)

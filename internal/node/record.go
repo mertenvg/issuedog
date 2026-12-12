@@ -25,7 +25,11 @@ const (
 var Steps = []Step{Discuss, Plan, Build, Verify, Review}
 
 // LabelPrefix starts every label the daemon sets on a node.
-const LabelPrefix = "node:"
+const LabelPrefix = "issuedog:"
+
+// OldLabelPrefix started the daemon's labels before they were renamed. It
+// exists only so the label sync can remove the labels set before the rename.
+const OldLabelPrefix = "node:"
 
 // UrgentLabel marks a node an owner or codeowner called urgent.
 const UrgentLabel = LabelPrefix + "urgent"

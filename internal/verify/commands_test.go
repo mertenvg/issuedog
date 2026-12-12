@@ -374,10 +374,12 @@ func TestCommandsSetupFailures(t *testing.T) {
 			},
 		},
 		{
-			name:    "home there already",
+			// A leftover HOME is the checkout's sweep's, so only one of a
+			// run under way is there already.
+			name:    "home under way already",
 			wantErr: "prepare home v1-home",
 			setup: func(t *testing.T, c *Commands) string {
-				if err := os.Mkdir(c.Workspace.Dir("v1-home"), 0o700); err != nil {
+				if err := c.Workspace.PrepareHome(context.Background(), "v1-home"); err != nil {
 					t.Fatal(err)
 				}
 				return ""
