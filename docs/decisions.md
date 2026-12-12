@@ -399,3 +399,20 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      The label sync removes the old `node:<step>` and `node:urgent` labels from any node that carries them, open or closed, so every open node loses them on its next pass and none needs tending by hand. `node.OldLabelPrefix` exists only for that removal; nothing ever adds an old label.
      The repo's old `node:*` label definitions are left in its label list: the daemon only adds labels to issues and removes them, and never deletes a label definition (decision 70), so a human deletes them once no node carries them.
      To undo: set `node.LabelPrefix` back to `node:` and drop the removal of the old labels from `node.Node.StepLabels`.
+
+## Sub-issues in other repos
+
+134. **The issue filed for a sub-issue in another repo is kept outside the terms an approval covers, as a sub-issue's number is** (#1474).
+     Recording it as `filed`, `owner/name#N`, is the daemon carrying out what was approved, not a change to it, so it keeps the revision and the approval; the sub-issue's `repo` is a term, since it says where the work goes.
+     A new revision of the plan keeps `filed` on a sub-issue with the same repo and title, as it keeps a number.
+     To undo: copy `Filed` in `node.Agreement.terms`.
+135. **The filed issue's body is the outcome, a `### Done when` list and the filed marker, and nothing else** (#1474).
+     The other repo may be seen by people who can't see this one, so it gets no `Part of` line, no link to the source issue, no paths and no `scope` marker: only the text the summary showed word for word before the approval.
+     The marker names the daemon's repo, which the other repo's daemon reads to decide whether the issue is a node that waits.
+     To undo: add the lines to `node.Child.FiledBody`, and to the Plan section's entry in `node.Summary`, which shows the same text.
+136. **A refused blocked-by link to a filed issue is logged, not failed** (#1474).
+     GitHub may refuse a link between two repos, and the link only shows an order the plan states too; failing the split on it would leave the parent at Plan on every pass with nothing a person could do but give up the external sub-issue.
+     To undo: return the error from `blockByFiled` in `internal/converse/write.go`.
+137. **A split that stopped halfway finds the issue it filed by the filed marker and the title** (#1474).
+     The issue is in another repo, so it is no sub-issue of the parent to be found under it. The App's issues there whose body holds the marker naming this repo are the ones this daemon filed, and the plan's titles are unique among siblings; a person's issue with the same title, or one filed from another repo, isn't taken.
+     To undo: drop the lookup in `file` in `internal/converse/write.go`, and a halfway split files again.

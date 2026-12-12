@@ -59,6 +59,11 @@ type Loop struct {
 	// an issue the daemon filed from one of them is a node that waits,
 	// and one filed from any other repo is left alone.
 	Repos []string
+	// Others reaches the repos beside this one, where a split files its
+	// sub-issues in other repos, and Own is this repo, as owner/name, which
+	// the filed marker on each of them names.
+	Others forge.Repos
+	Own    string
 	// Locks are the per-node locks shared with the work loop.
 	Locks *nodelock.Locks
 	// Settle is how far behind the forge's clock a pass stops reading: an

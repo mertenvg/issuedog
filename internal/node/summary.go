@@ -91,6 +91,10 @@ func (s Summary) plan() string {
 		var lines []string
 		for i, c := range a.Children {
 			line := fmt.Sprintf("%d. ", i+1)
+			if c.Repo != "" {
+				lines = append(lines, external(line, c))
+				continue
+			}
 			if c.Number != 0 {
 				line += fmt.Sprintf("#%d ", c.Number)
 			}
@@ -116,6 +120,69 @@ func (s Summary) plan() string {
 		return "_Not planned yet._"
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// external is the Plan section's entry for a sub-issue in another repo,
+// numbered by prefix. Until it is filed, the entry shows the repo, the
+// title, and the outcome and done-when list word for word as FiledBody
+// files them, so an approval covers that text; once filed, it links to
+// the issue.
+func external(prefix string, c Child) string {
+	after := ""
+	if len(c.After) > 0 {
+		after = " _(after " + oneLine(strings.Join(c.After, "; ")) + ")_"
+	}
+	if c.Filed != "" {
+		ref := "`" + code(c.Filed) + "`"
+		if repo, n, ok := ParseFiled(c.Filed); ok {
+			ref = "[" + visible(c.Filed) + "](" + IssueURL(repo, n) + ")"
+		}
+		return prefix + ref + " **" + oneLine(c.Title) + "**: " + oneLine(c.Outcome) + after
+	}
+	indent := strings.Repeat(" ", len(prefix))
+	var b strings.Builder
+	b.WriteString(prefix + "In `" + code(c.Repo) + "`, to be filed: **" + oneLine(c.Title) + "**" + after + "\n")
+	for l := range strings.Lines(c.outcome()) {
+		b.WriteString("\n")
+		if l = strings.TrimRight(l, "\n"); strings.TrimSpace(l) != "" {
+			b.WriteString(indent + l)
+		}
+	}
+	if len(c.DoneWhen) > 0 {
+		b.WriteString("\n\n" + indent + "Done when:\n")
+		for _, d := range c.doneWhen() {
+			b.WriteString("\n" + indent + "- " + d)
+		}
+	}
+	return b.String()
+}
+
+// FiledBody is the body of the issue filed in another repo for c: its
+// outcome, its done-when list and marker, and nothing else. The summary's
+// Plan section shows the same outcome and list before it is filed.
+func (c Child) FiledBody(marker string) string {
+	var b strings.Builder
+	b.WriteString(c.outcome() + "\n")
+	if len(c.DoneWhen) > 0 {
+		b.WriteString("\n### Done when\n\n")
+		for _, d := range c.doneWhen() {
+			b.WriteString("- " + d + "\n")
+		}
+	}
+	return b.String() + "\n" + marker + "\n"
+}
+
+// outcome and doneWhen are c's outcome and done-when items as an issue
+// filed for it says them: escaped, so no marker in them is ever read, and
+// not collapsed onto one line.
+func (c Child) outcome() string { return visible(c.Outcome) }
+
+func (c Child) doneWhen() []string {
+	var out []string
+	for _, d := range c.DoneWhen {
+		out = append(out, visible(d))
+	}
+	return out
 }
 
 // status is the one line that says where the node is.
