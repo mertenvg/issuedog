@@ -154,7 +154,7 @@ Reactions don't move `updated_at`, so the daemon asks for them on every pass; Gi
    The daemon won't start without those three rules.
    So only the daemon creates and deletes its branches, and nobody rewrites them.
 5. **Labels.**
-   The `node:*` labels need no setup: GitHub creates each one the first time the daemon adds it.
+   The `issuedog:*` labels need no setup: GitHub creates each one the first time the daemon adds it.
 
 ## Cutover from v1
 

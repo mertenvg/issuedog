@@ -333,7 +333,7 @@ func TestRunDaemon(t *testing.T) {
 
 	asked := func() bool {
 		is := f.State().Issues[n-1]
-		return slices.Equal(is.Labels, []string{"node:discuss"}) && len(is.Comments) > 0
+		return slices.Equal(is.Labels, []string{"issuedog:discuss"}) && len(is.Comments) > 0
 	}
 	for deadline := time.Now().Add(20 * time.Second); !asked(); {
 		if time.Now().After(deadline) {
@@ -426,7 +426,7 @@ func TestRunShadow(t *testing.T) {
 	go func() {
 		done <- run([]string{"-shadow", "-issues", fmt.Sprintf("#%d", n), "-config-branch", "next"}, daemonEnv, nil, io.Discard)
 	}()
-	for deadline := time.Now().Add(20 * time.Second); !strings.Contains(logs.String(), "shadow: would add the labels node:discuss"); {
+	for deadline := time.Now().Add(20 * time.Second); !strings.Contains(logs.String(), "shadow: would add the labels issuedog:discuss"); {
 		if time.Now().After(deadline) {
 			cancel()
 			<-done

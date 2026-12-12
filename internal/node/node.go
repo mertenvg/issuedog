@@ -229,7 +229,8 @@ func AskMarker(rev int) (string, error) {
 
 // StepLabels returns the labels to add to and remove from the node so that
 // it carries exactly its step's label, and the urgent label when it is
-// urgent (docs/nodes.md, Labels). A closed node carries none.
+// urgent (docs/nodes.md, Labels). A closed node carries none. The labels
+// the daemon set before their rename are removed from any node.
 func (n Node) StepLabels() (add, remove []string) {
 	want := map[string]bool{}
 	if !n.Closed && !n.IsNew() {
@@ -249,6 +250,14 @@ func (n Node) StepLabels() (add, remove []string) {
 	}
 	if have[UrgentLabel] && !want[UrgentLabel] {
 		remove = append(remove, UrgentLabel)
+	}
+	for _, s := range Steps {
+		if l := OldLabelPrefix + string(s); have[l] {
+			remove = append(remove, l)
+		}
+	}
+	if l := OldLabelPrefix + "urgent"; have[l] {
+		remove = append(remove, l)
 	}
 	for _, s := range Steps {
 		if l := s.Label(); want[l] && !have[l] {
