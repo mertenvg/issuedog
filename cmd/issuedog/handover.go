@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"runtime/debug"
-	"strings"
 	"syscall"
 
 	"github.com/mertenvg/logr/v2"
@@ -24,18 +23,6 @@ var (
 	execUpdate = execWithCaps
 )
 
-// lookupEnv returns name's value in environ, the last when it is repeated, as
-// os/exec takes it, or "" when it is unset.
-func lookupEnv(environ []string, name string) string {
-	value := ""
-	for _, kv := range environ {
-		if k, v, ok := strings.Cut(kv, "="); ok && k == name {
-			value = v
-		}
-	}
-	return value
-}
-
 // handOver execs the updated binary that ISSUEDOG_UPDATE_BIN names, with args
 // and environ unchanged and the daemon's capabilities passed on, when there is
 // a file there and it isn't the running binary. It returns nil, and the
@@ -43,7 +30,7 @@ func lookupEnv(environ []string, name string) string {
 // isn't there. A file that fails checkUpdateBin, or an exec that fails, is an
 // error. A successful exec doesn't return.
 func handOver(args, environ []string) error {
-	path := lookupEnv(environ, updateBinVar)
+	path := envMap(environ)[updateBinVar]
 	if path == "" {
 		return nil
 	}
