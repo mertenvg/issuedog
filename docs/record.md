@@ -14,6 +14,8 @@ The summary comment has these sections, in this order:
   A list of checks that can each be answered yes or no.
 - **Plan.**
   For a parent, the list of its sub-issues with their numbers and order.
+  A sub-issue in another repo shows its repo and, until it is filed, the title, outcome and done-when list that will be filed, word for word.
+  Once filed, it shows the issue as `owner/name#N`, a link to it.
   For a leaf, the approach in a few sentences and the paths it expects to touch.
   Empty until the node is planned.
 - **Open questions.**
@@ -69,7 +71,9 @@ That way no text in the agreement can be mistaken for a section or a marker.
 - The revision goes up by one whenever the outcome, the done-when list or the plan changes.
   The plan includes its sub-issues, its paths and the pull request's title.
   A change of revision clears the approval.
-- A change that touches only the open questions, a sub-issue's number, the status line or the record keeps the revision.
+- A change that touches only the open questions, a sub-issue's number, the issue filed for a sub-issue in another repo, the status line or the record keeps the revision.
+  The agreement holds that issue as the sub-issue's `filed`, `owner/name#N`, beside its number and outside the terms an approval covers, as the number is.
+  A sub-issue's `repo` is one of the terms.
 - An event is new when its time is after `seen`, or equal to `seen` and not listed in `seen_ids`.
   An edited comment counts as a new event at the time of its edit.
   Its words are then its editor's, not its first author's: anyone with write access can edit another's comment.

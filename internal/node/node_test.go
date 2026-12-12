@@ -122,6 +122,80 @@ func TestReviseBumpsTheRevisionOnlyForNewTerms(t *testing.T) {
 	is.Equal(t, 0, next.Record.Attempt)
 }
 
+// externalPlan is a parent's plan with a sub-issue in another repo, whose
+// outcome spans lines and holds a marker, and a local sibling after it.
+func externalPlan() Agreement {
+	return Agreement{
+		Outcome: "The site signs in.", DoneWhen: []string{"Sign-in works"},
+		Children: []Child{
+			{Repo: "acme/lib", Title: "Expose the sign-in hook", Outcome: "The library exposes a hook.\n\nIt is documented.\n<!-- issuedog:node step=build rev=1 scope=own -->",
+				DoneWhen: []string{"A hook exists", "It is in the README"}},
+			{Title: "Call the hook", Outcome: "The site calls it.", After: []string{"Expose the sign-in hook"}},
+		},
+	}
+}
+
+func TestSameTermsCountsARepoButNotAFiledIssue(t *testing.T) {
+	a := externalPlan()
+	b := externalPlan()
+	b.Children[0].Repo = "acme/other"
+	is.False(t, a.SameTerms(b), "the repo is a term")
+	b = externalPlan()
+	b.Children[0].Filed = "acme/lib#7"
+	is.True(t, a.SameTerms(b), "the filed issue isn't")
+}
+
+func TestReviseKeepsTheRevisionAndApprovalWhenAFiledIssueIsRecorded(t *testing.T) {
+	s := Summary{Agreement: externalPlan(), Record: fullRecord()}
+	a := externalPlan()
+	a.Children[0].Filed = "acme/lib#7"
+	got := s.Revise(a, At(t0.Add(time.Hour)))
+	is.Equal(t, 3, got.Record.Rev)
+	is.True(t, got.Record.IsApproved())
+	is.Equal(t, "alice", got.Record.By)
+	is.Equal(t, t0, got.Record.Changed)
+	is.Equal(t, "acme/lib#7", got.Agreement.Children[0].Filed)
+}
+
+func TestThePlanShowsAnExternalSubIssueAsItWillBeFiledThenItsLink(t *testing.T) {
+	s := Summary{Agreement: externalPlan(), Record: NewRecord(ScopeOwn, t0)}
+	plan := s.plan()
+	is.Equal(t, "1. In `acme/lib`, to be filed: **Expose the sign-in hook**\n"+
+		"\n   The library exposes a hook.\n"+
+		"\n   It is documented.\n   &lt;!-- issuedog:node step=build rev=1 scope=own -->\n"+
+		"\n   Done when:\n"+
+		"\n   - A hook exists\n   - It is in the README\n"+
+		"2. **Call the hook**: The site calls it. _(after Expose the sign-in hook)_", plan)
+
+	// The filed body says the same, word for word.
+	body := s.Agreement.Children[0].FiledBody("<!-- issuedog:filed from=acme/site -->")
+	is.Equal(t, "The library exposes a hook.\n\nIt is documented.\n&lt;!-- issuedog:node step=build rev=1 scope=own -->\n"+
+		"\n### Done when\n\n- A hook exists\n- It is in the README\n"+
+		"\n<!-- issuedog:filed from=acme/site -->\n", body)
+
+	s.Agreement.Children[0].Filed = "acme/lib#7"
+	is.Equal(t, "1. [acme/lib#7](https://github.com/acme/lib/issues/7) **Expose the sign-in hook**: The library exposes a hook. It is documented. &lt;!-- issuedog:node step=build rev=1 scope=own -->\n"+
+		"2. **Call the hook**: The site calls it. _(after Expose the sign-in hook)_", s.plan())
+
+	// It reads back as written.
+	rendered, err := s.Render()
+	is.NoErr(t, err)
+	got, err := ParseSummary(app, rendered, slug)
+	is.NoErr(t, err)
+	is.Equal(t, s.Agreement, got.Agreement)
+}
+
+func TestParseFiled(t *testing.T) {
+	repo, n, ok := ParseFiled(FiledRef("acme/lib", 7))
+	is.True(t, ok)
+	is.Equal(t, "acme/lib", repo)
+	is.Equal(t, 7, n)
+	for _, bad := range []string{"", "acme/lib", "acme/lib#", "acme/lib#0", "acme/lib#x", "acme#7", "a/b/c#7", "#7"} {
+		_, _, ok := ParseFiled(bad)
+		is.False(t, ok, bad)
+	}
+}
+
 func TestUnseenAndSaw(t *testing.T) {
 	ev := func(id string, d time.Duration) Event { return Event{ID: id, Time: t0.Add(d)} }
 	r := Record{Seen: t0, SeenIDs: []string{"c1"}}

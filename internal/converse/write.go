@@ -2,10 +2,14 @@ package converse
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/mertenvg/logr/v2"
+
+	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/node"
 )
@@ -170,8 +174,9 @@ func (p *pass) say(ctx context.Context, n *node.Node, c *change, body string) er
 }
 
 // split creates the sub-issues of a parent's plan that don't exist yet,
-// links the ones that must merge first, and writes the numbers into the
-// agreement. A sub-issue found by its title under the parent is taken as
+// files those in other repos there, links the ones that must merge first,
+// and writes the numbers and the filed issues into the agreement. A
+// sub-issue found by its title under the parent is taken as
 // created already, so a split that stopped halfway is finished, not
 // repeated (docs/planning.md, Carrying out an approved split).
 func (p *pass) split(ctx context.Context, n *node.Node, c *change) error {
@@ -185,9 +190,17 @@ func (p *pass) split(ctx context.Context, n *node.Node, c *change) error {
 		return err
 	}
 	number := map[string]int{}
+	filed := map[string]string{} // the sub-issues in other repos, by title
 	for i := range children {
 		ch := &children[i]
 		title := strings.TrimSpace(ch.Title)
+		if ch.Repo != "" {
+			if err := p.file(ctx, ch); err != nil {
+				return err
+			}
+			filed[title] = ch.Filed
+			continue
+		}
 		if ch.Number == 0 {
 			for _, e := range existing {
 				if strings.TrimSpace(e.Title) == title {
@@ -202,6 +215,12 @@ func (p *pass) split(ctx context.Context, n *node.Node, c *change) error {
 		}
 		number[title] = ch.Number
 		for _, dep := range ch.After {
+			if ref, ok := filed[strings.TrimSpace(dep)]; ok {
+				if err := p.blockByFiled(ctx, n, ch.Number, ref); err != nil {
+					return fmt.Errorf("link sub-issue %q: %w", title, err)
+				}
+				continue
+			}
 			if err := p.Forge.Block(ctx, ch.Number, number[strings.TrimSpace(dep)]); err != nil {
 				return fmt.Errorf("link sub-issue %q: %w", title, err)
 			}
@@ -226,6 +245,60 @@ func (p *pass) split(ctx context.Context, n *node.Node, c *change) error {
 		}
 	}
 	return nil
+}
+
+// file files the issue for a sub-issue in another repo, unless one is
+// filed already, and records it on the sub-issue as owner/name#N. An issue
+// the App filed in that repo from this one, by the filed marker, with the
+// same title is taken as filed already, so a split that stopped halfway
+// files nothing twice (docs/planning.md, Carrying out an approved split).
+func (p *pass) file(ctx context.Context, ch *node.Child) error {
+	if ch.Filed != "" {
+		return nil
+	}
+	title := strings.TrimSpace(ch.Title)
+	if p.Others == nil || p.Own == "" {
+		return fmt.Errorf("file sub-issue %q in %s: the loop can't reach another repo", title, ch.Repo)
+	}
+	marker, err := node.FiledMarker(p.Own)
+	if err != nil {
+		return err
+	}
+	had, err := p.Others.Filed(ctx, ch.Repo, marker)
+	if err != nil {
+		return fmt.Errorf("list the issues filed in %s: %w", ch.Repo, err)
+	}
+	number := 0
+	for _, f := range had {
+		if strings.TrimSpace(f.Title) == title {
+			number = f.Number
+			break
+		}
+	}
+	if number == 0 {
+		if number, err = p.Others.File(ctx, ch.Repo, title, ch.FiledBody(marker)); err != nil {
+			return fmt.Errorf("file sub-issue %q in %s: %w", title, ch.Repo, err)
+		}
+	}
+	ch.Filed = node.FiledRef(ch.Repo, number)
+	return nil
+}
+
+// blockByFiled makes the sub-issue number blocked by the issue filed in
+// another repo as ref. GitHub may refuse a link between two repos, and a
+// refusal is logged, not failed: the link only shows the order, which the
+// plan says too.
+func (p *pass) blockByFiled(ctx context.Context, n *node.Node, number int, ref string) error {
+	repo, by, ok := node.ParseFiled(ref)
+	if !ok {
+		return fmt.Errorf("%q isn't owner/name#N", ref)
+	}
+	err := p.Others.BlockBy(ctx, number, repo, by)
+	if errors.Is(err, forge.ErrBlockRefused) {
+		logr.Warnf("conversation pass: #%d: #%d isn't blocked by %s: %v", n.Number, number, ref, err)
+		return nil
+	}
+	return err
 }
 
 // childBody is the body of a sub-issue the daemon opens: what the parent's

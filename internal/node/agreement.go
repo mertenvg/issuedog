@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strconv"
+	"strings"
 
 	"github.com/mertenvg/issuedog/internal/github"
 )
@@ -42,10 +44,41 @@ type Child struct {
 	Paths    []string `json:"paths,omitempty"`
 	// After are the titles of the siblings that must merge first.
 	After []string `json:"after,omitempty"`
+	// Repo is the repo, as owner/name, that a sub-issue in another repo
+	// is filed in; empty for one in the node's own repo.
+	Repo string `json:"repo,omitempty"`
+	// Filed is the issue filed for a sub-issue in another repo, as
+	// owner/name#N, or empty until it is filed.
+	Filed string `json:"filed,omitempty"`
+}
+
+// FiledRef is issue number of repo as Child.Filed holds it: owner/name#N.
+func FiledRef(repo string, number int) string {
+	return repo + "#" + strconv.Itoa(number)
+}
+
+// ParseFiled reads a Child.Filed back as its repo and number. It is false
+// for anything but owner/name#N with N above 0.
+func ParseFiled(ref string) (repo string, number int, ok bool) {
+	repo, num, ok := strings.Cut(ref, "#")
+	if !ok || !isRepo(repo) {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(num)
+	if err != nil || n < 1 {
+		return "", 0, false
+	}
+	return repo, n, true
+}
+
+// IssueURL is the web address of issue number of repo, as owner/name.
+func IssueURL(repo string, number int) string {
+	return fmt.Sprintf("https://github.com/%s/issues/%d", repo, number)
 }
 
 // SameTerms reports whether a and b agree on everything an approval covers:
-// all but the open questions and the sub-issues' numbers. A change to
+// all but the open questions, the sub-issues' numbers and the issues filed
+// for them in other repos. A change to
 // anything else is a new revision (docs/record.md, Rules).
 func (a Agreement) SameTerms(b Agreement) bool {
 	return reflect.DeepEqual(a.terms(), b.terms())
@@ -68,6 +101,7 @@ func (a Agreement) terms() Agreement {
 			DoneWhen: orNil(c.DoneWhen),
 			Paths:    orNil(c.Paths),
 			After:    orNil(c.After),
+			Repo:     c.Repo,
 		})
 	}
 	return t
