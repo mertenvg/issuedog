@@ -145,3 +145,9 @@ func TestImportRefusesBadInput(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultPath(t *testing.T) {
+	if got, want := DefaultPath("/srv/issuedog/state"), "/srv/issuedog/state/app-key.pem"; got != want {
+		t.Errorf("DefaultPath = %q, want %q", got, want)
+	}
+}

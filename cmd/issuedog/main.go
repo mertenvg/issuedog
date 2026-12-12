@@ -58,6 +58,7 @@ func setupLogging(stdout, stderr io.Writer) (stop func()) {
 // sends to stdout and stderr, except for the version and help text, which are
 // the program's own output rather than logs and go to stdout as plain text.
 func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
+	readPaths(environ)
 	fs := flag.NewFlagSet("issuedog", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // usage goes through logr
 	showVersion := fs.Bool("version", false, "print the version and exit")
@@ -101,12 +102,13 @@ func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 		return 1
 	}
 	// A missing or loose key stops startup before the firewall.
-	key, err := appkey.Load(appKeyPath)
+	keyPath := appkey.DefaultPath(stateDir)
+	key, err := appkey.Load(keyPath)
 	if err != nil {
 		logr.Errorf("loading the App key: %v", err)
 		return 1
 	}
-	logr.Infof("loaded the App key from %s", appKeyPath)
+	logr.Infof("loaded the App key from %s", keyPath)
 	ctx, stop := notifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	d, err := startDaemon(ctx, set, key, cred, mode{shadow: *shadowRun, issues: issues, configBranch: *configBranch})
@@ -143,11 +145,7 @@ type settings struct {
 // readSettings reads ISSUEDOG_REPO (owner/name), ISSUEDOG_APP_ID and
 // ISSUEDOG_INSTALLATION_ID from environ.
 func readSettings(environ []string) (settings, error) {
-	env := map[string]string{}
-	for _, kv := range environ {
-		k, v, _ := strings.Cut(kv, "=")
-		env[k] = v
-	}
+	env := envMap(environ)
 	var set settings
 	var ok bool
 	set.owner, set.name, ok = strings.Cut(env["ISSUEDOG_REPO"], "/")
@@ -165,6 +163,39 @@ func readSettings(environ []string) (settings, error) {
 		*id.to = n
 	}
 	return set, nil
+}
+
+// readPaths replaces the work, state and run directories, the agent user
+// and agent's home with ISSUEDOG_WORK_DIR, ISSUEDOG_STATE_DIR,
+// ISSUEDOG_RUN_DIR, ISSUEDOG_AGENT_USER and ISSUEDOG_AGENT_HOME from
+// environ, each when it is set and not empty. The image's values stay as
+// the defaults.
+func readPaths(environ []string) {
+	env := envMap(environ)
+	for _, p := range []struct {
+		name string
+		to   *string
+	}{
+		{"ISSUEDOG_WORK_DIR", &workDir},
+		{"ISSUEDOG_STATE_DIR", &stateDir},
+		{"ISSUEDOG_RUN_DIR", &runDir},
+		{"ISSUEDOG_AGENT_USER", &agentUser},
+		{"ISSUEDOG_AGENT_HOME", &agentHome},
+	} {
+		if v := env[p.name]; v != "" {
+			*p.to = v
+		}
+	}
+}
+
+// envMap reads environ's NAME=value entries; a later one wins.
+func envMap(environ []string) map[string]string {
+	env := map[string]string{}
+	for _, kv := range environ {
+		k, v, _ := strings.Cut(kv, "=")
+		env[k] = v
+	}
+	return env
 }
 
 // branchRulesBranch is the branch name whose rules the startup check
@@ -232,7 +263,7 @@ const usage = `usage:
   issuedog -shadow [-issues 12,15] [-config-branch name]
                                       log what the daemon would do; write nothing
   issuedog key import [-path file] < app-key.pem
-  issuedog key check [-path file]     the file defaults to ` + appkey.DefaultPath
+  issuedog key check [-path file]     the file defaults to ` + appkey.DefaultName + ` in the state directory`
 
 // command runs "key import" (store the App key from stdin) or "key check".
 // The unlisted "egress" serves the firewall and proxy, the unlisted
@@ -254,7 +285,7 @@ func command(args []string, stdin io.Reader, stdout io.Writer) int {
 	}
 	fs := flag.NewFlagSet("issuedog key "+args[1], flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // usage goes through logr
-	path := fs.String("path", appkey.DefaultPath, "the key file")
+	path := fs.String("path", appkey.DefaultPath(stateDir), "the key file")
 	err := fs.Parse(args[2:])
 	if errors.Is(err, flag.ErrHelp) {
 		return printOut(stdout, usage+"\n")
@@ -282,27 +313,29 @@ func command(args []string, stdin io.Reader, stdout io.Writer) int {
 	return 0
 }
 
-// The agent user, and the port on 127.0.0.1 where the egress proxy listens.
-// The firewall lets agent connect to that port and nothing else, so stage
-// runs pass http://127.0.0.1:3128 to agent.Env as the proxy.
-const (
-	agentUser = "agent"
-	agentHome = "/home/agent"
-	proxyPort = 3128
-)
+// The port on 127.0.0.1 where the egress proxy listens. The firewall lets
+// agent connect to that port and nothing else, so stage runs pass
+// http://127.0.0.1:3128 to agent.Env as the proxy.
+const proxyPort = 3128
 
-// The App key's path, the startup steps that need privileges or a fixed
-// port, where GitHub and the clone are, and how signals stop the daemon.
+// The daemon's directories, the agent user and agent's home, which readPaths
+// replaces from the environment; these are the image's values.
 // Tests replace them.
 var (
-	appKeyPath    = appkey.DefaultPath
+	workDir   = "/work"
+	stateDir  = "/state"        // the App key, the lease and run results
+	runDir    = "/run/issuedog" // each run's context files
+	agentUser = "agent"
+	agentHome = "/home/agent"
+)
+
+// The startup steps that need privileges or a fixed port, where GitHub and
+// the clone are, and how signals stop the daemon. Tests replace them.
+var (
 	applyFirewall = firewall.Apply
 	listenProxy   = egress.Listen
 	apiURL        = "" // api.github.com
 	gitRemote     = func(owner, name string) string { return "https://github.com/" + owner + "/" + name + ".git" }
-	workDir       = "/work"
-	stateDir      = "/state"        // the lease and run results
-	runDir        = "/run/issuedog" // each run's context files
 	claudePath    = "claude"
 	notifyContext = signal.NotifyContext
 )
@@ -351,7 +384,9 @@ func serveEgress() int {
 var agentCredential = agent.UserCredential
 
 // agentEnv is the whole environment of an as-agent command.
-var agentEnv = []string{"HOME=" + agentHome, "PATH=/usr/local/bin:/usr/bin:/bin"}
+func agentEnv() []string {
+	return []string{"HOME=" + agentHome, "PATH=/usr/local/bin:/usr/bin:/bin"}
+}
 
 const asAgentUsage = "usage: issuedog as-agent -- <command> [args...]"
 
@@ -372,7 +407,7 @@ func runAsAgent(args []string, stdin io.Reader, stdout io.Writer) int {
 	var stderr bytes.Buffer
 	cmd := exec.Command(args[1], args[2:]...)
 	cmd.Dir = "/"
-	cmd.Env = agentEnv
+	cmd.Env = agentEnv()
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
@@ -398,8 +433,9 @@ const handoffUsage = "usage: issuedog handoff <clone> <start-sha> <bare-repo> <r
 // daemon's own handoff of a run's commits, so sandbox/test.sh can
 // check it between the two uids. It exits 0 once the commits are in the bare
 // repo, or when the clone has none past start. It rewrites the shared
-// /run/issuedog/.agent.gitconfig, naming bare as agent's safe.directory, so
-// it's for the sandbox only, never beside a running daemon.
+// .agent.gitconfig in the run directory, naming bare as agent's
+// safe.directory, so it's for the sandbox only, never beside a running
+// daemon.
 func runHandoff(args []string) int {
 	if len(args) != 4 || !filepath.IsAbs(args[0]) || !filepath.IsAbs(args[2]) {
 		logr.Error(handoffUsage)
