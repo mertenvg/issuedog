@@ -47,6 +47,11 @@ type daemon struct {
 	// writes nothing (docs/running.md).
 	shadow bool
 
+	// repos reaches the repos beside this one, through the App's
+	// installation on each, for the loops that file issues there and
+	// wait on them.
+	repos forge.Repos
+
 	bench *bench.Bench
 	talk  *converse.Loop
 	queue *mergequeue.Queue
@@ -169,8 +174,11 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 	}
 
 	var f forge.Forge = &ghforge.Forge{Client: client, Owner: set.owner, Repo: set.name}
+	// Built here, it asks GitHub nothing until a repo is reached.
+	d.repos = &ghforge.Repos{Client: client, Owner: set.owner, Repo: set.name, AppSlug: slug}
 	if m.shadow {
 		f = &shadow.Forge{Real: f, AppSlug: slug, Only: m.issues}
+		d.repos = &shadow.Repos{Real: d.repos}
 		logr.Infof("this is a shadow run: it writes nothing to GitHub, builds nothing and merges nothing, but each turn is a real run of Claude")
 	}
 	locks := &nodelock.Locks{}

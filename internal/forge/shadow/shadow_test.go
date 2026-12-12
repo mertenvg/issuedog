@@ -2,12 +2,16 @@ package shadow_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
+
+	"github.com/mertenvg/logr/v2"
 
 	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/forge/forgetest"
 	"github.com/mertenvg/issuedog/internal/forge/shadow"
 	"github.com/mertenvg/issuedog/internal/is"
+	"github.com/mertenvg/issuedog/internal/logtest"
 )
 
 func TestNothingIsWrittenAndEverythingIsSeen(t *testing.T) {
@@ -86,4 +90,44 @@ func TestNothingIsWrittenAndEverythingIsSeen(t *testing.T) {
 	is.Len(t, 0, real.AppComments(a))
 	is.Equal(t, []string{"stage:intake"}, real.Issue(a).Labels)
 	is.False(t, real.Issue(b).Closed)
+}
+
+// The shadow's Repos reads through the real one and writes nothing: an
+// issue it would file and a link it would make are logged as shadow:
+// would lines, and an issue it filed is listed by its marker and reads as
+// open.
+func TestReposWriteNothing(t *testing.T) {
+	ctx := context.Background()
+	real := forgetest.NewRepos("issuedog")
+	real.Install("acme/lib")
+	const marker = "<!-- issuedog:filed from=acme/app -->"
+	had := real.Add("acme/lib", "issuedog[bot]", "Earlier", "x\n"+marker)
+	real.SetState("acme/lib", had, forge.StateNotPlanned)
+	s := &shadow.Repos{Real: real}
+	stop := logtest.Capture(t, logr.All)
+
+	ok, err := s.Installed(ctx, "acme/lib")
+	is.NoErr(t, err)
+	is.True(t, ok)
+	n, err := s.File(ctx, "acme/lib", "Sign in", "Users sign in.\n"+marker)
+	is.NoErr(t, err)
+	is.True(t, n >= 900_000_000, "a number far above any real one: %d", n)
+	filed, err := s.Filed(ctx, "Acme/Lib", marker)
+	is.NoErr(t, err)
+	is.Equal(t, []forge.Filed{{Number: had, Title: "Earlier", State: forge.StateNotPlanned}, {Number: n, Title: "Sign in", State: forge.StateOpen}}, filed)
+	state, err := s.State(ctx, "acme/lib", n)
+	is.NoErr(t, err)
+	is.Equal(t, forge.StateOpen, state)
+	state, err = s.State(ctx, "acme/lib", had)
+	is.NoErr(t, err)
+	is.Equal(t, forge.StateNotPlanned, state, "read through")
+	is.NoErr(t, s.BlockBy(ctx, 7, "acme/lib", n))
+
+	logs := stop()
+	is.Contains(t, logs, "shadow: would file in acme/lib: Sign in")
+	is.Contains(t, logs, "Users sign in.")
+	is.Contains(t, logs, fmt.Sprintf("shadow: would make #7 blocked by acme/lib#%d", n))
+	is.Len(t, 0, real.Log)
+	is.True(t, real.Issue("acme/lib", 2) == nil, "nothing filed")
+	is.Len(t, 0, real.BlockedBy("acme/lib", 7))
 }

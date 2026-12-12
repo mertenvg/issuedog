@@ -27,6 +27,11 @@ app:
   start: npm run dev
   url: http://127.0.0.1:3000
   ready_timeout: 2m
+attention:
+  - why: the daemon's own config changes
+    paths: [.issuedog/config.yaml]
+  - why: the merge rules decide what ships
+    paths: [/internal/mergequeue/, "*.sql"]
 repos: [mertenvg/site]
 ```
 
@@ -44,11 +49,19 @@ repos: [mertenvg/site]
 | `app.start` | The shell command that starts the repo's app in a checkout; required in an `app` section | None |
 | `app.url` | Where the app answers once it is up: an `http` or `https` URL on `127.0.0.1`, `localhost` or `::1`; required in an `app` section | None |
 | `app.ready_timeout` | How long the app may take to answer at `app.url` | `2m` |
+| `attention` | Rules that name the paths whose changes deserve a closer look, each with a one-line `why` and one or more CODEOWNERS-style `paths` | One rule for `.issuedog/config.yaml` |
 | `repos` | Other repos, as `owner/name`, a plan may file sub-issues into | None |
 
 The `app` section is optional.
 A repo without it has no app and is verified as before.
 A `url` on any other host is an error that names `app.url`, as a missing `start` or `url` names its key.
+
+The `attention` section is a list of rules.
+By default it has one, `why: the daemon's own config changes` with the path `.issuedog/config.yaml`.
+A repo's own list replaces the default, as every list in the config does, so a repo that wants to keep it lists it again; `attention: []` turns attention off.
+Each rule needs a `why` of one line and at least one path; a rule without either, a `why` of more than one line or a path that is no pattern is an error that names the rule by its position, as `attention[1]`.
+A path is a pattern as in CODEOWNERS and matches as it does there: `docs/` matches every file under any `docs` directory, `*.md` every Markdown file, `/internal/config/**` every file under `internal/config` at the root and `.issuedog/config.yaml` that one file.
+A changed file can match more than one rule; it then has the `why` of each, each once.
 
 Each entry in `repos` is exactly `owner/name`, with one slash, both sides non-empty and no spaces.
 An entry that isn't, an entry listed twice, or the daemon's own repo, as `ISSUEDOG_REPO` gives it, is an error that names `repos`.
@@ -65,3 +78,19 @@ An unknown key is an error that names it, so a typo never silently changes nothi
 A v1 config is refused the same way, by its first v1 key.
 
 The prompts and the schemas of the three kinds of run are part of the daemon, not of the target repo.
+
+## Claude's configuration
+
+Claude's configuration in a repo is every `CLAUDE.md` and `CLAUDE.local.md`, every `.claude/` directory, and `.mcp.json` at the root.
+Claude Code reads it from a run's working tree, so which version a run gets depends on the kind of run:
+
+- a `converse` run reads the base branch's, from its checkout of the base branch's tip;
+- a `build` run reads the leaf's branch's, which is its own work;
+- a `verify` run reads the base branch's: its working tree holds the base branch's version of those paths, whatever the branch holds, while the change it judges is still `git diff <base>...HEAD`, which shows what the branch does to them.
+
+Every Claude run starts with an empty HOME, made for it and removed after it.
+Before each run, the runs dir is swept of anything but the checkout and HOME of the runs under way.
+So nothing a run leaves outside its checkout, such as a `CLAUDE.md` in a parent directory or a file under `~/.claude`, reaches another.
+
+A change to Claude's configuration goes through a pull request as any change does, and the pull request's body lists the configuration files it changes ([merging.md](merging.md#the-pull-request)).
+A repo names those paths in CODEOWNERS to limit who may approve a change to them, as for any path, since the daemon matches an approval against the files a pull request changes.
