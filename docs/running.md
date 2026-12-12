@@ -37,6 +37,8 @@ The `Makefile` has a recipe for each step. They need Docker.
    Docker starts it again when it stops with an error.
    A daemon that is running already is stopped and replaced.
    `make logs` follows it, and writes what it logs to `logs/live.out` too; `make stop` stops it.
+6. `make update` updates the running daemon to the latest `main` without a rebuild; see [Updating a running container](#updating-a-running-container).
+   To run the daemon without the image, see [Installing with go install](#installing-with-go-install) and [Running on a host](#running-on-a-host).
 
 The daemon keeps its clone and its runs in the volume `issuedog-work`.
 A shadow run has its own, `issuedog-shadow-work`, so it can run beside the daemon.
@@ -76,6 +78,90 @@ Its merge queue, which runs no Claude, goes on meanwhile.
 The other daemon doesn't hear of it: it finds the limit when its own next run hits it, and then waits the same way.
 There is no rule between them: neither waits for the other, and neither holds back to leave the other room ([decisions](decisions.md), 131).
 To give each repo a pool of its own, give each daemon its own credential.
+
+## Installing with go install
+
+```
+go install github.com/mertenvg/issuedog/cmd/issuedog@main
+```
+
+builds the daemon from `main` into `$GOBIN`, or `$HOME/go/bin` when that is unset.
+A tag in place of `main`, such as `@v2.1.0`, installs that release.
+The binary's version is the one `go install` recorded: the tag, or for a branch a pseudo-version with the commit in it.
+Outside a container `issuedog -version` prints `image none` as its second line.
+
+A binary installed this way has no capabilities yet, so it can't run the daemon as it is; [Running on a host](#running-on-a-host) says what it needs.
+
+## Updating a running container
+
+`make update` updates the running daemon without rebuilding the image:
+
+1. `docker exec issuedog go install github.com/mertenvg/issuedog/cmd/issuedog@main` builds the daemon inside the container, as the image's user, `issuedog`.
+   Its `HOME` is `/work`, so the binary lands at `/work/go/bin/issuedog`, in the work volume.
+2. `docker restart issuedog` starts the container again.
+   The image's binary finds the file at `/work/go/bin/issuedog` and hands its capabilities over to it ([decisions](decisions.md), 132).
+3. `docker exec issuedog issuedog --version` prints the updated binary's version and the image's.
+
+`REF` names the branch, tag or commit to install, and is `main` when unset: `make update REF=v2.1.0`.
+`NAME` names the daemon to update, as for `make run`: `make update NAME=other`.
+
+The startup log then names the updated binary, its version and the image's:
+
+```
+starting issuedog v2.1.0 from /work/go/bin/issuedog, image v2.0.3
+```
+
+The updated binary must be owned by `issuedog` or root and writable by nobody else, or the daemon stops with an error that names the path and the reason; `go install` writes it that way.
+It lives in the work volume, so it outlives `make run`: a rebuilt image still hands over to it until it is removed.
+
+To go back to the image's binary, remove the file and restart the container:
+
+```
+docker exec issuedog rm /work/go/bin/issuedog
+docker restart issuedog
+```
+
+With no file there, the image's binary runs on, and the startup log names `/usr/local/bin/issuedog`.
+
+## Running on a host
+
+The daemon can run outside a container, on a machine set up the way the `Dockerfile` sets up the image.
+It needs:
+
+- **Two users.**
+  `issuedog` runs the daemon.
+  `agent` runs Claude and the verify commands; its home is private to it (mode `0700`), and it is not in the `issuedog` group.
+  Neither needs a login shell.
+- **The binary**, owned by `root:issuedog` with mode `0750`, so that `agent` can't run it, and with the three capabilities the daemon uses to switch to `agent` for a run and to apply the firewall.
+  `chown` clears file capabilities, so `setcap` comes last:
+
+  ```
+  install -o root -g issuedog -m 0750 "$(go env GOPATH)/bin/issuedog" /usr/local/bin/issuedog
+  setcap cap_setuid,cap_setgid,cap_net_admin+ep /usr/local/bin/issuedog
+  ```
+
+  A process started with no-new-privileges, such as a systemd unit with `NoNewPrivileges=yes`, ignores file capabilities, so the daemon can't start that way.
+- **iptables**, with `iptables-restore` and `ip6tables-restore` on the daemon's `PATH`, for the firewall around the agent's runs.
+  The daemon loads its rules with them, and that replaces the whole `filter` table, so a host's own rules in it are lost: give the daemon a machine of its own.
+- **git, Go, `claude`, Node and the Playwright MCP server as `mcp-server-playwright`**, each in `/usr/local/bin`, `/usr/bin` or `/bin`.
+  An agent run gets only those three directories on its `PATH`, and no other environment.
+  Go is the toolchain this repo's verify commands use; another repo needs its own.
+- **The directories**, and the variables that place them when they differ from the image's paths:
+
+  | Variable | The image's path | Owner and mode |
+  |---|---|---|
+  | `ISSUEDOG_WORK_DIR` | `/work` | `issuedog`, `0755` |
+  | | its `runs` directory, `/work/runs` | `agent`, `0755` |
+  | `ISSUEDOG_STATE_DIR` | `/state` | `issuedog`, `0700` |
+  | `ISSUEDOG_RUN_DIR` | `/run/issuedog` | `issuedog`, `0755` |
+  | `ISSUEDOG_AGENT_USER` | `agent` | |
+  | `ISSUEDOG_AGENT_HOME` | `/home/agent` | `agent`, `0700` |
+
+  The work and run directories are writable by `issuedog`, and the runs directory by `agent`.
+
+Leave `ISSUEDOG_UPDATE_BIN` unset, so the daemon hands over to no other binary; to update it, install the new binary in its place and set the capabilities again.
+`ISSUEDOG_IMAGE_VERSION` stays unset too, so the startup log and `issuedog -version` say `image none`.
+The daemon's other settings are those in [What the daemon needs](#what-the-daemon-needs), and the App's key goes into the state directory with `issuedog key import < app-key.pem`, run as `issuedog`.
 
 ## Startup
 
