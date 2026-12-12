@@ -24,7 +24,7 @@ const (
 )
 
 // HomeSuffix names a fresh HOME beside its checkout, RunsDir/<id>-home: a
-// verify's commands', and a verifier run's (SPEC §3.3, §10.1).
+// verify's commands', and every Claude run's (SPEC §3.3, §10.1).
 const HomeSuffix = "-home"
 
 // Commands runs verify.commands for rule 1 of SPEC §10.1: each through the
