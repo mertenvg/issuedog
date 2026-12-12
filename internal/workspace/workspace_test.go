@@ -415,26 +415,27 @@ func TestPrepareRejects(t *testing.T) {
 	}
 }
 
-// TestPrepareRefusesExistingCheckout fails on a run whose checkout dir is
-// there already, and leaves that dir as it was.
+// TestPrepareRefusesExistingCheckout fails on a run that's under way
+// already, and leaves its checkout and context dir as they were.
 func TestPrepareRefusesExistingCheckout(t *testing.T) {
 	t.Parallel()
 	w, s := newWorkspace(t)
-	left := filepath.Join(w.Dir("r1"), "left.txt")
-	if err := os.MkdirAll(filepath.Dir(left), 0o755); err != nil {
+	ctx := context.Background()
+	if err := w.Prepare(ctx, "r1", Commits{Start: s.second}, map[string][]byte{"prompt.md": []byte("p")}); err != nil {
 		t.Fatal(err)
 	}
+	left := filepath.Join(w.Dir("r1"), "left.txt")
 	if err := os.WriteFile(left, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Prepare(context.Background(), "r1", Commits{Start: s.second}, nil); err == nil {
+	if err := w.Prepare(ctx, "r1", Commits{Start: s.second}, nil); err == nil {
 		t.Error("Prepare succeeded into an existing checkout")
 	}
 	if got, err := os.ReadFile(left); err != nil || string(got) != "x" {
 		t.Errorf("the existing checkout's file reads %q, %v; want it untouched", got, err)
 	}
-	if _, err := os.Stat(w.Context("r1")); !os.IsNotExist(err) {
-		t.Errorf("the context dir is left: %v", err)
+	if got, err := os.ReadFile(filepath.Join(w.Context("r1"), "prompt.md")); err != nil || string(got) != "p" {
+		t.Errorf("the existing context file reads %q, %v; want it untouched", got, err)
 	}
 }
 
@@ -917,6 +918,148 @@ func TestBundleHandoffGitCalls(t *testing.T) {
 			t.Errorf("the daemon ran no git %s; its calls: %q", op, daemonOps)
 		}
 	}
+}
+
+// runsDirHolds fails the test unless w's runs dir holds exactly want, sorted.
+func runsDirHolds(t *testing.T, w *Workspace, want ...string) {
+	t.Helper()
+	entries, err := os.ReadDir(w.RunsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, e.Name())
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the runs dir holds %q, want %q", got, want)
+	}
+}
+
+// TestPrepareSweepsTheRunsDir removes everything in the runs dir but the
+// checkouts and HOMEs of the runs under way before it makes a checkout: a
+// CLAUDE.md every run would load as its parent dir's, a .claude dir, a
+// read-only stale run dir and a symlink, which it unlinks without touching
+// what it points to.
+func TestPrepareSweepsTheRunsDir(t *testing.T) {
+	t.Parallel()
+	w, s := newWorkspace(t)
+	ctx := context.Background()
+	if err := w.Prepare(ctx, "r1", Commits{Start: s.second}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.PrepareHome(ctx, "r1-home"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w.RunsDir, "CLAUDE.md"), []byte("planted"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(w.RunsDir, ".claude", "commands"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(w.Dir("stale"), "sub")
+	if err := os.MkdirAll(stale, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stale, "f"), nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{stale, w.Dir("stale")} {
+		if err := os.Chmod(d, 0o500); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.Mkdir(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "keep.txt"), []byte("kept"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(w.RunsDir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Prepare(ctx, "r2", Commits{Start: s.second}, nil); err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	runsDirHolds(t, w, "r1", "r1-home", "r2")
+	for _, f := range []string{filepath.Join(w.Dir("r1"), "f.txt"), filepath.Join(w.Dir("r1-home"), "tmp"), filepath.Join(w.Dir("r2"), "f.txt")} {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("a run under way lost %s: %v", f, err)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(outside, "keep.txt")); err != nil || string(data) != "kept" {
+		t.Errorf("the symlink's target holds %q, %v; want it untouched", data, err)
+	}
+}
+
+// TestPrepareSweepsACleanedUpRun removes, before the next checkout, what is
+// left of a run once Cleanup has ended it, such as a file a process of the
+// run wrote after, and nothing of the runs still under way.
+func TestPrepareSweepsACleanedUpRun(t *testing.T) {
+	t.Parallel()
+	w, s := newWorkspace(t)
+	ctx := context.Background()
+	for _, id := range []string{"done", "live"} {
+		if err := w.Prepare(ctx, id, Commits{Start: s.second}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Cleanup(ctx, "done"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(w.Dir("done"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w.Dir("done"), "CLAUDE.md"), []byte("left"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Prepare(ctx, "next", Commits{Start: s.second}, nil); err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	runsDirHolds(t, w, "live", "next")
+	if _, err := os.Stat(filepath.Join(w.Dir("live"), "f.txt")); err != nil {
+		t.Errorf("the run under way lost its checkout: %v", err)
+	}
+}
+
+// TestPrepareFailsOnAFailedSweep fails, naming every entry it couldn't
+// remove, and leaves no context dir and the run not under way, so a later
+// Prepare of it can go ahead once the runs dir can be swept.
+func TestPrepareFailsOnAFailedSweep(t *testing.T) {
+	t.Parallel()
+	w, s := newWorkspace(t)
+	ctx := context.Background()
+	for _, name := range []string{"CLAUDE.md", "stale"} {
+		if err := os.WriteFile(filepath.Join(w.RunsDir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Nothing in a read-only dir can be removed.
+	if err := os.Chmod(w.RunsDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(w.RunsDir, 0o755); err != nil {
+			t.Error(err)
+		}
+	})
+	err := w.Prepare(ctx, "r1", Commits{Start: s.second}, nil)
+	for _, name := range []string{"CLAUDE.md", "stale"} {
+		if err == nil || !strings.Contains(err.Error(), "sweep "+filepath.Join(w.RunsDir, name)) {
+			t.Errorf("Prepare = %v, want it to name %s", err, name)
+		}
+	}
+	if _, err := os.Stat(w.Context("r1")); !os.IsNotExist(err) {
+		t.Errorf("the context dir is left: %v", err)
+	}
+	if err := os.Chmod(w.RunsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Prepare(ctx, "r1", Commits{Start: s.second}, nil); err != nil {
+		t.Fatalf("Prepare once the runs dir can be swept: %v", err)
+	}
+	runsDirHolds(t, w, "r1")
 }
 
 // TestSweepRemovesLeftoverRuns removes every run's checkout and context dir
