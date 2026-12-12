@@ -374,3 +374,11 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      The server runs with `--browser chromium`, since its default is the Chrome channel, which the image doesn't have, and with `--no-sandbox`, since Docker's default seccomp profile denies Chromium the namespaces its own sandbox needs. The agent user, the firewall and the proxy are the sandbox here. The verifier's MCP configuration will need the same flags.
      The checks for other addresses use https: over http the proxy answers the request itself with its 403, which Chromium shows as a page and not as a navigation error. One more check shows that an http page from an address is that refusal.
      As with decision 73, the image build and the sandbox run need Docker, which this session has none of, so neither was run. The owner should run `make sandbox-test` and `make image-test`.
+
+## More than one daemon on one machine
+
+131. **Daemons that share one Claude credential don't coordinate** (#1456).
+     Each waits out a usage limit on its own: the daemon whose run hits it makes no runs of Claude until the reset time in the message or its own backoff, and the other finds the limit when its own next run hits it, and then waits the same way.
+     A rule between them would need state they both read, a file in a shared volume or a lock, and a way to tell which credential each uses. The cost of having none is that the other daemon starts a run that hits the limit before it waits, and that run doesn't count as an attempt.
+     Holding one back to leave the other room would be a priority between repos, which nobody has asked for.
+     To undo: share the gate's reopening time between daemons on one credential, for instance in a volume both mount.
