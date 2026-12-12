@@ -14,12 +14,15 @@ The body is a short summary, so a reviewer can take it in at a glance:
 **What:** Adds the `conversation.v2` feature flag, off by default.
 **Why:** Lets the conversation loop ship dark (part of #NNN).
 **Checks:** go vet ✓ · golangci-lint ✓ · go test ✓ · verifier review ✓
+**Claude config:** CLAUDE.md · .claude/settings.json
 
 Closes #NNN
 ```
 
 - One line each for what, why and checks.
 - When the verifier took screenshots of the app's flows, the Checks line ends `verifier review ✓ · screens ✓`; otherwise it is as above.
+- When the change touches Claude's configuration ([config.md](config.md#claudes-configuration)), the body has one more line after Checks that lists those files, such as the Claude config line above, so the person approving sees that the change alters the instructions runs work under.
+  A pull request that touches none has no such line.
 - Details stay in the linked issue and the check logs, not in the body.
 - The daemon assigns the pull request to the people who can approve it, and not the issue.
   Who they are is worked out from the paths the pull request changes, leaving out `.issuedog/screenshots/**`: the screenshots are the daemon's, so they ask nobody's approval.
