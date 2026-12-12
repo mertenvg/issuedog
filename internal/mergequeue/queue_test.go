@@ -7,11 +7,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mertenvg/issuedog/internal/config"
 	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/forge/forgetest"
 	"github.com/mertenvg/issuedog/internal/is"
 	"github.com/mertenvg/issuedog/internal/node"
 	"github.com/mertenvg/issuedog/internal/nodelock"
+	"github.com/mertenvg/issuedog/internal/work"
 )
 
 const slug = "issuedog"
@@ -72,18 +74,20 @@ func (g *git) Push(_ context.Context, sha, branch, old string) error {
 }
 
 type world struct {
-	t *testing.T
-	f *forgetest.Fake
-	g *git
-	q *Queue
+	t     *testing.T
+	f     *forgetest.Fake
+	g     *git
+	q     *Queue
+	rules []config.AttentionRule // the config's attention rules
 }
 
 func newWorld(t *testing.T) *world {
-	w := &world{t: t, f: forgetest.New(slug), g: &git{tips: map[string]string{"main": "m1"}, changed: map[string][]string{}, conflicts: map[string][]string{}}}
+	w := &world{t: t, rules: []config.AttentionRule{{Why: config.DefaultAttentionWhy, Paths: []string{config.Path}}}, f: forgetest.New(slug), g: &git{tips: map[string]string{"main": "m1"}, changed: map[string][]string{}, conflicts: map[string][]string{}}}
 	w.q = &Queue{
 		Forge: w.f, Git: w.g, Locks: &nodelock.Locks{}, AppSlug: slug,
 		Roles:      func(context.Context) (Roles, error) { return people{}, nil },
 		BaseBranch: func(context.Context) (string, error) { return "main", nil },
+		Attention:  func(context.Context) ([]config.AttentionRule, error) { return w.rules, nil },
 	}
 	return w
 }
@@ -426,4 +430,124 @@ func TestAStopWrittenDuringThePassWins(t *testing.T) {
 	is.NoErr(t, err)
 	is.False(t, merged)
 	is.False(t, w.pr(pr).Merged)
+}
+
+// push moves a leaf's branch, as a person's push does, to a head that
+// changes paths.
+func (w *world) push(name, own string, pr int, paths ...string) {
+	head := "m1+" + own
+	w.g.tips["issuedog/"+name], w.g.changed[own] = head, paths
+	w.f.SetPR(pr, func(p *forge.PR) { p.HeadSHA = head })
+}
+
+// onFiles are the App's review comments on a pull request, as
+// "path:line body".
+func (w *world) onFiles(pr int) []string {
+	var out []string
+	for _, c := range w.f.AppReviewComments(pr) {
+		out = append(out, fmt.Sprintf("%s:%d %s", c.Path, c.Line, c.Body))
+	}
+	return out
+}
+
+const configLook = ".issuedog/config.yaml:0 **Look closer:**\nthe daemon's own config changes\n\n<!-- issuedog:attention -->"
+
+func TestAPersonsPushPutsTheAttentionCommentsRight(t *testing.T) {
+	w := newWorld(t)
+	w.rules = append(w.rules, config.AttentionRule{Why: "pictures", Paths: []string{".issuedog/screenshots/"}})
+	_, pr := w.leaf("a", false, "a.go")
+	is.False(t, w.pass())
+	is.Len(t, 0, w.onFiles(pr))
+	is.Len(t, 0, w.pr(pr).Labels)
+
+	// A push that adds a match gets its comment and the label, at the new
+	// head; the screenshots are left out.
+	w.push("a", "b", pr, "a.go", ".issuedog/config.yaml", ".issuedog/screenshots/a.png")
+	is.False(t, w.pass())
+	is.Equal(t, []string{configLook}, w.onFiles(pr))
+	is.Contains(t, strings.Join(w.f.Log, "\n"), fmt.Sprintf("review comment on #%d .issuedog/config.yaml:0 at m1+b", pr))
+	is.Equal(t, []string{"pr:attention"}, w.pr(pr).Labels)
+
+	// One that takes the match out again loses both.
+	w.push("a", "c", pr, "a.go")
+	is.False(t, w.pass())
+	is.Len(t, 0, w.onFiles(pr))
+	is.Len(t, 0, w.pr(pr).Labels)
+}
+
+func TestTheMergePassKeepsTheVerifiersCommentsOnTheDiff(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	_, pr := w.leaf("a", false, "a.go", "b.go")
+	look := func(path string) int64 {
+		id, err := w.f.ReviewComment(ctx, pr, "m1+a", path, 3, "**Look closer:** this loops\n\n"+work.VerifierMarker)
+		is.NoErr(t, err)
+		return id
+	}
+	a, b := look("a.go"), look("b.go")
+	is.NoErr(t, w.f.Label(ctx, pr, []string{"pr:attention"}, nil))
+
+	// Neither file matches a rule; both are still in the diff.
+	writes := len(w.f.Log)
+	is.False(t, w.pass())
+	is.Len(t, writes, w.f.Log, "a pull request that is right gets no write")
+
+	// b.go left the diff: its comment goes, and a.go's keeps the label.
+	w.push("a", "b", pr, "a.go")
+	is.False(t, w.pass())
+	got := w.f.AppReviewComments(pr)
+	is.Len(t, 1, got)
+	is.Equal(t, a, got[0].ID)
+	is.Contains(t, strings.Join(w.f.Log, "\n"), fmt.Sprintf("delete review comment %d on #%d", b, pr))
+	is.Equal(t, []string{"pr:attention"}, w.pr(pr).Labels)
+
+	// a.go left too: no attention comment is left, nor the label.
+	w.push("a", "c", pr, "c.go")
+	is.False(t, w.pass())
+	is.Len(t, 0, w.onFiles(pr))
+	is.Len(t, 0, w.pr(pr).Labels)
+}
+
+func TestAPullRequestWithTheRightAttentionGetsNoWrite(t *testing.T) {
+	w := newWorld(t)
+	_, pr := w.leaf("a", false, "a.go", ".issuedog/config.yaml")
+	is.False(t, w.pass())
+	is.Equal(t, []string{configLook}, w.onFiles(pr))
+
+	writes := len(w.f.Log)
+	is.False(t, w.pass())
+	is.Len(t, writes, w.f.Log)
+}
+
+func TestTheAttentionCommentsNeverHoldAMerge(t *testing.T) {
+	w := newWorld(t)
+	_, pr := w.leaf("a", false, "a.go", ".issuedog/config.yaml")
+	w.f.Review(pr, "olga", forge.Approved, "")
+	w.f.Fail = func(write string) error {
+		if strings.HasPrefix(write, "review comment") {
+			return errors.New("GitHub is down")
+		}
+		return nil
+	}
+	is.True(t, w.pass())
+	is.True(t, w.pr(pr).Merged)
+
+	// Nor does a config the rules can't be read from.
+	w2 := newWorld(t)
+	_, pr2 := w2.leaf("a", false, "a.go")
+	w2.f.Review(pr2, "olga", forge.Approved, "")
+	w2.q.Attention = func(context.Context) ([]config.AttentionRule, error) { return nil, errors.New("no config") }
+	is.True(t, w2.pass())
+	is.True(t, w2.pr(pr2).Merged)
+}
+
+func TestABuildHoldingTheLeafWritesItsOwnAttention(t *testing.T) {
+	w := newWorld(t)
+	n, pr := w.leaf("a", false, ".issuedog/config.yaml")
+	is.True(t, w.q.Locks.TryLock(n, nil))
+	is.False(t, w.pass())
+	is.Len(t, 0, w.onFiles(pr))
+	w.q.Locks.Unlock(n)
+	is.False(t, w.pass())
+	is.Equal(t, []string{configLook}, w.onFiles(pr))
 }

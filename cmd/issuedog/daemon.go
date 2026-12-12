@@ -192,6 +192,13 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 				return "", err
 			}
 			return cfg.BaseBranch, nil
+		},
+		Attention: func(ctx context.Context) ([]config.AttentionRule, error) {
+			cfg, err := d.config(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return cfg.Attention, nil
 		}}
 	var runs atomic.Int64
 	d.work = &work.Loop{Forge: f, Bench: d.bench, AppSlug: slug, Locks: locks,
