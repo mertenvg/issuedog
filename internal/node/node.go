@@ -268,9 +268,11 @@ func AskMarker(rev int) (string, error) {
 }
 
 // StepLabels returns the labels to add to and remove from the node so that
-// it carries exactly its step's label, and the urgent label when it is
-// urgent (docs/nodes.md, Labels). A closed node carries none. The labels
-// the daemon set before their rename are removed from any node.
+// it carries exactly its step's label, the urgent label when it is urgent,
+// and the subtask label when it is a sub-issue (docs/nodes.md, Labels). The
+// subtask label rests on the issue's parent and not on the record, so a new
+// node gets it too. A closed node carries none. The labels the daemon set
+// before their rename are removed from any node.
 func (n Node) StepLabels() (add, remove []string) {
 	want := map[string]bool{}
 	if !n.Closed && !n.IsNew() {
@@ -278,6 +280,9 @@ func (n Node) StepLabels() (add, remove []string) {
 		if n.Summary.Record.Urgent {
 			want[UrgentLabel] = true
 		}
+	}
+	if !n.Closed && n.Parent != 0 {
+		want[SubtaskLabel] = true
 	}
 	have := map[string]bool{}
 	for _, l := range n.Labels {
@@ -290,6 +295,9 @@ func (n Node) StepLabels() (add, remove []string) {
 	}
 	if have[UrgentLabel] && !want[UrgentLabel] {
 		remove = append(remove, UrgentLabel)
+	}
+	if have[SubtaskLabel] && !want[SubtaskLabel] {
+		remove = append(remove, SubtaskLabel)
 	}
 	for _, s := range Steps {
 		if l := OldLabelPrefix + string(s); have[l] {
@@ -306,6 +314,9 @@ func (n Node) StepLabels() (add, remove []string) {
 	}
 	if want[UrgentLabel] && !have[UrgentLabel] {
 		add = append(add, UrgentLabel)
+	}
+	if want[SubtaskLabel] && !have[SubtaskLabel] {
+		add = append(add, SubtaskLabel)
 	}
 	return add, remove
 }

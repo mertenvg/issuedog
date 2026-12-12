@@ -187,7 +187,7 @@ func TestFromSnapshot(t *testing.T) {
 	is.False(t, ok)
 
 	add, remove := n.StepLabels()
-	is.Equal(t, []string{"issuedog:plan"}, add)
+	is.Equal(t, []string{"issuedog:plan", "issuedog:subtask"}, add)
 	is.Equal(t, []string{"issuedog:discuss", "issuedog:urgent"}, remove)
 }
 
@@ -211,7 +211,7 @@ func TestStepLabelsRemovesOldLabels(t *testing.T) {
 	n, err := FromSnapshot(s, slug)
 	is.NoErr(t, err)
 	add, remove := n.StepLabels()
-	is.Equal(t, []string{"issuedog:build"}, add)
+	is.Equal(t, []string{"issuedog:build", "issuedog:subtask"}, add)
 	is.Equal(t, []string{"node:build", "node:urgent"}, remove)
 
 	s.Closed = true
@@ -220,6 +220,44 @@ func TestStepLabelsRemovesOldLabels(t *testing.T) {
 	add, remove = n.StepLabels()
 	is.Len(t, 0, add)
 	is.Equal(t, []string{"node:build", "node:urgent"}, remove)
+}
+
+func TestStepLabelsSubtask(t *testing.T) {
+	s := snapshot(t, Summary{Agreement: agreement(), Record: Record{Step: Build, Kind: Leaf, Rev: 2, Changed: t0, Scope: ScopeOwn}})
+	s.Labels = []string{"issuedog:build"}
+	n, err := FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	add, remove := n.StepLabels()
+	is.Equal(t, []string{"issuedog:subtask"}, add, "a sub-issue gets the label")
+	is.Len(t, 0, remove)
+
+	s.Labels = []string{"issuedog:build", "issuedog:subtask"}
+	n, err = FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	add, remove = n.StepLabels()
+	is.Len(t, 0, add, "and keeps it")
+	is.Len(t, 0, remove)
+
+	s.Parent = 0
+	n, err = FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	add, remove = n.StepLabels()
+	is.Len(t, 0, add)
+	is.Equal(t, []string{"issuedog:subtask"}, remove, "a root issue loses it")
+
+	s.Parent, s.Closed = 2, true
+	n, err = FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	add, remove = n.StepLabels()
+	is.Len(t, 0, add)
+	is.Equal(t, []string{"issuedog:build", "issuedog:subtask"}, remove, "a closed sub-issue loses it")
+
+	n, err = FromSnapshot(&github.Snapshot{Number: 5, Author: alice, CreatedAt: t0, Parent: 4}, slug)
+	is.NoErr(t, err)
+	is.True(t, n.IsNew())
+	add, remove = n.StepLabels()
+	is.Equal(t, []string{"issuedog:subtask"}, add, "a new sub-issue gets it on its first pass")
+	is.Len(t, 0, remove)
 }
 
 func TestFromSnapshotTamperedSummary(t *testing.T) {
