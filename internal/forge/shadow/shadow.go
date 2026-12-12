@@ -299,6 +299,14 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 	return f.Real.PRComments(ctx, number)
 }
 
+func (f *Forge) ReviewComment(_ context.Context, pr int, _, path string, _ int, _ string) (int64, error) {
+	return 0, fmt.Errorf("comment on %s of pull request #%d: %w", path, pr, ErrShadow)
+}
+
+func (f *Forge) DeleteReviewComment(_ context.Context, id int64) error {
+	return fmt.Errorf("delete review comment %d: %w", id, ErrShadow)
+}
+
 func (f *Forge) OpenPR(_ context.Context, head, base, _, _ string) (int, error) {
 	return 0, fmt.Errorf("open a pull request from %s into %s: %w", head, base, ErrShadow)
 }

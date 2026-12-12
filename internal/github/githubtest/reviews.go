@@ -23,7 +23,9 @@ import (
 // drafted; neither it nor its comments are served until SubmitReview
 // submits it. A review and its line comments carry node IDs (reviewNode,
 // reviewCommentNode), by which the GraphQL nodes query answers their last
-// edits (EditReview, EditReviewComment).
+// edits (EditReview, EditReviewComment). The App posts a review comment of
+// its own on POST /pulls/{n}/comments, which files it as a review of its
+// own, and deletes one on DELETE /pulls/comments/{id}.
 
 // review is one review on a pull request: its `reviewed` timeline event,
 // and its line comments, oldest first, with the last edit of its body and
@@ -70,6 +72,8 @@ func (f *Fake) handleReviews() {
 		return http.StatusOK, &gogithub.Repository{Name: new(f.repo[strings.Index(f.repo, "/")+1:]), DefaultBranch: new("main")}
 	})
 	f.handle("GET /pulls/{n}/comments", f.listReviewComments)
+	f.handle("POST /pulls/{n}/comments", f.addReviewComment)
+	f.handle("DELETE /pulls/comments/{line}", f.deleteReviewComment)
 	f.handle("POST /pulls/comments/{line}/reactions", f.addLineReaction)
 	f.handle("DELETE /pulls/comments/{line}/reactions/{reaction}", f.deleteLineReaction)
 }
@@ -268,4 +272,62 @@ func (f *Fake) EditReviewComment(id int64, login, body string) {
 		}
 	}
 	f.fakeFail("githubtest: no review comment %d", id)
+}
+
+// addReviewComment posts a review comment of the App's on pull request {n}
+// at the commit commit_id names: on the whole file with subject_type file,
+// else on line of the side of the diff the head has, RIGHT. As GitHub does,
+// it files the comment as a new review of the App's, submitted now in the
+// state commented with no body, which moves the pull request's updated_at,
+// so both are served with the others. The fake keeps no diff, so any path
+// and line are taken; a comment with no body, path or commit, one on the
+// whole file with a line, and one on a line with none or on the LEFT side
+// get a 422 (POST /repos/{owner}/{repo}/pulls/{pull_number}/comments).
+func (f *Fake) addReviewComment(c *call) (int, any) {
+	if c.issue.pr == nil {
+		return http.StatusNotFound, message("Not Found")
+	}
+	var req struct {
+		Body        string
+		CommitID    string `json:"commit_id"`
+		Path        string
+		Line        int
+		Side        string
+		SubjectType string `json:"subject_type"`
+	}
+	if status, msg := c.decode(&req); msg != nil {
+		return status, msg
+	}
+	switch {
+	case req.Body == "" || req.Path == "" || req.CommitID == "":
+		return http.StatusUnprocessableEntity, message("Validation Failed: body, path and commit_id are required")
+	case req.SubjectType == "file" && req.Line != 0:
+		return http.StatusUnprocessableEntity, message("Validation Failed: a comment on a file takes no line")
+	case req.SubjectType != "file" && (req.Line < 1 || (req.Side != "" && req.Side != "RIGHT")):
+		return http.StatusUnprocessableEntity, message("githubtest: a comment on a line takes a line on the RIGHT side")
+	}
+	now := f.tick()
+	id, cid := f.nextID(), f.nextID()
+	cm := &gogithub.PullRequestComment{ID: &cid, NodeID: new(reviewCommentNode(cid)), PullRequestReviewID: &id, User: user(f.slug + "[bot]"),
+		Path: &req.Path, Body: &req.Body, CommitID: &req.CommitID, CreatedAt: now, UpdatedAt: now, SubjectType: new("file")}
+	if req.SubjectType != "file" {
+		cm.Line, cm.OriginalLine, cm.Side, cm.SubjectType = new(req.Line), new(req.Line), new("RIGHT"), new("line")
+	}
+	state := github.ReviewCommented
+	c.issue.pr.reviews = append(c.issue.pr.reviews, &review{commit: req.CommitID, comments: []*gogithub.PullRequestComment{cm},
+		event: &gogithub.Timeline{ID: &id, Event: new("reviewed"), User: user(f.slug + "[bot]"), State: &state, Body: new(""), SubmittedAt: now}})
+	c.issue.UpdatedAt = now
+	return http.StatusCreated, cm
+}
+
+// deleteReviewComment deletes line comment {line} of a submitted review,
+// answering 204, or 404 for one the fake hasn't got. Its review stays
+// (DELETE /repos/{owner}/{repo}/pulls/comments/{comment_id}).
+func (f *Fake) deleteReviewComment(c *call) (int, any) {
+	r, id, ok := f.lineComment(c)
+	if !ok {
+		return http.StatusNotFound, message("Not Found")
+	}
+	r.comments = slices.DeleteFunc(r.comments, func(cm *gogithub.PullRequestComment) bool { return cm.GetID() == id })
+	return http.StatusNoContent, nil
 }
