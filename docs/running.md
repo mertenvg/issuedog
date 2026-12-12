@@ -10,8 +10,14 @@ It runs in the image the `Dockerfile` builds, as the `issuedog` user, and runs C
 | `ISSUEDOG_REPO` | The repo, as `owner/name` |
 | `ISSUEDOG_APP_ID`, `ISSUEDOG_INSTALLATION_ID` | The GitHub App and its installation on the repo's owner |
 | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` | Claude's credential; exactly one |
-| `/state/app-key.pem` | The App's private key, stored once with `issuedog key import < app-key.pem` |
+| `ISSUEDOG_WORK_DIR` | Where the clone and the runs go; `/work` when unset |
+| `ISSUEDOG_STATE_DIR` | Where the App's key, the lease and the run results go; `/state` when unset |
+| `ISSUEDOG_RUN_DIR` | Where each run's context files go; `/run/issuedog` when unset |
+| `ISSUEDOG_AGENT_USER` | The user Claude and the verify commands run as; `agent` when unset |
+| `ISSUEDOG_AGENT_HOME` | That user's home; `/home/agent` when unset |
+| `app-key.pem` in the state directory | The App's private key, stored once with `issuedog key import < app-key.pem` |
 
+The image sets none of the five directory and user variables, so it uses the defaults; a host install sets them to place things elsewhere.
 The key and the token are never written to a checkout and never reach a run's environment, except Claude's credential, which a run of Claude needs.
 
 ## Running the image
@@ -139,7 +145,7 @@ The v1 daemon must stay stopped: v1 and v2 can't serve the same repo.
 | `issuedog` | Runs the daemon |
 | `issuedog -shadow [-issues 12,15] [-config-branch name]` | Makes a shadow run |
 | `issuedog -version` | Prints the binary's own version and the image's |
-| `issuedog key import [-path file]` | Stores the App's key from stdin |
+| `issuedog key import [-path file]` | Stores the App's key from stdin, in `app-key.pem` in the state directory unless `-path` names another file |
 | `issuedog key check [-path file]` | Checks that the stored key is usable |
 
 The binary's version is the one built in with `-X main.version`, as `make image` does, or else the version `go install` recorded, or `dev` for a plain `go build`.

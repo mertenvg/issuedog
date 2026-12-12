@@ -155,14 +155,14 @@ func fakeEgress(t *testing.T, fwErr, listenErr error) *[]string {
 	return &calls
 }
 
-// fakeAppKey points the daemon at a key file with mode perm in a temp dir,
-// and returns its path. A zero perm leaves the file missing.
+// fakeAppKey makes the state dir a temp dir with a key file of mode perm in
+// it, and returns the file's path. A zero perm leaves the file missing.
 func fakeAppKey(t *testing.T, perm os.FileMode) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "app-key.pem")
-	oldPath := appKeyPath
-	t.Cleanup(func() { appKeyPath = oldPath })
-	appKeyPath = path
+	oldState := stateDir
+	t.Cleanup(func() { stateDir = oldState })
+	stateDir = t.TempDir()
+	path := filepath.Join(stateDir, "app-key.pem")
 	if perm == 0 {
 		return path
 	}
@@ -1136,5 +1136,90 @@ func TestRunKeyCommands(t *testing.T) {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("logs = %q, want %q", logs.String(), want)
 		}
+	}
+}
+
+// keepPaths restores the paths readPaths sets once the test ends.
+func keepPaths(t *testing.T) {
+	t.Helper()
+	work, state, rund, user, home := workDir, stateDir, runDir, agentUser, agentHome
+	t.Cleanup(func() { workDir, stateDir, runDir, agentUser, agentHome = work, state, rund, user, home })
+}
+
+func TestReadPaths(t *testing.T) {
+	keepPaths(t)
+	defaults := []string{"/work", "/state", "/run/issuedog", "agent", "/home/agent"}
+	got := func() []string { return []string{workDir, stateDir, runDir, agentUser, agentHome} }
+	if !slices.Equal(got(), defaults) {
+		t.Fatalf("defaults = %q, want %q", got(), defaults)
+	}
+	readPaths([]string{"HOME=/elsewhere", "ISSUEDOG_WORK_DIR=", "ISSUEDOG_STATE_DIR=", "ISSUEDOG_RUN_DIR=",
+		"ISSUEDOG_AGENT_USER=", "ISSUEDOG_AGENT_HOME="})
+	if !slices.Equal(got(), defaults) {
+		t.Errorf("with the variables unset or empty, paths = %q, want the defaults %q", got(), defaults)
+	}
+	readPaths([]string{"ISSUEDOG_WORK_DIR=/srv/w", "ISSUEDOG_STATE_DIR=/srv/s", "ISSUEDOG_RUN_DIR=/srv/r",
+		"ISSUEDOG_AGENT_USER=claude", "ISSUEDOG_AGENT_HOME=/srv/h"})
+	if want := []string{"/srv/w", "/srv/s", "/srv/r", "claude", "/srv/h"}; !slices.Equal(got(), want) {
+		t.Errorf("paths = %q, want %q", got(), want)
+	}
+}
+
+// TestRunKeyCommandsStateDir checks that key import and key check default
+// to app-key.pem in ISSUEDOG_STATE_DIR.
+func TestRunKeyCommandsStateDir(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output.
+	keepPaths(t)
+	var logs bytes.Buffer
+	stop := logtest.CaptureTo(t, &logs, logr.All)
+	defer stop()
+
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)})
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app-key.pem")
+	environ := []string{"ISSUEDOG_STATE_DIR=" + dir}
+	if code := run([]string{"key", "check"}, environ, nil, io.Discard); code != 1 {
+		t.Errorf("key check with no key: exit code = %d, want 1", code)
+	}
+	if code := run([]string{"key", "import"}, environ, bytes.NewReader(key), io.Discard); code != 0 {
+		t.Errorf("key import: exit code = %d, want 0", code)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, key) {
+		t.Errorf("%s holds %q, %v; want the imported key", path, got, err)
+	}
+	if code := run([]string{"key", "check"}, environ, nil, io.Discard); code != 0 {
+		t.Errorf("key check: exit code = %d, want 0", code)
+	}
+	logr.Wait()
+	for _, want := range []string{"checking the App key: ", "imported the App key to " + path, path + " is usable"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs = %q, want %q", logs.String(), want)
+		}
+	}
+}
+
+// TestAsAgentHome checks that as-agent gives the command
+// ISSUEDOG_AGENT_HOME as HOME and looks up ISSUEDOG_AGENT_USER.
+func TestAsAgentHome(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output.
+	keepPaths(t)
+	var users []string
+	old := agentCredential
+	t.Cleanup(func() { agentCredential = old })
+	agentCredential = func(user string) (*syscall.Credential, error) {
+		users = append(users, user)
+		return &syscall.Credential{Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid()), NoSetGroups: true}, nil
+	}
+	var stdout bytes.Buffer
+	environ := []string{"ISSUEDOG_AGENT_USER=claude", "ISSUEDOG_AGENT_HOME=/srv/agent"}
+	if code := run([]string{"as-agent", "--", "sh", "-c", `echo "$HOME"`}, environ, nil, &stdout); code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if stdout.String() != "/srv/agent\n" || !slices.Equal(users, []string{"claude"}) {
+		t.Errorf("HOME %q, looked up %q; want /srv/agent and claude", stdout.String(), users)
 	}
 }

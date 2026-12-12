@@ -13,8 +13,13 @@ import (
 	"github.com/mertenvg/issuedog/internal/dirsync"
 )
 
-// DefaultPath is where the daemon keeps the key, on the state volume (§3.1).
-const DefaultPath = "/state/app-key.pem"
+// DefaultName is the key's file name in the daemon's state directory (§3.1).
+const DefaultName = "app-key.pem"
+
+// DefaultPath is where the daemon keeps the key: DefaultName in stateDir.
+func DefaultPath(stateDir string) string {
+	return filepath.Join(stateDir, DefaultName)
+}
 
 // maxKeySize bounds the input. A 4096-bit RSA key in PEM is about 3.3 KB.
 const maxKeySize = 64 << 10
