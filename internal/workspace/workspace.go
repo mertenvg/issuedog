@@ -92,8 +92,9 @@ func (w *Workspace) Prepare(ctx context.Context, runID string, c Commits, files 
 }
 
 // PrepareHome makes RunsDir/<runID> as agent, 0700 and empty but for a tmp
-// dir, as a fresh HOME and TMPDIR for a verify's commands (SPEC §10.1), so
-// nothing an earlier run left in the agent's home reaches them. It mustn't
+// dir, as a fresh HOME and TMPDIR for a verify's commands (SPEC §10.1), or
+// a fresh HOME for a Claude run of any kind, so nothing an earlier run left
+// in the agent's home, or in another run's HOME, reaches them. It mustn't
 // exist yet. Cleanup removes it, and Sweep a crash's leftover, as it does
 // a run's checkout. On failure it removes whatever it created.
 func (w *Workspace) PrepareHome(ctx context.Context, runID string) error {
