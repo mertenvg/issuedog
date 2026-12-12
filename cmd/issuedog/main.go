@@ -62,16 +62,10 @@ func binaryVersion(built string, info *debug.BuildInfo, ok bool) string {
 // Dockerfile sets, or "none" when it is unset or empty, as outside a
 // container. A repeated name takes its last value, as os/exec does.
 func imageVersion(environ []string) string {
-	value := ""
-	for _, kv := range environ {
-		if k, v, ok := strings.Cut(kv, "="); ok && k == "ISSUEDOG_IMAGE_VERSION" {
-			value = v
-		}
+	if value := envMap(environ)["ISSUEDOG_IMAGE_VERSION"]; value != "" {
+		return value
 	}
-	if value == "" {
-		return "none"
-	}
-	return value
+	return "none"
 }
 
 func main() {
@@ -96,7 +90,22 @@ func setupLogging(stdout, stderr io.Writer) (stop func()) {
 // run is the whole program. It writes through logr, which main's setupLogging
 // sends to stdout and stderr, except for the version and help text, which are
 // the program's own output rather than logs and go to stdout as plain text.
+// When ISSUEDOG_UPDATE_BIN names an updated binary, run first hands over to
+// it (handOver). Every start but those with plain output, the version, help
+// and as-agent, whose output is its command's, then logs the binary's path
+// and versions first (logStart).
 func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
+	// A hand-over passes the image binary's capabilities on through the
+	// inheritable and ambient sets, which children inherit, so they go first.
+	if err := clearInheritedCaps(); err != nil {
+		logr.Errorf("clearing the inherited capabilities: %v", err)
+		return 1
+	}
+	// Before anything else, flags included, so the updated binary reads them.
+	if err := handOver(args, environ); err != nil {
+		logr.Errorf("handing over to the updated binary that %s names: %v", updateBinVar, err)
+		return 1
+	}
 	readPaths(environ)
 	fs := flag.NewFlagSet("issuedog", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // usage goes through logr
@@ -116,8 +125,9 @@ func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 	}
 	// Commands don't need a Claude credential, so they run before its check.
 	if fs.NArg() > 0 {
-		return command(fs.Args(), stdin, stdout)
+		return command(fs.Args(), environ, stdin, stdout)
 	}
+	logStart(environ)
 	issues, err := parseIssues(*only)
 	if err == nil && len(issues) > 0 && !*shadowRun {
 		err = errors.New("-issues needs -shadow")
@@ -309,15 +319,16 @@ const usage = `usage:
 // The unlisted "egress" serves the firewall and proxy, the unlisted
 // "as-agent" runs one command as agent, and the unlisted "handoff" hands a
 // checkout's commits to a bare repo, all for sandbox/test.sh.
-func command(args []string, stdin io.Reader, stdout io.Writer) int {
+func command(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 	if len(args) == 1 && args[0] == "egress" {
+		logStart(environ)
 		return serveEgress()
 	}
 	if len(args) > 0 && args[0] == "as-agent" {
 		return runAsAgent(args[1:], stdin, stdout)
 	}
 	if len(args) > 0 && args[0] == "handoff" {
-		return runHandoff(args[1:])
+		return runHandoff(args[1:], environ)
 	}
 	if len(args) < 2 || args[0] != "key" || (args[1] != "import" && args[1] != "check") {
 		logr.Error(usage)
@@ -337,6 +348,7 @@ func command(args []string, stdin io.Reader, stdout io.Writer) int {
 		logr.Errorf("issuedog key %s: %v\n%s", args[1], err, usage)
 		return 2
 	}
+	logStart(environ)
 	if args[1] == "import" {
 		if err := appkey.Import(*path, stdin); err != nil {
 			logr.Errorf("importing the App key: %v", err)
@@ -476,11 +488,12 @@ const handoffUsage = "usage: issuedog handoff <clone> <start-sha> <bare-repo> <r
 // .agent.gitconfig in the run directory, naming bare as agent's
 // safe.directory, so it's for the sandbox only, never beside a running
 // daemon.
-func runHandoff(args []string) int {
+func runHandoff(args, environ []string) int {
 	if len(args) != 4 || !filepath.IsAbs(args[0]) || !filepath.IsAbs(args[2]) {
 		logr.Error(handoffUsage)
 		return 2
 	}
+	logStart(environ)
 	clone, start, bare, runID := filepath.Clean(args[0]), args[1], args[2], args[3]
 	if err := handoff(context.Background(), clone, start, bare, runID); err != nil {
 		logr.Errorf("handing off run %s from %s: %v", runID, clone, err)

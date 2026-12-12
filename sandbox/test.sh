@@ -294,6 +294,74 @@ check "go test passes on the module" go_as_agent go test ./...
 check "golangci-lint run passes on the module" go_as_agent golangci-lint run
 rm -rf "$gohome" "$mod"
 
+# Hand-over to an updated binary. The image sets ISSUEDOG_UPDATE_BIN to
+# /work/go/bin/issuedog, where `go install` as issuedog puts one. The checks
+# above ran with no file there, so the image's binary ran on. Here a copy of
+# the image's binary goes there, with no capabilities of its own, and the
+# image's binary, started as issuedog, execs it with its three capabilities
+# as ambient ones. The copy clears its inherited ones as it starts, so they
+# reach no child of its own. `issuedog egress` shows the firewall applies.
+copy=/work/go/bin/issuedog
+log=/run/issuedog/sandbox-test-hand-over.log
+want_start="starting issuedog $("$bin" --version | sed -n 's/^issuedog //p') from $copy, image $ISSUEDOG_IMAGE_VERSION"
+check_not "the firewall has no agent chain before the hand-over" iptables -S issuedog-agent
+check "issuedog installs a copy of the daemon at $copy" \
+	as issuedog sh -c 'install -d -m 0755 /work/go/bin && install -m 0755 "$1" "$2"' sh "$bin" "$copy"
+expect "the copy's owner and mode" "issuedog:issuedog 755" stat -c '%U:%G %a' "$copy"
+expect "the copy has no file capabilities" "" getcap "$copy"
+
+# Not through a function, so $! is the pid setpriv, env, the image's binary
+# and then the copy all run as.
+setpriv --reuid=issuedog --regid=issuedog --init-groups -- env HOME=/work "$bin" egress >"$log" 2>&1 &
+pid=$!
+i=0
+until grep -q 'egress proxy listening' "$log" || [ "$i" -ge 50 ]; do
+	sleep 0.1
+	i=$((i + 1))
+done
+# Reading another process's /proc/<pid>/exe takes its uid and every
+# capability it holds, or CAP_SYS_PTRACE, which root here lacks. So it is
+# read as issuedog with the three capabilities, as ambient ones.
+expect "the image's binary hands over to the copy" "$copy" \
+	setpriv --reuid=issuedog --regid=issuedog --init-groups --inh-caps=+setuid,+setgid,+net_admin \
+	--ambient-caps=+setuid,+setgid,+net_admin -- readlink "/proc/$pid/exe"
+expect "the copy holds the daemon's three capabilities and no others" "$(printf 'CapEff:\t00000000000010c0')" \
+	grep '^CapEff:' "/proc/$pid/status"
+expect "the copy clears its inherited capabilities" "$(printf 'CapInh:\t0000000000000000\nCapAmb:\t0000000000000000')" \
+	grep -E '^Cap(Inh|Amb):' "/proc/$pid/status"
+check "the copy applies the firewall" iptables -S issuedog-agent
+expect "the copy's first log line names it and both versions" "$want_start" sed -n '1s/^.* | //p' "$log"
+expect "the copy starts agent with no capabilities" "$(printf 'Cap%s:\t0000000000000000\n' Inh Prm Eff Amb)" \
+	as issuedog "$bin" as-agent -- grep -E '^Cap(Eff|Prm|Inh|Amb):' /proc/self/status
+expect "with the copy in place, only the daemon has capabilities" "$caps" \
+	sh -c 'find / -xdev -type f -exec getcap {} + 2>/dev/null'
+kill "$pid" 2>/dev/null
+# The egress check below starts its own proxy on port 3128, and its own
+# firewall, which it then checks for.
+wait "$pid" 2>/dev/null
+printf '*filter\n:INPUT ACCEPT [0:0]\n:FORWARD ACCEPT [0:0]\n:OUTPUT ACCEPT [0:0]\nCOMMIT\n' | iptables-restore
+printf '*filter\n:INPUT ACCEPT [0:0]\n:FORWARD ACCEPT [0:0]\n:OUTPUT ACCEPT [0:0]\nCOMMIT\n' | ip6tables-restore
+
+# refuse <owner> <mode> <reason> puts a copy at $copy with owner and mode,
+# and checks that the image's binary refuses to start, naming the copy and
+# the reason. timeout stops a daemon that wrongly started.
+refuse() {
+	rm -f "$copy"
+	install -o "$1" -g "$1" -m "$2" "$bin" "$copy"
+	out=$(as issuedog timeout 10 "$bin" egress 2>&1)
+	status=$?
+	if [ "$status" -ne 0 ] && printf '%s' "$out" | grep -qF "$copy: $3" &&
+		! printf '%s' "$out" | grep -q 'egress proxy listening'; then
+		pass "the daemon refuses a copy owned by $1 with mode $2"
+	else
+		fail "the daemon refuses a copy owned by $1 with mode $2: exit status $status, got '$out'"
+	fi
+}
+refuse issuedog 0775 "mode 0775 is group-writable"
+refuse issuedog 0757 "mode 0757 is world-writable"
+refuse agent 0755 "owned by uid 10002, not the daemon's uid 10001 or root"
+rm -rf /work/go "$log"
+
 # Egress (SPEC §3.1). The daemon needs GitHub during startup, before it
 # applies the firewall, so here issuedog applies its firewall and serves its
 # proxy with the unlisted `issuedog egress`, which runs until the container
