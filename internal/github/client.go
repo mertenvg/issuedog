@@ -41,7 +41,8 @@ type Client struct {
 	installation *ghinstallation.Transport
 	app          *gogithub.Client // as the App itself, for GET /app
 	clock        *githubClock
-	appID        int64 // Config.AppID, ISSUEDOG_APP_ID's (AppID)
+	appID        int64  // Config.AppID, ISSUEDOG_APP_ID's (AppID)
+	cfg          Config // New's, for ForInstallation
 }
 
 // githubClock is a RoundTripper that keeps GitHub's clock: the Date of the
@@ -121,7 +122,17 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("github app client: %w", err)
 	}
-	return &Client{Client: client, Meter: meter, installation: itr, app: app, clock: clock, appID: cfg.AppID}, nil
+	return &Client{Client: client, Meter: meter, installation: itr, app: app, clock: clock, appID: cfg.AppID, cfg: cfg}, nil
+}
+
+// ForInstallation returns a client for another installation of the same
+// App, as for a repo the daemon reaches beside its own: it shares the key,
+// the API root and the transport New was given, and mints its own token on
+// first use. It makes no requests.
+func (c *Client) ForInstallation(id int64) (*Client, error) {
+	cfg := c.cfg
+	cfg.InstallationID = id
+	return New(cfg)
 }
 
 // ErrCrossHostRedirect is wrapped by the error for a redirect to another
@@ -151,6 +162,24 @@ func (c *Client) AppSlug(ctx context.Context) (string, error) {
 		return "", errors.New("github app: GET /app gave no slug")
 	}
 	return app.GetSlug(), nil
+}
+
+// RepositoryInstallation returns the ID of the App's installation on
+// owner/repo, from GET /repos/{owner}/{repo}/installation, which only the
+// App itself may call, or 0 with no error when GitHub answers 404: the App
+// isn't installed there, or the repo doesn't exist.
+func (c *Client) RepositoryInstallation(ctx context.Context, owner, repo string) (int64, error) {
+	inst, resp, err := c.app.Apps.GetRepositoryInstallation(ctx, owner, repo)
+	if resp != nil && resp.StatusCode == http.StatusNotFound {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("the installation on %s/%s: %w", owner, repo, err)
+	}
+	if inst.GetID() == 0 {
+		return 0, fmt.Errorf("the installation on %s/%s: GitHub gave no ID", owner, repo)
+	}
+	return inst.GetID(), nil
 }
 
 // Token returns a current installation token, minting one if needed. git
