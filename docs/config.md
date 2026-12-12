@@ -27,6 +27,11 @@ app:
   start: npm run dev
   url: http://127.0.0.1:3000
   ready_timeout: 2m
+attention:
+  - why: the daemon's own config changes
+    paths: [.issuedog/config.yaml]
+  - why: the merge rules decide what ships
+    paths: [/internal/mergequeue/, "*.sql"]
 ```
 
 | Key | Meaning | Default |
@@ -43,10 +48,18 @@ app:
 | `app.start` | The shell command that starts the repo's app in a checkout; required in an `app` section | None |
 | `app.url` | Where the app answers once it is up: an `http` or `https` URL on `127.0.0.1`, `localhost` or `::1`; required in an `app` section | None |
 | `app.ready_timeout` | How long the app may take to answer at `app.url` | `2m` |
+| `attention` | Rules that name the paths whose changes deserve a closer look, each with a one-line `why` and one or more CODEOWNERS-style `paths` | One rule for `.issuedog/config.yaml` |
 
 The `app` section is optional.
 A repo without it has no app and is verified as before.
 A `url` on any other host is an error that names `app.url`, as a missing `start` or `url` names its key.
+
+The `attention` section is a list of rules.
+By default it has one, `why: the daemon's own config changes` with the path `.issuedog/config.yaml`.
+A repo's own list replaces the default, as every list in the config does, so a repo that wants to keep it lists it again; `attention: []` turns attention off.
+Each rule needs a `why` of one line and at least one path; a rule without either, a `why` of more than one line or a path that is no pattern is an error that names the rule by its position, as `attention[1]`.
+A path is a pattern as in CODEOWNERS and matches as it does there: `docs/` matches every file under any `docs` directory, `*.md` every Markdown file, `/internal/config/**` every file under `internal/config` at the root and `.issuedog/config.yaml` that one file.
+A changed file can match more than one rule; it then has the `why` of each, each once.
 
 There are three kinds of run:
 
