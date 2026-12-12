@@ -78,3 +78,19 @@ An unknown key is an error that names it, so a typo never silently changes nothi
 A v1 config is refused the same way, by its first v1 key.
 
 The prompts and the schemas of the three kinds of run are part of the daemon, not of the target repo.
+
+## Claude's configuration
+
+Claude's configuration in a repo is every `CLAUDE.md` and `CLAUDE.local.md`, every `.claude/` directory, and `.mcp.json` at the root.
+Claude Code reads it from a run's working tree, so which version a run gets depends on the kind of run:
+
+- a `converse` run reads the base branch's, from its checkout of the base branch's tip;
+- a `build` run reads the leaf's branch's, which is its own work;
+- a `verify` run reads the base branch's: its working tree holds the base branch's version of those paths, whatever the branch holds, while the change it judges is still `git diff <base>...HEAD`, which shows what the branch does to them.
+
+Every Claude run starts with an empty HOME, made for it and removed after it.
+Before each run, the runs dir is swept of anything but the checkout and HOME of the runs under way.
+So nothing a run leaves outside its checkout, such as a `CLAUDE.md` in a parent directory or a file under `~/.claude`, reaches another.
+
+A change to Claude's configuration goes through a pull request as any change does, and the pull request's body lists the configuration files it changes ([merging.md](merging.md#the-pull-request)).
+A repo names those paths in CODEOWNERS to limit who may approve a change to them, as for any path, since the daemon matches an approval against the files a pull request changes.

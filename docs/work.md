@@ -59,6 +59,8 @@ The work loop changes `stalled` only when it says `unlisted`.
    Its findings say so and quote the last 1,000 characters of its output.
    A repo without the section starts no app.
 3. The verifier runs on the diff against the base branch.
+   Its working tree holds the base branch's version of Claude's configuration, whatever the branch did to it, and the change to it is in the diff ([config.md](config.md#claudes-configuration)).
+   The verifier leaves those paths as they are.
    It checks each done-when item and reports findings.
    When the run ends, also when it fails or the pass is cancelled, the app's process group is killed.
 4. With an app, the verifier also checks its flows in a browser.
