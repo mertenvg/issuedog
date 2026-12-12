@@ -12,7 +12,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
+	"github.com/hmarr/codeowners"
 	"gopkg.in/yaml.v3"
 )
 
@@ -42,6 +44,12 @@ type Config struct {
 	// App is how to start the repo's app and where it listens; nil when the
 	// repo has no app section.
 	App *App `yaml:"app"`
+	// Attention is the rules that name the paths whose changes deserve a
+	// closer look.
+	Attention []AttentionRule `yaml:"attention"`
+	// Repos is the repos, as owner/name, a plan may file into; nil when
+	// the file has no repos key.
+	Repos []string `yaml:"repos"`
 }
 
 type VerifyConf struct {
@@ -87,6 +95,17 @@ type UsageLimit struct {
 	Pattern string `yaml:"pattern"`
 }
 
+// AttentionRule names, in CODEOWNERS patterns, the paths whose changes deserve
+// a closer look, and says in one line why.
+type AttentionRule struct {
+	Why   string   `yaml:"why"`
+	Paths []string `yaml:"paths"`
+}
+
+// DefaultAttentionWhy is the why of the default attention rule, which names
+// the config itself.
+const DefaultAttentionWhy = "the daemon's own config changes"
+
 // DefaultReadyTimeout is the default of app.ready_timeout.
 const DefaultReadyTimeout = 2 * time.Minute
 
@@ -126,6 +145,7 @@ func Defaults() *Config {
 		Loop:       Loop{IdleSleep: time.Minute, MaxAttempts: 5},
 		Network:    Network{Allow: []string{"api.anthropic.com"}},
 		UsageLimit: UsageLimit{Pattern: DefaultUsageLimit},
+		Attention:  []AttentionRule{{Why: DefaultAttentionWhy, Paths: []string{Path}}},
 	}
 }
 
@@ -134,13 +154,14 @@ type Reader interface {
 	ReadFile(ctx context.Context, path string) ([]byte, error)
 }
 
-// Load reads and parses the config.
-func Load(ctx context.Context, r Reader) (*Config, error) {
+// Load reads and parses the config. own is the daemon's own repo, as
+// owner/name.
+func Load(ctx context.Context, r Reader, own string) (*Config, error) {
 	data, err := r.ReadFile(ctx, Path)
 	if err != nil {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
-	c, err := Parse(data)
+	c, err := Parse(data, own)
 	if err != nil {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
@@ -149,8 +170,9 @@ func Load(ctx context.Context, r Reader) (*Config, error) {
 
 // Parse decodes data over the defaults and validates the result. An unknown
 // key or a value of the wrong type is an error naming it. A key that is set
-// replaces its default; a list is replaced, not appended to.
-func Parse(data []byte) (*Config, error) {
+// replaces its default; a list is replaced, not appended to. own is the
+// daemon's own repo, as owner/name, which repos may not list.
+func Parse(data []byte, own string) (*Config, error) {
 	c := Defaults()
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -166,7 +188,7 @@ func Parse(data []byte) (*Config, error) {
 	if c.App != nil && c.App.ReadyTimeout == 0 {
 		c.App.ReadyTimeout = DefaultReadyTimeout
 	}
-	if err := c.validate(); err != nil {
+	if err := c.validate(own); err != nil {
 		return nil, fmt.Errorf("validate %s: %w", Path, err)
 	}
 	return c, nil
@@ -174,7 +196,7 @@ func Parse(data []byte) (*Config, error) {
 
 var efforts = []string{"", "low", "medium", "high", "xhigh", "max"}
 
-func (c *Config) validate() error {
+func (c *Config) validate(own string) error {
 	if strings.ContainsAny(c.BaseBranch, " \t\n~^:?*[\\") || strings.HasPrefix(c.BaseBranch, "-") {
 		return fmt.Errorf("base_branch %q is no branch name", c.BaseBranch)
 	}
@@ -213,10 +235,118 @@ func (c *Config) validate() error {
 			return fmt.Errorf("network.allow has %q, which is no host name", h)
 		}
 	}
+	for i, r := range c.Attention {
+		if err := r.validate(); err != nil {
+			return fmt.Errorf("attention[%d]: %w", i, err)
+		}
+	}
+	if err := validateRepos(c.Repos, own); err != nil {
+		return err
+	}
 	if c.App != nil {
 		return c.App.validate()
 	}
 	return nil
+}
+
+func (r AttentionRule) validate() error {
+	switch {
+	case strings.TrimSpace(r.Why) == "":
+		return errors.New("why is missing")
+	case strings.ContainsAny(r.Why, "\r\n"):
+		return errors.New("why has more than one line")
+	case len(r.Paths) == 0:
+		return errors.New("paths is missing")
+	}
+	for _, p := range r.Paths {
+		if _, err := pattern(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateRepos refuses an entry that isn't exactly owner/name, one listed
+// twice, and own. GitHub's repo names ignore case, so the checks do too.
+func validateRepos(repos []string, own string) error {
+	seen := map[string]bool{}
+	for _, r := range repos {
+		owner, name, ok := strings.Cut(r, "/")
+		if !ok || owner == "" || name == "" || strings.Contains(name, "/") || strings.ContainsFunc(r, unicode.IsSpace) {
+			return fmt.Errorf("repos has %q, which is not owner/name", r)
+		}
+		key := strings.ToLower(r)
+		if seen[key] {
+			return fmt.Errorf("repos has %q twice", r)
+		}
+		seen[key] = true
+		if strings.EqualFold(r, own) {
+			return fmt.Errorf("repos has %q, the daemon's own repo", r)
+		}
+	}
+	return nil
+}
+
+// pattern parses p as the pattern of a CODEOWNERS line without owners.
+func pattern(p string) (codeowners.Rule, error) {
+	if strings.TrimSpace(p) == "" {
+		return codeowners.Rule{}, errors.New("paths has an empty pattern")
+	}
+	rules, err := codeowners.ParseFile(strings.NewReader(p))
+	if err == nil && (len(rules) != 1 || len(rules[0].Owners) > 0 || rules[0].RawPattern() != p) {
+		err = errors.New("not one pattern")
+	}
+	if err != nil {
+		return codeowners.Rule{}, fmt.Errorf("paths has %q, which is no CODEOWNERS pattern: %w", p, err)
+	}
+	return rules[0], nil
+}
+
+// Attended is a changed file that attention rules match, with the why of
+// each rule that matched it.
+type Attended struct {
+	Path string
+	Why  []string
+}
+
+// Attend matches changed file paths against the attention rules, each
+// pattern as CODEOWNERS matches it. It returns, in the order of paths, one
+// entry for each path that a rule matched, with the why of every rule that
+// matched it, each why once.
+func (c *Config) Attend(paths []string) ([]Attended, error) {
+	patterns := make([][]codeowners.Rule, len(c.Attention))
+	for i, r := range c.Attention {
+		for _, p := range r.Paths {
+			pat, err := pattern(p)
+			if err != nil {
+				return nil, fmt.Errorf("attention[%d]: %w", i, err)
+			}
+			patterns[i] = append(patterns[i], pat)
+		}
+	}
+	var out []Attended
+	for _, path := range paths {
+		var why []string
+		for i, r := range c.Attention {
+			if slices.Contains(why, r.Why) {
+				continue
+			}
+			for _, pat := range patterns[i] {
+				ok, err := pat.Match(path)
+				if err != nil {
+					return nil, fmt.Errorf("match %q against attention[%d]: %w", path, i, err)
+				}
+				if ok {
+					why = append(why, r.Why)
+					break
+				}
+			}
+		}
+		if len(why) > 0 {
+			out = append(out, Attended{Path: path, Why: why})
+		}
+	}
+	return out, nil
 }
 
 func (a *App) validate() error {
