@@ -123,6 +123,11 @@ RUN chown root:issuedog /usr/local/bin/issuedog \
 # Nothing in the container runs as root.
 USER issuedog
 ENV HOME=/work
+# The image's version, which `issuedog --version` prints beside the binary's
+# own: the same VERSION the build stage builds into the binary, and the
+# environment carries it to any binary the container later runs.
+ARG VERSION=dev
+ENV ISSUEDOG_IMAGE_VERSION=${VERSION}
 
 # tini is the container's PID 1 and starts the daemon. PID 1 inherits every
 # process whose parent exits, such as git's detached maintenance after a
