@@ -69,6 +69,9 @@ type Bench interface {
 	Check(ctx context.Context, id, head string, cmds []string) ([]verify.CommandResult, error)
 	// Changed are the paths that differ between base and head.
 	Changed(ctx context.Context, base, head string) ([]string, error)
+	// Lines are the line numbers of path at head that the diff between
+	// base and head's merge base and head adds or changes.
+	Lines(ctx context.Context, base, head, path string) ([]int, error)
 	// Conflicts reports whether head no longer merges cleanly into base.
 	Conflicts(ctx context.Context, base, head string) (bool, error)
 	// Push moves the branch to sha, if its tip is still old ("" for a new

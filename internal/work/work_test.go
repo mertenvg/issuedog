@@ -64,6 +64,8 @@ type bench struct {
 	shoot bool
 	// changed, when set, are the paths Changed gives.
 	changed []string
+	// lines are the lines Lines gives for each path.
+	lines map[string][]int
 }
 
 func result(t *testing.T, v any) []byte {
@@ -126,6 +128,9 @@ func (b *bench) Changed(context.Context, string, string) ([]string, error) {
 	}
 	return []string{"internal/auth/login.go"}, nil
 }
+
+// Lines are the lines the diff adds or changes in path: lines[path].
+func (b *bench) Lines(_ context.Context, _, _, path string) ([]int, error) { return b.lines[path], nil }
 
 func (b *bench) Conflicts(context.Context, string, string) (bool, error) { return b.conflict, nil }
 
@@ -816,7 +821,12 @@ func TestWithoutAnAppTheVerifierGetsWhatItDid(t *testing.T) {
 	ver := w.b.runs[1]
 	is.Equal(t, "# Verify #1\n\nThe change is `git diff m1...HEAD`.\n\n## The leaf: #1\n\n### Outcome\n\nUsers can sign in. It is safe.\n\n"+
 		"### Done when\n\n- A user signs in\n\n### Plan\n\nAdd a handler.\n\nPull request: `feat: add sign-in`\n\nTouches: `internal/auth/**`\n\n"+
-		"### Open questions\n\n_None._\n\n---\nStep: **verify** · leaf · revision 2 · approved by @olga\n", ver.Prompt)
+		"### Open questions\n\n_None._\n\n---\nStep: **verify** · leaf · revision 2 · approved by @olga\n"+
+		"\n## Attention\n\nThe repo has no attention rules.\n\n"+
+		"Return in `attention` each changed file whose change deserves a closer look from the person who approves it and that no rule names: "+
+		"its `path`, `why` in one line, and, when you point at one, the `line` in the file at HEAD. "+
+		"The daemon comments on the pull request with each, on that line when the diff adds or changes it, else on the file. "+
+		"These never block: what blocks goes in `findings`. Leave `attention` out when nothing deserves it.\n", ver.Prompt)
 	verifyJSON, err := os.ReadFile("verify.json")
 	is.NoErr(t, err)
 	is.Equal(t, string(verifyJSON), string(ver.Schema))
