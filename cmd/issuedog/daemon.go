@@ -32,6 +32,8 @@ import (
 // queue, and the work loop, each in its own goroutine, sharing the per-node
 // locks (docs/README.md).
 type daemon struct {
+	// own is the daemon's own repo, as owner/name.
+	own           string
 	clone         *repo.Repo
 	defaultBranch string
 	// configBranch is the branch the config is read from: the default
@@ -60,7 +62,7 @@ type daemon struct {
 // sync; a shadow run can name another branch. base_branch defaults to the
 // default branch.
 func (d *daemon) config(ctx context.Context) (*config.Config, error) {
-	cfg, err := config.Load(ctx, repo.On{Repo: d.clone, Branch: d.configBranch})
+	cfg, err := config.Load(ctx, repo.On{Repo: d.clone, Branch: d.configBranch}, d.own)
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +111,7 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 		return nil, fmt.Errorf("reading %s/%s: %w", set.owner, set.name, err)
 	}
 	d := &daemon{
+		own:           set.owner + "/" + set.name,
 		shadow:        m.shadow,
 		clone:         repo.New(gitRemote(set.owner, set.name), filepath.Join(workDir, set.name+".git")),
 		defaultBranch: ghRepo.GetDefaultBranch(),
