@@ -34,6 +34,9 @@ const OldLabelPrefix = "node:"
 // UrgentLabel marks a node an owner or codeowner called urgent.
 const UrgentLabel = LabelPrefix + "urgent"
 
+// SubtaskLabel marks an open node that is a sub-issue of another node.
+const SubtaskLabel = LabelPrefix + "subtask"
+
 // Label is the label that shows s.
 func (s Step) Label() string { return LabelPrefix + string(s) }
 
