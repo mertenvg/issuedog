@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mertenvg/logr/v2"
@@ -54,6 +55,10 @@ type Loop struct {
 	// MaxAttempts is loop.max_attempts: the failed runs in a row on one
 	// node before the owners are assigned.
 	MaxAttempts int
+	// Repos is the config's repos list as of the pass, owner/name each:
+	// an issue the daemon filed from one of them is a node that waits,
+	// and one filed from any other repo is left alone.
+	Repos []string
 	// Locks are the per-node locks shared with the work loop.
 	Locks *nodelock.Locks
 	// Settle is how far behind the forge's clock a pass stops reading: an
@@ -157,10 +162,22 @@ func (p *pass) start(ctx context.Context, n *node.Node) (node.Record, bool, erro
 		return r, true, nil
 	}
 	r := node.NewRecord(node.ScopeOwn, now)
+	if from, ok := n.FiledFrom(); ok {
+		// An issue the daemon filed here from another repo gets no trust a
+		// stranger's wouldn't unless the config lists that repo.
+		if !slices.ContainsFunc(p.Repos, func(r string) bool { return strings.EqualFold(r, from) }) {
+			logr.Infof("conversation pass: #%d was filed from %s, which repos doesn't list; it is left alone", n.Number, from)
+			return node.Record{}, false, nil
+		}
+		logr.Infof("conversation pass: #%d was filed from %s; it waits for adoption", n.Number, from)
+		r.Waiting = true
+		return r, true, nil
+	}
 	if n.IsApp(n.Author) {
-		// A sub-issue of the daemon's whose body someone edited: its
-		// marker isn't trusted any more, so it waits for an owner or
-		// codeowner instead of holding its parent up unseen.
+		// A sub-issue of the daemon's, or an issue it filed from another
+		// repo, whose body someone edited: its marker isn't trusted any
+		// more, so it waits for an owner or codeowner instead of holding
+		// its parent up unseen.
 		logr.Infof("conversation pass: #%d was opened by the daemon and its body edited since; it waits for adoption", n.Number)
 		r.Waiting = true
 		return r, true, nil
