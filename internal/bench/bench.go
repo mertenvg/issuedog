@@ -185,11 +185,12 @@ func (b *Bench) Ask(ctx context.Context, turn interpret.Turn) ([]byte, error) {
 
 var errLimit = errors.New("the usage limit of Claude")
 
-// run makes one run of Claude: a fresh checkout of start, the task in its
-// context dir, claude as the agent user, and, for a build, the commits the
-// run made, taken into the bare clone; for the verifier of a repo with an
-// app, the commit of the screenshots that changed, made by the daemon. The
-// checkout is removed afterwards.
+// run makes one run of Claude: a fresh checkout of start, an empty HOME of
+// its own, the task in its context dir, claude as the agent user, and, for
+// a build, the commits the run made, taken into the bare clone; for the
+// verifier of a repo with an app, the commit of the screenshots that
+// changed, made by the daemon. The checkout and the HOME are removed
+// afterwards.
 func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string, system, schema []byte, appURL string) (raw []byte, head string, err error) {
 	b.gate.Lock()
 	open, until := b.Gate.Open(b.Now()), b.Gate.OpenAt()
@@ -226,23 +227,22 @@ func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string,
 		return nil, "", fmt.Errorf("prepare the checkout of run %s: %w", id, err)
 	}
 	homeID := id + verify.HomeSuffix
-	env := b.Env
 	defer func() {
-		// The checkout goes even when the daemon is stopping.
+		// The checkout and the HOME go even when the daemon is stopping.
 		clean := context.WithoutCancel(ctx)
 		err = errors.Join(err, b.Workspace.Cleanup(clean, id), b.Workspace.Cleanup(clean, homeID))
 	}()
+	// Every run gets an empty HOME of its own, so nothing an earlier run
+	// left under ~/.claude, or anywhere else in a HOME, reaches it.
+	if err := b.Workspace.PrepareHome(ctx, homeID); err != nil {
+		return nil, "", fmt.Errorf("prepare the HOME of run %s: %w", id, err)
+	}
+	env := agent.WithHome(b.Env, b.Workspace.Dir(homeID))
 	switch kind {
 	case config.Build:
 		name, email := b.identity()
-		env = append(slices.Clone(env), "GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email, "GIT_COMMITTER_NAME="+name, "GIT_COMMITTER_EMAIL="+email)
+		env = append(env, "GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email, "GIT_COMMITTER_NAME="+name, "GIT_COMMITTER_EMAIL="+email)
 	case config.Verify:
-		// The verifier gets an empty HOME, so nothing an implementer left
-		// in the agent's own reaches it.
-		if err := b.Workspace.PrepareHome(ctx, homeID); err != nil {
-			return nil, "", fmt.Errorf("prepare the HOME of run %s: %w", id, err)
-		}
-		env = agent.WithHome(env, b.Workspace.Dir(homeID))
 		if cfg.App != nil {
 			app, aerr := b.Commands.StartApp(ctx, b.Workspace.Dir(id), b.Workspace.Dir(homeID), *cfg.App)
 			if aerr != nil {

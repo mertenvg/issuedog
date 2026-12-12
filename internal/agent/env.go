@@ -66,7 +66,7 @@ func CommandEnv(proxyURL, home string) []string {
 	}
 }
 
-// WithHome is env with home as its only HOME, such as a verifier run's fresh
+// WithHome is env with home as its only HOME, such as a Claude run's fresh
 // one (SPEC §3.3). env itself is left as it is.
 func WithHome(env []string, home string) []string {
 	kept := slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, "HOME=") })
