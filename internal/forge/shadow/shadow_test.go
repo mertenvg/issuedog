@@ -75,6 +75,9 @@ func TestNothingIsWrittenAndEverythingIsSeen(t *testing.T) {
 	_, err = s.OpenPR(ctx, "issuedog/1-x", "main", "t", "b")
 	is.ErrIs(t, err, shadow.ErrShadow)
 	is.ErrIs(t, s.Merge(ctx, 1, "sha"), shadow.ErrShadow)
+	_, err = s.ReviewComment(ctx, 1, "sha", "a.go", 0, "x")
+	is.ErrIs(t, err, shadow.ErrShadow)
+	is.ErrIs(t, s.DeleteReviewComment(ctx, 1), shadow.ErrShadow)
 	said := real.Say(a, "olga", "Go ahead.")
 	real.Log = nil
 	eyes, err := s.React(ctx, said, false, "eyes")

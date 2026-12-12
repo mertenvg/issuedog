@@ -201,7 +201,8 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 			if err != nil {
 				return work.Settings{}, err
 			}
-			set := work.Settings{BaseBranch: cfg.BaseBranch, Commands: cfg.Verify.Commands, MaxAttempts: int(cfg.Loop.MaxAttempts)}
+			set := work.Settings{BaseBranch: cfg.BaseBranch, Commands: cfg.Verify.Commands, MaxAttempts: int(cfg.Loop.MaxAttempts),
+				Attention: cfg.Attention}
 			if cfg.App != nil {
 				set.AppURL = cfg.App.URL
 			}
