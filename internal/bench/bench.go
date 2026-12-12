@@ -213,9 +213,10 @@ var errLimit = errors.New("the usage limit of Claude")
 // run makes one run of Claude: a fresh checkout of start, an empty HOME of
 // its own, the task in its context dir, claude as the agent user, and, for
 // a build, the commits the run made, taken into the bare clone; for the
-// verifier of a repo with an app, the commit of the screenshots that
-// changed, made by the daemon. The checkout and the HOME are removed
-// afterwards.
+// verifier, the base branch's Claude configuration in its checkout's
+// working tree, and for the verifier of a repo with an app, the commit of
+// the screenshots that changed, made by the daemon. The checkout and the
+// HOME are removed afterwards.
 func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string, system, schema []byte, appURL string) (raw []byte, head string, err error) {
 	b.gate.Lock()
 	open, until := b.Gate.Open(b.Now()), b.Gate.OpenAt()
@@ -268,6 +269,11 @@ func (b *Bench) run(ctx context.Context, kind, id, start, target, prompt string,
 		name, email := b.identity()
 		env = append(env, "GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email, "GIT_COMMITTER_NAME="+name, "GIT_COMMITTER_EMAIL="+email)
 	case config.Verify:
+		// The verifier, and the app it looks at, read the base branch's
+		// Claude configuration, whatever the branch did to it.
+		if err := b.Workspace.RestoreClaudeConfig(ctx, id); err != nil {
+			return nil, "", err
+		}
 		if cfg.App != nil {
 			app, aerr := b.Commands.StartApp(ctx, b.Workspace.Dir(id), b.Workspace.Dir(homeID), *cfg.App)
 			if aerr != nil {

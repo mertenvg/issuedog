@@ -32,9 +32,10 @@ import (
 
 // claude is a fake: it reads the task file its prompt names, and does what
 // the task's first line says. Any other task succeeds and reports what the
-// run got, with, base64, the MCP configuration file it was given, and
-// whether only that file's servers load. A commit, and any other task,
-// report the run's HOME and what was in it as the run started.
+// run got, with, base64, the MCP configuration file it was given,
+// whether only that file's servers load, and the CLAUDE.md it sees. A
+// commit, and any other task, report the run's HOME and what was in it as
+// the run started.
 const claude = `#!/bin/sh
 for a; do
 	case "$a" in "Your task is in the file "*) prompt="$a" ;; --strict-mcp-config) strict=yes ;; esac
@@ -57,7 +58,7 @@ fail)
 	echo '{"type":"result","subtype":"error_max_turns","is_error":true}'
 	exit 1 ;;
 *)
-	echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"structured_output\":{\"home\":\"$HOME\",\"has\":\"$has\",\"target\":\"$(git rev-parse -q --verify refs/heads/target)\",\"app\":\"$(cat "$HOME/app" 2>/dev/null)\",\"mcp\":\"$mcp\",\"strict\":\"$strict\"}}" ;;
+	echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"structured_output\":{\"home\":\"$HOME\",\"has\":\"$has\",\"target\":\"$(git rev-parse -q --verify refs/heads/target)\",\"app\":\"$(cat "$HOME/app" 2>/dev/null)\",\"mcp\":\"$mcp\",\"strict\":\"$strict\",\"claude\":\"$(cat CLAUDE.md 2>/dev/null)\"}}" ;;
 esac
 `
 
@@ -422,25 +423,28 @@ func TestAVerifyRunWithAnAppGetsTheBrowser(t *testing.T) {
 // TestAVerifyRunCommitsItsScreenshots: the screenshots the verifier of a
 // repo with an app saved are committed by the App on the run's start and
 // handed off, and the run's head is that commit; nothing else it wrote goes
-// in. A run that changed no screenshot, or a verifier with no app, makes no
-// commit, and its head is its start.
+// in, nor the base branch's CLAUDE.md its working tree held in place of the
+// branch's. A run that changed no screenshot, or a verifier with no app,
+// makes no commit, and its head is its start.
 func TestAVerifyRunCommitsItsScreenshots(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	b := f.b
-	base, _, err := b.Tip(ctx, "main")
-	is.NoErr(t, err)
-	run := work.Run{ID: "r11-verify", Kind: work.VerifyRun, Start: base, Target: base, AppURL: "http://127.0.0.1:3000/",
+	base := f.commit("main", "CLAUDE.md", "base\n")
+	branch := f.commit("main", "CLAUDE.md", "branch\n")
+	is.NoErr(t, b.Sync(ctx))
+	run := work.Run{ID: "r11-verify", Kind: work.VerifyRun, Start: branch, Target: base, AppURL: "http://127.0.0.1:3000/",
 		Prompt: "screenshot\n", System: []byte("sys"), Schema: []byte(`{"type":"object"}`)}
 
 	_, head, err := b.Run(ctx, run)
 	is.NoErr(t, err)
-	is.True(t, head != base && len(head) == len(base))
-	is.Equal(t, base, f.git(b.Repo.Dir(), "log", "-1", "--format=%P", head))
+	is.True(t, head != branch && len(head) == len(branch))
+	is.Equal(t, branch, f.git(b.Repo.Dir(), "log", "-1", "--format=%P", head))
 	is.Equal(t, "issuedog[bot] issuedog[bot]@users.noreply.github.com", f.git(b.Repo.Dir(), "log", "-1", "--format=%an %ae", head), "the commit is the App's")
-	changed, err := b.Changed(ctx, base, head)
+	changed, err := b.Changed(ctx, branch, head)
 	is.NoErr(t, err)
 	is.Equal(t, []string{".issuedog/screenshots/start-page.png"}, changed)
+	is.Equal(t, "branch", f.git(b.Repo.Dir(), "show", head+":CLAUDE.md"))
 
 	// The same screenshot again changes nothing.
 	run.ID, run.Start = "r12-verify", head
@@ -449,8 +453,32 @@ func TestAVerifyRunCommitsItsScreenshots(t *testing.T) {
 	is.Equal(t, head, again)
 
 	// Without an app, nothing the verifier wrote is committed.
-	run.ID, run.Start, run.AppURL = "r13-verify", base, ""
+	run.ID, run.Start, run.AppURL = "r13-verify", branch, ""
 	_, none, err := b.Run(ctx, run)
 	is.NoErr(t, err)
-	is.Equal(t, base, none)
+	is.Equal(t, branch, none)
+}
+
+// TestAVerifyRunReadsTheBaseBranchsClaudeConfiguration: on a branch that
+// changes CLAUDE.md, the verifier sees the base branch's, where a build run
+// sees the branch's, and the verifier's head is still the branch's.
+func TestAVerifyRunReadsTheBaseBranchsClaudeConfiguration(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	b := f.b
+	base := f.commit("main", "CLAUDE.md", "base")
+	branch := f.commit("main", "CLAUDE.md", "branch")
+	is.NoErr(t, b.Sync(ctx))
+	run := work.Run{ID: "r14-verify", Kind: work.VerifyRun, Start: branch, Target: base,
+		Prompt: "look\n", System: []byte("sys"), Schema: []byte(`{"type":"object"}`)}
+
+	raw, head, err := b.Run(ctx, run)
+	is.NoErr(t, err)
+	is.Contains(t, string(raw), `"claude":"base"`)
+	is.Equal(t, branch, head)
+
+	run.ID, run.Kind = "r15-build", work.BuildRun
+	raw, _, err = b.Run(ctx, run)
+	is.NoErr(t, err)
+	is.Contains(t, string(raw), `"claude":"branch"`)
 }
