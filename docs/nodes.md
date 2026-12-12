@@ -71,8 +71,10 @@ The state record in the summary comment decides, as [record.md](record.md) descr
 | `issuedog:verify` | The node is being checked |
 | `issuedog:review` | A leaf's pull request waits for approval or for its merge |
 | `issuedog:urgent` | An owner or codeowner said the node is urgent |
+| `issuedog:subtask` | The node is a sub-issue of another node |
 
 The daemon sets exactly one step label on an open node and removes the others.
+The daemon sets `issuedog:subtask` on every open node that has a parent issue, so `-label:issuedog:subtask` in GitHub's issue search lists root issues only.
 A label a human changes by hand is put back on the next pass.
 The daemon's labels started with `node:` before; it removes the old `node:*` step and urgent labels from a node, open or closed, on its next pass.
 

@@ -226,7 +226,7 @@ func TestBuildPassesAndOpensThePullRequest(t *testing.T) {
 	is.Equal(t, "m1+1", r.Passed)
 	is.Equal(t, []string{"m1+1"}, w.f.Checks, "the check a ruleset can require")
 	is.Equal(t, []string{"issuedog/2-add-sign-in=m1+1"}, w.b.pushes)
-	is.Equal(t, []string{"issuedog:review"}, w.f.Issue(n).Labels)
+	is.Equal(t, []string{"issuedog:review", "issuedog:subtask"}, w.f.Issue(n).Labels)
 
 	pr, err := w.f.PR(context.Background(), r.PR)
 	is.NoErr(t, err)
