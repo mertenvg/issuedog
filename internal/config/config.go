@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -42,6 +43,9 @@ type Config struct {
 	// App is how to start the repo's app and where it listens; nil when the
 	// repo has no app section.
 	App *App `yaml:"app"`
+	// Repos is the repos, as owner/name, a plan may file into; nil when
+	// the file has no repos key.
+	Repos []string `yaml:"repos"`
 }
 
 type VerifyConf struct {
@@ -134,13 +138,14 @@ type Reader interface {
 	ReadFile(ctx context.Context, path string) ([]byte, error)
 }
 
-// Load reads and parses the config.
-func Load(ctx context.Context, r Reader) (*Config, error) {
+// Load reads and parses the config. own is the daemon's own repo, as
+// owner/name.
+func Load(ctx context.Context, r Reader, own string) (*Config, error) {
 	data, err := r.ReadFile(ctx, Path)
 	if err != nil {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
-	c, err := Parse(data)
+	c, err := Parse(data, own)
 	if err != nil {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
@@ -149,8 +154,9 @@ func Load(ctx context.Context, r Reader) (*Config, error) {
 
 // Parse decodes data over the defaults and validates the result. An unknown
 // key or a value of the wrong type is an error naming it. A key that is set
-// replaces its default; a list is replaced, not appended to.
-func Parse(data []byte) (*Config, error) {
+// replaces its default; a list is replaced, not appended to. own is the
+// daemon's own repo, as owner/name, which repos may not list.
+func Parse(data []byte, own string) (*Config, error) {
 	c := Defaults()
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -166,7 +172,7 @@ func Parse(data []byte) (*Config, error) {
 	if c.App != nil && c.App.ReadyTimeout == 0 {
 		c.App.ReadyTimeout = DefaultReadyTimeout
 	}
-	if err := c.validate(); err != nil {
+	if err := c.validate(own); err != nil {
 		return nil, fmt.Errorf("validate %s: %w", Path, err)
 	}
 	return c, nil
@@ -174,7 +180,7 @@ func Parse(data []byte) (*Config, error) {
 
 var efforts = []string{"", "low", "medium", "high", "xhigh", "max"}
 
-func (c *Config) validate() error {
+func (c *Config) validate(own string) error {
 	if strings.ContainsAny(c.BaseBranch, " \t\n~^:?*[\\") || strings.HasPrefix(c.BaseBranch, "-") {
 		return fmt.Errorf("base_branch %q is no branch name", c.BaseBranch)
 	}
@@ -213,8 +219,32 @@ func (c *Config) validate() error {
 			return fmt.Errorf("network.allow has %q, which is no host name", h)
 		}
 	}
+	if err := validateRepos(c.Repos, own); err != nil {
+		return err
+	}
 	if c.App != nil {
 		return c.App.validate()
+	}
+	return nil
+}
+
+// validateRepos refuses an entry that isn't exactly owner/name, one listed
+// twice, and own. GitHub's repo names ignore case, so the checks do too.
+func validateRepos(repos []string, own string) error {
+	seen := map[string]bool{}
+	for _, r := range repos {
+		owner, name, ok := strings.Cut(r, "/")
+		if !ok || owner == "" || name == "" || strings.Contains(name, "/") || strings.ContainsFunc(r, unicode.IsSpace) {
+			return fmt.Errorf("repos has %q, which is not owner/name", r)
+		}
+		key := strings.ToLower(r)
+		if seen[key] {
+			return fmt.Errorf("repos has %q twice", r)
+		}
+		seen[key] = true
+		if strings.EqualFold(r, own) {
+			return fmt.Errorf("repos has %q, the daemon's own repo", r)
+		}
 	}
 	return nil
 }

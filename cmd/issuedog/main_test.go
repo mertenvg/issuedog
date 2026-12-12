@@ -509,6 +509,8 @@ func TestRunStartupFailures(t *testing.T) {
 			want: "starting the daemon: loading the config from main: load config: read main:.issuedog/config.yaml: not found"},
 		"a v1 config": {files: func(files map[string]string) { files[".issuedog/config.yaml"] = "plan: { max_tasks: 10 }\n" },
 			want: "field plan not found"},
+		"its own repo in repos": {files: func(files map[string]string) { files[".issuedog/config.yaml"] += "repos: [mertenvg/issuedog]\n" },
+			want: `starting the daemon: loading the config from main: load config: validate .issuedog/config.yaml: repos has "mertenvg/issuedog", the daemon's own repo`},
 		"no ruleset": {setup: func(_ *testing.T, f *githubtest.Fake) { f.SetRulesets() },
 			want: "starting the daemon: checking the issuedog branches ruleset: the active rules on issuedog/ruleset-check lack creation, deletion, non_fast_forward, which the daemon's branches rely on"},
 		"a ruleset without deletion": {setup: func(_ *testing.T, f *githubtest.Fake) {
