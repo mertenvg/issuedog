@@ -823,6 +823,7 @@ func TestWithoutAnAppTheVerifierGetsWhatItDid(t *testing.T) {
 	verifyMD, err := os.ReadFile("verify.md")
 	is.NoErr(t, err)
 	is.Equal(t, string(verifyMD), string(ver.System))
+	is.Contains(t, string(ver.System), "The working tree holds the base branch's version of Claude's configuration")
 	is.Equal(t, "", ver.AppURL, "no browser")
 }
 
