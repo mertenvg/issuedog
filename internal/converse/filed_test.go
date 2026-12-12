@@ -65,7 +65,7 @@ func TestAnIssueFiledFromAListedRepoWaitsForAdoption(t *testing.T) {
 	is.False(t, r.Owed, "nothing is planned while it waits")
 	is.Equal(t, []string{"olga"}, r.Asked)
 	is.Equal(t, []string{"olga"}, w.f.Issue(n).Assignees)
-	is.Equal(t, []string{"node:discuss"}, w.f.Issue(n).Labels)
+	is.Equal(t, []string{"issuedog:discuss"}, w.f.Issue(n).Labels)
 
 	w.f.Say(n, "wes", "Which hook?")
 	w.script(n, interpret.Decision{Decision: interpret.Revise, Agreement: &node.Agreement{Outcome: "The site can call sign-in."}})

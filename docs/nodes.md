@@ -65,15 +65,16 @@ The state record in the summary comment decides, as [record.md](record.md) descr
 
 | Label | Meaning |
 |---|---|
-| `node:discuss` | The outcome is being agreed |
-| `node:plan` | A plan is being written or waits for approval |
-| `node:build` | A leaf is being built, or a parent's sub-issues are in progress |
-| `node:verify` | The node is being checked |
-| `node:review` | A leaf's pull request waits for approval or for its merge |
-| `node:urgent` | An owner or codeowner said the node is urgent |
+| `issuedog:discuss` | The outcome is being agreed |
+| `issuedog:plan` | A plan is being written or waits for approval |
+| `issuedog:build` | A leaf is being built, or a parent's sub-issues are in progress |
+| `issuedog:verify` | The node is being checked |
+| `issuedog:review` | A leaf's pull request waits for approval or for its merge |
+| `issuedog:urgent` | An owner or codeowner said the node is urgent |
 
 The daemon sets exactly one step label on an open node and removes the others.
 A label a human changes by hand is put back on the next pass.
+The daemon's labels started with `node:` before; it removes the old `node:*` step and urgent labels from a node, open or closed, on its next pass.
 
 ## Issues from v1
 

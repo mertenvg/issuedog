@@ -76,7 +76,7 @@ func TestAgainstTheFakeGitHub(t *testing.T) {
 
 	gh.SetPermission("olga", "admin")
 	is.NoErr(t, f.Assign(ctx, kid, []string{"olga"}, nil))
-	is.NoErr(t, f.Label(ctx, kid, []string{"node:build"}, []string{"node:plan"}))
+	is.NoErr(t, f.Label(ctx, kid, []string{"issuedog:build"}, []string{"issuedog:plan"}))
 	is.NoErr(t, f.Close(ctx, other, false))
 	blocked, err = f.BlockersOpen(ctx, kid)
 	is.NoErr(t, err)
@@ -86,7 +86,7 @@ func TestAgainstTheFakeGitHub(t *testing.T) {
 	is.NoErr(t, err)
 	is.Equal(t, parent, n.Parent)
 	is.Equal(t, []string{"olga"}, n.Assignees)
-	is.Equal(t, []string{"node:build"}, n.Labels)
+	is.Equal(t, []string{"issuedog:build"}, n.Labels)
 	is.True(t, n.IsNew())
 	snap, err := f.Snapshot(ctx, parent)
 	is.NoErr(t, err)

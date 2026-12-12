@@ -189,7 +189,7 @@ Each entry says what was chosen, why, and what to change to undo it.
 69. **The base-branch ruleset must not dismiss approvals on new commits** (docs/running.md).
     This repo's ruleset on `main` does today, so it needs that one change at cutover.
     With it left on, v2 still works: every clean update just needs approval again.
-70. **The `node:*` labels aren't created at startup**; GitHub creates each on first use, with its default colour.
+70. **The `issuedog:*` labels aren't created at startup**; GitHub creates each on first use, with its default colour.
 71. **One mutex guards the daemon's git work in its bare clone**, and one the usage-limit gate, since both loops use them.
 72. **Run refs (`refs/issuedog/runs/*`) in the bare clone aren't cleaned up yet.**
     They are small and local; the cleanup of decision 62 can sweep them.
@@ -392,3 +392,10 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      Every start but `--version`, `-h` and the unlisted `as-agent`, whose output is plain, logs `starting issuedog <version> from <path>, image <version>` first. The image's binary logs nothing before the exec, so the first line is the updated binary's own.
      As with decision 73, `make sandbox-test` needs Docker, which this session has none of, so its new checks were not run. The owner should run it.
      To undo: unset `ISSUEDOG_UPDATE_BIN` in the Dockerfile, and nothing is handed over.
+
+## Labels
+
+133. **The daemon's labels start with `issuedog:`, not `node:`** (#1488), so the prefix tells a reader whose labels they are.
+     The label sync removes the old `node:<step>` and `node:urgent` labels from any node that carries them, open or closed, so every open node loses them on its next pass and none needs tending by hand. `node.OldLabelPrefix` exists only for that removal; nothing ever adds an old label.
+     The repo's old `node:*` label definitions are left in its label list: the daemon only adds labels to issues and removes them, and never deletes a label definition (decision 70), so a human deletes them once no node carries them.
+     To undo: set `node.LabelPrefix` back to `node:` and drop the removal of the old labels from `node.Node.StepLabels`.

@@ -152,7 +152,7 @@ func snapshot(t *testing.T, sum Summary) *github.Snapshot {
 	is.NoErr(t, err)
 	return &github.Snapshot{
 		Number: 4, Title: "Sign in", Body: "Please add sign-in.", Author: alice, CreatedAt: t0, Parent: 2,
-		Labels: []string{"bug", "node:discuss", "node:urgent"},
+		Labels: []string{"bug", "issuedog:discuss", "issuedog:urgent"},
 		Comments: []github.Comment{
 			{ID: 1, Author: alice, Body: "First thought", CreatedAt: t0.Add(time.Minute)},
 			{ID: 2, Author: app, Body: body, CreatedAt: t0.Add(2 * time.Minute)},
@@ -187,22 +187,39 @@ func TestFromSnapshot(t *testing.T) {
 	is.False(t, ok)
 
 	add, remove := n.StepLabels()
-	is.Equal(t, []string{"node:plan"}, add)
-	is.Equal(t, []string{"node:discuss", "node:urgent"}, remove)
+	is.Equal(t, []string{"issuedog:plan"}, add)
+	is.Equal(t, []string{"issuedog:discuss", "issuedog:urgent"}, remove)
 }
 
 func TestFromSnapshotNewNodeAndBrokenSummary(t *testing.T) {
-	s := &github.Snapshot{Number: 1, Author: alice, CreatedAt: t0, Labels: []string{"node:plan"}}
+	s := &github.Snapshot{Number: 1, Author: alice, CreatedAt: t0, Labels: []string{"issuedog:plan"}}
 	n, err := FromSnapshot(s, slug)
 	is.NoErr(t, err)
 	is.True(t, n.IsNew())
 	add, remove := n.StepLabels()
 	is.Len(t, 0, add)
-	is.Equal(t, []string{"node:plan"}, remove)
+	is.Equal(t, []string{"issuedog:plan"}, remove)
 
 	s.Comments = []github.Comment{{ID: 9, Author: app, Body: "<!-- issuedog:node step=nowhere rev=1 scope=own -->"}}
 	_, err = FromSnapshot(s, slug)
 	is.Err(t, err, "comment 9")
+}
+
+func TestStepLabelsRemovesOldLabels(t *testing.T) {
+	s := snapshot(t, Summary{Agreement: agreement(), Record: Record{Step: Build, Kind: Leaf, Rev: 2, Changed: t0, Scope: ScopeOwn}})
+	s.Labels = []string{"bug", "node:build", "node:urgent"}
+	n, err := FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	add, remove := n.StepLabels()
+	is.Equal(t, []string{"issuedog:build"}, add)
+	is.Equal(t, []string{"node:build", "node:urgent"}, remove)
+
+	s.Closed = true
+	n, err = FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	add, remove = n.StepLabels()
+	is.Len(t, 0, add)
+	is.Equal(t, []string{"node:build", "node:urgent"}, remove)
 }
 
 func TestFromSnapshotTamperedSummary(t *testing.T) {
