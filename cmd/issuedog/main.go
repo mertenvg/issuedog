@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,8 +33,46 @@ import (
 	"github.com/mertenvg/issuedog/internal/workspace"
 )
 
-// version is set at build time with -ldflags "-X main.version=...".
-var version = "dev"
+// version is set at build time with -ldflags "-X main.version=...". When it
+// is empty, binaryVersion falls back on the version Go recorded.
+var version string
+
+// binaryVersion is the binary's own version: built, the -X main.version
+// value, when there is one; otherwise the module version Go recorded when it
+// built the binary from the module cache, as go install pkg@ref does;
+// otherwise "dev". Go 1.24 and later stamp a plain go build in a git checkout
+// with a pseudo-version too, but also with vcs.* settings, which a module
+// cache build lacks.
+func binaryVersion(built string, info *debug.BuildInfo, ok bool) string {
+	if built != "" {
+		return built
+	}
+	if !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
+		return "dev"
+	}
+	for _, s := range info.Settings {
+		if s.Key == "vcs.revision" {
+			return "dev"
+		}
+	}
+	return info.Main.Version
+}
+
+// imageVersion is the image's version from ISSUEDOG_IMAGE_VERSION, which the
+// Dockerfile sets, or "none" when it is unset or empty, as outside a
+// container. A repeated name takes its last value, as os/exec does.
+func imageVersion(environ []string) string {
+	value := ""
+	for _, kv := range environ {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == "ISSUEDOG_IMAGE_VERSION" {
+			value = v
+		}
+	}
+	if value == "" {
+		return "none"
+	}
+	return value
+}
 
 func main() {
 	stop := setupLogging(os.Stdout, os.Stderr)
@@ -72,7 +111,8 @@ func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 		return 2
 	}
 	if *showVersion {
-		return printOut(stdout, "issuedog "+version+"\n")
+		info, ok := debug.ReadBuildInfo()
+		return printOut(stdout, "issuedog "+binaryVersion(version, info, ok)+"\nimage "+imageVersion(environ)+"\n")
 	}
 	// Commands don't need a Claude credential, so they run before its check.
 	if fs.NArg() > 0 {

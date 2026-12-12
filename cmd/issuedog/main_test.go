@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -50,22 +51,60 @@ func runLogged(t *testing.T, args, environ []string) (int, string) {
 // TestRunPlainOutput checks that the version and help text go to stdout as
 // plain text, not through logr, which would add log metadata.
 func TestRunPlainOutput(t *testing.T) {
-	// Not parallel: it reads the process-wide logr output.
+	// Not parallel: it reads the process-wide logr output, and sets version.
+	oldVersion := version
+	version = "v1.2.3"
+	t.Cleanup(func() { version = oldVersion })
 	for _, tc := range []struct {
-		args []string
-		want string
+		args    []string
+		environ []string
+		want    string
 	}{
-		{[]string{"--version"}, "issuedog dev\n"},
-		{[]string{"-h"}, usage + "\n"},
-		{[]string{"key", "import", "-h"}, usage + "\n"},
+		{[]string{"--version"}, nil, "issuedog v1.2.3\nimage none\n"},
+		{[]string{"--version"}, []string{"ISSUEDOG_IMAGE_VERSION="}, "issuedog v1.2.3\nimage none\n"},
+		{[]string{"--version"}, []string{"HOME=/work", "ISSUEDOG_IMAGE_VERSION=v1.0.0"}, "issuedog v1.2.3\nimage v1.0.0\n"},
+		{[]string{"-h"}, nil, usage + "\n"},
+		{[]string{"key", "import", "-h"}, nil, usage + "\n"},
 	} {
 		var logs, stdout bytes.Buffer
 		stop := logtest.CaptureTo(t, &logs, logr.All)
-		code := run(tc.args, nil, nil, &stdout)
+		code := run(tc.args, tc.environ, nil, &stdout)
 		logr.Wait()
 		stop()
 		if code != 0 || stdout.String() != tc.want || logs.Len() != 0 {
-			t.Errorf("%q: exit code %d, stdout %q, logs %q; want 0, %q and no logs", tc.args, code, stdout.String(), logs.String(), tc.want)
+			t.Errorf("%q with %q: exit code %d, stdout %q, logs %q; want 0, %q and no logs", tc.args, tc.environ, code, stdout.String(), logs.String(), tc.want)
+		}
+	}
+}
+
+func TestBinaryVersion(t *testing.T) {
+	t.Parallel()
+	moduleCache := &debug.BuildInfo{Main: debug.Module{Path: "github.com/mertenvg/issuedog", Version: "v0.0.0-20261212162007-e94173f0a1b2"}}
+	vcsStamped := &debug.BuildInfo{
+		Main: debug.Module{Path: "github.com/mertenvg/issuedog", Version: "v0.0.0-20261212162007-e94173f0a1b2+dirty"},
+		Settings: []debug.BuildSetting{
+			{Key: "vcs", Value: "git"},
+			{Key: "vcs.revision", Value: "e94173f0a1b2c3d4e5f60718293a4b5c6d7e8f90"},
+		},
+	}
+	devel := &debug.BuildInfo{Main: debug.Module{Path: "github.com/mertenvg/issuedog", Version: "(devel)"}}
+	for _, tc := range []struct {
+		name  string
+		built string
+		info  *debug.BuildInfo
+		ok    bool
+		want  string
+	}{
+		{"ldflags", "x", moduleCache, true, "x"},
+		{"ldflags without build info", "x", nil, false, "x"},
+		{"module cache", "", moduleCache, true, "v0.0.0-20261212162007-e94173f0a1b2"},
+		{"tag", "", &debug.BuildInfo{Main: debug.Module{Version: "v2.1.0"}}, true, "v2.1.0"},
+		{"vcs stamped", "", vcsStamped, true, "dev"},
+		{"devel", "", devel, true, "dev"},
+		{"no build info", "", nil, false, "dev"},
+	} {
+		if got := binaryVersion(tc.built, tc.info, tc.ok); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

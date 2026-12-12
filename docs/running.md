@@ -144,6 +144,15 @@ The v1 daemon must stay stopped: v1 and v2 can't serve the same repo.
 |---|---|
 | `issuedog` | Runs the daemon |
 | `issuedog -shadow [-issues 12,15] [-config-branch name]` | Makes a shadow run |
-| `issuedog -version` | Prints the version |
+| `issuedog -version` | Prints the binary's own version and the image's |
 | `issuedog key import [-path file]` | Stores the App's key from stdin, in `app-key.pem` in the state directory unless `-path` names another file |
 | `issuedog key check [-path file]` | Checks that the stored key is usable |
+
+The binary's version is the one built in with `-X main.version`, as `make image` does, or else the version `go install` recorded, or `dev` for a plain `go build`.
+The image's is `ISSUEDOG_IMAGE_VERSION`, which the Dockerfile sets to the same value, or `none` outside a container:
+
+```
+$ issuedog -version
+issuedog v0.0.0-20261212162007-e94173f0a1b2
+image none
+```
