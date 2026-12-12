@@ -71,7 +71,10 @@ The work loop changes `stalled` only when it says `unlisted`.
    Its result lists each flow with its name, whether it passed and its screenshot's path.
    A flow that didn't pass blocks, as an unmet done-when item does, and is listed with its screenshot in the findings.
    A repo without the section gets no browser, and the verifier's prompt and result are as they are without one.
-5. A finding blocks only when it is a defect that users would commonly meet.
+5. The verifier's prompt lists the repo's attention rules ([config.md](config.md)), and its result may have an `attention` list: each changed file whose change deserves a closer look and that no rule names, with its `path`, a one-line `why`, and, when it points at one, the `line` of the file at the head.
+   These items never block; what blocks is a finding.
+   [Opening the pull request](#opening-the-pull-request) says how they become comments.
+6. A finding blocks only when it is a defect that users would commonly meet.
    A rarer edge case becomes a follow-up, as [failures.md](failures.md) describes.
 
 If a command fails, the app isn't ready, a flow fails or a finding blocks, the node moves back to Build.
@@ -110,6 +113,13 @@ The node moves to Review.
 When the leaf had an open pull request already and the pass pushed new commits, the daemon then posts one comment on it that says what they change, from the implementer's report, and names the owners and codeowners whose reviews and comments the implementer was given, each once, in the order they spoke: `Build pass 2 pushed new commits for the review by @olga and @carl: Renames the handler.`
 A pass given no review words says only what changed; the pass that opens the pull request posts no such comment.
 [merging.md](merging.md) says what the pull request looks like and how it merges.
+
+The verifier's `attention` items become review comments on the pull request, once the comments of the attention rules are written ([merging.md](merging.md)).
+An item whose path the pull request doesn't change, leaving out `.issuedog/screenshots/**`, is left out, and items that come to the same comment are one.
+Each comment reads `**Look closer:**` and the item's why, and carries the marker `<!-- issuedog:attention verifier -->`.
+It is on the item's line when the diff between the merge base and the head adds or changes that line, and on the file otherwise.
+A comment of the daemon's with that marker from an earlier pass that the new result repeats, on the same file and line, is kept; every other one is deleted.
+The verifier's result never deletes a rule's comment, and the label `pr:attention` follows all attention comments of the daemon's, the rules' and the verifier's.
 
 A step of the daemon's own can fail after the implementer's run: pushing the branch, running the verify commands, pushing the screenshots, opening the pull request, writing its screenshots comment, posting the check or posting the comment that says what the pass pushed.
 That counts as a pass that didn't pass, with a comment that says which step failed, so it ends in the same question after `loop.max_attempts` passes.

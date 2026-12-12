@@ -111,6 +111,31 @@ func (b *Bench) Changed(ctx context.Context, base, head string) ([]string, error
 	return paths, nil
 }
 
+// Lines are the line numbers of path at head that a pull request of head
+// into base adds or changes: those the -U0 diff between their merge base
+// and head adds, a changed line being one it removes and adds.
+func (b *Bench) Lines(ctx context.Context, base, head, path string) ([]int, error) {
+	b.git.Lock()
+	defer b.git.Unlock()
+	from := base
+	bases, err := b.Repo.MergeBase(ctx, base, head)
+	if err != nil {
+		return nil, err
+	}
+	if len(bases) > 0 {
+		from = bases[0]
+	}
+	added, err := b.Repo.AddedLines(ctx, from, head, []string{path})
+	if err != nil {
+		return nil, err
+	}
+	var lines []int
+	for _, a := range added {
+		lines = append(lines, a.Line)
+	}
+	return lines, nil
+}
+
 // Conflicts reports whether head no longer merges cleanly into base.
 func (b *Bench) Conflicts(ctx context.Context, base, head string) (bool, error) {
 	b.git.Lock()
