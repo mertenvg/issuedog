@@ -103,3 +103,80 @@ func TestParseRefuses(t *testing.T) {
 		is.Err(t, err, tc.want)
 	}
 }
+
+func TestParseAttention(t *testing.T) {
+	c, err := Parse(nil, own)
+	is.NoErr(t, err)
+	is.Equal(t, []AttentionRule{{Why: "the daemon's own config changes", Paths: []string{".issuedog/config.yaml"}}}, c.Attention, "the default names the config")
+
+	c, err = Parse([]byte("attention: []"), own)
+	is.NoErr(t, err)
+	is.Len(t, 0, c.Attention, "an empty list turns attention off")
+
+	c, err = Parse([]byte(`
+attention:
+  - why: the merge rules live here
+    paths: [/internal/mergequeue/, "*.sql"]
+  - why: the docs are the spec
+    paths: [docs/]
+`), own)
+	is.NoErr(t, err)
+	is.Equal(t, []AttentionRule{
+		{Why: "the merge rules live here", Paths: []string{"/internal/mergequeue/", "*.sql"}},
+		{Why: "the docs are the spec", Paths: []string{"docs/"}},
+	}, c.Attention, "a repo's list replaces the default")
+}
+
+func TestParseRefusesAttention(t *testing.T) {
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"no why":           {"attention: [{ paths: [docs/] }]", "attention[0]: why is missing"},
+		"a blank why":      {"attention: [{ why: ' ', paths: [docs/] }]", "attention[0]: why is missing"},
+		"two lines of why": {"attention: [{ why: x, paths: [a] }, { why: \"a\\nb\", paths: [docs/] }]", "attention[1]: why has more than one line"},
+		"no paths":         {"attention: [{ why: x, paths: [a] }, { why: x, paths: [b] }, { why: x }]", "attention[2]: paths is missing"},
+		"empty paths":      {"attention: [{ why: x, paths: [] }]", "attention[0]: paths is missing"},
+		"an empty path":    {"attention: [{ why: x, paths: [''] }]", "attention[0]: paths has an empty pattern"},
+		"a bad pattern":    {"attention: [{ why: x, paths: ['a/***'] }]", "attention[0]: paths has"},
+		"two patterns":     {"attention: [{ why: x, paths: ['a b'] }]", "attention[0]: paths has"},
+		"a comment":        {"attention: [{ why: x, paths: ['# a'] }]", "attention[0]: paths has"},
+		"an unknown key":   {"attention: [{ why: x, paths: [a], owner: y }]", "field owner not found"},
+	} {
+		_, err := Parse([]byte(tc.yaml), own)
+		t.Log(name)
+		is.Err(t, err, tc.want)
+	}
+}
+
+func TestAttend(t *testing.T) {
+	c, err := Parse(nil, own)
+	is.NoErr(t, err)
+	got, err := c.Attend([]string{"README.md", ".issuedog/config.yaml", "x/.issuedog/config.yaml"})
+	is.NoErr(t, err)
+	is.Equal(t, []Attended{{Path: ".issuedog/config.yaml", Why: []string{"the daemon's own config changes"}}}, got, "the default matches the config only")
+
+	c, err = Parse([]byte(`
+attention:
+  - why: docs are the spec
+    paths: [docs/, "*.md"]
+  - why: config
+    paths: [/internal/config/**]
+  - why: markdown
+    paths: ["*.md"]
+  - why: docs are the spec
+    paths: [README.md]
+`), own)
+	is.NoErr(t, err)
+	got, err = c.Attend([]string{"main.go", "internal/config/config.go", "docs/config.md", "a/docs/x.go", "README.md", "x/internal/config/y.go"})
+	is.NoErr(t, err)
+	is.Equal(t, []Attended{
+		{Path: "internal/config/config.go", Why: []string{"config"}},
+		{Path: "docs/config.md", Why: []string{"docs are the spec", "markdown"}},
+		{Path: "a/docs/x.go", Why: []string{"docs are the spec"}},
+		{Path: "README.md", Why: []string{"docs are the spec", "markdown"}},
+	}, got, "each matched path in order, with each why once")
+
+	c, err = Parse([]byte("attention: []"), own)
+	is.NoErr(t, err)
+	got, err = c.Attend([]string{".issuedog/config.yaml"})
+	is.NoErr(t, err)
+	is.Len(t, 0, got, "no rules match nothing")
+}
