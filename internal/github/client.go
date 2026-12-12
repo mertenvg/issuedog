@@ -41,7 +41,7 @@ type Client struct {
 	installation *ghinstallation.Transport
 	app          *gogithub.Client // as the App itself, for GET /app
 	clock        *githubClock
-	appID        int64 // Config.AppID, ISSUEDOG_APP_ID's (AppID)
+	appID        int64  // Config.AppID, ISSUEDOG_APP_ID's (AppID)
 	cfg          Config // New's, for ForInstallation
 }
 

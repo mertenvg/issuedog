@@ -2,8 +2,8 @@ package githubtest
 
 import (
 	"context"
-	"net/http"
 	"errors"
+	"net/http"
 	"reflect"
 	"slices"
 	"testing"
