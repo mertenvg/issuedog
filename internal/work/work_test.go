@@ -258,6 +258,42 @@ func TestBuildPassesAndOpensThePullRequest(t *testing.T) {
 	is.False(t, w.pass(), "a leaf at review is not built again")
 }
 
+// TestThePullRequestListsTheClaudeConfigurationItChanges: a pull request
+// whose change touches Claude's configuration lists those files, sorted,
+// in a line after Checks; one that touches none has no such line.
+func TestThePullRequestListsTheClaudeConfigurationItChanges(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		changed []string
+		line    string
+	}{
+		{"configuration", []string{
+			"internal/auth/login.go", "web/.claude/commands/ship.md", "CLAUDE.md", ".mcp.json",
+			"internal/auth/CLAUDE.local.md", "docs/.mcp.json", ".claude/settings.json",
+		}, "**Claude configuration:** `.claude/settings.json` · `.mcp.json` · `CLAUDE.md` · " +
+			"`internal/auth/CLAUDE.local.md` · `web/.claude/commands/ship.md`\n"},
+		{"none", []string{
+			"internal/auth/login.go", "docs/claude.md", "docs/CLAUDE.md.orig", "internal/auth/.claudeignore",
+			"internal/auth/.claude", "docs/.mcp.json",
+		}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.b.changed = c.changed
+			n := w.leaf("Add sign-in!", 0, nil)
+			w.b.builds = []any{Report{What: "Adds sign-in."}}
+			w.b.checks = []string{""}
+			w.b.verdicts = []any{Verdict{Pass: true}}
+
+			is.True(t, w.pass())
+			pr, err := w.f.PR(context.Background(), w.rec(n).PR)
+			is.NoErr(t, err)
+			is.Equal(t, "**What:** Adds sign-in.\n**Why:** Users can sign in.\n"+
+				"**Checks:** `go vet ./...` ✓ · `go test ./...` ✓ · verifier review ✓\n"+c.line+"\nCloses #1\n", pr.Body)
+		})
+	}
+}
+
 func TestFailedChecksGoToTheNextPassThenToAHuman(t *testing.T) {
 	w := newWorld(t)
 	n := w.leaf("Sign in", 0, nil)
