@@ -27,6 +27,7 @@ app:
   start: npm run dev
   url: http://127.0.0.1:3000
   ready_timeout: 2m
+repos: [mertenvg/site]
 ```
 
 | Key | Meaning | Default |
@@ -43,10 +44,16 @@ app:
 | `app.start` | The shell command that starts the repo's app in a checkout; required in an `app` section | None |
 | `app.url` | Where the app answers once it is up: an `http` or `https` URL on `127.0.0.1`, `localhost` or `::1`; required in an `app` section | None |
 | `app.ready_timeout` | How long the app may take to answer at `app.url` | `2m` |
+| `repos` | Other repos, as `owner/name`, a plan may file sub-issues into | None |
 
 The `app` section is optional.
 A repo without it has no app and is verified as before.
 A `url` on any other host is an error that names `app.url`, as a missing `start` or `url` names its key.
+
+Each entry in `repos` is exactly `owner/name`, with one slash, both sides non-empty and no spaces.
+An entry that isn't, an entry listed twice, or the daemon's own repo, as `ISSUEDOG_REPO` gives it, is an error that names `repos`.
+Case doesn't count in either comparison, as GitHub ignores it in repo names.
+Nothing reads the list yet.
 
 There are three kinds of run:
 
