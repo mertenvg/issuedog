@@ -1,4 +1,4 @@
-.PHONY: vet lint test test-log image-test sandbox-test image shadow run logs
+.PHONY: vet lint test test-log image-test sandbox-test image shadow run logs stop
 
 vet:
 	go vet ./...
@@ -54,20 +54,31 @@ sandbox-test:
 		-v "$(CURDIR)/sandbox/test.sh:/test.sh:ro" -v "$$key:/test-key.pem:ro" $(IMAGE) /test.sh; \
 	status=$$?; rm -f "$$key"; exit $$status
 
-# The three recipes below need Docker. They build and run the image for real,
+# The recipes below need Docker. They build and run the image for real,
 # against the repo that ENV_FILE names (docs/running.md, Running the image).
+#
+# NAME names the daemon, so a daemon for a second repo can run beside the
+# first on one machine: make run NAME=other. It names the container $(NAME),
+# the shadow run's container $(NAME)-shadow, and the volumes $(NAME)-state,
+# $(NAME)-work and $(NAME)-shadow-work. The default is issuedog.
 #
 # ENV_FILE holds the daemon's settings, one NAME=value per line with no
 # quotes: ISSUEDOG_REPO, ISSUEDOG_APP_ID, ISSUEDOG_INSTALLATION_ID, and one of
-# CLAUDE_CODE_OAUTH_TOKEN and ANTHROPIC_API_KEY. The default, .env, is kept
-# out of git and out of the image's build context.
+# CLAUDE_CODE_OAUTH_TOKEN and ANTHROPIC_API_KEY. The default is .env for the
+# daemon named issuedog and $(NAME).env for any other; ENV_FILE=path names
+# another file for any name. .env is kept out of git and out of the image's
+# build context; $(NAME).env isn't.
+NAME ?= issuedog
 RUN_IMAGE ?= issuedog
-ENV_FILE ?= .env
+ENV_FILE ?= $(if $(filter issuedog,$(NAME)),.env,$(NAME).env)
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 # The App's key lives in the state volume, and the clone and the runs in the
 # work volume. A shadow run has a work volume of its own, so it can run beside
 # the daemon. NET_ADMIN is for the firewall the daemon puts around its runs.
-DOCKER_RUN = docker run --cap-add NET_ADMIN --env-file $(ENV_FILE) -v issuedog-state:/state
+DOCKER_RUN = docker run --cap-add NET_ADMIN --env-file $(ENV_FILE) -v $(NAME)-state:/state
+# The file make logs writes the daemon's log to: logs/live.out for the daemon
+# named issuedog, and logs/live-$(NAME).out for any other.
+LIVE_LOG = $(if $(filter issuedog,$(NAME)),logs/live.out,logs/live-$(NAME).out)
 
 # Fails before anything is built when the settings file is missing.
 .PHONY: need-env
@@ -91,20 +102,25 @@ image:
 # CONFIG_BRANCH=name reads .issuedog/config.yaml from that branch in place of
 # the default branch, for a config that isn't merged yet.
 shadow: need-env image
-	$(DOCKER_RUN) --rm --name issuedog-shadow -v issuedog-shadow-work:/work $(RUN_IMAGE) \
+	$(DOCKER_RUN) --rm --name $(NAME)-shadow -v $(NAME)-shadow-work:/work $(RUN_IMAGE) \
 		-shadow $(if $(ISSUES),-issues $(ISSUES)) $(if $(CONFIG_BRANCH),-config-branch $(CONFIG_BRANCH))
 
 # Builds the image and starts the daemon for real, in the background, as the
-# container "issuedog". Docker starts it again if it stops with an error and
-# when Docker itself starts. A daemon that is running already is stopped
-# first and replaced. Follow it with: docker logs -f issuedog
-# Stop it with: docker stop issuedog
+# container $(NAME). Docker starts it again if it stops with an error and
+# when Docker itself starts. A daemon of that name that is running already is
+# stopped first and replaced; a daemon of another name is left alone.
+# Follow it with make logs, and stop it with make stop.
 run: need-env image
-	@if docker container inspect issuedog >/dev/null 2>&1; then \
-		echo "replacing the running issuedog container"; \
-		docker stop issuedog >/dev/null && docker rm issuedog >/dev/null; \
+	@if docker container inspect $(NAME) >/dev/null 2>&1; then \
+		echo "replacing the running $(NAME) container"; \
+		docker stop $(NAME) >/dev/null && docker rm $(NAME) >/dev/null; \
 	fi
-	$(DOCKER_RUN) -d --name issuedog --restart unless-stopped -v issuedog-work:/work $(RUN_IMAGE)
+	$(DOCKER_RUN) -d --name $(NAME) --restart unless-stopped -v $(NAME)-work:/work $(RUN_IMAGE)
 
+# Follows the daemon's log, and writes it to $(LIVE_LOG) too.
 logs:
-	docker logs -f issuedog 2>/dev/null | tee logs/live.out
+	docker logs -f $(NAME) 2>/dev/null | tee $(LIVE_LOG)
+
+# Stops the daemon. Docker doesn't start it again until make run does.
+stop:
+	docker stop $(NAME)
