@@ -201,7 +201,8 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 			if err != nil {
 				return work.Settings{}, err
 			}
-			set := work.Settings{BaseBranch: cfg.BaseBranch, Commands: cfg.Verify.Commands, MaxAttempts: int(cfg.Loop.MaxAttempts)}
+			set := work.Settings{BaseBranch: cfg.BaseBranch, Commands: cfg.Verify.Commands, MaxAttempts: int(cfg.Loop.MaxAttempts),
+				Attention: cfg.Attention}
 			if cfg.App != nil {
 				set.AppURL = cfg.App.URL
 			}
@@ -266,6 +267,7 @@ func (d *daemon) talkPass(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	d.talk.MaxAttempts = int(cfg.Loop.MaxAttempts)
+	d.talk.Repos = cfg.Repos
 	acted, talkErr := d.talk.Pass(ctx)
 	if d.shadow {
 		return acted > 0, talkErr

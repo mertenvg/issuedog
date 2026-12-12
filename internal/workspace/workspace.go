@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/mertenvg/logr/v2"
@@ -32,6 +33,9 @@ type Workspace struct {
 	Credential *syscall.Credential // agent's; nil (tests only) runs as the daemon
 
 	testEnv []string // extra git environment, for tests only
+
+	mu       sync.Mutex
+	underWay map[string]bool // the IDs in RunsDir of the checkouts and HOMEs of runs under way
 }
 
 // Dir returns the run's checkout, RunsDir/<run-id>.
@@ -55,6 +59,9 @@ type Commits struct {
 // (checkout). Start must be a full SHA, and Target one too if it's set. On
 // failure it removes whatever it created. With no files the context dir is
 // empty, as for a verify checkout: a clone of the head alone (SPEC §10.1).
+// Right before the checkout is made, it removes from RunsDir everything
+// but the checkouts and HOMEs of the runs under way (sweepRuns), and fails
+// if it can't, so nothing a run left there reaches this one.
 func (w *Workspace) Prepare(ctx context.Context, runID string, c Commits, files map[string][]byte) (err error) {
 	if !validName(runID) {
 		return fmt.Errorf("prepare run: invalid run ID %q", runID)
@@ -85,7 +92,11 @@ func (w *Workspace) Prepare(ctx context.Context, runID string, c Commits, files 
 	if err := w.WriteGitConfig(); err != nil {
 		return fmt.Errorf("prepare run %s: %w", runID, err)
 	}
+	if err := w.start(ctx, runID, true); err != nil {
+		return fmt.Errorf("prepare run %s: %w", runID, err)
+	}
 	if err := w.checkout(ctx, runID, c); err != nil {
+		w.end(runID)
 		return fmt.Errorf("prepare run %s: %w", runID, err)
 	}
 	return nil
@@ -96,23 +107,30 @@ func (w *Workspace) Prepare(ctx context.Context, runID string, c Commits, files 
 // a fresh HOME for a Claude run of any kind, so nothing an earlier run left
 // in the agent's home, or in another run's HOME, reaches them. It mustn't
 // exist yet. Cleanup removes it, and Sweep a crash's leftover, as it does
-// a run's checkout. On failure it removes whatever it created.
+// a run's checkout. Until Cleanup, it's a run's under way, which Prepare's
+// sweep of RunsDir keeps. On failure it removes whatever it created.
 func (w *Workspace) PrepareHome(ctx context.Context, runID string) error {
 	if !validName(runID) {
 		return fmt.Errorf("prepare home: invalid run ID %q", runID)
 	}
+	if err := w.start(ctx, runID, false); err != nil {
+		return fmt.Errorf("prepare home %s: %w", runID, err)
+	}
 	dir := w.Dir(runID)
 	if err := w.asAgent(ctx, nil, "mkdir", "-m", "700", "--", dir); err != nil {
+		w.end(runID)
 		return fmt.Errorf("prepare home %s: %w", runID, err)
 	}
 	if err := w.asAgent(ctx, nil, "mkdir", "-m", "700", "--", filepath.Join(dir, "tmp")); err != nil {
+		w.end(runID)
 		return errors.Join(fmt.Errorf("prepare home %s: %w", runID, err), w.removeCheckout(ctx, runID))
 	}
 	return nil
 }
 
 // Cleanup removes the checkout as agent (the daemon can't delete in agent's dir),
-// then the context dir. Missing dirs are fine.
+// then the context dir. Missing dirs are fine. Once the checkout is gone,
+// the run is no longer under way.
 func (w *Workspace) Cleanup(ctx context.Context, runID string) error {
 	if !validName(runID) {
 		return fmt.Errorf("clean up run: invalid run ID %q", runID)
@@ -120,6 +138,7 @@ func (w *Workspace) Cleanup(ctx context.Context, runID string) error {
 	if err := w.removeCheckout(ctx, runID); err != nil {
 		return fmt.Errorf("clean up run %s: %w", runID, err)
 	}
+	w.end(runID)
 	if err := os.RemoveAll(w.Context(runID)); err != nil {
 		return fmt.Errorf("clean up run %s: remove context dir: %w", runID, err)
 	}
@@ -202,6 +221,64 @@ func (w *Workspace) Sweep(ctx context.Context, keep string) error {
 			continue
 		}
 		logr.Infof("removed the leftover checkout and context dir of run %s", id)
+	}
+	return errors.Join(errs...)
+}
+
+// start marks RunsDir/<runID> as a run's under way, before it's made,
+// refusing one that already is. With sweep, it then removes everything
+// else in RunsDir (sweepRuns) under the same lock, so no run starts or
+// ends during the sweep; a failed sweep leaves the run not under way.
+func (w *Workspace) start(ctx context.Context, runID string, sweep bool) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.underWay[runID] {
+		return fmt.Errorf("run %s is already under way", runID)
+	}
+	if w.underWay == nil {
+		w.underWay = map[string]bool{}
+	}
+	w.underWay[runID] = true
+	if !sweep {
+		return nil
+	}
+	if err := w.sweepRuns(ctx); err != nil {
+		delete(w.underWay, runID)
+		return err
+	}
+	return nil
+}
+
+// end marks RunsDir/<runID> as no longer a run's under way, so the next
+// sweep removes whatever is left of it.
+func (w *Workspace) end(runID string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.underWay, runID)
+}
+
+// sweepRuns removes, as agent, every entry of RunsDir that isn't a run's
+// under way: files, symlinks and dirs, read-only and dot-named ones too,
+// such as a CLAUDE.md or a .claude dir every run would load as its parent
+// dir's. The names come from ReadDir, so none can traverse. It goes on
+// past a failed removal, and returns every failure, joined. The caller
+// holds w.mu.
+func (w *Workspace) sweepRuns(ctx context.Context) error {
+	entries, err := os.ReadDir(w.RunsDir)
+	if err != nil {
+		return fmt.Errorf("sweep %s: %w", w.RunsDir, err)
+	}
+	var errs []error
+	for _, e := range entries {
+		name := e.Name()
+		if w.underWay[name] {
+			continue
+		}
+		if err := w.removeCheckout(ctx, name); err != nil {
+			errs = append(errs, fmt.Errorf("sweep %s: %w", w.Dir(name), err))
+			continue
+		}
+		logr.Infof("removed %s from the runs dir, as no run under way holds it", w.Dir(name))
 	}
 	return errors.Join(errs...)
 }

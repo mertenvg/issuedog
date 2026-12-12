@@ -20,6 +20,7 @@ The daemon unassigns only people it assigned itself, so someone who assigns them
 - **Claude.**
   The daemon's own App account.
   Its comments are context, never input.
+  An issue the App filed here from another repo is a node that waits for adoption when the config's `repos` list names the repo it came from, and is left alone like an outsider's when it doesn't ([nodes.md](nodes.md)).
 
 Roles are read from GitHub and from the base branch on every pass, never from the thread.
 
