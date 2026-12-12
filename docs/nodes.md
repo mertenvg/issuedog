@@ -10,6 +10,9 @@ There are no fixed epic, story or task levels.
 - A sub-issue of a node is a node, whoever opened it, once the rules below let it start.
 - An issue or sub-issue opened by a collaborator, or opened by the daemon as a follow-up, is a node that waits.
   Claude discusses it, but plans nothing until an owner or a codeowner adopts it with a 👍 on the issue body.
+- An issue the daemon's App filed here from another repo, whose body ends with the hidden marker that names that repo, is a node that waits when this repo's `repos` list in [config.md](config.md) names that repo.
+  When the list doesn't name it, the issue is not a node, and the daemon leaves it alone as it does an outsider's.
+  An issue by the App whose body someone else edited since carries no marker the daemon trusts, so it is a node that waits.
 - An issue opened by anyone else is not a node, and the daemon leaves it alone.
 - A pull request is never a node.
 

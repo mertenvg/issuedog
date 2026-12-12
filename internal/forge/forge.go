@@ -32,6 +32,7 @@ type PR struct {
 	Base    string
 	Title   string
 	Body    string
+	Labels  []string
 	Open    bool
 	Merged  bool
 	// ClosedAt is when it closed or merged; zero while it is open.
@@ -61,14 +62,16 @@ type Review struct {
 }
 
 // PRComment is a comment on a pull request: on its conversation, or, with
-// Path set, on a line of its diff. At is when it was written, or for one on
-// a line, when its review was submitted if that is later.
+// Path set, on its diff: on Line of the file, or on the whole file when
+// Line is 0. At is when it was written, or for one on the diff, when its
+// review was submitted if that is later.
 type PRComment struct {
 	ID     int64
 	Author github.Author
 	Body   string
 	At     time.Time
 	Path   string
+	Line   int
 	// Edit is who last edited the comment, and when; the zero Edit means
 	// never edited.
 	Edit github.Edit
@@ -138,6 +141,13 @@ type Forge interface {
 	// as a comment deleted since it was listed, is left out.
 	Reviews(ctx context.Context, number int) ([]Review, error)
 	PRComments(ctx context.Context, number int) ([]PRComment, error)
+	// ReviewComment posts a review comment on path of pull request pr at
+	// commit sha, its head, and returns its ID: on the whole file when line
+	// is 0, else on that line of the file as the diff at sha has it.
+	// DeleteReviewComment deletes one of the App's review comments; one
+	// that is gone already is no error.
+	ReviewComment(ctx context.Context, pr int, sha, path string, line int, body string) (int64, error)
+	DeleteReviewComment(ctx context.Context, id int64) error
 	// Merge squash-merges a pull request whose head is still sha, with the
 	// pull request's title as the commit's subject. GitHub refusing it,
 	// as for a missing approval or a failing required check, is an error

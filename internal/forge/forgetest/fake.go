@@ -486,7 +486,10 @@ func (f *Fake) PR(_ context.Context, number int) (forge.PR, error) {
 	if !ok {
 		return forge.PR{}, fmt.Errorf("pull request #%d: not found", number)
 	}
-	return *pr, nil
+	// Its labels are its issue's, which Label sets.
+	got := *pr
+	got.Labels = slices.Clone(f.issues[number].Labels)
+	return got, nil
 }
 
 func (f *Fake) EditPR(_ context.Context, number int, title, body string) error {
@@ -541,8 +544,8 @@ func (f *Fake) Review(pr int, login, state, body string) int64 {
 	return f.nextID
 }
 
-// Note comments on a pull request as login, a human: on a line of path, or
-// on the conversation when path is "".
+// Note comments on a pull request as login, a human: on the file path of
+// its diff, or on the conversation when path is "".
 func (f *Fake) Note(pr int, login, path, body string) int64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -599,6 +602,54 @@ func (f *Fake) PRComments(_ context.Context, number int) ([]forge.PRComment, err
 	out = append(out, f.prNotes[number]...)
 	slices.SortStableFunc(out, func(a, b forge.PRComment) int { return a.At.Compare(b.At) })
 	return out, nil
+}
+
+// ReviewComment posts a review comment of the App's on path of a pull
+// request, on line, or on the whole file for 0. The fake keeps no diff, so
+// any path and line are taken, and sha is only logged.
+func (f *Fake) ReviewComment(_ context.Context, pr int, sha, path string, line int, body string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.prs[pr]; !ok {
+		return 0, fmt.Errorf("pull request #%d: not found", pr)
+	}
+	if err := f.write("review comment on #%d %s:%d at %s", pr, path, line, sha); err != nil {
+		return 0, err
+	}
+	f.nextID++
+	f.prNotes[pr] = append(f.prNotes[pr], forge.PRComment{ID: f.nextID, Author: f.app(), Body: body, At: f.tick(), Path: path, Line: line})
+	return f.nextID, nil
+}
+
+func (f *Fake) DeleteReviewComment(_ context.Context, id int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for pr, notes := range f.prNotes {
+		i := slices.IndexFunc(notes, func(c forge.PRComment) bool { return c.ID == id && c.Path != "" })
+		if i < 0 {
+			continue
+		}
+		if err := f.write("delete review comment %d on #%d", id, pr); err != nil {
+			return err
+		}
+		f.prNotes[pr] = slices.Delete(notes, i, i+1)
+		return nil
+	}
+	return nil
+}
+
+// AppReviewComments are the App's review comments on a pull request's
+// diff, oldest first.
+func (f *Fake) AppReviewComments(pr int) []forge.PRComment {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []forge.PRComment
+	for _, c := range f.prNotes[pr] {
+		if c.Path != "" && c.Author == f.app() {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func (f *Fake) Merge(_ context.Context, number int, sha string) error {

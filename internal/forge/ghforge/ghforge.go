@@ -3,6 +3,7 @@
 package ghforge
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -308,7 +309,7 @@ func (f *Forge) PR(ctx context.Context, number int) (forge.PR, error) {
 	if err != nil {
 		return forge.PR{}, err
 	}
-	return forge.PR{Number: p.Number, Head: p.Head, HeadSHA: p.HeadSHA, Base: p.Base, Title: p.Title, Body: p.Body,
+	return forge.PR{Number: p.Number, Head: p.Head, HeadSHA: p.HeadSHA, Base: p.Base, Title: p.Title, Body: p.Body, Labels: p.Labels,
 		Open: p.State == "open", Merged: p.Merged, ClosedAt: p.ClosedAt}, nil
 }
 
@@ -360,6 +361,9 @@ func (f *Forge) Reviews(ctx context.Context, number int) ([]forge.Review, error)
 // Only a comment whose updated_at is later than its created_at is asked
 // for its last edit, so a pull request with none edited costs no GraphQL
 // request; the others keep the zero Edit (docs/decisions.md, 107).
+//
+// A comment on a line that a later push made outdated has no line any
+// more, so it keeps its original line: only one on a whole file has Line 0.
 func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, error) {
 	submitted := map[int64]time.Time{}
 	for r, err := range f.Client.PullRequests.ListReviewsIter(ctx, f.Owner, f.Repo, number, &gogithub.ListOptions{PerPage: 100}) {
@@ -397,7 +401,11 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 		if s := submitted[c.GetPullRequestReviewID()]; s.After(at) {
 			at = s
 		}
-		out = append(out, forge.PRComment{ID: c.GetID(), Author: author(c.GetUser()), Body: c.GetBody(), At: at, Path: c.GetPath()})
+		line := 0
+		if c.GetSubjectType() != "file" {
+			line = cmp.Or(c.GetLine(), c.GetOriginalLine())
+		}
+		out = append(out, forge.PRComment{ID: c.GetID(), Author: author(c.GetUser()), Body: c.GetBody(), At: at, Path: c.GetPath(), Line: line})
 		ask(c.GetNodeID(), c.GetCreatedAt().Time, c.GetUpdatedAt().Time)
 	}
 	edits, err := f.lastEdits(ctx, number, asked)
@@ -407,6 +415,30 @@ func (f *Forge) PRComments(ctx context.Context, number int) ([]forge.PRComment, 
 	out = withEdits(out, nodes, edits, func(c *forge.PRComment, e github.Edit) { c.Edit = e })
 	slices.SortStableFunc(out, func(a, b forge.PRComment) int { return a.At.Compare(b.At) })
 	return out, nil
+}
+
+// ReviewComment posts the comment on its own, which GitHub files as a
+// submitted review of the App's in the state commented. GitHub takes a
+// comment on a whole file only with subject_type file, and one on a line
+// on the side of the diff that the head has.
+func (f *Forge) ReviewComment(ctx context.Context, pr int, sha, path string, line int, body string) (int64, error) {
+	req := gogithub.CreatePullRequestCommentRequest{Body: body, CommitID: sha, Path: path, SubjectType: new("file")}
+	if line != 0 {
+		req.Line, req.Side, req.SubjectType = &line, new("RIGHT"), nil
+	}
+	c, _, err := f.Client.PullRequests.CreateComment(ctx, f.Owner, f.Repo, pr, req)
+	if err != nil {
+		return 0, fmt.Errorf("comment on %s of %s: %w", path, f.at(pr), err)
+	}
+	return c.GetID(), nil
+}
+
+func (f *Forge) DeleteReviewComment(ctx context.Context, id int64) error {
+	resp, err := f.Client.PullRequests.DeleteComment(ctx, f.Owner, f.Repo, id)
+	if err != nil && (resp == nil || resp.StatusCode != http.StatusNotFound) {
+		return fmt.Errorf("delete review comment %d of %s/%s: %w", id, f.Owner, f.Repo, err)
+	}
+	return nil
 }
 
 // lastEdits reads the last edit of each review or comment of pull request
