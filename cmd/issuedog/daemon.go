@@ -258,6 +258,7 @@ func (d *daemon) talkPass(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	d.talk.MaxAttempts = int(cfg.Loop.MaxAttempts)
+	d.talk.Repos = cfg.Repos
 	acted, talkErr := d.talk.Pass(ctx)
 	if d.shadow {
 		return acted > 0, talkErr

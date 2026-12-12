@@ -259,3 +259,53 @@ func TestStalledMarkers(t *testing.T) {
 	n := Node{Thread: append(comments, github.Comment{ID: 4, Author: app, Body: other}), appSlug: slug}
 	is.Equal(t, []string{"olga", "carl", "bob"}, n.TamperedAsked())
 }
+
+func TestFiledMarker(t *testing.T) {
+	m, err := FiledMarker("acme/site")
+	is.NoErr(t, err)
+	is.Equal(t, "<!-- issuedog:filed from=acme/site -->", m)
+	_, err = FiledMarker("")
+	is.Err(t, err, "filed marker")
+
+	s := &github.Snapshot{Number: 1, Author: app, Body: "Outcome.\n\n" + m, CreatedAt: t0}
+	n, err := FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	from, ok := n.FiledFrom()
+	is.True(t, ok)
+	is.Equal(t, "acme/site", from)
+	_, ok = n.Born()
+	is.False(t, ok, "a filed issue is no sub-issue")
+
+	s.BodyEdit = github.Edit{By: alice, At: t0.Add(time.Minute)}
+	n, err = FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	_, ok = n.FiledFrom()
+	is.False(t, ok, "a body someone edited since isn't the daemon's word")
+
+	s.BodyEdit = github.Edit{By: app, At: t0.Add(time.Minute)}
+	n, err = FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	_, ok = n.FiledFrom()
+	is.True(t, ok, "the daemon's own edit keeps it")
+
+	s.BodyEdit = github.Edit{}
+	s.Author = alice
+	n, err = FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	_, ok = n.FiledFrom()
+	is.False(t, ok, "a human's copy of the marker is no marker")
+
+	s.Author = app
+	for _, bad := range []string{"acme", "acme/", "/site", "acme/site/x"} {
+		s.Body = "<!-- issuedog:filed from=" + bad + " -->"
+		n, err = FromSnapshot(s, slug)
+		is.NoErr(t, err)
+		_, ok = n.FiledFrom()
+		is.False(t, ok, bad)
+	}
+	s.Body = "<!-- issuedog:filed -->"
+	n, err = FromSnapshot(s, slug)
+	is.NoErr(t, err)
+	_, ok = n.FiledFrom()
+	is.False(t, ok, "no from")
+}
