@@ -55,7 +55,8 @@
                 "items": { "type": "string", "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$" }
               },
               "paths": { "type": "array", "items": { "type": "string", "pattern": "^\\S+$" } },
-              "after": { "type": "array", "items": { "type": "string" } }
+              "after": { "type": "array", "items": { "type": "string" } },
+              "repo": { "description": "Only for a sub-issue in another repo: that repo, as owner/name.", "type": "string" }
             }
           }
         }

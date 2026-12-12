@@ -416,3 +416,12 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
 137. **A split that stopped halfway finds the issue it filed by the filed marker and the title** (#1474).
      The issue is in another repo, so it is no sub-issue of the parent to be found under it. The App's issues there whose body holds the marker naming this repo are the ones this daemon filed, and the plan's titles are unique among siblings; a person's issue with the same title, or one filed from another repo, isn't taken.
      To undo: drop the lookup in `file` in `internal/converse/write.go`, and a halfway split files again.
+138. **The repo a plan names for a sub-issue is checked in the conversation loop, not in `interpret.Decision.Check`** (#1475).
+     `Check` holds what a decision says on its own: `repo` is `owner/name`, and a sub-issue in another repo has no `paths` and no `after`; failing it runs the turn again, as Claude made a mistake.
+     Whether the daemon may file in that repo depends on the config, on the node's body and on where the App is installed, none of which a run of Claude can fix by trying again; so the loop refuses the plan, keeps the agreement, says which rule failed and assigns a person, and the refusal isn't a failed run.
+     The rules are checked in this order: the daemon's own repo, the repo the node was filed from, a repo the config doesn't list, a repo the App isn't installed on; the config never lists the daemon's own repo, so the most specific reason is said first.
+     To undo: move the checks of `refuse` in `internal/converse/apply.go` into `Check`, and a refused plan counts as a failed run.
+139. **A plan that names a sub-issue in another repo always asks for a person's approval** (#1475).
+     The issue is filed in the plan's words in a repo people outside this one may read, and can't be taken back once filed; a parent's approval covered a sub-issue's purpose, not those words.
+     So `propose` sets `scope=own` on such a plan, even under an approved parent, and an outcome check doesn't carry the parent's approval over to it.
+     To undo: drop `external` from the two conditions in `propose` in `internal/converse/apply.go`.

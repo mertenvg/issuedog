@@ -109,6 +109,10 @@ A wrong `approve` starts work nobody agreed to, so when in doubt it is never `ap
 - `pr_title`: for a leaf, the pull request's title: `feat:`, `fix:` or `chore:`, then a short sentence.
 - `children`: for a parent, the sub-issues in the order they should merge.
   Each has a `title`, an `outcome`, a `done_when` list, `paths`, and `after`: the titles of the siblings that must merge first.
+  A sub-issue whose work belongs in another repo carries `repo`, that repo as `owner/name`, with a `title`, an `outcome` and a `done_when` list only: no `paths` and no `after`.
+  It is filed in that repo as an issue its own owners take on, with exactly that text, so write it for people who can't see this repo.
+  A sibling in this repo may name it in `after`.
+  The daemon only files in the repos its config lists, never in this repo or the repo this node was filed from, and a person approves such a plan before anything is filed.
 
 Write plainly, for a reader in a hurry.
 
