@@ -52,6 +52,7 @@ The daemon stops with an error when a step fails:
 4. It reads `.issuedog/config.yaml` from the default branch, and CODEOWNERS from the base branch.
 5. It checks the rules on `issuedog/*` branches.
 6. It removes what a crashed run left behind.
+   The same sweep of the runs dir runs before each run as well, and keeps only the checkout and HOME of the runs under way ([config.md](config.md#claudes-configuration)).
 7. It starts the firewall and the egress proxy, which allows the hosts in `network.allow`.
 
 Then it runs two loops until it gets SIGINT or SIGTERM:
