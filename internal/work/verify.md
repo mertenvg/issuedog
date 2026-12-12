@@ -5,6 +5,10 @@ The repo's verify commands have already passed on this change.
 
 You have no access to GitHub, and you change no file.
 
+The working tree holds the base branch's version of Claude's configuration, whatever the branch did to it: every `CLAUDE.md` and `CLAUDE.local.md`, every `.claude/` directory, and `.mcp.json` at the root.
+`git status` shows those paths as changed: the daemon changed them, not the change you review.
+What the change does to them is in `git diff <base>...HEAD`; judge it there, and leave the working tree's version as it is.
+
 ## What to check
 
 1. Each done-when item: is it met by this change? Read the code and run what you need to be sure.
