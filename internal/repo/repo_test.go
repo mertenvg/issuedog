@@ -811,3 +811,113 @@ func TestOwnRefsRefuse(t *testing.T) {
 		t.Errorf("refs after the refusals =\n%s\nwant\n%s", got, want)
 	}
 }
+
+// empty commits nothing to the remote's work tree's HEAD with subject, and
+// pushes main. It returns the new commit's SHA.
+func (r *remote) empty(subject string) string {
+	r.t.Helper()
+	run(r.t, r.work, "commit", "--quiet", "--allow-empty", "-m", subject)
+	run(r.t, r.work, "push", "--quiet", r.url, "main")
+	return run(r.t, r.work, "rev-parse", "HEAD")
+}
+
+// TestSyncTags brings the remote's v* tags, lightweight and annotated, into
+// the bare repo and leaves its other tags behind. A v* tag deleted on the
+// remote goes from the bare repo on the next Sync.
+func TestSyncTags(t *testing.T) {
+	t.Parallel()
+	rem, r := synced(t)
+	ctx := context.Background()
+	main := run(t, rem.work, "rev-parse", "HEAD")
+	run(t, rem.work, "tag", "v0.1.0")
+	run(t, rem.work, "tag", "--annotate", "-m", "v0.2.0", "v0.2.0")
+	run(t, rem.work, "tag", "release-1")
+	run(t, rem.work, "tag", "--annotate", "-m", "x", "other")
+	run(t, rem.work, "push", "--quiet", rem.url, "--tags")
+	if err := r.Sync(ctx, fakeToken); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	annotated := run(t, rem.work, "rev-parse", "v0.2.0")
+	want := main + " refs/heads/main\n" + main + " refs/tags/v0.1.0\n" + annotated + " refs/tags/v0.2.0"
+	if got := refs(t, r); got != want {
+		t.Errorf("refs after the sync =\n%s\nwant\n%s", got, want)
+	}
+
+	run(t, rem.work, "push", "--quiet", rem.url, ":refs/tags/v0.1.0")
+	if err := r.Sync(ctx, fakeToken); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	want = main + " refs/heads/main\n" + annotated + " refs/tags/v0.2.0"
+	if got := refs(t, r); got != want {
+		t.Errorf("refs after the remote dropped v0.1.0 =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestTagsAndSubjects reads the v* tags in a commit's history, an annotated
+// one peeled to its commit, and not a tag on a commit off that history, nor
+// one whose name doesn't start v. Subjects reads the commits between two
+// commits, or all of a commit's history.
+func TestTagsAndSubjects(t *testing.T) {
+	t.Parallel()
+	rem, r := synced(t)
+	ctx := context.Background()
+	first := run(t, rem.work, "rev-parse", "HEAD")
+	run(t, rem.work, "tag", "v0.1.0")
+	tagged := rem.empty("fix: mend it")
+	run(t, rem.work, "tag", "--annotate", "-m", "v0.2.0", "v0.2.0")
+	run(t, rem.work, "tag", "stable")
+	rem.empty("chore: tidy")
+	tip := rem.empty("feat: add it")
+	run(t, rem.work, "checkout", "--quiet", "--detach", first)
+	side := rem.commitOnly("side.txt", "side\n")
+	run(t, rem.work, "tag", "v9.0.0")
+	run(t, rem.work, "push", "--quiet", rem.url, "--tags")
+	if err := r.Sync(ctx, fakeToken); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+
+	tags := func(commit string) []Tag {
+		t.Helper()
+		got, err := r.Tags(ctx, commit)
+		if err != nil {
+			t.Fatalf("Tags(%s): %v", commit, err)
+		}
+		slices.SortFunc(got, func(a, b Tag) int { return strings.Compare(a.Name, b.Name) })
+		return got
+	}
+	if got, want := tags(tip), []Tag{{"v0.1.0", first}, {"v0.2.0", tagged}}; !slices.Equal(got, want) {
+		t.Errorf("Tags(tip) = %v, want %v", got, want)
+	}
+	if got, want := tags(tagged), []Tag{{"v0.1.0", first}, {"v0.2.0", tagged}}; !slices.Equal(got, want) {
+		t.Errorf("Tags(tagged) = %v, want %v", got, want)
+	}
+	if got, want := tags(side), []Tag{{"v0.1.0", first}, {"v9.0.0", side}}; !slices.Equal(got, want) {
+		t.Errorf("Tags(side) = %v, want %v", got, want)
+	}
+
+	for _, tt := range []struct {
+		from, to string
+		want     []string
+	}{
+		{tagged, tip, []string{"feat: add it", "chore: tidy"}},
+		{"", tip, []string{"feat: add it", "chore: tidy", "fix: mend it", "add README.md"}},
+		{tip, tip, nil},
+		{side, tip, []string{"feat: add it", "chore: tidy", "fix: mend it"}},
+	} {
+		if got, err := r.Subjects(ctx, tt.from, tt.to); err != nil || !slices.Equal(got, tt.want) {
+			t.Errorf("Subjects(%q, %s) = %q, %v; want %q", tt.from, tt.to, got, err, tt.want)
+		}
+	}
+
+	for _, bad := range []string{"main", tip[:12], "--all", ""} {
+		if got, err := r.Tags(ctx, bad); err == nil {
+			t.Errorf("Tags(%q) = %v, want an error", bad, got)
+		}
+		if got, err := r.Subjects(ctx, bad, tip); bad != "" && err == nil {
+			t.Errorf("Subjects(%q, tip) = %q, want an error", bad, got)
+		}
+		if got, err := r.Subjects(ctx, tagged, bad); err == nil {
+			t.Errorf("Subjects(tagged, %q) = %q, want an error", bad, got)
+		}
+	}
+}
