@@ -106,6 +106,9 @@ type Loop struct {
 	Settings func(ctx context.Context) (Settings, error)
 	Locks    *nodelock.Locks
 	AppSlug  string
+	// Others reaches the repos beside this one, where the issues filed for
+	// a parent's sub-issues in other repos are read.
+	Others forge.Repos
 	// NewID names a run; each call must give a new name.
 	NewID func() string
 
@@ -197,7 +200,12 @@ func (l *Loop) pass(ctx context.Context, t *tally) (bool, bool, error) {
 		}
 		return cmp.Or(ra.Changed.Compare(rb.Changed), cmp.Compare(a.Number, b.Number))
 	})
+	states := map[string]filedState{}
 	for _, n := range cands {
+		if l.afterFiled(ctx, n, nodes, states) {
+			t.Blocked++
+			continue
+		}
 		blocked, err := l.Forge.BlockersOpen(ctx, n.Number)
 		if err != nil {
 			return false, acted, fmt.Errorf("work pass: #%d: %w", n.Number, err)
@@ -212,6 +220,67 @@ func (l *Loop) pass(ctx context.Context, t *tally) (bool, bool, error) {
 		}
 	}
 	return false, acted, nil
+}
+
+// filedState is what a pass read of an issue filed in another repo.
+type filedState struct {
+	state forge.IssueState
+	err   error
+}
+
+// afterFiled reports whether a leaf's parent's plan puts it after a
+// sub-issue in another repo whose filed issue isn't closed as completed.
+// One not filed yet holds the leaf too, and so does one whose state can't
+// be read, which is logged (docs/work.md, Which leaf is next). Each filed
+// issue is read once per pass, through states.
+func (l *Loop) afterFiled(ctx context.Context, n *node.Node, nodes map[int]*node.Node, states map[string]filedState) bool {
+	p, ok := nodes[n.Parent]
+	if !ok || p.IsNew() {
+		return false
+	}
+	kids := p.Summary.Agreement.Children
+	i := slices.IndexFunc(kids, func(c node.Child) bool { return c.Number == n.Number })
+	if i < 0 {
+		return false
+	}
+	for _, dep := range kids[i].After {
+		j := slices.IndexFunc(kids, func(c node.Child) bool {
+			return c.Repo != "" && strings.TrimSpace(c.Title) == strings.TrimSpace(dep)
+		})
+		if j < 0 {
+			continue
+		}
+		ref := kids[j].Filed
+		if ref == "" {
+			return true
+		}
+		got, ok := states[ref]
+		if !ok {
+			got = l.readFiled(ctx, ref)
+			states[ref] = got
+		}
+		if got.err != nil {
+			logr.Errorf("work pass: #%d waits on %s, whose state can't be read: %v", n.Number, ref, got.err)
+			return true
+		}
+		if got.state != forge.StateCompleted {
+			return true
+		}
+	}
+	return false
+}
+
+// readFiled reads the state of the issue filed in another repo as ref.
+func (l *Loop) readFiled(ctx context.Context, ref string) filedState {
+	repo, number, ok := node.ParseFiled(ref)
+	switch {
+	case !ok:
+		return filedState{err: fmt.Errorf("%q isn't owner/name#N", ref)}
+	case l.Others == nil:
+		return filedState{err: errors.New("the loop can't reach another repo")}
+	}
+	state, err := l.Others.State(ctx, repo, number)
+	return filedState{state: state, err: err}
 }
 
 // held runs one job on a node under its build lock, which a stop can

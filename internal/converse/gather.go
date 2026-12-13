@@ -2,9 +2,12 @@ package converse
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/mertenvg/logr/v2"
 
 	"github.com/mertenvg/issuedog/internal/authority"
 	"github.com/mertenvg/issuedog/internal/forge"
@@ -136,10 +139,16 @@ func (p *pass) gather(ctx context.Context, n *node.Node) ([]interpret.Said, erro
 
 // childrenDone reports whether a parent's sub-issues are all closed, so its
 // outcome can be checked. A sub-issue that still waits for adoption doesn't
-// hold the parent up (docs/failures.md, Follow-ups).
+// hold the parent up (docs/failures.md, Follow-ups). One in another repo is
+// done only once its filed issue is closed as completed; a read of its state
+// that fails is logged and holds the check for the pass.
 func (p *pass) childrenDone(ctx context.Context, n *node.Node) (bool, error) {
+	var external []node.Child
 	for _, c := range n.Summary.Agreement.Children {
-		if c.Number == 0 {
+		switch {
+		case c.Repo != "":
+			external = append(external, c)
+		case c.Number == 0:
 			return false, nil
 		}
 	}
@@ -158,7 +167,32 @@ func (p *pass) childrenDone(ctx context.Context, n *node.Node) (bool, error) {
 		}
 		return false, nil
 	}
-	return closed > 0, nil
+	for _, c := range external {
+		if c.Filed == "" {
+			return false, nil
+		}
+		state, err := p.filedState(ctx, c.Filed)
+		if err != nil {
+			logr.Errorf("conversation pass: #%d: its outcome check waits on %s, whose state can't be read: %v", n.Number, c.Filed, err)
+			return false, nil
+		}
+		if state != forge.StateCompleted {
+			return false, nil
+		}
+	}
+	return closed > 0 || len(external) > 0, nil
+}
+
+// filedState reads the state of the issue filed in another repo as ref.
+func (p *pass) filedState(ctx context.Context, ref string) (forge.IssueState, error) {
+	repo, number, ok := node.ParseFiled(ref)
+	switch {
+	case !ok:
+		return "", fmt.Errorf("%q isn't owner/name#N", ref)
+	case p.Others == nil:
+		return "", errors.New("the loop can't reach another repo")
+	}
+	return p.Others.State(ctx, repo, number)
 }
 
 // pullRequest adds what happened on a leaf's pull request: each review that

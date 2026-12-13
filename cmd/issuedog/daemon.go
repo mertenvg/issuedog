@@ -202,7 +202,7 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 			return cfg.Attention, nil
 		}}
 	var runs atomic.Int64
-	d.work = &work.Loop{Forge: f, Bench: d.bench, AppSlug: slug, Locks: locks,
+	d.work = &work.Loop{Forge: f, Bench: d.bench, AppSlug: slug, Locks: locks, Others: d.repos,
 		Roles: func(ctx context.Context) (work.Roles, error) { return d.roster(ctx) },
 		Settings: func(ctx context.Context) (work.Settings, error) {
 			cfg, err := d.config(ctx)

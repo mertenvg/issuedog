@@ -8,6 +8,7 @@ import (
 
 	"github.com/mertenvg/logr/v2"
 
+	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/forge/forgetest"
 	"github.com/mertenvg/issuedog/internal/forge/shadow"
 	"github.com/mertenvg/issuedog/internal/interpret"
@@ -279,4 +280,37 @@ func TestAnOutcomeCheckNamingAnotherRepoNeedsApproval(t *testing.T) {
 	is.False(t, r.IsApproved(), "the approval isn't carried over")
 	is.Contains(t, w.last(n), "Revision 3 of the plan")
 	is.Len(t, 0, repos.Log)
+}
+
+func TestAnOutcomeCheckWaitsOnAFiledIssue(t *testing.T) {
+	w, repos := newExternalWorld(t)
+	n := w.externalSplit()
+	w.script(2, interpret.Decision{Decision: interpret.Build, Agreement: leafPlan()})
+	w.settle()
+	is.Equal(t, "acme/lib#1", w.node(n).Summary.Agreement.Children[0].Filed)
+	w.f.SetClosed(2, true)
+	turns := len(w.claude.turns)
+
+	// Every local sub-issue is closed, but the filed issue isn't done: no
+	// turn is asked for, which the script would fail.
+	w.settle()
+	repos.SetState("acme/lib", 1, forge.StateNotPlanned)
+	w.settle()
+	// One whose state can't be read holds the check too, and is logged.
+	w.loop.Others = forgetest.NewRepos(slug)
+	stop := logtest.Capture(t, logr.All)
+	w.settle()
+	is.Contains(t, stop(), "its outcome check waits on acme/lib#1, whose state can't be read")
+	is.Len(t, turns, w.claude.turns)
+	is.Equal(t, node.Build, w.rec(n).Step)
+
+	w.loop.Others = repos
+	repos.SetState("acme/lib", 1, forge.StateCompleted)
+	w.script(n, func(turn interpret.Turn) interpret.Decision {
+		is.Equal(t, interpret.CheckOutcome, turn.Task)
+		return interpret.Decision{Decision: interpret.Met}
+	})
+	w.settle()
+	is.True(t, w.f.Issue(n).Closed)
+	is.Contains(t, w.last(n), "every done-when item holds")
 }

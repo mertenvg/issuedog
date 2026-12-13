@@ -191,7 +191,7 @@ work loop: idle; open nodes: 7, waiting on a person: 4, leaves blocked by an ope
 
 - **open nodes** are the open issues that have a summary, so not the new ones;
 - **waiting on a person** are those whose plan is neither approved nor covered by its parent's plan, those with people assigned, those waiting to be adopted, the stopped ones, and the leaves at review whose pull request waits on approval;
-- **leaves blocked by an open issue** are leaves that are ready but for their blockers;
+- **leaves blocked by an open issue** are leaves that are ready but for their blockers, or for a sub-issue in another repo that their parent's plan puts them after and whose filed issue isn't closed as completed;
 - **parents waiting on their sub-issues** are parents with an open sub-issue that don't wait on a person.
 
 A node counts under one of the last three at most; the rest of the open nodes wait on the conversation loop or the merge queue.
