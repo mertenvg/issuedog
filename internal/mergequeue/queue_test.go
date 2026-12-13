@@ -13,6 +13,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/is"
 	"github.com/mertenvg/issuedog/internal/node"
 	"github.com/mertenvg/issuedog/internal/nodelock"
+	"github.com/mertenvg/issuedog/internal/release"
 	"github.com/mertenvg/issuedog/internal/work"
 )
 
@@ -79,25 +80,51 @@ type world struct {
 	g     *git
 	q     *Queue
 	rules []config.AttentionRule // the config's attention rules
+	tags  string                 // the config's tags
+	next  versions
+}
+
+// versions stands in for the version computation: the version for a
+// commit, or none for a commit it hasn't got.
+type versions map[string]release.Version
+
+func (v versions) Next(_ context.Context, commit string) (release.Version, bool, error) {
+	ver, ok := v[commit]
+	return ver, ok, nil
 }
 
 func newWorld(t *testing.T) *world {
-	w := &world{t: t, rules: []config.AttentionRule{{Why: config.DefaultAttentionWhy, Paths: []string{config.Path}}}, f: forgetest.New(slug), g: &git{tips: map[string]string{"main": "m1"}, changed: map[string][]string{}, conflicts: map[string][]string{}}}
+	w := &world{t: t, rules: []config.AttentionRule{{Why: config.DefaultAttentionWhy, Paths: []string{config.Path}}}, f: forgetest.New(slug), g: &git{tips: map[string]string{"main": "m1"}, changed: map[string][]string{}, conflicts: map[string][]string{}},
+		next: versions{}}
 	w.q = &Queue{
 		Forge: w.f, Git: w.g, Locks: &nodelock.Locks{}, AppSlug: slug,
 		Roles:      func(context.Context) (Roles, error) { return people{}, nil },
 		BaseBranch: func(context.Context) (string, error) { return "main", nil },
 		Attention:  func(context.Context) ([]config.AttentionRule, error) { return w.rules, nil },
+		Tags:       func(context.Context) (string, error) { return w.tags, nil },
+		Tagger:     &release.Tagger{Forge: w.f, Git: w.g, Next: w.next},
 	}
 	return w
 }
 
-// leaf files a leaf at Review with an open pull request whose head is
+// leaf files a root leaf at Review with an open pull request whose head is
 // "m1+<name>", already checked, touching paths.
 func (w *world) leaf(name string, urgent bool, paths ...string) (issue, pr int) {
 	w.t.Helper()
+	return w.review(w.f.Open("olga", name, "body"), name, urgent, paths...)
+}
+
+// subLeaf files a leaf as leaf does, as a sub-issue of a new root.
+func (w *world) subLeaf(name string, paths ...string) (issue, pr int) {
+	w.t.Helper()
+	root := w.f.Open("olga", "root of "+name, "body")
+	return w.review(w.f.OpenUnder(root, "olga", name, "body"), name, false, paths...)
+}
+
+// review puts issue at Review as a leaf, as leaf describes.
+func (w *world) review(issue int, name string, urgent bool, paths ...string) (int, int) {
+	w.t.Helper()
 	ctx := context.Background()
-	issue = w.f.Open("olga", name, "body")
 	branch, head := "issuedog/"+name, "m1+"+name
 	w.g.tips[branch], w.g.changed[name] = head, paths
 	pr, err := w.f.OpenPR(ctx, branch, "main", "feat: "+name, "Closes")
@@ -550,4 +577,92 @@ func TestABuildHoldingTheLeafWritesItsOwnAttention(t *testing.T) {
 	w.q.Locks.Unlock(n)
 	is.False(t, w.pass())
 	is.Equal(t, []string{configLook}, w.onFiles(pr))
+}
+
+// A root leaf's merge, with tags: semver, tags main's tip and says so once
+// on the leaf; whoever merged the pull request.
+func TestARootLeafsMergeTagsTheBaseBranch(t *testing.T) {
+	w := newWorld(t)
+	w.tags = config.TagsSemver
+	w.next["m1"] = release.Version{Minor: 1}
+	n, pr := w.leaf("a", false, "a.go")
+	w.f.Review(pr, "olga", forge.Approved, "")
+	is.True(t, w.pass())
+	is.True(t, w.f.Issue(n).Closed)
+	is.Equal(t, []forgetest.Tag{{Name: "v0.1.0", SHA: "m1"}}, w.f.Tags)
+	notes := w.f.AppComments(n)
+	is.Len(t, 2, notes, "the summary and one comment")
+	is.Equal(t, "I tagged `main` at m1 as `v0.1.0`.", notes[1])
+	is.Len(t, 0, w.f.AppComments(pr), "said on the leaf, not on the pull request")
+
+	// One a person merged is tagged the same way.
+	w.g.tips["main"] = "m2"
+	w.next["m2"] = release.Version{Minor: 1, Patch: 1}
+	m, pr2 := w.leaf("b", false, "b.go")
+	w.f.SetPR(pr2, func(p *forge.PR) { p.Open, p.Merged = false, true })
+	is.False(t, w.pass())
+	is.True(t, w.f.Issue(m).Closed)
+	is.Equal(t, []forgetest.Tag{{Name: "v0.1.0", SHA: "m1"}, {Name: "v0.1.1", SHA: "m2"}}, w.f.Tags)
+	is.Equal(t, "I tagged `main` at m2 as `v0.1.1`.", w.f.AppComments(m)[1])
+}
+
+// noTag merges a leaf in w and checks that its merge made no tag and no
+// comment.
+func noTag(t *testing.T, w *world, n, pr int) {
+	t.Helper()
+	w.f.Review(pr, "olga", forge.Approved, "")
+	is.True(t, w.pass())
+	is.True(t, w.f.Issue(n).Closed)
+	is.Len(t, 0, w.f.Tags)
+	is.Len(t, 1, w.f.AppComments(n), "the summary alone")
+	is.NotContains(t, strings.Join(w.f.Log, "\n"), "tag ")
+}
+
+func TestASubIssuesMergeTagsNothing(t *testing.T) {
+	w := newWorld(t)
+	w.tags = config.TagsSemver
+	w.next["m1"] = release.Version{Minor: 1}
+	n, pr := w.subLeaf("a", "a.go")
+	noTag(t, w, n, pr)
+}
+
+func TestARepoWithoutTagsIsTaggedNever(t *testing.T) {
+	w := newWorld(t)
+	w.next["m1"] = release.Version{Minor: 1}
+	n, pr := w.leaf("a", false, "a.go")
+	noTag(t, w, n, pr)
+}
+
+// A tip that needs no tag, as one with a v* tag on it already, gets none.
+func TestATaggedTipGetsNoTag(t *testing.T) {
+	w := newWorld(t)
+	w.tags = config.TagsSemver
+	n, pr := w.leaf("a", false, "a.go")
+	noTag(t, w, n, pr)
+}
+
+func TestAFailedTagLeavesTheCloseInPlace(t *testing.T) {
+	w := newWorld(t)
+	w.tags = config.TagsSemver
+	w.next["m1"] = release.Version{Minor: 1}
+	w.f.Fail = func(write string) error {
+		if strings.HasPrefix(write, "tag ") {
+			return errors.New("GitHub is down")
+		}
+		return nil
+	}
+	n, pr := w.leaf("a", false, "a.go")
+	w.f.Review(pr, "olga", forge.Approved, "")
+	is.True(t, w.pass())
+	is.True(t, w.pr(pr).Merged)
+	is.True(t, w.f.Issue(n).Closed)
+	is.False(t, w.f.Issue(n).NotPlanned)
+	is.Equal(t, []string{"issuedog/a"}, w.f.Deleted)
+	is.Len(t, 0, w.f.Tags)
+	notes := w.f.AppComments(n)
+	is.Len(t, 2, notes, "the summary and one comment")
+	is.Contains(t, notes[1], "I couldn't tag `main` with its next version after this merge")
+	is.Contains(t, notes[1], "GitHub is down")
+	is.False(t, w.pass())
+	is.Len(t, 2, w.f.AppComments(n), "said once")
 }

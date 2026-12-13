@@ -22,6 +22,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/mergequeue"
 	"github.com/mertenvg/issuedog/internal/nodelock"
+	"github.com/mertenvg/issuedog/internal/release"
 	"github.com/mertenvg/issuedog/internal/repo"
 	"github.com/mertenvg/issuedog/internal/verify"
 	"github.com/mertenvg/issuedog/internal/work"
@@ -186,7 +187,15 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 		Others: d.repos, Own: d.own,
 		Roles: func(ctx context.Context) (converse.Roles, error) { return d.roster(ctx) }}
 	d.queue = &mergequeue.Queue{Forge: f, Git: d.bench, AppSlug: slug, Locks: locks,
-		Roles: func(ctx context.Context) (mergequeue.Roles, error) { return d.roster(ctx) },
+		Tagger: &release.Tagger{Forge: f, Git: d.bench, Next: release.Versions{History: d.clone}},
+		Roles:  func(ctx context.Context) (mergequeue.Roles, error) { return d.roster(ctx) },
+		Tags: func(ctx context.Context) (string, error) {
+			cfg, err := d.config(ctx)
+			if err != nil {
+				return "", err
+			}
+			return cfg.Tags, nil
+		},
 		BaseBranch: func(ctx context.Context) (string, error) {
 			cfg, err := d.config(ctx)
 			if err != nil {

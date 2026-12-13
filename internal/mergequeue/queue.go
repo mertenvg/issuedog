@@ -60,8 +60,21 @@ type Queue struct {
 	BaseBranch func(ctx context.Context) (string, error)
 	// Attention reads the attention rules from the config.
 	Attention func(ctx context.Context) ([]config.AttentionRule, error)
-	Locks     *nodelock.Locks
-	AppSlug   string
+	// Tags reads tags from the config.
+	Tags func(ctx context.Context) (string, error)
+	// Tagger tags the base branch when a root leaf's pull request merges;
+	// nil tags nothing.
+	Tagger  Tagger
+	Locks   *nodelock.Locks
+	AppSlug string
+}
+
+// Tagger tags the base branch's tip with its next version and says so on
+// the root's thread; release.Tagger is one. It returns the tag's name, or ""
+// when the tip needs none, and the name of a tag it created even when the
+// comment after it fails.
+type Tagger interface {
+	Tag(ctx context.Context, root int, baseBranch string) (string, error)
 }
 
 // cand is a leaf whose pull request is approved and whose approval covers
@@ -498,7 +511,11 @@ func (q *Queue) merge(ctx context.Context, c *cand) (bool, error) {
 		return false, err
 	}
 	logr.Infof("merged #%d for #%d", c.pr.Number, c.n.Number)
-	return true, q.finishLocked(ctx, c.n, c.pr)
+	if err := q.finishLocked(ctx, c.n, c.pr); err != nil {
+		return true, err
+	}
+	q.tag(ctx, c.n)
+	return true, nil
 }
 
 // finish closes a leaf whose pull request merged, whoever merged it.
@@ -507,7 +524,11 @@ func (q *Queue) finish(ctx context.Context, n *node.Node, pr forge.PR) error {
 		return nil
 	}
 	defer q.Locks.Unlock(n.Number)
-	return q.finishLocked(ctx, n, pr)
+	if err := q.finishLocked(ctx, n, pr); err != nil {
+		return err
+	}
+	q.tag(ctx, n)
+	return nil
 }
 
 // finishLocked removes the leaf's labels, closes it as done, and deletes
@@ -529,4 +550,42 @@ func (q *Queue) finishLocked(ctx context.Context, n *node.Node, pr forge.PR) err
 		return fmt.Errorf("delete %s: %w", pr.Head, err)
 	}
 	return nil
+}
+
+// tag tags the base branch after a root leaf is finished, when the config
+// says tags: semver (docs/tagging.md). A sub-issue's merge tags nothing. A
+// tag or comment that fails is logged and said on the leaf's thread, and
+// the close and the branch deletion stand.
+func (q *Queue) tag(ctx context.Context, n *node.Node) {
+	if n.Parent != 0 || q.Tagger == nil || q.Tags == nil {
+		return
+	}
+	tags, err := q.Tags(ctx)
+	if err != nil {
+		logr.Errorf("merge pass: #%d: read tags from the config: %v", n.Number, err)
+		return
+	}
+	if tags != config.TagsSemver {
+		return
+	}
+	baseBranch, err := q.BaseBranch(ctx)
+	if err != nil {
+		logr.Errorf("merge pass: #%d: read base_branch from the config: %v", n.Number, err)
+		return
+	}
+	name, err := q.Tagger.Tag(ctx, n.Number, baseBranch)
+	if err == nil {
+		if name != "" {
+			logr.Infof("tagged %s as %s for #%d", baseBranch, name, n.Number)
+		}
+		return
+	}
+	logr.Errorf("merge pass: #%d: %v", n.Number, err)
+	note := fmt.Sprintf("I couldn't tag `%s` with its next version after this merge: %v", baseBranch, err)
+	if name != "" {
+		note = fmt.Sprintf("I tagged `%s` as `%s` after this merge, but couldn't say so: %v", baseBranch, name, err)
+	}
+	if _, err := q.Forge.Comment(ctx, n.Number, github.Escape(note)); err != nil {
+		logr.Errorf("merge pass: #%d: say the failed tag: %v", n.Number, err)
+	}
 }
