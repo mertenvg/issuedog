@@ -344,22 +344,42 @@ printf '*filter\n:INPUT ACCEPT [0:0]\n:FORWARD ACCEPT [0:0]\n:OUTPUT ACCEPT [0:0
 
 # refuse <owner> <mode> <reason> puts a copy at $copy with owner and mode,
 # and checks that the image's binary refuses to start, naming the copy and
-# the reason. timeout stops a daemon that wrongly started.
+# the reason.
 refuse() {
 	rm -f "$copy"
 	install -o "$1" -g "$1" -m "$2" "$bin" "$copy"
+	refused "the daemon refuses a copy owned by $1 with mode $2" "$copy: $3"
+}
+
+# refused <name> <want> checks that the image's binary, started as issuedog,
+# stops with an error that holds want, before it serves anything. timeout
+# stops a daemon that wrongly started.
+refused() {
 	out=$(as issuedog timeout 10 "$bin" egress 2>&1)
 	status=$?
-	if [ "$status" -ne 0 ] && printf '%s' "$out" | grep -qF "$copy: $3" &&
+	if [ "$status" -ne 0 ] && printf '%s' "$out" | grep -qF "$2" &&
 		! printf '%s' "$out" | grep -q 'egress proxy listening'; then
-		pass "the daemon refuses a copy owned by $1 with mode $2"
+		pass "$1"
 	else
-		fail "the daemon refuses a copy owned by $1 with mode $2: exit status $status, got '$out'"
+		fail "$1: exit status $status, got '$out'"
 	fi
 }
 refuse issuedog 0775 "mode 0775 is group-writable"
 refuse issuedog 0757 "mode 0757 is world-writable"
 refuse agent 0755 "owned by uid 10002, not the daemon's uid 10001 or root"
+
+# A copy that passes its own checks, in a directory someone other than
+# issuedog could swap it in: one agent owns, and then one that is
+# group-writable. Each stops the daemon, naming the directory.
+rm -rf /work/go/bin
+install -d -o agent -g agent -m 0755 /work/go/bin
+install -o issuedog -g issuedog -m 0755 "$bin" "$copy"
+refused "the daemon refuses a copy in a /work/go/bin agent owns" \
+	"/work/go/bin: owned by uid 10002, not the daemon's uid 10001 or root"
+chown issuedog:issuedog /work/go/bin
+chmod 0775 /work/go
+refused "the daemon refuses a copy under a group-writable /work/go" "/work/go: mode 0775 is group-writable"
+chmod 0755 /work/go
 rm -rf /work/go "$log"
 
 # Egress (SPEC §3.1). The daemon needs GitHub during startup, before it
