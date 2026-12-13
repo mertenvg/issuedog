@@ -31,6 +31,10 @@ const (
 	Verify   = "verify"
 )
 
+// TagsSemver is the one value of tags: tag the base branch with a semantic
+// version when a root completes (docs/config.md).
+const TagsSemver = "semver"
+
 // Config is the whole file.
 type Config struct {
 	// BaseBranch is where pull requests go; "" means the repo's default
@@ -50,6 +54,15 @@ type Config struct {
 	// Repos is the repos, as owner/name, a plan may file into; nil when
 	// the file has no repos key.
 	Repos []string `yaml:"repos"`
+	// Tags is how the daemon tags the base branch when a root completes:
+	// TagsSemver, or "" for never.
+	Tags string `yaml:"tags"`
+}
+
+// TagsSemver reports whether the daemon tags the base branch with a semantic
+// version when a root completes.
+func (c *Config) TagsSemver() bool {
+	return c.Tags == TagsSemver
 }
 
 type VerifyConf struct {
@@ -242,6 +255,9 @@ func (c *Config) validate(own string) error {
 	}
 	if err := validateRepos(c.Repos, own); err != nil {
 		return err
+	}
+	if c.Tags != "" && c.Tags != TagsSemver {
+		return fmt.Errorf("tags is %q, not %s", c.Tags, TagsSemver)
 	}
 	if c.App != nil {
 		return c.App.validate()
