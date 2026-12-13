@@ -10,8 +10,12 @@ A leaf is ready when all of these hold:
 - its record says `step=build` and `kind=leaf`;
 - its current revision is approved, or covered by the approval of a parent whose plan lists it;
 - every issue it is blocked by is closed;
+- every sub-issue in another repo that its parent's plan puts it after has a filed issue closed as completed;
 - no human is assigned to it;
 - it isn't stopped.
+
+The loop reads the state of each such filed issue through the other repo's API, once per pass.
+One not filed yet holds the leaf, and so does one whose state can't be read, which is logged and doesn't fail the pass.
 
 Among the ready leaves, the loop takes an urgent one first, then the one that became ready first.
 
@@ -145,6 +149,8 @@ When another run is under way, it kills only the ended run's own process group, 
 ## Verifying a parent
 
 When all sub-issues of a parent are closed, the conversation loop moves the parent to Verify.
+A sub-issue in another repo counts only once its filed issue is closed as completed, as read through that repo's API on the pass.
+One not filed yet holds the check, and so does one whose state can't be read, which is logged.
 Claude checks in a read-only checkout of the base branch that the parent's outcome is met, item by item.
 
 - If it is met, the daemon posts the result, moves the parent through Review, and closes it.
