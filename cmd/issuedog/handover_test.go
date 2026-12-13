@@ -49,6 +49,64 @@ func TestCheckUpdateBin(t *testing.T) {
 	}
 }
 
+func TestCheckUpdateDir(t *testing.T) {
+	t.Parallel()
+	const dir, uid = "/work/go/bin", 10001
+	for _, tc := range []struct {
+		name  string
+		mode  fs.FileMode
+		owner uint32
+		want  string // "" for no error
+	}{
+		{"the daemon's 0755", fs.ModeDir | 0o755, uid, ""},
+		{"the daemon's 0700", fs.ModeDir | 0o700, uid, ""},
+		{"root's 0755", fs.ModeDir | 0o755, 0, ""},
+		{"root's sticky and world-writable", fs.ModeDir | fs.ModeSticky | 0o777, 0, ""},
+		{"sticky and group-writable", fs.ModeDir | fs.ModeSticky | 0o775, uid, ""},
+		{"agent's", fs.ModeDir | 0o755, 10002, dir + ": owned by uid 10002, not the daemon's uid 10001 or root"},
+		{"agent's and sticky", fs.ModeDir | fs.ModeSticky | 0o777, 10002, dir + ": owned by uid 10002, not the daemon's uid 10001 or root"},
+		{"group-writable", fs.ModeDir | 0o775, uid, dir + ": mode 0775 is group-writable"},
+		{"world-writable", fs.ModeDir | 0o757, 0, dir + ": mode 0757 is world-writable"},
+		{"group- and world-writable", fs.ModeDir | 0o777, uid, dir + ": mode 0777 is group- and world-writable"},
+		{"a symlink", fs.ModeSymlink | 0o777, uid, dir + ": a symlink, not a directory"},
+		{"a regular file", 0o755, uid, dir + ": not a directory"},
+	} {
+		err := checkUpdateDir(dir, tc.mode, tc.owner, uid)
+		if got := ""; err != nil {
+			got = err.Error()
+			if got != tc.want {
+				t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+			}
+		} else if tc.want != "" {
+			t.Errorf("%s: got no error, want %q", tc.name, tc.want)
+		}
+	}
+}
+
+func TestUpdateDirs(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		path, work string
+		want       []string
+	}{
+		{"/work/go/bin/issuedog", "/work", []string{"/work", "/work/go", "/work/go/bin"}},
+		{"/work/go/bin/issuedog", "/work/", []string{"/work", "/work/go", "/work/go/bin"}},
+		{"/work/issuedog", "/work", []string{"/work"}},
+		{"/srv/w/go/bin/issuedog", "/srv/w", []string{"/srv/w", "/srv/w/go", "/srv/w/go/bin"}},
+		{"/opt/bin/issuedog", "/work", []string{"/", "/opt", "/opt/bin"}},
+		{"/workspace/bin/issuedog", "/work", []string{"/", "/workspace", "/workspace/bin"}},
+		{"/work", "/work", []string{"/"}},
+		{"/issuedog", "/work", []string{"/"}},
+		{"/work/../opt/issuedog", "/work", []string{"/", "/opt"}},
+		{"/home/x/bin/issuedog", "/", []string{"/", "/home", "/home/x", "/home/x/bin"}},
+	} {
+		got, err := updateDirs(tc.path, tc.work)
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("updateDirs(%q, %q) = %q, %v; want %q", tc.path, tc.work, got, err, tc.want)
+		}
+	}
+}
+
 // fakeHandOver makes the running binary the file at running, and records
 // each exec, which fails with errExec, as a real one returns only when it
 // fails.
@@ -79,7 +137,9 @@ func writeBin(t *testing.T, path string, perm os.FileMode) {
 }
 
 func TestRunHandsOver(t *testing.T) {
-	// Not parallel: it reads the process-wide logr output.
+	// Not parallel: it reads the process-wide logr output, and run sets the
+	// paths.
+	keepPaths(t)
 	dir := t.TempDir()
 	running, update, loose, link := filepath.Join(dir, "image"), filepath.Join(dir, "update"), filepath.Join(dir, "loose"), filepath.Join(dir, "link")
 	writeBin(t, running, 0o750)
@@ -88,7 +148,24 @@ func TestRunHandsOver(t *testing.T) {
 	if err := os.Symlink(update, link); err != nil {
 		t.Fatal(err)
 	}
-	version := func(env ...string) []string { return append([]string{"ISSUEDOG_IMAGE_VERSION=v1"}, env...) }
+	// An update in a group-writable directory, and one through a symlink to
+	// a directory.
+	looseDir, linkDir := filepath.Join(dir, "loose-dir"), filepath.Join(dir, "link-dir")
+	if err := os.Mkdir(looseDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(looseDir, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	writeBin(t, filepath.Join(looseDir, "update"), 0o755)
+	if err := os.Symlink(dir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	// The walk starts at the work directory, the test's own, so it doesn't
+	// depend on the directories above it.
+	version := func(env ...string) []string {
+		return append([]string{"ISSUEDOG_IMAGE_VERSION=v1", "ISSUEDOG_WORK_DIR=" + dir}, env...)
+	}
 	for _, tc := range []struct {
 		name     string
 		environ  []string
@@ -105,6 +182,10 @@ func TestRunHandsOver(t *testing.T) {
 		{"a group-writable file", version(updateBinVar + "=" + loose), false,
 			"handing over to the updated binary that ISSUEDOG_UPDATE_BIN names: " + loose + ": mode 0775 is group-writable"},
 		{"a symlink", version(updateBinVar + "=" + link), false, link + ": a symlink, not a regular file"},
+		{"a group-writable directory", version(updateBinVar + "=" + filepath.Join(looseDir, "update")), false,
+			"handing over to the updated binary that ISSUEDOG_UPDATE_BIN names: " + looseDir + ": mode 0775 is group-writable"},
+		{"a symlinked directory", version(updateBinVar + "=" + filepath.Join(linkDir, "update")), false,
+			linkDir + ": a symlink, not a directory"},
 	} {
 		execs := fakeHandOver(t, running)
 		var logs, stdout bytes.Buffer
