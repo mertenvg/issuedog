@@ -88,3 +88,18 @@ The next merge pass then clears `stalled`, unassigns the people it assigned, and
 A pull request closed without merging is taken back the same way, and a turn decides what next.
 One merged into the other branch stays stalled, and the leaf isn't finished.
 [merging.md](merging.md) has the details.
+
+### A filed issue closed without the work
+
+A sub-issue in another repo is done only once the issue filed for it there is closed as completed ([planning.md](planning.md), A sub-issue in another repo).
+When the conversation loop finds a parent at Build, not stopped, with a filed issue that was closed as not planned, deleted, moved to another repo, or whose state can't be read, it assigns the owners and posts one comment on the parent.
+The comment names each such issue as `owner/name#N` and what happened to it: closed as not planned, can't be found, moved to `owner/other`, or couldn't be read, with the error.
+It says the local sub-issues after it stay blocked until the plan changes, and names the three ways out: revise the plan to drop the sub-issue, to file it again under a new title or in another repo, or to do the work here as a local sub-issue.
+The parent's record gets `stalled=filed`, so a later pass on the same cause posts nothing and assigns nobody, whoever is assigned by then.
+The loop then goes on with the parent's turn as usual, so its events are still answered.
+
+While the parent is stalled, the work loop holds the leaves after the filed issue, and the parent's outcome check doesn't start.
+A turn that makes a new revision of the parent's plan clears `stalled`, and unassigns the people the stall assigned who are still assigned and aren't wanted for the new revision.
+Once the new revision is at Build, the next pass reads the filed issues again against its plan, and says so again only when one is still closed without the work.
+A pass that finds none closed without the work any more, as after the issue was reopened in its repo, clears `stalled` the same way, unassigns the people the stall assigned, and leaves anyone else.
+In a shadow run the same pass logs the comment and the assignment as `shadow: would` lines and writes nothing.

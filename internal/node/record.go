@@ -112,6 +112,11 @@ type Record struct {
 // approval but isn't in its parent's plan (docs/work.md).
 const StalledUnlisted = "unlisted"
 
+// StalledFiled is Stalled for a parent at Build with an issue filed in
+// another repo for a sub-issue of its plan that was closed without the
+// work: as not planned, gone, moved or unreadable (docs/failures.md).
+const StalledFiled = "filed"
+
 // NewRecord is the record of a node at its first turn.
 func NewRecord(scope Scope, now time.Time) Record {
 	return Record{Step: Discuss, Rev: 1, Changed: now.UTC().Truncate(time.Second), Scope: scope}

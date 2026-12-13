@@ -73,6 +73,16 @@ func (r *Repos) State(ctx context.Context, repo string, number int) (forge.Issue
 	return r.Real.State(ctx, repo, number)
 }
 
+func (r *Repos) MovedTo(ctx context.Context, repo string, number int) (string, error) {
+	r.mu.Lock()
+	mine := slices.ContainsFunc(r.filed[strings.ToLower(repo)], func(f filed) bool { return f.number == number })
+	r.mu.Unlock()
+	if mine {
+		return "", nil
+	}
+	return r.Real.MovedTo(ctx, repo, number)
+}
+
 func (r *Repos) BlockBy(_ context.Context, number int, repo string, by int) error {
 	would("make #%d blocked by %s#%d", number, repo, by)
 	return nil

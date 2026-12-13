@@ -296,11 +296,12 @@ func TestAnOutcomeCheckWaitsOnAFiledIssue(t *testing.T) {
 	w.settle()
 	repos.SetState("acme/lib", 1, forge.StateNotPlanned)
 	w.settle()
-	// One whose state can't be read holds the check too, and is logged.
+	// One whose state can't be read holds the check too, and the failed
+	// read is logged.
 	w.loop.Others = forgetest.NewRepos(slug)
 	stop := logtest.Capture(t, logr.All)
 	w.settle()
-	is.Contains(t, stop(), "its outcome check waits on acme/lib#1, whose state can't be read")
+	is.Contains(t, stop(), "the state of acme/lib#1 can't be read")
 	is.Len(t, turns, w.claude.turns)
 	is.Equal(t, node.Build, w.rec(n).Step)
 

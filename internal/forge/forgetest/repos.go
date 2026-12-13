@@ -19,6 +19,9 @@ type Other struct {
 	// Author is its author's login, "<slug>[bot]" for one the App filed.
 	Author string
 	State  forge.IssueState
+	// MovedTo is the repo it was moved to, for one whose State is
+	// StateMoved (Move).
+	MovedTo string
 }
 
 // Repos is the repos beside the fake's own, in memory, for forge.Repos.
@@ -101,6 +104,15 @@ func (r *Repos) SetState(repo string, number int, state forge.IssueState) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.of(repo).issues[number-1].State = state
+}
+
+// Move moves issue number of repo to the repo to, as a human would
+// transfer it: its state reads as moved.
+func (r *Repos) Move(repo string, number int, to string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	is := r.of(repo).issues[number-1]
+	is.State, is.MovedTo = forge.StateMoved, to
 }
 
 // RefuseLinks makes repo's issues refused as blockers of the daemon's own,
@@ -192,6 +204,19 @@ func (r *Repos) State(_ context.Context, repo string, number int) (forge.IssueSt
 		return forge.StateGone, nil
 	}
 	return o.issues[number-1].State, nil
+}
+
+func (r *Repos) MovedTo(_ context.Context, repo string, number int) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o, err := r.installed(repo)
+	if err != nil {
+		return "", err
+	}
+	if number < 1 || number > len(o.issues) {
+		return "", fmt.Errorf("read %s#%d: %w", repo, number, errNoIssue)
+	}
+	return o.issues[number-1].MovedTo, nil
 }
 
 func (r *Repos) BlockBy(_ context.Context, number int, repo string, by int) error {

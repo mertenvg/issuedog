@@ -280,6 +280,10 @@ type Repos interface {
 	// State reads what became of issue number of repo. A failure to read
 	// it, other than its being gone or moved, is an error.
 	State(ctx context.Context, repo string, number int) (IssueState, error)
+	// MovedTo reads the repo, as owner/name, that issue number of repo
+	// was moved to, which State says as StateMoved. It is "" for an issue
+	// that wasn't moved.
+	MovedTo(ctx context.Context, repo string, number int) (string, error)
 	// BlockBy makes the daemon's own issue number blocked by issue by of
 	// repo. A link that exists already is no error, and one GitHub
 	// refuses is an error matching ErrBlockRefused.

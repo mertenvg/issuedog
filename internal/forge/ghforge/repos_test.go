@@ -133,6 +133,25 @@ func TestReposState(t *testing.T) {
 	is.Err(t, err, "isn't installed")
 }
 
+// MovedTo names the repo a transferred issue is in now, from the issue
+// GitHub answers with, and is empty for one that wasn't moved.
+func TestReposMovedTo(t *testing.T) {
+	ctx := context.Background()
+	gh, r := newRepos(t)
+	moved := gh.AddIssue("olga", "Moved", "")
+	stayed := gh.AddIssue("olga", "Stayed", "")
+	gh.Transfer(moved, "acme/elsewhere")
+
+	to, err := r.MovedTo(ctx, "acme/app", moved)
+	is.NoErr(t, err)
+	is.Equal(t, "acme/elsewhere", to)
+	to, err = r.MovedTo(ctx, "acme/app", stayed)
+	is.NoErr(t, err)
+	is.Equal(t, "", to)
+	_, err = r.MovedTo(ctx, "acme/other", 1)
+	is.Err(t, err, "isn't installed")
+}
+
 // BlockBy links the daemon's issue to the other repo's by the ID read
 // through that repo's installation, written through the daemon's client.
 // A link the issue has already is no error and writes nothing. A link

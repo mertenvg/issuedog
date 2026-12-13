@@ -253,6 +253,10 @@ func (p *pass) prepare(ctx context.Context, n *node.Node) (*job, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A failed stall is tried again next pass; the node's turn goes on.
+	if err := p.stallFiled(ctx, n); err != nil {
+		logr.Errorf("conversation pass: #%d: %v", n.Number, err)
+	}
 	rec := n.Summary.Record
 	for _, e := range events {
 		if len(rec.Unseen([]node.Event{e.Event})) == 1 {
