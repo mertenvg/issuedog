@@ -33,6 +33,14 @@ var ErrNotFile = errors.New("not a file")
 // alone.
 const refspec = "+refs/heads/*:refs/heads/*"
 
+// tagRefspec mirrors the remote's v* tags, which Tags reads, into
+// refs/tags, so with --prune a v* tag deleted on the remote goes from the
+// bare repo too. With --no-tags, no other tag follows.
+const tagRefspec = "+" + versionTags + "*:" + versionTags + "*"
+
+// versionTags is the prefix of the tags Sync fetches and Tags reads.
+const versionTags = "refs/tags/v"
+
 // RunsRef is the prefix of the refs FetchBundle writes, one per run:
 // refs/issuedog/runs/<run-id>.
 const RunsRef = "refs/issuedog/runs/"
@@ -69,11 +77,11 @@ func New(remote, dir string) *Repo {
 	return &Repo{remote: remote, dir: dir}
 }
 
-// Sync creates the bare repo if it's missing, then fetches every branch from
-// the remote. A first sync that fails part way leaves a repo the next Sync
-// fetches into. The token is sent as an HTTP header and is never written to
-// disk or passed in argv. A remote that redirects fails the fetch, with an
-// error that points at ISSUEDOG_REPO.
+// Sync creates the bare repo if it's missing, then fetches every branch, and
+// every v* tag, from the remote. A first sync that fails part way leaves a
+// repo the next Sync fetches into. The token is sent as an HTTP header and
+// is never written to disk or passed in argv. A remote that redirects fails
+// the fetch, with an error that points at ISSUEDOG_REPO.
 func (r *Repo) Sync(ctx context.Context, token string) error {
 	_, err := os.Stat(filepath.Join(r.dir, "HEAD"))
 	switch {
@@ -84,7 +92,7 @@ func (r *Repo) Sync(ctx context.Context, token string) error {
 	case err != nil:
 		return fmt.Errorf("stat bare repo %s: %w", r.dir, err)
 	}
-	if _, err := r.git(ctx, token, "fetch", "--quiet", "--prune", "--no-tags", "--", r.remote, refspec); err != nil {
+	if _, err := r.git(ctx, token, "fetch", "--quiet", "--prune", "--no-tags", "--", r.remote, refspec, tagRefspec); err != nil {
 		if m := redirected.FindStringSubmatch(err.Error()); m != nil {
 			return fmt.Errorf("fetch %s: the remote redirected (HTTP %s), and git doesn't follow redirects "+
 				"while it carries the token; if the repo was renamed or transferred, check ISSUEDOG_REPO: %w", r.remote, m[1], err)
@@ -164,6 +172,57 @@ func (r *Repo) HasCommit(ctx context.Context, sha string) (bool, error) {
 		return false, fmt.Errorf("has commit %s: %w", sha, err)
 	}
 	return true, nil
+}
+
+// Tag is a v* tag in the bare repo.
+type Tag struct {
+	Name   string // without refs/tags/, such as v1.2.0
+	Commit string // the commit it names, an annotated tag's peeled
+}
+
+// Tags returns the v* tags that name commit, a full SHA, or a commit in its
+// history, as of the last Sync, in no set order.
+func (r *Repo) Tags(ctx context.Context, commit string) ([]Tag, error) {
+	if !shaPattern.MatchString(commit) {
+		return nil, fmt.Errorf("tags of %q: invalid SHA", commit)
+	}
+	out, err := r.git(ctx, "", "for-each-ref", "--merged="+commit,
+		"--format=%(refname:lstrip=2) %(objectname) %(*objectname)", "--", versionTags+"*")
+	if err != nil {
+		return nil, fmt.Errorf("tags of %s: %w", commit, err)
+	}
+	var tags []Tag
+	for line := range strings.Lines(string(out)) {
+		// %(*objectname), the third field, is there only for an annotated
+		// tag, and names what the tag object does.
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			return nil, fmt.Errorf("tags of %s: unexpected line %q", commit, line)
+		}
+		tags = append(tags, Tag{Name: fields[0], Commit: fields[len(fields)-1]})
+	}
+	return tags, nil
+}
+
+// Subjects returns the subjects of the commits in to's history that aren't
+// in from's, newest first, or of every commit in to's history when from is
+// empty. from, if given, and to are full SHAs.
+func (r *Repo) Subjects(ctx context.Context, from, to string) ([]string, error) {
+	if (from != "" && !shaPattern.MatchString(from)) || !shaPattern.MatchString(to) {
+		return nil, fmt.Errorf("subjects of %q..%q: invalid SHA", from, to)
+	}
+	rev := to
+	if from != "" {
+		rev = from + ".." + to
+	}
+	out, err := r.git(ctx, "", "log", "-z", "--format=%s", "--end-of-options", rev)
+	if err != nil {
+		return nil, fmt.Errorf("subjects of %s: %w", rev, err)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), nil
 }
 
 // ReadRef returns the object ref names in the bare repo, and whether it
