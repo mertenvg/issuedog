@@ -21,6 +21,7 @@ Comments in the packages v2 kept from v1 still cite its sections as “SPEC §n�
 | [planning.md](planning.md) | Splitting a node into sub-issues or making it a leaf |
 | [work.md](work.md) | Building and verifying one leaf at a time |
 | [merging.md](merging.md) | Pull requests, approval and the merge order |
+| [tagging.md](tagging.md) | When and how the daemon tags the base branch with a version |
 | [failures.md](failures.md) | Where failures and follow-ups go |
 | [config.md](config.md) | The keys of `.issuedog/config.yaml` |
 | [running.md](running.md) | What the daemon needs, how it starts, and the GitHub setup |
