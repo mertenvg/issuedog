@@ -136,9 +136,19 @@ The new revision then needs approval when any of these holds:
 - the node is a root;
 - Claude marks the revision as a change of scope against what the parent's approved plan says;
 - one of the events behind it comes from a collaborator and isn't adopted;
-- the revision leaves a question open.
+- the revision leaves a question open;
+- the plan names a sub-issue in another repo.
 
 Otherwise the parent's approval covers it, and the node goes on without waiting for a human.
+
+A plan that names a sub-issue in another repo is filed there in its own words, so a person reads them before anything is filed.
+The node's record then gets `scope=own`, even under an approved parent.
+In a parent's outcome check, the parent's approval isn't carried over to a plan that names another repo either.
+
+Before a `split` or `build` is taken, the daemon checks each sub-issue in another repo against the rules in [planning.md](planning.md), A sub-issue in another repo.
+When one fails, the turn takes no plan: the summary keeps its agreement and revision.
+The turn's one comment says which rule failed and names the repo, and the daemon assigns the people it would assign for a question.
+The turn isn't counted as a failed run.
 
 ### Reading rules for Claude
 

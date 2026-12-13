@@ -31,6 +31,10 @@ func TestParse(t *testing.T) {
 	is.Equal(t, []string{"c12"}, d.BasedOn)
 	is.True(t, d.Urgent != nil && *d.Urgent)
 
+	d, err = Parse(result(t, `{"decision":"split","agreement":{"outcome":"o","children":[{"title":"t","outcome":"o","repo":"acme/lib"}]}}`))
+	is.NoErr(t, err)
+	is.Equal(t, "acme/lib", d.Agreement.Children[0].Repo)
+
 	for _, bad := range map[string]string{
 		"unknown decision":          `{"decision":"merge"}`,
 		"unknown field":             `{"decision":"none","extra":1}`,
@@ -67,6 +71,8 @@ func TestCheck(t *testing.T) {
 		{Decision: Build, Agreement: leaf()},
 		{Decision: Build, Agreement: leaf(), BasedOn: []string{"c1"}, Urgent: &yes},
 		{Decision: Split, Agreement: parent(node.Child{Title: "a"}, node.Child{Title: "b", After: []string{"a"}})},
+		// A local sibling may come after one in another repo.
+		{Decision: Split, Agreement: parent(node.Child{Title: "a", Repo: "acme/lib"}, node.Child{Title: "b", After: []string{"a"}})},
 	}
 	for _, d := range ok {
 		is.NoErr(t, d.Check(events), string(d.Decision))
@@ -100,6 +106,23 @@ func TestCheck(t *testing.T) {
 		"which is listed later":           {Decision: Split, Agreement: parent(node.Child{Title: "a", After: []string{"b"}}, node.Child{Title: "b"})},
 	}
 	for want, d := range bad {
+		is.Err(t, d.Check(events), want)
+	}
+
+	// A sub-issue in another repo has a title, an outcome and a done-when
+	// list only, and its repo is owner/name.
+	external := map[string]node.Child{
+		`repo "acme", which isn't owner/name`:        {Title: "x", Repo: "acme"},
+		`repo "acme/lib/x", which isn't owner/name`:  {Title: "x", Repo: "acme/lib/x"},
+		`repo "/lib", which isn't owner/name`:        {Title: "x", Repo: "/lib"},
+		`repo "acme/", which isn't owner/name`:       {Title: "x", Repo: "acme/"},
+		`repo "acme/my lib", which isn't owner/name`: {Title: "x", Repo: "acme/my lib"},
+		`repo "acme/lib\n", which isn't owner/name`:  {Title: "x", Repo: "acme/lib\n"},
+		`"x" is in another repo, so it has no paths`: {Title: "x", Repo: "acme/lib", Paths: []string{"lib/**"}},
+		`"x" is in another repo, so it comes after`:  {Title: "x", Repo: "acme/lib", After: []string{"a"}},
+	}
+	for want, c := range external {
+		d := Decision{Decision: Split, Agreement: parent(node.Child{Title: "a"}, c)}
 		is.Err(t, d.Check(events), want)
 	}
 }

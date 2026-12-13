@@ -79,7 +79,7 @@ func (p *pass) apply(ctx context.Context, j *job, c *change, t interpret.Turn, d
 		p.approve(c, by)
 
 	case interpret.Revise, interpret.Split, interpret.Build:
-		return p.propose(ctx, j, c, d, collaborator)
+		return p.propose(ctx, j, c, t, d, collaborator)
 
 	case interpret.Ask, interpret.Wait, interpret.None:
 
@@ -138,11 +138,25 @@ func want(k interpret.Kind) string {
 
 // propose takes a new agreement: a revision, or a plan, and decides whether
 // it needs approval (docs/turns.md, What a revision needs).
-func (p *pass) propose(ctx context.Context, j *job, c *change, d interpret.Decision, collaborator bool) error {
+func (p *pass) propose(ctx context.Context, j *job, c *change, t interpret.Turn, d interpret.Decision, collaborator bool) error {
 	rec := &c.sum.Record
 	if rec.Waiting && d.Decision != interpret.Revise {
 		return fmt.Errorf("decision %s: the node waits for adoption, so it can't be planned", d.Decision)
 	}
+	refusal, err := p.refuse(ctx, j.n, d.Agreement.Children)
+	if err != nil {
+		return err
+	}
+	if refusal != "" {
+		// The plan isn't taken, and a person has to change it or the
+		// config, as they would answer a question.
+		c.say = append(c.say, refusal)
+		return p.askees(ctx, j, c, t)
+	}
+	// A sub-issue in another repo is filed there in the words of the plan,
+	// so a person always reads them first (docs/turns.md, What a revision
+	// needs).
+	external := slices.ContainsFunc(d.Agreement.Children, func(ch node.Child) bool { return ch.Repo != "" })
 	old := c.sum.Agreement
 	a := *d.Agreement
 	a.Questions = d.Questions
@@ -151,7 +165,7 @@ func (p *pass) propose(ctx context.Context, j *job, c *change, d interpret.Decis
 	before := *rec
 	c.sum = c.sum.Revise(a, node.At(p.Forge.Now()))
 	rec = &c.sum.Record
-	if j.task == interpret.CheckOutcome && approved && !d.ScopeChange && !collaborator {
+	if j.task == interpret.CheckOutcome && approved && !d.ScopeChange && !collaborator && !external {
 		// A sub-issue for what an outcome check found missing adds no
 		// scope, so the approval carries over (docs/failures.md).
 		rec.Approved, rec.By = rec.Rev, by
@@ -163,7 +177,7 @@ func (p *pass) propose(ctx context.Context, j *job, c *change, d interpret.Decis
 		c.say = append(c.say, unlistedRevision(rec.Rev, j.n.SummaryID))
 	}
 
-	if rec.Scope == node.ScopeParent && (d.ScopeChange || collaborator) {
+	if rec.Scope == node.ScopeParent && (d.ScopeChange || collaborator || external) {
 		// From here on the node's plan needs its own approval, whatever
 		// the revision goes on to become.
 		rec.Scope = node.ScopeOwn
@@ -195,6 +209,47 @@ func (p *pass) propose(ctx context.Context, j *job, c *change, d interpret.Decis
 		c.ask = true
 	}
 	return nil
+}
+
+// refuse checks the sub-issues of a plan that are to be filed in other
+// repos, and returns what to say on the thread for the first one that may
+// not be, or empty when each may: its repo must be another than this one,
+// than the one the node was filed from, listed in the config's repos, and
+// one the App is installed on (docs/planning.md, A sub-issue in another
+// repo).
+func (p *pass) refuse(ctx context.Context, n *node.Node, children []node.Child) (string, error) {
+	from, _ := n.FiledFrom()
+	for _, ch := range children {
+		if ch.Repo == "" {
+			continue
+		}
+		var why string
+		switch {
+		case strings.EqualFold(ch.Repo, p.Own):
+			why = "which is this repo: a sub-issue here goes without a repo"
+		case strings.EqualFold(ch.Repo, from):
+			why = "which this issue was filed from: I don't file an issue back in the repo it came from"
+		case !slices.ContainsFunc(p.Repos, func(r string) bool { return strings.EqualFold(r, ch.Repo) }):
+			why = "which the config's `repos` doesn't list: I only file in the repos it lists"
+		default:
+			if p.Others == nil || p.Own == "" {
+				return "", fmt.Errorf("decision split: sub-issue %q is in %s, and the loop can't reach another repo", ch.Title, ch.Repo)
+			}
+			ok, err := p.Others.Installed(ctx, ch.Repo)
+			if err != nil {
+				return "", fmt.Errorf("is the App installed on %s: %w", ch.Repo, err)
+			}
+			if ok {
+				continue
+			}
+			why = "where the App isn't installed: I can't file an issue there"
+		}
+		return github.Escape(fmt.Sprintf(
+			"I haven't taken this plan. Its sub-issue “%s” is to be filed in `%s`, %s. "+
+				"The agreement stays as it was. Change the plan, or the config, and tell me to try again.",
+			strings.TrimSpace(ch.Title), ch.Repo, why)), nil
+	}
+	return "", nil
 }
 
 // unlistedRevision is the note on a new revision of a leaf that stalled as

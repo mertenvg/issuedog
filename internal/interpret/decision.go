@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/mertenvg/issuedog/internal/agent"
 	"github.com/mertenvg/issuedog/internal/authority"
@@ -170,6 +171,18 @@ func checkChildren(a *node.Agreement) error {
 	index := map[string]int{}
 	for i, c := range a.Children {
 		t := strings.TrimSpace(c.Title)
+		if c.Repo != "" {
+			// A sub-issue in another repo is filed there with its title,
+			// outcome and done-when list only (docs/planning.md).
+			switch {
+			case !isRepo(c.Repo):
+				return fmt.Errorf("sub-issue %q has repo %q, which isn't owner/name", t, c.Repo)
+			case len(c.Paths) > 0:
+				return fmt.Errorf("sub-issue %q is in another repo, so it has no paths", t)
+			case len(c.After) > 0:
+				return fmt.Errorf("sub-issue %q is in another repo, so it comes after none of its siblings", t)
+			}
+		}
 		if _, dup := index[t]; dup {
 			return fmt.Errorf("two sub-issues are titled %q", t)
 		}
@@ -187,4 +200,11 @@ func checkChildren(a *node.Agreement) error {
 		}
 	}
 	return nil
+}
+
+// isRepo reports whether s is owner/name: one slash, no whitespace, and
+// both halves non-empty.
+func isRepo(s string) bool {
+	owner, name, ok := strings.Cut(s, "/")
+	return ok && owner != "" && name != "" && !strings.Contains(name, "/") && !strings.ContainsFunc(s, unicode.IsSpace)
 }

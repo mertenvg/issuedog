@@ -34,6 +34,23 @@ If the daemon stops halfway through a split, the next pass finds the sub-issues 
 
 ### A sub-issue in another repo
 
+A sub-issue in the plan may carry `repo`, another repo as `owner/name`, when its work belongs there.
+Such a sub-issue has a title, an outcome and a done-when list only.
+A decision whose `repo` isn't `owner/name`, or whose sub-issue in another repo has `paths` or `after`, fails its check like any decision that doesn't hold together.
+A sibling in the node's own repo may name it in `after`.
+
+Before the plan is taken, the daemon refuses it when a sub-issue's `repo` is one of these:
+
+- the daemon's own repo;
+- the repo named by the filed marker on the node's own body, which the node was filed from;
+- a repo the config's `repos` doesn't list;
+- a repo the App isn't installed on.
+
+A refused plan isn't taken: the summary keeps its agreement and revision.
+The turn's comment says which rule failed and names the repo, and the daemon assigns the people it would assign for a question.
+A refusal isn't a failed run.
+A plan that names another repo always needs a person's approval, as [turns.md](turns.md) says under What a revision needs.
+
 A sub-issue whose `repo` names another repo, as `owner/name`, is filed there as an issue of that repo, not as a sub-issue of the parent.
 Its title is the sub-issue's title.
 Its body is the sub-issue's outcome, a `### Done when` list and the filed marker, `<!-- issuedog:filed from=owner/name -->`, naming the daemon's own repo, and nothing else.

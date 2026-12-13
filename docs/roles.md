@@ -44,6 +44,9 @@ Roles are read from GitHub and from the base branch on every pass, never from th
   A 👍 counts only when it was given after that revision was written.
 - A pull request is approved by an approving review on GitHub, as [merging.md](merging.md) describes.
 - An approval from someone who may not give it becomes input, not approval.
+- A plan that names a sub-issue in another repo is always approved on its own node, never by a parent's approval.
+  An owner approves it, or a codeowner matching the plan's paths, as any plan of the node.
+  The approval covers the text that will be filed there, which the summary shows word for word.
 
 ## Adoption
 

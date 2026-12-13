@@ -32,21 +32,20 @@ func externalPlan() node.Agreement {
 	}
 }
 
-// newExternalWorld is a world whose repo is acme/site, with the App
-// installed on acme/lib too.
+// newExternalWorld is a world whose repo is acme/site and whose config
+// lists acme/lib, with the App installed on acme/lib too.
 func newExternalWorld(t *testing.T) (*world, *forgetest.Repos) {
 	t.Helper()
 	w := newWorld(t)
 	repos := forgetest.NewRepos(slug)
 	repos.Install("acme/lib")
-	w.loop.Others, w.loop.Own = repos, "acme/site"
+	w.loop.Others, w.loop.Own, w.loop.Repos = repos, "acme/site", []string{"Acme/Lib"}
 	return w, repos
 }
 
 // externalSplit opens a parent at Plan whose summary holds externalPlan,
 // written as a turn would have, and approves it with a 👍 on the summary,
-// so the next pass carries the split out. The decision schema refuses a
-// sub-issue's repo for now, so no turn can propose this plan yet.
+// so the next pass carries the split out.
 func (w *world) externalSplit() int {
 	w.t.Helper()
 	ctx := context.Background()
@@ -156,18 +155,128 @@ func TestARevisedPlanKeepsTheIssueFiledForASubIssue(t *testing.T) {
 	is.Equal(t, "", got[2].Filed, "the same title in another repo isn't that issue")
 }
 
-// The decision schema still refuses a sub-issue's repo, so no turn can
-// propose a plan that files anything yet.
-func TestAPlanNamingAnotherRepoIsRefusedForNow(t *testing.T) {
+func TestAPlanNamingAnotherRepoAsksForApprovalBeforeFiling(t *testing.T) {
 	w, repos := newExternalWorld(t)
 	n := w.f.Open("olga", "Sign in on the site", "The site needs sign-in.")
 	plan := externalPlan()
 	w.script(n, interpret.Decision{Decision: interpret.Split, Agreement: &plan})
-	stop := logtest.Capture(t, logr.All)
 	w.pass()
-	logs := stop()
-	is.Contains(t, logs, "additional properties 'repo' not allowed")
-	is.Equal(t, 1, w.rec(n).Fails)
+	rec := w.rec(n)
+	is.Equal(t, node.Plan, rec.Step)
+	is.Equal(t, node.ScopeOwn, rec.Scope)
+	is.False(t, rec.IsApproved())
+	is.Contains(t, w.last(n), "Revision 2 of the plan")
+	is.Equal(t, "acme/lib", w.node(n).Summary.Agreement.Children[0].Repo)
+	is.Len(t, 0, repos.Log, "nothing is filed before the approval")
+
+	w.f.ThumbComment(w.node(n).SummaryID, "olga")
+	w.pass()
+	is.Equal(t, node.Build, w.rec(n).Step)
+	is.Equal(t, "acme/lib#1", w.node(n).Summary.Agreement.Children[0].Filed)
+	is.Equal(t, hookBody, repos.Issue("acme/lib", 1).Body)
+}
+
+func TestAPlanNamingARepoItMayNotFileInIsRefused(t *testing.T) {
+	for name, tc := range map[string]struct{ repo, rule string }{
+		"this repo":     {"Acme/Site", "`Acme/Site`, which is this repo"},
+		"unlisted":      {"acme/other", "`acme/other`, which the config's `repos` doesn't list"},
+		"not installed": {"acme/gone", "`acme/gone`, where the App isn't installed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, repos := newExternalWorld(t)
+			repos.Install("acme/other")
+			w.loop.Repos = append(w.loop.Repos, "acme/gone")
+			n := w.f.Open("olga", "Sign in on the site", "The site needs sign-in.")
+			w.script(n, interpret.Decision{Decision: interpret.Revise, Agreement: &node.Agreement{Outcome: "The site signs in."}})
+			w.pass()
+			before := w.node(n).Summary
+
+			w.f.Say(n, "carl", "Plan it.")
+			plan := externalPlan()
+			plan.Children[0].Repo = tc.repo
+			w.script(n, interpret.Decision{Decision: interpret.Split, Agreement: &plan})
+			w.pass()
+			after := w.node(n).Summary
+			is.Equal(t, before.Agreement, after.Agreement, "the plan isn't taken")
+			is.Equal(t, before.Record.Rev, after.Record.Rev)
+			is.Equal(t, node.Discuss, after.Record.Step)
+			is.Equal(t, 0, after.Record.Fails, "a refusal isn't a failed run")
+			is.Contains(t, w.last(n), "I haven't taken this plan")
+			is.Contains(t, w.last(n), tc.rule)
+			is.Equal(t, []string{"carl"}, w.f.Issue(n).Assignees, "assigned as for a question")
+			is.Equal(t, []string{"carl"}, after.Record.Asked)
+			is.Len(t, 0, repos.Log)
+			is.Equal(t, 0, w.pass(), "the node waits for a person")
+		})
+	}
+}
+
+func TestAPlanNamingTheRepoTheIssueWasFiledFromIsRefused(t *testing.T) {
+	w, f := newFiledWorld(t, "acme/lib")
+	repos := forgetest.NewRepos(slug)
+	repos.Install("acme/lib")
+	w.loop.Others, w.loop.Own = repos, "acme/site"
+	n := w.file(f, "acme/lib")
+	w.pass()
+	is.True(t, w.rec(n).Waiting)
+
+	w.f.ThumbBody(n, "olga")
+	plan := externalPlan()
+	w.script(n, interpret.Decision{Decision: interpret.Split, Agreement: &plan})
+	w.pass()
+	rec := w.rec(n)
+	is.Equal(t, node.Discuss, rec.Step)
+	is.Equal(t, 1, rec.Rev)
 	is.Len(t, 0, w.node(n).Summary.Agreement.Children)
+	is.Contains(t, w.last(n), "`acme/lib`, which this issue was filed from")
+	is.Equal(t, []string{"olga"}, w.f.Issue(n).Assignees)
+	is.Len(t, 0, repos.Log)
+}
+
+func TestAPlanNamingAnotherRepoNeedsApprovalUnderAnApprovedParent(t *testing.T) {
+	w, repos := newExternalWorld(t)
+	n := w.f.Open("olga", "Accounts", "People need accounts.")
+	w.script(n, interpret.Decision{Decision: interpret.Split, Agreement: &node.Agreement{Outcome: "o", DoneWhen: []string{"d"},
+		Children: []node.Child{{Title: "A", Outcome: "a", DoneWhen: []string{"ok"}}}}})
+	w.pass()
+	w.f.ThumbComment(w.node(n).SummaryID, "olga")
+	w.pass()
+	is.Equal(t, node.Build, w.rec(n).Step)
+
+	plan := externalPlan()
+	w.script(2, interpret.Decision{Decision: interpret.Split, Agreement: &plan})
+	w.pass()
+	rec := w.rec(2)
+	is.Equal(t, node.Plan, rec.Step)
+	is.Equal(t, node.ScopeOwn, rec.Scope, "the parent's approval doesn't cover it")
+	is.False(t, rec.IsApproved())
+	is.Contains(t, w.last(2), "Revision 2 of the plan")
+	is.Equal(t, []string{"olga"}, w.f.Issue(2).Assignees)
+	is.Len(t, 0, repos.Log)
+}
+
+func TestAnOutcomeCheckNamingAnotherRepoNeedsApproval(t *testing.T) {
+	w, repos := newExternalWorld(t)
+	n := w.f.Open("olga", "Accounts", "People need accounts.")
+	plan := &node.Agreement{Outcome: "o", DoneWhen: []string{"d"}, Children: []node.Child{{Title: "A", Outcome: "a", DoneWhen: []string{"ok"}}}}
+	w.script(n, interpret.Decision{Decision: interpret.Split, Agreement: plan})
+	w.pass()
+	w.f.ThumbComment(w.node(n).SummaryID, "olga")
+	w.script(2, interpret.Decision{Decision: interpret.Build, Agreement: leafPlan()})
+	w.settle()
+	w.f.SetClosed(2, true)
+
+	more := *plan
+	more.Children = []node.Child{{Title: "A", Outcome: "a", Number: 2, DoneWhen: []string{"ok"}}, {Repo: "acme/lib", Title: "Fix B", Outcome: "b", DoneWhen: []string{"ok"}}}
+	w.script(n, func(turn interpret.Turn) interpret.Decision {
+		is.Equal(t, interpret.CheckOutcome, turn.Task)
+		return interpret.Decision{Decision: interpret.Split, Agreement: &more, Reply: "Item d fails."}
+	})
+	w.pass()
+	r := w.rec(n)
+	is.Equal(t, node.Plan, r.Step)
+	is.Equal(t, 3, r.Rev)
+	is.False(t, r.IsApproved(), "the approval isn't carried over")
+	is.Contains(t, w.last(n), "Revision 3 of the plan")
 	is.Len(t, 0, repos.Log)
 }
