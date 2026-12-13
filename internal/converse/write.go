@@ -137,9 +137,37 @@ func (p *pass) write(ctx context.Context, n *node.Node, c *change) error {
 		if err := p.Forge.Close(ctx, n.Number, c.done); err != nil {
 			return fmt.Errorf("close: %w", err)
 		}
+		if c.done {
+			p.tag(ctx, n)
+		}
 		return nil
 	}
 	return p.tidy(ctx, n)
+}
+
+// tag tags the base branch after a root parent is closed as done, when the
+// loop has a Tagger (docs/tagging.md). A sub-issue's close tags nothing. A
+// tag or comment that fails is logged and said on the parent's thread, and
+// the close stands.
+func (p *pass) tag(ctx context.Context, n *node.Node) {
+	if n.Parent != 0 || p.Tagger == nil {
+		return
+	}
+	name, err := p.Tagger.Tag(ctx, n.Number, p.BaseBranch)
+	if err == nil {
+		if name != "" {
+			logr.Infof("tagged %s as %s for #%d", p.BaseBranch, name, n.Number)
+		}
+		return
+	}
+	logr.Errorf("conversation pass: #%d: %v", n.Number, err)
+	note := fmt.Sprintf("I couldn't tag `%s` with its next version after closing this: %v", p.BaseBranch, err)
+	if name != "" {
+		note = fmt.Sprintf("I tagged `%s` as `%s` after closing this, but couldn't say so: %v", p.BaseBranch, name, err)
+	}
+	if _, err := p.Forge.Comment(ctx, n.Number, github.Escape(note)); err != nil {
+		logr.Errorf("conversation pass: #%d: say the failed tag: %v", n.Number, err)
+	}
 }
 
 // say posts the turn's one comment, if it has one. A turn on the pull
