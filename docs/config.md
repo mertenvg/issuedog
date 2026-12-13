@@ -33,6 +33,7 @@ attention:
   - why: the merge rules decide what ships
     paths: [/internal/mergequeue/, "*.sql"]
 repos: [mertenvg/site]
+tags: semver
 ```
 
 | Key | Meaning | Default |
@@ -51,6 +52,7 @@ repos: [mertenvg/site]
 | `app.ready_timeout` | How long the app may take to answer at `app.url` | `2m` |
 | `attention` | Rules that name the paths whose changes deserve a closer look, each with a one-line `why` and one or more CODEOWNERS-style `paths` | One rule for `.issuedog/config.yaml` |
 | `repos` | Other repos, as `owner/name`, a plan may file sub-issues into | None |
+| `tags` | How the daemon tags the base branch when a root completes; `semver` is the one value | None |
 
 The `app` section is optional.
 A repo without it has no app and is verified as before.
@@ -67,6 +69,11 @@ Each entry in `repos` is exactly `owner/name`, with one slash, both sides non-em
 An entry that isn't, an entry listed twice, or the daemon's own repo, as `ISSUEDOG_REPO` gives it, is an error that names `repos`.
 Case doesn't count in either comparison, as GitHub ignores it in repo names.
 Nothing reads the list yet.
+
+`tags` has one value, `semver`: the daemon tags the base branch's tip with a semantic version when a root completes.
+A repo without the key is tagged never.
+Any other value is an error that names `tags`.
+Nothing reads the key yet.
 
 There are three kinds of run:
 

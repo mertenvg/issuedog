@@ -41,10 +41,15 @@ network: { allow: [api.anthropic.com, proxy.golang.org] }
 	is.Len(t, 2, c.Network.Allow)
 	is.True(t, c.App == nil, "no app section leaves the app settings empty")
 	is.Len(t, 0, c.Repos, "no repos key lists no repos")
+	is.True(t, !c.TagsSemver(), "no tags key tags nothing")
 
 	c, err = Parse([]byte("repos: [mertenvg/site, acme/widgets.go]"), own)
 	is.NoErr(t, err)
 	is.Equal(t, []string{"mertenvg/site", "acme/widgets.go"}, c.Repos)
+
+	c, err = Parse([]byte("tags: semver"), own)
+	is.NoErr(t, err)
+	is.True(t, c.TagsSemver(), "tags: semver turns tagging on")
 }
 
 func TestParseApp(t *testing.T) {
@@ -97,6 +102,9 @@ func TestParseRefuses(t *testing.T) {
 		"the daemon's own repo":   {"repos: [acme/x, mertenvg/issuedog]", `repos has "mertenvg/issuedog", the daemon's own repo`},
 		"its own repo in caps":    {"repos: [MertenVG/IssueDog]", `repos has "MertenVG/IssueDog", the daemon's own repo`},
 		"repos as a string":       {"repos: mertenvg/site", "cannot unmarshal"},
+		"an unknown tags":         {"tags: foo", `tags is "foo", not semver`},
+		"tags in caps":            {"tags: Semver", `tags is "Semver", not semver`},
+		"tags as a list":          {"tags: [semver]", "cannot unmarshal"},
 	} {
 		_, err := Parse([]byte(tc.yaml), own)
 		t.Log(name)
