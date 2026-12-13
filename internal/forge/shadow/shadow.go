@@ -331,4 +331,11 @@ func (f *Forge) DeleteBranch(_ context.Context, branch string) error {
 	return fmt.Errorf("delete %s: %w", branch, ErrShadow)
 }
 
+// Tag logs the tag it would create and creates none. As Close, it is no
+// error, so the loop that tags goes on as it would have.
+func (f *Forge) Tag(_ context.Context, name, sha string) error {
+	would("tag %s at %s", name, sha)
+	return nil
+}
+
 func (f *Forge) BlobURL(sha, path string) string { return f.Real.BlobURL(sha, path) }

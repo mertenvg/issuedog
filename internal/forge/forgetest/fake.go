@@ -30,6 +30,11 @@ type Issue struct {
 	BlockedBy  []int
 }
 
+// Tag is a lightweight tag the fake holds: its name and the commit it is on.
+type Tag struct {
+	Name, SHA string
+}
+
 // Fake is a repo in memory. Its clock moves a second with every write, so
 // events order as they happened. The zero value isn't usable; see New.
 type Fake struct {
@@ -49,6 +54,8 @@ type Fake struct {
 	Checks []string
 	// Deleted are the branches DeleteBranch removed.
 	Deleted []string
+	// Tags are the tags Tag created, in order.
+	Tags []Tag
 	// Log lists the writes made through the Forge, such as "comment #3".
 	Log []string
 	// Fail, when set, fails the write whose log line it returns an error
@@ -678,6 +685,19 @@ func (f *Fake) DeleteBranch(_ context.Context, branch string) error {
 		return err
 	}
 	f.Deleted = append(f.Deleted, branch)
+	return nil
+}
+
+func (f *Fake) Tag(_ context.Context, name, sha string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if i := slices.IndexFunc(f.Tags, func(t Tag) bool { return t.Name == name }); i >= 0 {
+		return fmt.Errorf("tag %s at %s: it is at %s: %w", name, sha, f.Tags[i].SHA, github.ErrTagExists)
+	}
+	if err := f.write("tag %s at %s", name, sha); err != nil {
+		return err
+	}
+	f.Tags = append(f.Tags, Tag{Name: name, SHA: sha})
 	return nil
 }
 

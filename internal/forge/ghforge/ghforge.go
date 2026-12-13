@@ -502,6 +502,10 @@ func (f *Forge) DeleteBranch(ctx context.Context, branch string) error {
 	return f.Client.DeleteBranch(ctx, f.Owner, f.Repo, branch)
 }
 
+func (f *Forge) Tag(ctx context.Context, name, sha string) error {
+	return f.Client.CreateTag(ctx, f.Owner, f.Repo, name, sha)
+}
+
 // Passed posts the issuedog/verify check as a success on sha, unless the
 // commit has one from this App already.
 func (f *Forge) Passed(ctx context.Context, sha, summary string) error {

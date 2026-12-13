@@ -141,3 +141,18 @@ func TestReposWriteNothing(t *testing.T) {
 	is.True(t, real.Issue("acme/lib", 2) == nil, "nothing filed")
 	is.Len(t, 0, real.BlockedBy("acme/lib", 7))
 }
+
+// The shadow's Tag logs the tag it would create, as a shadow: would line,
+// is no error, and creates none.
+func TestTagWritesNothing(t *testing.T) {
+	ctx := context.Background()
+	real := forgetest.New("issuedog")
+	s := &shadow.Forge{Real: real, AppSlug: "issuedog"}
+	stop := logtest.Capture(t, logr.All)
+
+	is.NoErr(t, s.Tag(ctx, "v0.1.0", "abc123"))
+
+	is.Contains(t, stop(), "shadow: would tag v0.1.0 at abc123")
+	is.Len(t, 0, real.Log)
+	is.Len(t, 0, real.Tags)
+}

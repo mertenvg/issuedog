@@ -427,3 +427,30 @@ func TestBlobURL(t *testing.T) {
 		f.BlobURL("0123abc", ".issuedog/screenshots/start-page.png"))
 	is.Equal(t, "https://github.com/acme/app/blob/0123abc/a%20b/c%3Fd.png?raw=true", f.BlobURL("0123abc", "a b/c?d.png"))
 }
+
+// Tag creates a lightweight tag on a commit with one POST /git/refs of
+// refs/tags/{name}, which the remote then has there, and the same name
+// again is ErrTagExists and leaves the tag where it was.
+func TestTagCreatesALightweightTag(t *testing.T) {
+	ctx := context.Background()
+	gh := githubtest.New(t, "acme/app", "issuedog")
+	f := &Forge{Client: gh.Client(t), Owner: "acme", Repo: "app"}
+	bare := remote(t, "issuedog/3-sign-in")
+	gh.SetGitRemote(bare)
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"--git-dir=" + bare}, args...)...).Output()
+		is.NoErr(t, err)
+		return strings.TrimSpace(string(out))
+	}
+	main, branch := git("rev-parse", "refs/heads/main"), git("rev-parse", "refs/heads/issuedog/3-sign-in")
+
+	is.NoErr(t, f.Tag(ctx, "v0.1.0", main))
+	w := gh.Writes()
+	is.Len(t, 1, w)
+	is.Equal(t, githubtest.Write{Method: "POST", Path: "/git/refs", Body: `{"ref":"refs/tags/v0.1.0","sha":"` + main + `"}` + "\n"}, w[0])
+	is.Equal(t, "refs/tags/v0.1.0 commit "+main, git("for-each-ref", "--format=%(refname) %(objecttype) %(objectname)", "refs/tags/"), "a lightweight tag on the commit")
+
+	is.ErrIs(t, f.Tag(ctx, "v0.1.0", branch), github.ErrTagExists)
+	is.Equal(t, main, git("rev-parse", "refs/tags/v0.1.0"), "left where it was")
+}

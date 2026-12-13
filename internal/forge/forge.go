@@ -159,6 +159,10 @@ type Forge interface {
 	Passed(ctx context.Context, sha, summary string) error
 	// DeleteBranch deletes a branch; one that is gone already is no error.
 	DeleteBranch(ctx context.Context, branch string) error
+	// Tag creates the lightweight tag name on commit sha, as the App. A
+	// name the repo has a tag of already, on sha or another commit, is an
+	// error matching github.ErrTagExists, and moves nothing.
+	Tag(ctx context.Context, name, sha string) error
 	// BlobURL is the URL of the file at path in commit sha, raw, as an
 	// image in a comment can show it.
 	BlobURL(sha, path string) string

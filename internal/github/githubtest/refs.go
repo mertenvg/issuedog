@@ -4,22 +4,73 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // Git refs. DELETE /git/refs/heads/{branch} deletes a branch of the git
 // remote (SetGitRemote), as the App, and answers 204, or GitHub's 422
 // "Reference does not exist" for a branch the remote hasn't got, one
 // deleted already included. It's a write, logged and failed as any is. No
-// other ref is served. As GitHub does (SPEC §16), a delete closes each
+// other ref is deleted. As GitHub does (SPEC §16), a delete closes each
 // open pull request whose head or base is the branch, unmerged, with a
 // closed event naming the deleter (pullCloseFor). DeleteBranchAs deletes
 // one as someone else, as an admin may from the web page, and
 // RestoreBranch puts one back, as GitHub's "Restore branch" does, which
 // reopens none of them.
+//
+// POST /git/refs creates a lightweight tag, refs/tags/{name}, in the git
+// remote at a commit it holds, as the App, and answers 201 with the
+// reference, or GitHub's 422 "Reference already exists" for a tag the
+// remote has, at that commit or another, and 422 "Object does not exist"
+// for a sha that isn't the full SHA of a commit it holds. It's a write,
+// logged and failed as any is. Only tags are created: a ref outside
+// refs/tags/ is a 422 naming why.
 
 // handleRefs registers the git ref routes.
 func (f *Fake) handleRefs() {
 	f.handle("DELETE /git/refs/heads/{branch...}", f.deleteRef)
+	f.handle("POST /git/refs", f.createRef)
+}
+
+// createRef creates the tag the body names in the git remote at its sha,
+// only where there's none, so a tag the remote has is never moved. A
+// remote that can't be read, none set included, is a 500 naming why.
+func (f *Fake) createRef(c *call) (int, any) {
+	var req struct {
+		Ref string `json:"ref"`
+		SHA string `json:"sha"`
+	}
+	if status, msg := c.decode(&req); msg != nil {
+		return status, msg
+	}
+	if name, ok := strings.CutPrefix(req.Ref, "refs/tags/"); !ok || name == "" {
+		return http.StatusUnprocessableEntity, message(fmt.Sprintf("githubtest: only tags are created, under refs/tags/, not %q", req.Ref))
+	}
+	ctx := c.r.Context()
+	had, err := f.remoteGit(ctx, "rev-parse", "--verify", "--quiet", req.Ref)
+	switch {
+	case err != nil && !remoteNo(err):
+		return http.StatusInternalServerError, message(err.Error())
+	case had != "":
+		return http.StatusUnprocessableEntity, message("Reference already exists")
+	}
+	if !checkRunSHA.MatchString(req.SHA) {
+		return http.StatusUnprocessableEntity, message("Object does not exist")
+	}
+	commit, err := f.remoteGit(ctx, "rev-parse", "--verify", "--quiet", req.SHA+"^{commit}")
+	switch {
+	case err != nil && !remoteNo(err):
+		return http.StatusInternalServerError, message(err.Error())
+	case commit != req.SHA:
+		return http.StatusUnprocessableEntity, message("Object does not exist")
+	}
+	if _, err := f.remoteGit(ctx, "update-ref", req.Ref, req.SHA, ""); err != nil {
+		return http.StatusInternalServerError, message(err.Error())
+	}
+	return http.StatusCreated, map[string]any{
+		"ref":    req.Ref,
+		"object": map[string]string{"type": "commit", "sha": req.SHA},
+	}
 }
 
 // deleteRef deletes the branch the path names in the git remote as the

@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
+
+	gogithub "github.com/google/go-github/v92/github"
 
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/logtest"
@@ -294,4 +297,95 @@ func TestRefsNoRemote(t *testing.T) {
 	if got := f.State().Branches; got != nil {
 		t.Errorf("State().Branches %+v; want none", got)
 	}
+}
+
+// POST /git/refs creates a tag in the git remote at a commit it holds,
+// with a 201 naming the reference, counted as a write. A tag the remote
+// has, at that commit or another, is GitHub's 422 "Reference already
+// exists" and stays where it was; a sha that isn't the full SHA of a
+// commit the remote holds is a 422 "Object does not exist"; a ref outside
+// refs/tags/ is a 422. Each is a write, and none creates a ref.
+func TestRefsCreateTag(t *testing.T) {
+	t.Parallel()
+	f, r := pullFake(t, "other")
+	main, other := r.tip("main"), r.tip("other")
+	var ref gogithub.Reference
+	if status, msg := pullDo(t, f, "POST", "repos/o/r/git/refs", map[string]string{"ref": "refs/tags/v0.1.0", "sha": main}, &ref); status != http.StatusCreated {
+		t.Fatalf("create: %d %q; want 201", status, msg)
+	}
+	if ref.GetRef() != "refs/tags/v0.1.0" || ref.GetObject().GetSHA() != main || ref.GetObject().GetType() != "commit" {
+		t.Errorf("the answer %+v; want refs/tags/v0.1.0 at the commit %s", ref, main)
+	}
+	if got := r.tag("v0.1.0"); got != main {
+		t.Errorf("the tag at %q; want %s", got, main)
+	}
+	for _, tc := range []struct {
+		ref, sha, want string
+	}{
+		{"refs/tags/v0.1.0", main, "Reference already exists"},
+		{"refs/tags/v0.1.0", other, "Reference already exists"},
+		{"refs/tags/v0.2.0", strings.Repeat("1", 40), "Object does not exist"},
+		{"refs/tags/v0.2.0", main[:7], "Object does not exist"},
+		{"refs/tags/v0.2.0", "main", "Object does not exist"},
+		{"refs/heads/v0.2.0", main, `githubtest: only tags are created, under refs/tags/, not "refs/heads/v0.2.0"`},
+		{"refs/tags/", main, `githubtest: only tags are created, under refs/tags/, not "refs/tags/"`},
+	} {
+		if status, msg := pullDo(t, f, "POST", "repos/o/r/git/refs", map[string]string{"ref": tc.ref, "sha": tc.sha}, nil); status != http.StatusUnprocessableEntity || msg != tc.want {
+			t.Errorf("create %s at %s: %d %q; want 422 %q", tc.ref, tc.sha, status, msg, tc.want)
+		}
+	}
+	if got := r.tag("v0.1.0"); got != main {
+		t.Errorf("the tag at %q after the refusals; want it left at %s", got, main)
+	}
+	if got := r.tag("v0.2.0"); got != "" {
+		t.Errorf("a refused tag at %s; want none", got)
+	}
+	if got := r.tip("v0.2.0"); got != "" {
+		t.Errorf("a refused branch at %s; want none", got)
+	}
+	w := f.Writes()
+	if len(w) != 8 || w[0].Method != "POST" || w[0].Path != "/git/refs" || !strings.Contains(w[0].Body, `"refs/tags/v0.1.0"`) {
+		t.Errorf("writes %+v; want the eight POSTs", w)
+	}
+}
+
+// A tag that FailWrite fails isn't created, and one FailWriteAfter fails
+// is, though it answers 500.
+func TestRefsCreateTagFailed(t *testing.T) {
+	t.Parallel()
+	for _, after := range []bool{false, true} {
+		f, r := pullFake(t)
+		if after {
+			f.FailWriteAfter(1)
+		} else {
+			f.FailWrite(1)
+		}
+		if status, _ := pullDo(t, f, "POST", "repos/o/r/git/refs", map[string]string{"ref": "refs/tags/v0.1.0", "sha": r.tip("main")}, nil); status != http.StatusInternalServerError {
+			t.Errorf("after %v: create %d; want 500", after, status)
+		}
+		if made := r.tag("v0.1.0") != ""; made != after {
+			t.Errorf("after %v: the tag made %v; want %v", after, made, after)
+		}
+	}
+}
+
+// With no git remote, creating a tag is a 500 naming SetGitRemote.
+func TestRefsCreateTagNoRemote(t *testing.T) {
+	t.Parallel()
+	f := New(t, "o/r", "issuedog")
+	if status, msg := pullDo(t, f, "POST", "repos/o/r/git/refs", map[string]string{"ref": "refs/tags/v0.1.0", "sha": strings.Repeat("1", 40)}, nil); status != http.StatusInternalServerError ||
+		!strings.HasSuffix(msg, "githubtest: no git remote to read branches from: call SetGitRemote") {
+		t.Errorf("create: %d %q; want a 500 naming SetGitRemote", status, msg)
+	}
+}
+
+// tag is the commit tag name is at in the remote, or "" if there's no
+// such tag.
+func (r *pullRemote) tag(name string) string {
+	r.t.Helper()
+	out, err := exec.Command("git", "--git-dir="+r.dir, "rev-parse", "--verify", "--quiet", "refs/tags/"+name).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
