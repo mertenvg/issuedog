@@ -124,6 +124,13 @@ func TestReposWriteNothing(t *testing.T) {
 	state, err = s.State(ctx, "acme/lib", had)
 	is.NoErr(t, err)
 	is.Equal(t, forge.StateNotPlanned, state, "read through")
+	real.Move("acme/lib", had, "acme/other")
+	to, err := s.MovedTo(ctx, "acme/lib", had)
+	is.NoErr(t, err)
+	is.Equal(t, "acme/other", to, "read through")
+	to, err = s.MovedTo(ctx, "acme/lib", n)
+	is.NoErr(t, err)
+	is.Equal(t, "", to)
 	is.NoErr(t, s.BlockBy(ctx, 7, "acme/lib", n))
 
 	logs := stop()

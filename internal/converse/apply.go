@@ -176,6 +176,13 @@ func (p *pass) propose(ctx context.Context, j *job, c *change, t interpret.Turn,
 		// revision (docs/work.md, A leaf its parent's plan doesn't list).
 		c.say = append(c.say, unlistedRevision(rec.Rev, j.n.SummaryID))
 	}
+	if before.Stalled == node.StalledFiled && rec.Rev != before.Rev {
+		// The stall was about the plan before this one: the write lets go
+		// of the people it assigned, unless this revision wants them, and
+		// the next pass reads the filed issues again against this plan
+		// (docs/failures.md, A filed issue closed without the work).
+		rec.Stalled = ""
+	}
 
 	if rec.Scope == node.ScopeParent && (d.ScopeChange || collaborator || external) {
 		// From here on the node's plan needs its own approval, whatever

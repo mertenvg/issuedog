@@ -178,6 +178,32 @@ func (r *Repos) State(ctx context.Context, repo string, number int) (forge.Issue
 	return stateOf(is), nil
 }
 
+// MovedTo reads the issue as State does, and names its new repo from the
+// repository_url GitHub answers it with.
+func (r *Repos) MovedTo(ctx context.Context, repo string, number int) (string, error) {
+	owner, name, err := split(repo)
+	if err != nil {
+		return "", err
+	}
+	c, err := r.client(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+	is, resp, err := c.Issues.Get(ctx, owner, name, number)
+	if err != nil {
+		return "", fmt.Errorf("read %s#%d: %w", repo, number, err)
+	}
+	if github.IssueMoved(owner, name, resp, is) == nil {
+		return "", nil
+	}
+	u := is.GetRepositoryURL()
+	i := strings.LastIndex(u, "/repos/")
+	if i < 0 {
+		return "", fmt.Errorf("read %s#%d: it was moved, and GitHub doesn't say where: %q", repo, number, u)
+	}
+	return u[i+len("/repos/"):], nil
+}
+
 // BlockBy reads the other issue through its repo's installation for the ID
 // GitHub's dependency write takes, the one Block uses, and writes the link
 // through the daemon's client. A repo the App isn't installed on can't be
