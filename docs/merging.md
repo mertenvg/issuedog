@@ -109,6 +109,7 @@ The daemon squash-merges, with the pull request's title as the commit's subject.
   On any other base branch the daemon closes the leaf itself.
 - The daemon deletes the leaf's branch.
 - A pull request that a human merged by hand is finished the same way.
+- When the leaf is a root and the config says `tags: semver`, the daemon then tags the base branch with its next version ([tagging.md](tagging.md)).
 
 ## A pull request that targets another branch
 
