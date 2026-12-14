@@ -1,6 +1,7 @@
 # issuedog configuration for this repo (docs/config.md).
 # The daemon reads it from the default branch only.
 base_branch: main
+tags: semver
 verify:
   commands:
     - go vet ./...

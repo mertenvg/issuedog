@@ -86,7 +86,7 @@ go install github.com/mertenvg/issuedog/cmd/issuedog@main
 ```
 
 builds the daemon from `main` into `$GOBIN`, or `$HOME/go/bin` when that is unset.
-A tag in place of `main`, such as `@v2.1.0`, installs that release.
+A tag in place of `main`, such as `@v0.1.0`, installs that release: a tag the daemon created ([tagging.md](tagging.md)).
 The binary's version is the one `go install` recorded: the tag, or for a branch a pseudo-version with the commit in it.
 Outside a container `issuedog -version` prints `image none` as its second line.
 
@@ -102,13 +102,13 @@ A binary installed this way has no capabilities yet, so it can't run the daemon 
    The image's binary finds the file at `/work/go/bin/issuedog` and hands its capabilities over to it ([decisions](decisions.md), 132).
 3. `docker exec issuedog issuedog --version` prints the updated binary's version and the image's.
 
-`REF` names the branch, tag or commit to install, and is `main` when unset: `make update REF=v2.1.0`.
+`REF` names the branch, tag or commit to install, and is `main` when unset: `make update REF=v0.1.0`.
 `NAME` names the daemon to update, as for `make run`: `make update NAME=other`.
 
 The startup log then names the updated binary, its version and the image's:
 
 ```
-starting issuedog v2.1.0 from /work/go/bin/issuedog, image v2.0.3
+starting issuedog v0.2.0 from /work/go/bin/issuedog, image v0.1.0
 ```
 
 The updated binary must be owned by `issuedog` or root and writable by nobody else, or the daemon stops with an error that names the path and the reason; `go install` writes it that way.
@@ -242,7 +242,10 @@ Reactions don't move `updated_at`, so the daemon asks for them on every pass; Gi
 4. **A ruleset on `issuedog/*`**, with the App and the repo admins on its bypass list, must restrict creations, restrict deletions and block force pushes.
    The daemon won't start without those three rules.
    So only the daemon creates and deletes its branches, and nobody rewrites them.
-5. **Labels.**
+5. **A ruleset on `v*` tags**, with the App and the repo admins on its bypass list, should restrict creations and deletions.
+   So with `tags: semver` only the daemon tags releases; [tagging.md](tagging.md) says when.
+   The daemon never moves the major: an owner moves it by pushing a tag such as `v1.0.0` by hand, and the daemon counts on from there.
+6. **Labels.**
    The `issuedog:*` labels need no setup: GitHub creates each one the first time the daemon adds it.
 
 ## Cutover from v1
