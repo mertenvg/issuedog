@@ -118,7 +118,7 @@ run: need-env image
 	$(DOCKER_RUN) -d --name $(NAME) --restart unless-stopped -v $(NAME)-work:/work $(RUN_IMAGE)
 
 # Updates the running daemon $(NAME) to issuedog at REF, a branch, tag or
-# commit, without a rebuild: make update REF=v2.1.0. REF is main when unset.
+# commit, without a rebuild: make update REF=v0.1.0. REF is main when unset.
 # docker exec $(NAME) go install github.com/mertenvg/issuedog/cmd/issuedog@$(REF)
 # runs as the image's user, issuedog, whose HOME is /work, so the binary lands
 # at /work/go/bin/issuedog in the work volume. docker restart $(NAME) then
