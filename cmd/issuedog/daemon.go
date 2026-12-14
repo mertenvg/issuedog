@@ -56,7 +56,10 @@ type daemon struct {
 	bench *bench.Bench
 	talk  *converse.Loop
 	queue *mergequeue.Queue
-	work  *work.Loop
+	// tagger tags the base branch when a root completes, for the merge
+	// queue and the conversation loop both (docs/tagging.md).
+	tagger *release.Tagger
+	work   *work.Loop
 }
 
 // config reads the config from the repo's default branch, as of the last
@@ -183,11 +186,12 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 		logr.Infof("this is a shadow run: it writes nothing to GitHub, builds nothing and merges nothing, but each turn is a real run of Claude")
 	}
 	locks := &nodelock.Locks{}
+	d.tagger = &release.Tagger{Forge: f, Git: d.bench, Next: release.Versions{History: d.clone}}
 	d.talk = &converse.Loop{Forge: f, Asker: d.bench, AppSlug: slug, Locks: locks, MaxAttempts: int(cfg.Loop.MaxAttempts), Settle: 2 * time.Second,
 		Others: d.repos, Own: d.own,
 		Roles: func(ctx context.Context) (converse.Roles, error) { return d.roster(ctx) }}
 	d.queue = &mergequeue.Queue{Forge: f, Git: d.bench, AppSlug: slug, Locks: locks,
-		Tagger: &release.Tagger{Forge: f, Git: d.bench, Next: release.Versions{History: d.clone}},
+		Tagger: d.tagger,
 		Roles:  func(ctx context.Context) (mergequeue.Roles, error) { return d.roster(ctx) },
 		Tags: func(ctx context.Context) (string, error) {
 			cfg, err := d.config(ctx)
@@ -285,6 +289,11 @@ func (d *daemon) talkPass(ctx context.Context) (bool, error) {
 	}
 	d.talk.MaxAttempts = int(cfg.Loop.MaxAttempts)
 	d.talk.Repos = cfg.Repos
+	// Without tags: semver the loop has no tagger, and tags nothing.
+	d.talk.Tagger, d.talk.BaseBranch = nil, cfg.BaseBranch
+	if cfg.Tags == config.TagsSemver {
+		d.talk.Tagger = d.tagger
+	}
 	acted, talkErr := d.talk.Pass(ctx)
 	if d.shadow {
 		return acted > 0, talkErr

@@ -7,8 +7,9 @@ A repo without the key is tagged never.
 
 - A root leaf completes when its pull request merges into the base branch, whoever merged it.
   Once the merge queue has closed the leaf and deleted its branch ([merging.md](merging.md#after-the-merge)), it tags the base branch's tip.
-- A sub-issue's merge makes no tag; only a root's does.
-- A root parent's completion makes no tag yet.
+- A root parent completes when its outcome check finds every done-when item met ([turns.md](turns.md#decisions)).
+  Once the conversation loop has closed the parent as done, it tags the base branch's tip.
+- A sub-issue's merge, or a sub-issue parent's close, makes no tag; only a root's does.
 
 ## The version
 
@@ -31,10 +32,11 @@ The daemon creates no tag, and says nothing, when:
 - the tip already carries a `v*` tag;
 - no commit lies between the latest tag and the tip;
 - the completed node is a sub-issue;
+- the root was dropped, or closed by a person;
 - the config has no `tags` key.
 
 ## What it posts
 
 After it creates a tag, the daemon posts one comment on the root's thread that names the base branch, the tip and the tag.
 A tag or comment that fails is logged and said in one comment on the root's thread.
-It doesn't undo the close: the leaf stays closed and its branch deleted.
+It doesn't undo the close: a leaf stays closed and its branch deleted, and a parent stays closed as done.

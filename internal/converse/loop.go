@@ -41,6 +41,14 @@ type Roles interface {
 	Approvers(ctx context.Context, paths []string) ([]string, error)
 }
 
+// Tagger tags the base branch's tip with its next version and says so on
+// the root's thread; release.Tagger is one. It returns the tag's name, or ""
+// when the tip needs none, and the name of a tag it created even when the
+// comment after it fails.
+type Tagger interface {
+	Tag(ctx context.Context, root int, baseBranch string) (string, error)
+}
+
 // EarlierShown is how many comments before the new events a turn carries
 // for context.
 const EarlierShown = 6
@@ -66,6 +74,12 @@ type Loop struct {
 	Own    string
 	// Locks are the per-node locks shared with the work loop.
 	Locks *nodelock.Locks
+	// Tagger tags the base branch when a root parent's outcome check is
+	// met, and BaseBranch is the config's base_branch, both as of the
+	// pass; a nil Tagger, as when the config has no tags: semver, tags
+	// nothing.
+	Tagger     Tagger
+	BaseBranch string
 	// Settle is how far behind the forge's clock a pass stops reading: an
 	// event newer than that waits for the next pass. A pass reads a
 	// node's thread, reactions and pull request at different moments, and
