@@ -44,9 +44,11 @@ ARG PLAYWRIGHT_MCP_VERSION
 RUN npm install -g "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" \
  && PLAYWRIGHT_BROWSERS_PATH=0 node "$(npm root -g)/@playwright/mcp/node_modules/playwright-core/cli.js" install chromium
 
+# libatomic1 is for the node binary copied in below: on arm64 it links
+# libatomic.so.1, which debian's slim image lacks and Node's own image has.
 FROM debian:trixie-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git iptables libcap2-bin tini \
+ && apt-get install -y --no-install-recommends ca-certificates git iptables libatomic1 libcap2-bin tini \
  && rm -rf /var/lib/apt/lists/*
 
 # Fixed uids and gids, so files on mounted volumes keep their owners across
