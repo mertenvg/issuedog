@@ -130,10 +130,11 @@ func (w *world) pass() int {
 	return acted
 }
 
-// settle runs passes until one has nothing to do.
+// settle runs passes, each of which takes one turn, until one has nothing
+// to do.
 func (w *world) settle() {
 	w.t.Helper()
-	for range 10 {
+	for range 50 {
 		if w.pass() == 0 {
 			return
 		}
@@ -295,7 +296,8 @@ func TestSplitCreatesSubIssuesThatPlanThemselves(t *testing.T) {
 		return interpret.Decision{Decision: interpret.Build, Agreement: leafPlan("internal/flags/**")}
 	})
 	w.script(3, interpret.Decision{Decision: interpret.Build, Agreement: leafPlan("internal/web/**"), ScopeChange: true})
-	is.Equal(t, 2, w.pass())
+	is.Equal(t, 1, w.pass(), "one turn a pass")
+	is.Equal(t, 1, w.pass())
 	r2, r3 := w.rec(2), w.rec(3)
 	is.Equal(t, node.Build, r2.Step)
 	is.Equal(t, node.ScopeParent, r2.Scope)

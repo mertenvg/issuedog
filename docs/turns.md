@@ -10,7 +10,7 @@ The daemon checks that decision against the role of the people behind it and aga
 The daemon runs two loops as separate goroutines.
 
 - **The conversation loop** handles every thread: interpreting, replying, planning and splitting into sub-issues.
-  It takes one turn at a time, on the node whose unhandled event is oldest.
+  It takes one turn per pass, and reads the repo again before each, so an event that lands while a turn runs is seen by the next turn.
 - **The work loop** builds and verifies one leaf at a time, or waits for new work, as [work.md](work.md) describes.
 
 A long build therefore never holds up a reply or a plan.
@@ -19,6 +19,16 @@ A per-node lock stops them writing the same node at once.
 A revision to a node that is being built waits until that build pass ends.
 A stop cancels the build at once.
 While a build holds a node, Claude is asked once about each new event, to see whether it is a stop; any other decision is thrown away and taken again when the build ends.
+
+Among the nodes with something to do, a reply turn goes before a first turn:
+
+- A **reply turn** is a node with a new event newer than its body: a comment, a 👍, a review or a pull request event.
+  A turn the record says Claude owes is one too, and so is a parent's outcome check (see [Events](#events)).
+- A **first turn** is a node whose only new event is its body: its opening, or an edit of it, with nothing said since.
+
+After three reply turns in a row, a first turn goes next when one waits, so an untouched issue is never held back for good.
+Within each class, the node whose oldest new event is oldest goes first.
+A pass that finds nothing to do, or only nodes a build holds whose events Claude was already asked about, takes no turn, and the loop sleeps.
 
 ## Events
 

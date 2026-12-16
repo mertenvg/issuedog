@@ -41,8 +41,9 @@ type change struct {
 
 // turn handles one job: the 👍s plain code can read, then Claude's turn on
 // the rest, then the writes. The comments Claude is given carry the
-// daemon's 👀 from before its run, and its 👍 once the writes are done.
-func (p *pass) turn(ctx context.Context, j *job) error {
+// daemon's 👀 from before its run, and its 👍 once the writes are done. It
+// reports whether it acted: ran Claude or wrote to the node.
+func (p *pass) turn(ctx context.Context, j *job) (bool, error) {
 	n := j.n
 	held := p.Locks.Building(n.Number)
 	c := &change{sum: n.Summary}
@@ -59,7 +60,7 @@ func (p *pass) turn(ctx context.Context, j *job) error {
 		}
 		shown, err := p.thumb(ctx, n, c, e)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if shown {
 			rest = append(rest, e)
@@ -70,7 +71,7 @@ func (p *pass) turn(ctx context.Context, j *job) error {
 		// Only a stop acts on a node that is being built; anything else
 		// waits until the pass ends (docs/turns.md, Two loops).
 		if len(rest) == 0 || p.heldAsked[n.Number] == rest[len(rest)-1].ID {
-			return nil
+			return false, nil
 		}
 		if p.heldAsked == nil {
 			p.heldAsked = map[int]string{}
@@ -87,38 +88,38 @@ func (p *pass) turn(ctx context.Context, j *job) error {
 		d, t, err := p.ask(ctx, j, c, rest)
 		switch {
 		case errors.Is(err, ErrUsageLimit):
-			return err
+			return false, err
 		case err != nil:
-			return p.failed(ctx, n, err, false)
+			return true, p.failed(ctx, n, err, false)
 		}
 		if held {
 			if d.Decision != interpret.Stop {
 				// A revision waits until the build pass ends: nothing is
 				// written, so the events are new again next pass.
-				return nil
+				return true, nil
 			}
 			// Authority first: a build is only cancelled for someone who
 			// may steer the node.
 			logins, _ := behind(t, d)
 			ok, _, err := p.roles.Allowed(ctx, d.Decision.Need(), logins, c.sum.Agreement.Paths)
 			if err != nil || !ok {
-				return err
+				return true, err
 			}
 			p.Locks.Cancel(n.Number)
 			stopHeld = true
 		}
 		fresh, err := p.lock(ctx, n)
 		if err != nil || !fresh {
-			return err
+			return true, err
 		}
 		defer p.Locks.Unlock(n.Number)
 		if err := p.apply(ctx, j, c, t, d); err != nil {
-			return p.failed(ctx, n, err, true)
+			return true, p.failed(ctx, n, err, true)
 		}
 	} else {
 		fresh, err := p.lock(ctx, n)
 		if err != nil || !fresh {
-			return err
+			return false, err
 		}
 		defer p.Locks.Unlock(n.Number)
 	}
@@ -130,10 +131,10 @@ func (p *pass) turn(ctx context.Context, j *job) error {
 	}
 	c.sum.Record.Fails = 0
 	if err := p.write(ctx, n, c); err != nil {
-		return err
+		return true, err
 	}
 	p.handled(ctx, c.sum.Record, rest)
-	return nil
+	return true, nil
 }
 
 // lock takes the node's lock for the turn's writes and reads the node
