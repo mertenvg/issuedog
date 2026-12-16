@@ -175,6 +175,9 @@ The daemon stops with an error when a step fails:
 6. It removes what a crashed run left behind.
    The same sweep of the runs dir runs before each run as well, and keeps only the checkout and HOME of the runs under way ([config.md](config.md#claudes-configuration)).
 7. It starts the firewall and the egress proxy, which allows the hosts in `network.allow`.
+8. It opens a relay for each entry of `network.services`: it listens on `127.0.0.1:<port>`, which a run reaches as a local service, and forwards each connection to the entry's `host:port`.
+   A port it can't bind is a warning that names the entry, not a stop, and is tried again on the next pass.
+   Each relay closes with the proxy when the daemon stops, and the log names each relay as it opens and closes.
 
 Then it runs two loops until it gets SIGINT or SIGTERM:
 
@@ -197,7 +200,8 @@ work loop: idle; open nodes: 7, waiting on a person: 4, leaves blocked by an ope
 A node counts under one of the last three at most; the rest of the open nodes wait on the conversation loop or the merge queue.
 The line is written on the first idle pass after a pass that built, rechecked or stalled something, at once when the counts change, and otherwise at most once every five minutes, however short `loop.idle_sleep` is.
 A pass that does something writes no idle line.
-A change to `network.allow` or `usage_limit.pattern` takes effect on a restart; every other key is read again on each pass.
+A change to `network.allow` or `usage_limit.pattern` takes effect on a restart; every other key is read again on each pass, `network.services` among them.
+On each pass of the conversation loop the daemon opens a relay for each new entry, closes the one for each entry that is gone and keeps the rest, so a change takes effect on the next pass after it merges, with no restart.
 
 ## A shadow run
 

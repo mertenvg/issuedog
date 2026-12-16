@@ -3,7 +3,6 @@
 package egress
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -106,13 +105,16 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		closeConn(target, "upstream", upstream)
 		return
 	}
-	relay(target, client, buf.Reader, upstream)
+	Tunnel(target, client, buf.Reader, upstream)
 }
 
-// relay copies bytes both ways until either side closes, then closes both.
-// Reads from the client go through br, which may hold bytes the server
-// buffered before the hijack.
-func relay(target string, client net.Conn, br *bufio.Reader, upstream net.Conn) {
+// Tunnel copies bytes both ways between client and upstream until either
+// side closes, then closes both. Reads from the client go through
+// clientReader, which may hold bytes read ahead of the tunnel, as the
+// proxy's server buffers some before the hijack; with none, it is client
+// itself. target names the tunnel in the logs, as host:port. The egress
+// proxy and the service relays (internal/relay) both use it.
+func Tunnel(target string, client net.Conn, clientReader io.Reader, upstream net.Conn) {
 	var once sync.Once
 	closeBoth := func() {
 		closeConn(target, "client", client)
@@ -122,7 +124,7 @@ func relay(target string, client net.Conn, br *bufio.Reader, upstream net.Conn) 
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, err := io.Copy(upstream, br)
+		_, err := io.Copy(upstream, clientReader)
 		logCopy(target, "to upstream", err)
 		once.Do(closeBoth)
 	}()
@@ -139,7 +141,7 @@ func relay(target string, client net.Conn, br *bufio.Reader, upstream net.Conn) 
 // any other failure is logged.
 func closeConn(target, side string, c net.Conn) {
 	if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-		logr.With(logr.M("host", target).With("side", side).With("error", err.Error())).Warn("egress close failed")
+		logr.With(logr.M("host", target).With("side", side).With("error", err.Error())).Warn("tunnel close failed")
 	}
 }
 
@@ -152,8 +154,8 @@ func logCopy(target, direction string, err error) {
 	l := logr.With(logr.M("host", target).With("direction", direction).With("error", err.Error()))
 	if errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) ||
 		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
-		l.Debug("egress tunnel closed")
+		l.Debug("tunnel closed")
 		return
 	}
-	l.Warn("egress tunnel copy failed")
+	l.Warn("tunnel copy failed")
 }

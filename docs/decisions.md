@@ -440,3 +440,12 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      The issue is filed in the plan's words in a repo people outside this one may read, and can't be taken back once filed; a parent's approval covered a sub-issue's purpose, not those words.
      So `propose` sets `scope=own` on such a plan, even under an approved parent, and an outcome check doesn't carry the parent's approval over to it.
      To undo: drop `external` from the two conditions in `propose` in `internal/converse/apply.go`.
+
+## Services on the daemon's network
+
+144. **A service a run needs, such as a database in its own container, is relayed from the daemon's loopback, not opened through the firewall** (#1535).
+     For each entry of `network.services`, `host:port`, the daemon listens on `127.0.0.1:<port>` as its own user, which the firewall doesn't filter, and forwards each connection to `host:port`, resolving the host when the connection comes. A run connects to `127.0.0.1:<port>` as to a local service.
+     Why not a firewall rule for agent to reach the service: a run gets one port per entry and nothing else, not the rest of the service's host or of the network; it gets no name resolution, since the daemon resolves the host and agent's DNS stays closed; and the firewall rules stay static, applied once at startup, while the list is read again on each pass, so an entry added or removed takes effect on the next pass with no restart and no rewrite of the rules. A service that starts, stops or moves to another address after the daemon starts is reached on the next connection, since nothing is resolved ahead.
+     A port that can't be bound is a warning, not a stop, so a merged config never takes the daemon down; a malformed entry is a config error as any other is.
+     The relay copies bytes with the egress proxy's own tunnel, `egress.Tunnel`.
+     To undo: drop `network.services`, `internal/relay` and its two calls in `cmd/issuedog`.

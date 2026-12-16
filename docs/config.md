@@ -1,7 +1,7 @@
 # Configuration
 
 The daemon reads `.issuedog/config.yaml` from the default branch of the target repo, never from a working branch.
-A change to it takes effect on the next pass after it merges, except `network.allow` and `usage_limit.pattern`, which are read at startup.
+A change to it takes effect on the next pass after it merges, except `network.allow` and `usage_limit.pattern`, which are read at startup; every other key, `network.services` included, is read again on each pass.
 A repo without the file isn't served: the daemon stops at startup and says so.
 
 ```yaml
@@ -21,6 +21,7 @@ loop:
   max_attempts: 5
 network:
   allow: [api.anthropic.com]
+  services: [db:5432]
 usage_limit:
   pattern: "(?i)usage limit"
 app:
@@ -46,6 +47,7 @@ tags: semver
 | `loop.idle_sleep` | How long a loop sleeps when it found nothing to do | `60s` |
 | `loop.max_attempts` | Build passes per revision, and failed runs in a row, before a human is assigned | `5` |
 | `network.allow` | Hosts a sandboxed run may reach | `api.anthropic.com` |
+| `network.services` | Services the daemon relays to a run, each as `host:port`: the daemon listens on `127.0.0.1:<port>` and forwards each connection to `host:port` on its network | None |
 | `usage_limit.pattern` | The pattern that marks a run's failure as a usage limit | As in v1 |
 | `app.start` | The shell command that starts the repo's app in a checkout; required in an `app` section | None |
 | `app.url` | Where the app answers once it is up: an `http` or `https` URL on `127.0.0.1`, `localhost` or `::1`; required in an `app` section | None |
@@ -64,6 +66,14 @@ A repo's own list replaces the default, as every list in the config does, so a r
 Each rule needs a `why` of one line and at least one path; a rule without either, a `why` of more than one line or a path that is no pattern is an error that names the rule by its position, as `attention[1]`.
 A path is a pattern as in CODEOWNERS and matches as it does there: `docs/` matches every file under any `docs` directory, `*.md` every Markdown file, `/internal/config/**` every file under `internal/config` at the root and `.issuedog/config.yaml` that one file.
 A changed file can match more than one rule; it then has the `why` of each, each once.
+
+Each entry in `network.services` is `host:port`, such as `db:5432`, split on its last colon: a host that is a name on the daemon's network or an IPv4 address, and a port.
+For each, the daemon listens on `127.0.0.1:<port>` as its own user, which the firewall doesn't filter, so a run connects to `127.0.0.1:<port>` as to a local service, through no proxy.
+Each connection is forwarded to `host:port`, with the host resolved and dialed when the connection comes, so a service that starts or restarts after the daemon is reached with no restart; a connection that can't be forwarded is closed, and a warning names the entry.
+The list is read on each pass like every key but `network.allow` and `usage_limit.pattern`: the daemon opens a relay for each new entry, closes the listener of each entry that is gone, whose open connections run on until either side closes, and keeps the rest.
+An entry that isn't `host:port`, a host that is empty or has a space, slash or colon, a port that isn't a number in 1–65535, or two entries with one port is an error that names `network.services`.
+A port the daemon can't bind, such as the egress proxy's `3128` or one another process holds, is a warning that names the entry, and is tried again on the next pass.
+The key has no default: a config without it relays nothing.
 
 Each entry in `repos` is exactly `owner/name`, with one slash, both sides non-empty and no spaces.
 An entry that isn't, an entry listed twice, or the daemon's own repo, as `ISSUEDOG_REPO` gives it, is an error that names `repos`.
