@@ -59,6 +59,21 @@ const (
 	ScopeParent Scope = "parent"
 )
 
+// Class is a node's kind of work, and the GitHub default label the daemon
+// adds for it once (docs/nodes.md, Labels).
+type Class string
+
+const (
+	Bug           Class = "bug"
+	Enhancement   Class = "enhancement"
+	Documentation Class = "documentation"
+	Question      Class = "question"
+)
+
+// Classes are the four kinds of work. Their labels are information, not
+// state, so StepLabels never touches them.
+var Classes = []Class{Bug, Enhancement, Documentation, Question}
+
 // RecordKind is the kind of the marker that holds a Record.
 const RecordKind = "node"
 
@@ -103,6 +118,9 @@ type Record struct {
 	// Asked are the people the daemon assigned to the node, sorted. Only
 	// they are unassigned when Claude takes the work back.
 	Asked []string
+	// Class is the node's kind of work, or "" until a decision first sets
+	// it. It is kept so the daemon adds the kind label exactly once.
+	Class Class
 	// Stalled names why the daemon can't go on with the node, or is "". It
 	// is set once per occurrence, so the daemon says so once.
 	Stalled string
@@ -166,6 +184,7 @@ func (r Record) Marker() (string, error) {
 	flag("waiting", r.Waiting)
 	flag("owed", r.Owed)
 	set("asked", strings.Join(r.Asked, ","))
+	set("class", string(r.Class))
 	set("stalled", r.Stalled)
 	m, err := github.FormatMarker(github.Marker{Kind: RecordKind, Fields: f})
 	if err != nil {
@@ -261,6 +280,10 @@ func ParseRecord(m github.Marker) (Record, error) {
 	r.Owed = m.Fields["owed"] == "1"
 	if asked := m.Fields["asked"]; asked != "" {
 		r.Asked = strings.Split(asked, ",")
+	}
+	r.Class = Class(m.Fields["class"])
+	if r.Class != "" && !slices.Contains(Classes, r.Class) {
+		return Record{}, fail("class", fmt.Errorf("not a class"))
 	}
 	r.Stalled = m.Fields["stalled"]
 	return r, nil

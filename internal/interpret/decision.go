@@ -75,6 +75,7 @@ type Decision struct {
 	Agreement   *node.Agreement `json:"agreement,omitempty"`
 	ScopeChange bool            `json:"scope_change,omitempty"`
 	Urgent      *bool           `json:"urgent,omitempty"`
+	Class       node.Class      `json:"class,omitempty"`
 	ParentNote  string          `json:"parent_note,omitempty"`
 }
 
@@ -123,6 +124,9 @@ func (d Decision) Check(events []string) error {
 	}
 	if d.Urgent != nil && len(d.BasedOn) == 0 {
 		return bad("urgent is set with an empty based_on")
+	}
+	if d.Class != "" && !slices.Contains(node.Classes, d.Class) {
+		return bad("class %q isn't bug, enhancement, documentation or question", d.Class)
 	}
 	if d.Decision.Proposes() != (d.Agreement != nil) {
 		return bad("an agreement goes with revise, split and build, and with nothing else")
