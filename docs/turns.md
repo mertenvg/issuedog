@@ -123,6 +123,10 @@ A parent's outcome check that finds something missing is a `split` that adds a s
 Any decision may carry a reply to post.
 `none` with a reply is how Claude answers a question that changes nothing.
 Any decision may set or clear the urgent flag, which needs an owner or a codeowner behind it.
+Any decision may carry `class`, the node's kind: `bug`, `enhancement`, `documentation` or `question`.
+Claude sets it once, at the latest on the turn that returns `split` or `build`; once the record holds a class, a `class` on a later decision is ignored.
+Only a `drop` carries `closed_as`, why the node is dropped: `duplicate`, `invalid` or `wontfix`.
+The daemon adds each as a label on the issue ([nodes.md](nodes.md), Labels).
 
 A 👍 on the summary, on an approval request or on a waiting node's body needs no interpretation, so the daemon acts on it itself.
 A 👍 on a collaborator's comment is shown to Claude as that comment, said by the person who gave the 👍.

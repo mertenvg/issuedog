@@ -399,6 +399,21 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      The label sync removes the old `node:<step>` and `node:urgent` labels from any node that carries them, open or closed, so every open node loses them on its next pass and none needs tending by hand. `node.OldLabelPrefix` exists only for that removal; nothing ever adds an old label.
      The repo's old `node:*` label definitions are left in its label list: the daemon only adds labels to issues and removes them, and never deletes a label definition (decision 70), so a human deletes them once no node carries them.
      To undo: set `node.LabelPrefix` back to `node:` and drop the removal of the old labels from `node.Node.StepLabels`.
+140. **A node's kind and drop labels are GitHub's default names, without the `issuedog:` prefix** (#1524).
+     `bug`, `enhancement`, `documentation`, `question`, `duplicate`, `invalid` and `wontfix` are in every new repo's label list, and people, dashboards and other tools already filter on them; a prefixed copy would mean nothing to any of them.
+     The prefix stays on the labels that say where a node is, since those are the daemon's alone and it rewrites them.
+     To undo: give the seven names the `issuedog:` prefix in the decision schema, in `interpret.Decision` and where the daemon adds the labels, and add a removal of the old names, as decision 133 did for `node:`.
+141. **The daemon adds a kind or drop label once and never corrects it** (#1524).
+     The labels are information, not state: nothing the daemon does reads them, so a label that differs from Claude's choice harms nothing, and a human who edits one knows better than Claude did. Putting it back would undo that human's word on every pass.
+     So the record holds `class` and `closed_as`, the daemon adds each label on the pass that first records it, a `class` on a later decision is ignored, and `node.Node.StepLabels` and the quiet-node tidy leave the seven labels alone, open or closed; a closed node keeps them.
+     To undo: let a later `class` replace the record's, and have `StepLabels` add the record's labels and remove the other kinds, as it does with the step labels.
+142. **The daemon never adds `good first issue` or `help wanted`** (#1524).
+     Both invite contributors from outside, and the daemon does a node's work itself once it is planned; a newcomer who took one would race it.
+     A human may still add either by hand, and the daemon leaves it alone.
+     To undo: add the two names to the values `class` allows, and tell Claude in the system prompt when to choose them.
+143. **No priority labels** (#1524).
+     Urgency is a human's word, an owner's or a codeowner's, and it already sets the build order through `issuedog:urgent` ([work.md](work.md)); a priority Claude guessed would be a second order nobody asked for, and one the daemon didn't follow.
+     To undo: add a priority field to the decision and the record, set from what a human said, and add its label as the kind label is added.
 
 ## Sub-issues in other repos
 
