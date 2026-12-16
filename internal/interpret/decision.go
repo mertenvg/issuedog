@@ -76,6 +76,7 @@ type Decision struct {
 	ScopeChange bool            `json:"scope_change,omitempty"`
 	Urgent      *bool           `json:"urgent,omitempty"`
 	Class       node.Class      `json:"class,omitempty"`
+	ClosedAs    node.DropReason `json:"closed_as,omitempty"`
 	ParentNote  string          `json:"parent_note,omitempty"`
 }
 
@@ -127,6 +128,14 @@ func (d Decision) Check(events []string) error {
 	}
 	if d.Class != "" && !slices.Contains(node.Classes, d.Class) {
 		return bad("class %q isn't bug, enhancement, documentation or question", d.Class)
+	}
+	switch {
+	case d.Decision == Drop && d.ClosedAs == "":
+		return bad("closed_as is empty")
+	case d.Decision != Drop && d.ClosedAs != "":
+		return bad("closed_as goes only with drop")
+	case d.ClosedAs != "" && !slices.Contains(node.DropReasons, d.ClosedAs):
+		return bad("closed_as %q isn't duplicate, invalid or wontfix", d.ClosedAs)
 	}
 	if d.Decision.Proposes() != (d.Agreement != nil) {
 		return bad("an agreement goes with revise, split and build, and with nothing else")

@@ -74,6 +74,21 @@ const (
 // state, so StepLabels never touches them.
 var Classes = []Class{Bug, Enhancement, Documentation, Question}
 
+// DropReason is why a human had a node dropped, and the GitHub default
+// label the daemon adds for it on the pass that drops the node
+// (docs/nodes.md, Labels).
+type DropReason string
+
+const (
+	Duplicate DropReason = "duplicate"
+	Invalid   DropReason = "invalid"
+	Wontfix   DropReason = "wontfix"
+)
+
+// DropReasons are the three reasons for a drop. Their labels are
+// information, not state, so StepLabels never touches them either.
+var DropReasons = []DropReason{Duplicate, Invalid, Wontfix}
+
 // RecordKind is the kind of the marker that holds a Record.
 const RecordKind = "node"
 
@@ -121,6 +136,9 @@ type Record struct {
 	// Class is the node's kind of work, or "" until a decision first sets
 	// it. It is kept so the daemon adds the kind label exactly once.
 	Class Class
+	// ClosedAs is why the node was dropped, or "" while it hasn't been. It
+	// is kept so the daemon adds the drop label exactly once.
+	ClosedAs DropReason
 	// Stalled names why the daemon can't go on with the node, or is "". It
 	// is set once per occurrence, so the daemon says so once.
 	Stalled string
@@ -185,6 +203,7 @@ func (r Record) Marker() (string, error) {
 	flag("owed", r.Owed)
 	set("asked", strings.Join(r.Asked, ","))
 	set("class", string(r.Class))
+	set("closed_as", string(r.ClosedAs))
 	set("stalled", r.Stalled)
 	m, err := github.FormatMarker(github.Marker{Kind: RecordKind, Fields: f})
 	if err != nil {
@@ -284,6 +303,10 @@ func ParseRecord(m github.Marker) (Record, error) {
 	r.Class = Class(m.Fields["class"])
 	if r.Class != "" && !slices.Contains(Classes, r.Class) {
 		return Record{}, fail("class", fmt.Errorf("not a class"))
+	}
+	r.ClosedAs = DropReason(m.Fields["closed_as"])
+	if r.ClosedAs != "" && !slices.Contains(DropReasons, r.ClosedAs) {
+		return Record{}, fail("closed_as", fmt.Errorf("not a drop reason"))
 	}
 	r.Stalled = m.Fields["stalled"]
 	return r, nil

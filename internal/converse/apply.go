@@ -102,6 +102,11 @@ func (p *pass) apply(ctx context.Context, j *job, c *change, t interpret.Turn, d
 
 	case interpret.Drop:
 		c.close, c.done = true, false
+		if rec.ClosedAs == "" {
+			// Like the class, it is recorded once, so the drop label is
+			// added once (docs/nodes.md, Labels).
+			rec.ClosedAs = d.ClosedAs
+		}
 
 	case interpret.Met:
 		if j.task != interpret.CheckOutcome {
