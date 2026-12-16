@@ -35,6 +35,10 @@ func TestParse(t *testing.T) {
 	is.NoErr(t, err)
 	is.Equal(t, node.Documentation, d.Class)
 
+	d, err = Parse(result(t, `{"decision":"drop","based_on":["c3"],"understood":"u","closed_as":"duplicate"}`))
+	is.NoErr(t, err)
+	is.Equal(t, node.Duplicate, d.ClosedAs)
+
 	d, err = Parse(result(t, `{"decision":"split","agreement":{"outcome":"o","children":[{"title":"t","outcome":"o","repo":"acme/lib"}]}}`))
 	is.NoErr(t, err)
 	is.Equal(t, "acme/lib", d.Agreement.Children[0].Repo)
@@ -46,6 +50,7 @@ func TestParse(t *testing.T) {
 		"two-line question":         `{"decision":"ask","questions":["a\nb"]}`,
 		"agreement without outcome": `{"decision":"revise","agreement":{"done_when":[]}}`,
 		"unknown class":             `{"decision":"none","class":"feature"}`,
+		"unknown closed_as":         `{"decision":"drop","closed_as":"not_planned"}`,
 	} {
 		_, err := Parse(result(t, bad))
 		is.Err(t, err, "read the decision")
@@ -77,7 +82,8 @@ func TestCheck(t *testing.T) {
 		{Decision: Build, Agreement: leaf(), BasedOn: []string{"c1"}, Urgent: &yes},
 		{Decision: Build, Agreement: leaf(), Class: node.Bug},
 		{Decision: None, Class: node.Question},
-		{Decision: Drop, BasedOn: []string{"c1"}, Understood: "u", Class: node.Enhancement},
+		{Decision: Drop, BasedOn: []string{"c1"}, Understood: "u", ClosedAs: node.Duplicate},
+		{Decision: Drop, BasedOn: []string{"c1"}, Understood: "u", ClosedAs: node.Wontfix, Class: node.Enhancement},
 		{Decision: Split, Agreement: parent(node.Child{Title: "a"}, node.Child{Title: "b", After: []string{"a"}})},
 		// A local sibling may come after one in another repo.
 		{Decision: Split, Agreement: parent(node.Child{Title: "a", Repo: "acme/lib"}, node.Child{Title: "b", After: []string{"a"}})},
@@ -97,7 +103,10 @@ func TestCheck(t *testing.T) {
 	bad := map[string]Decision{
 		"isn't one of this turn's events": {Decision: None, BasedOn: []string{"c9"}},
 		"nobody is behind it":             {Decision: Approve, Understood: "u"},
-		"understood is empty":             {Decision: Drop, BasedOn: []string{"c1"}},
+		"understood is empty":             {Decision: Drop, BasedOn: []string{"c1"}, ClosedAs: node.Invalid},
+		"closed_as is empty":              {Decision: Drop, BasedOn: []string{"c1"}, Understood: "u"},
+		"closed_as goes only with drop":   {Decision: Stop, BasedOn: []string{"c1"}, Understood: "u", ClosedAs: node.Wontfix},
+		`closed_as "not_planned" isn't`:   {Decision: Drop, BasedOn: []string{"c1"}, Understood: "u", ClosedAs: "not_planned"},
 		"urgent is set":                   {Decision: None, Urgent: &yes},
 		`class "feature" isn't`:           {Decision: Build, Agreement: leaf(), Class: "feature"},
 		"an agreement goes with":          {Decision: Ask, Questions: []string{"q"}, Agreement: leaf()},

@@ -68,6 +68,10 @@
       "description": "The node's kind of work, set once, at the latest with split or build.",
       "enum": ["bug", "enhancement", "documentation", "question"]
     },
+    "closed_as": {
+      "description": "With drop only, and always with drop: why the node is dropped.",
+      "enum": ["duplicate", "invalid", "wontfix"]
+    },
     "parent_note": { "type": "string" }
   }
 }

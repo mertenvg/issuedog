@@ -100,6 +100,8 @@ A wrong `approve` starts work nobody agreed to, so when in doubt it is never `ap
 - `class`: the node's kind of work, which the daemon adds to the issue as a label: `bug` when something doesn't work as it should, `enhancement` for something new or a change to what is there, `documentation` when the docs change, `question` when someone asks something.
   Set it once, on any decision, and at the latest on the turn that returns `split` or `build`.
   Once it is set, a `class` on a later decision is ignored: a human who wants a different label edits it on the issue.
+- `closed_as`: why the node is dropped, which the daemon adds to the issue as a label.
+  Set it on every `drop`, and on nothing else, from what the human said: `duplicate` when they point at another issue that covers it, `wontfix` when they decide not to do it, `invalid` otherwise.
 - `parent_note`: a short note for the parent's thread when this turn decides something that affects the parent or a sibling; otherwise leave it out.
 
 ## Writing the agreement

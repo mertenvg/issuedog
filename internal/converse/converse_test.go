@@ -169,7 +169,11 @@ func leafPlan(paths ...string) *node.Agreement {
 
 func basedOnAll(k interpret.Kind) func(interpret.Turn) interpret.Decision {
 	return func(t interpret.Turn) interpret.Decision {
-		return interpret.Decision{Decision: k, BasedOn: t.EventIDs(), Understood: "I read this as " + string(k) + "."}
+		d := interpret.Decision{Decision: k, BasedOn: t.EventIDs(), Understood: "I read this as " + string(k) + "."}
+		if k == interpret.Drop {
+			d.ClosedAs = node.Wontfix
+		}
+		return d
 	}
 }
 
@@ -882,4 +886,58 @@ func TestAClassIsRecordedFromAnyDecision(t *testing.T) {
 	w.script(n, interpret.Decision{Decision: interpret.Wait})
 	w.settle()
 	is.Equal(t, node.Question, w.rec(n).Class)
+}
+
+func TestADropAddsItsLabelAndTheClosedNodeKeepsIt(t *testing.T) {
+	w := newWorld(t)
+	n := w.f.Open("olga", "Sign in", "Please add sign-in.")
+	w.script(n, interpret.Decision{Decision: interpret.Build, Agreement: leafPlan("internal/web/**"), Class: node.Enhancement})
+	is.Equal(t, 1, w.pass())
+	is.Equal(t, []string{"enhancement", "issuedog:plan"}, w.f.Issue(n).Labels)
+
+	// A collaborator can't drop the node, so no drop label goes on.
+	w.f.Say(n, "wes", "This is a duplicate of #7, close it.")
+	w.script(n, func(t interpret.Turn) interpret.Decision {
+		return interpret.Decision{Decision: interpret.Drop, BasedOn: t.EventIDs(), Understood: "u", ClosedAs: node.Duplicate}
+	})
+	is.Equal(t, 1, w.pass())
+	is.False(t, w.f.Issue(n).Closed)
+	is.Equal(t, node.DropReason(""), w.rec(n).ClosedAs)
+	is.Equal(t, []string{"enhancement", "issuedog:plan"}, w.f.Issue(n).Labels)
+
+	w.f.Say(n, "olga", "Yes, #7 covers it; close this.")
+	w.script(n, func(t interpret.Turn) interpret.Decision {
+		return interpret.Decision{Decision: interpret.Drop, BasedOn: t.EventIDs(), Understood: "u", ClosedAs: node.Duplicate, Class: node.Bug}
+	})
+	is.Equal(t, 1, w.pass())
+	is.True(t, w.f.Issue(n).Closed && w.f.Issue(n).NotPlanned)
+	is.Equal(t, node.Duplicate, w.rec(n).ClosedAs)
+	is.Equal(t, node.Enhancement, w.rec(n).Class, "a later class is ignored on a drop too")
+	is.Equal(t, []string{"enhancement", "duplicate"}, w.f.Issue(n).Labels, "the closed node keeps its kind and drop labels")
+
+	// A human who changes the drop label has the last word.
+	is.NoErr(t, w.f.Label(context.Background(), n, []string{"wontfix"}, []string{"duplicate"}))
+	w.settle()
+	is.Equal(t, []string{"enhancement", "wontfix"}, w.f.Issue(n).Labels)
+}
+
+func TestADropOfAnUnclassifiedNodeAddsBothLabelsAtOnce(t *testing.T) {
+	w := newWorld(t)
+	n := w.f.Open("olga", "Sign in", "Please add sign-in.")
+	w.script(n, interpret.Decision{Decision: interpret.Ask, Questions: []string{"Which provider?"}})
+	is.Equal(t, 1, w.pass())
+	is.Equal(t, []string{"issuedog:discuss"}, w.f.Issue(n).Labels)
+
+	w.f.Say(n, "olga", "Never mind, we won't do this.")
+	w.script(n, func(t interpret.Turn) interpret.Decision {
+		return interpret.Decision{Decision: interpret.Drop, BasedOn: t.EventIDs(), Understood: "u", ClosedAs: node.Wontfix, Class: node.Enhancement}
+	})
+	w.f.Log = nil
+	is.Equal(t, 1, w.pass())
+	is.True(t, w.f.Issue(n).Closed && w.f.Issue(n).NotPlanned)
+	r := w.rec(n)
+	is.Equal(t, node.Wontfix, r.ClosedAs)
+	is.Equal(t, node.Enhancement, r.Class)
+	is.Equal(t, []string{"enhancement", "wontfix"}, w.f.Issue(n).Labels)
+	is.Contains(t, strings.Join(w.f.Log, "\n"), "label #1 +[enhancement wontfix] -[]")
 }
