@@ -93,6 +93,10 @@ type Loop struct {
 	// new event and not one per pass. It is a cache: losing it costs one
 	// run.
 	heldAsked map[int]string
+	// replies counts the reply turns taken in a row, so that after
+	// RepliesInARow of them a first turn that waits goes next. It is a
+	// cache: losing it lets replies go first a little longer.
+	replies int
 	// eyes are the IDs of the daemon's 👀 reactions, by the event ID of the
 	// comment each is on, until the turn that handles it is written. It is
 	// a cache: a 👀 it lost is looked for on the comment.
@@ -108,9 +112,17 @@ type pass struct {
 	upTo time.Time
 }
 
-// Pass takes one turn on every node that has something new, oldest event
-// first, and reports how many nodes it acted on. An error on one node is
-// logged and doesn't stop the others; the usage limit ends the pass.
+// RepliesInARow is how many reply turns the loop takes in a row before a
+// first turn that waits goes next (docs/turns.md, Two loops).
+const RepliesInARow = 3
+
+// Pass takes one turn, on the node with something new that goes first, and
+// reports whether it acted: 1 when the turn ran Claude or wrote to the
+// node, 0 when no turn did. A turn that does neither, as on a node a build
+// holds whose events Claude was already asked about, is passed over for the
+// next one. A pass takes no more than one turn, so the repo is read again
+// before each. An error on one node is logged and the pass goes on to the
+// next; the usage limit ends the pass.
 func (l *Loop) Pass(ctx context.Context) (int, error) {
 	roles, err := l.Roles(ctx)
 	if err != nil {
@@ -127,34 +139,55 @@ func (l *Loop) Pass(ctx context.Context) (int, error) {
 			logr.Errorf("conversation pass: #%d: %v", t.Snap.Number, err)
 		}
 	}
-	var work []*job
+	var replies, firsts []*job
 	for _, num := range numbers {
 		j, err := p.prepare(ctx, p.nodes[num])
 		if err != nil {
 			logr.Errorf("conversation pass: prepare #%d: %v", num, err)
 			continue
 		}
-		if j != nil {
-			work = append(work, j)
+		switch {
+		case j == nil:
+		case j.first():
+			firsts = append(firsts, j)
+		default:
+			replies = append(replies, j)
 		}
 	}
-	slices.SortStableFunc(work, func(a, b *job) int { return a.since.Compare(b.since) })
-	acted := 0
+	bySince := func(a, b *job) int { return a.since.Compare(b.since) }
+	slices.SortStableFunc(replies, bySince)
+	slices.SortStableFunc(firsts, bySince)
+	if len(replies) == 0 {
+		l.replies = 0
+	}
+	work := slices.Concat(replies, firsts)
+	if l.replies >= RepliesInARow && len(firsts) > 0 {
+		work = slices.Concat(firsts, replies)
+	}
 	for _, j := range work {
 		if err := ctx.Err(); err != nil {
-			return acted, fmt.Errorf("conversation pass: %w", err)
+			return 0, fmt.Errorf("conversation pass: %w", err)
 		}
-		err := p.turn(ctx, j)
+		first := j.first()
+		acted, err := p.turn(ctx, j)
 		if errors.Is(err, ErrUsageLimit) {
-			return acted, fmt.Errorf("conversation pass: #%d: %w", j.n.Number, err)
+			return 0, fmt.Errorf("conversation pass: #%d: %w", j.n.Number, err)
+		}
+		switch {
+		case acted && first:
+			l.replies = 0
+		case acted:
+			l.replies++
 		}
 		if err != nil {
 			logr.Errorf("conversation pass: #%d: %v", j.n.Number, err)
 			continue
 		}
-		acted++
+		if acted {
+			return 1, nil
+		}
 	}
-	return acted, nil
+	return 0, nil
 }
 
 // job is one node with something to do this pass.
@@ -169,6 +202,17 @@ type job struct {
 	task interpret.Task
 	// since is the time of the oldest thing waiting, for the pass's order.
 	since time.Time
+}
+
+// first reports whether the job is a first turn: the node owes no turn, is
+// no outcome check, and its newest new event is its body, as opened or
+// last edited, so nothing was said since. Every other job is a reply turn
+// (docs/turns.md, Two loops).
+func (j *job) first() bool {
+	if j.n.Summary.Record.Owed || j.task == interpret.CheckOutcome || len(j.unseen) == 0 {
+		return false
+	}
+	return j.unseen[len(j.unseen)-1].Kind == node.Opened
 }
 
 // start decides whether an issue without a summary comment is a node, and
