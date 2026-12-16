@@ -507,6 +507,18 @@ func TestFailingRunsAssignTheOwnersAndWaitForAComment(t *testing.T) {
 	is.Equal(t, 0, w.rec(n).Fails)
 }
 
+func TestAFailedRunEndsThePass(t *testing.T) {
+	w := newWorld(t)
+	a := w.f.Open("carl", "Sign in", "x")
+	b := w.f.Open("carl", "Sign out", "y")
+	w.script(a, errors.New("boom"))
+	w.script(b, interpret.Decision{Decision: interpret.None})
+	is.Equal(t, 1, w.pass(), "a failed run acted")
+	is.Equal(t, 1, w.rec(a).Fails)
+	is.Len(t, 1, w.claude.turns, "and no second turn was taken")
+	is.Len(t, 1, w.claude.script[b])
+}
+
 func TestRevisedPlanDropsSubIssuesAndNotesTheParent(t *testing.T) {
 	w := newWorld(t)
 	n := w.f.Open("olga", "Accounts", "x")
