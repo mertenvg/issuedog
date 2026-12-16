@@ -121,7 +121,8 @@ const RepliesInARow = 3
 // node, 0 when no turn did. A turn that does neither, as on a node a build
 // holds whose events Claude was already asked about, is passed over for the
 // next one. A pass takes no more than one turn, so the repo is read again
-// before each. An error on one node is logged and the pass goes on to the
+// before each, and a turn whose run failed still acted. An error on one
+// node is logged and, when its turn didn't act, the pass goes on to the
 // next; the usage limit ends the pass.
 func (l *Loop) Pass(ctx context.Context) (int, error) {
 	roles, err := l.Roles(ctx)
@@ -181,7 +182,6 @@ func (l *Loop) Pass(ctx context.Context) (int, error) {
 		}
 		if err != nil {
 			logr.Errorf("conversation pass: #%d: %v", j.n.Number, err)
-			continue
 		}
 		if acted {
 			return 1, nil
