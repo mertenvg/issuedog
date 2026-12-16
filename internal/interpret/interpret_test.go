@@ -31,6 +31,10 @@ func TestParse(t *testing.T) {
 	is.Equal(t, []string{"c12"}, d.BasedOn)
 	is.True(t, d.Urgent != nil && *d.Urgent)
 
+	d, err = Parse(result(t, `{"decision":"none","class":"documentation"}`))
+	is.NoErr(t, err)
+	is.Equal(t, node.Documentation, d.Class)
+
 	d, err = Parse(result(t, `{"decision":"split","agreement":{"outcome":"o","children":[{"title":"t","outcome":"o","repo":"acme/lib"}]}}`))
 	is.NoErr(t, err)
 	is.Equal(t, "acme/lib", d.Agreement.Children[0].Repo)
@@ -41,6 +45,7 @@ func TestParse(t *testing.T) {
 		"bad event id":              `{"decision":"none","based_on":["../x"]}`,
 		"two-line question":         `{"decision":"ask","questions":["a\nb"]}`,
 		"agreement without outcome": `{"decision":"revise","agreement":{"done_when":[]}}`,
+		"unknown class":             `{"decision":"none","class":"feature"}`,
 	} {
 		_, err := Parse(result(t, bad))
 		is.Err(t, err, "read the decision")
@@ -70,6 +75,9 @@ func TestCheck(t *testing.T) {
 		{Decision: Revise, Agreement: &node.Agreement{Outcome: "o"}},
 		{Decision: Build, Agreement: leaf()},
 		{Decision: Build, Agreement: leaf(), BasedOn: []string{"c1"}, Urgent: &yes},
+		{Decision: Build, Agreement: leaf(), Class: node.Bug},
+		{Decision: None, Class: node.Question},
+		{Decision: Drop, BasedOn: []string{"c1"}, Understood: "u", Class: node.Enhancement},
 		{Decision: Split, Agreement: parent(node.Child{Title: "a"}, node.Child{Title: "b", After: []string{"a"}})},
 		// A local sibling may come after one in another repo.
 		{Decision: Split, Agreement: parent(node.Child{Title: "a", Repo: "acme/lib"}, node.Child{Title: "b", After: []string{"a"}})},
@@ -91,6 +99,7 @@ func TestCheck(t *testing.T) {
 		"nobody is behind it":             {Decision: Approve, Understood: "u"},
 		"understood is empty":             {Decision: Drop, BasedOn: []string{"c1"}},
 		"urgent is set":                   {Decision: None, Urgent: &yes},
+		`class "feature" isn't`:           {Decision: Build, Agreement: leaf(), Class: "feature"},
 		"an agreement goes with":          {Decision: Ask, Questions: []string{"q"}, Agreement: leaf()},
 		"with nothing else":               {Decision: Build},
 		"no questions":                    {Decision: Ask},

@@ -97,6 +97,9 @@ A wrong `approve` starts work nobody agreed to, so when in doubt it is never `ap
   Decide everything else yourself by the simplest sound option, and say so in the agreement.
 - `scope_change`: true when a `revise`, `split` or `build` on a sub-issue asks for more, less or something else than the parent's approved plan says for it.
 - `urgent`: true or false only when an owner or codeowner said the node is urgent, or no longer is.
+- `class`: the node's kind of work, which the daemon adds to the issue as a label: `bug` when something doesn't work as it should, `enhancement` for something new or a change to what is there, `documentation` when the docs change, `question` when someone asks something.
+  Set it once, on any decision, and at the latest on the turn that returns `split` or `build`.
+  Once it is set, a `class` on a later decision is ignored: a human who wants a different label edits it on the issue.
 - `parent_note`: a short note for the parent's thread when this turn decides something that affects the parent or a sibling; otherwise leave it out.
 
 ## Writing the agreement
