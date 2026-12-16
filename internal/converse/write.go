@@ -15,7 +15,8 @@ import (
 )
 
 // write carries a change out: the sub-issues first, then the one comment,
-// the assignees, the summary, the labels, and last a close. The summary is
+// the assignees, the kind label, the summary, the other labels, and last a
+// close. The summary is
 // edited after everything it records, so a crash before it leaves the
 // events new and the turn is taken again (docs/turns.md, A turn).
 func (p *pass) write(ctx context.Context, n *node.Node, c *change) error {
@@ -106,6 +107,14 @@ func (p *pass) write(ctx context.Context, n *node.Node, c *change) error {
 		}
 	}
 	rec.Asked = want
+
+	// The kind label is added on the pass that records the class, and
+	// never touched again (docs/nodes.md, Labels).
+	if l := string(rec.Class); l != "" && n.Summary.Record.Class == "" && !slices.Contains(n.Labels, l) {
+		if err := p.Forge.Label(ctx, n.Number, []string{l}, nil); err != nil {
+			return fmt.Errorf("label: %w", err)
+		}
+	}
 
 	body, err := c.sum.Render()
 	if err != nil {

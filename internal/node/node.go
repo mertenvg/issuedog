@@ -272,7 +272,8 @@ func AskMarker(rev int) (string, error) {
 // and the subtask label when it is a sub-issue (docs/nodes.md, Labels). The
 // subtask label rests on the issue's parent and not on the record, so a new
 // node gets it too. A closed node carries none. The labels the daemon set
-// before their rename are removed from any node.
+// before their rename are removed from any node. A kind label is left as it
+// is, whatever the record's class says.
 func (n Node) StepLabels() (add, remove []string) {
 	want := map[string]bool{}
 	if !n.Closed && !n.IsNew() {

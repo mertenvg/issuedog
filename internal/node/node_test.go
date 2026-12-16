@@ -2,6 +2,8 @@ package node
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +25,7 @@ func fullRecord() Record {
 		Step: Review, Kind: Leaf, Rev: 3, Changed: t0, Approved: 3, By: "alice", Scope: ScopeOwn,
 		Seen: t0.Add(time.Minute), SeenIDs: []string{"c1", "r2"}, PR: 12, Passed: "abc123", Covers: "def456", Attempt: 2, Fails: 1,
 		Urgent: true, Stopped: true, Adopted: "bob", Waiting: true, Owed: true, Asked: []string{"alice", "bob"},
-		Stalled: StalledUnlisted,
+		Class: Enhancement, Stalled: StalledUnlisted,
 	}
 }
 
@@ -41,7 +43,7 @@ func TestRecordRoundTrip(t *testing.T) {
 
 func TestParseRecordRefusesBadFields(t *testing.T) {
 	good := map[string]string{"step": "plan", "rev": "1", "scope": "own", "changed": "2026-12-10T09:00:00Z"}
-	for k, v := range map[string]string{"step": "done", "kind": "epic", "scope": "all", "rev": "0", "approved": "-1", "seen": "today", "pr": "x"} {
+	for k, v := range map[string]string{"step": "done", "kind": "epic", "scope": "all", "rev": "0", "approved": "-1", "seen": "today", "pr": "x", "class": "feature"} {
 		f := map[string]string{}
 		for gk, gv := range good {
 			f[gk] = gv
@@ -294,6 +296,24 @@ func TestStepLabelsRemovesOldLabels(t *testing.T) {
 	add, remove = n.StepLabels()
 	is.Len(t, 0, add)
 	is.Equal(t, []string{"node:build", "node:urgent"}, remove)
+}
+
+func TestStepLabelsLeaveKindLabelsAlone(t *testing.T) {
+	// The record says bug; the issue carries another kind label, or none,
+	// as a human left it.
+	for _, labels := range [][]string{{"issuedog:build", "issuedog:subtask", "enhancement"}, {"issuedog:build", "issuedog:subtask"}} {
+		for _, closed := range []bool{false, true} {
+			s := snapshot(t, Summary{Agreement: agreement(), Record: Record{Step: Build, Kind: Leaf, Rev: 2, Changed: t0, Scope: ScopeOwn, Class: Bug}})
+			s.Labels, s.Closed = labels, closed
+			n, err := FromSnapshot(s, slug)
+			is.NoErr(t, err)
+			add, remove := n.StepLabels()
+			for _, c := range Classes {
+				is.False(t, slices.Contains(add, string(c)), fmt.Sprintf("%v closed=%v: adds %s", labels, closed, c))
+				is.False(t, slices.Contains(remove, string(c)), fmt.Sprintf("%v closed=%v: removes %s", labels, closed, c))
+			}
+		}
+	}
 }
 
 func TestStepLabelsSubtask(t *testing.T) {

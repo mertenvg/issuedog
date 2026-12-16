@@ -19,6 +19,12 @@ import (
 func (p *pass) apply(ctx context.Context, j *job, c *change, t interpret.Turn, d interpret.Decision) error {
 	rec := &c.sum.Record
 	rec.Owed = false
+	if rec.Class == "" {
+		// The kind of work is Claude's own call, so nobody need be behind
+		// it, and it is made once: a human changes the label by hand
+		// (docs/nodes.md, Labels).
+		rec.Class = d.Class
+	}
 	if j.task == interpret.CheckOutcome && d.Decision != interpret.Met && d.Decision != interpret.Split && d.Decision != interpret.Ask {
 		return fmt.Errorf("decision %s: an outcome check ends in met, split or ask", d.Decision)
 	}

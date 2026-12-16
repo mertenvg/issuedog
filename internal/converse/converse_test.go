@@ -835,3 +835,51 @@ func TestAnApprovedStalledLeafSaysNothingOfItsRevision(t *testing.T) {
 	is.True(t, w.rec(n).IsApproved())
 	is.Equal(t, 0, w.unlistedNotes(n))
 }
+
+func TestTheKindLabelIsAddedOnceAndThenLeftAlone(t *testing.T) {
+	w := newWorld(t)
+	n := w.f.Open("olga", "Sign in", "Please add sign-in.")
+
+	// A decision nobody is behind classifies the node all the same.
+	w.script(n, interpret.Decision{Decision: interpret.Build, Agreement: leafPlan("internal/web/**"), Class: node.Bug})
+	is.Equal(t, 1, w.pass())
+	is.Equal(t, node.Bug, w.rec(n).Class)
+	is.Equal(t, []string{"bug", "issuedog:plan"}, w.f.Issue(n).Labels)
+
+	// A later class is ignored, in the record and on the issue.
+	w.f.Say(n, "olga", "It's more of a feature, really.")
+	w.script(n, interpret.Decision{Decision: interpret.None, Class: node.Enhancement})
+	is.Equal(t, 1, w.pass())
+	is.Equal(t, node.Bug, w.rec(n).Class)
+	is.Equal(t, []string{"bug", "issuedog:plan"}, w.f.Issue(n).Labels)
+
+	// A human who removes the kind label has the last word.
+	is.NoErr(t, w.f.Label(context.Background(), n, nil, []string{"bug"}))
+	is.Equal(t, 0, w.pass())
+	is.Equal(t, []string{"issuedog:plan"}, w.f.Issue(n).Labels)
+
+	// And so does one who changes it, through a later turn too.
+	is.NoErr(t, w.f.Label(context.Background(), n, []string{"enhancement"}, nil))
+	is.Equal(t, 0, w.pass())
+	w.f.Say(n, "olga", "Thanks.")
+	w.script(n, interpret.Decision{Decision: interpret.None, Class: node.Bug})
+	is.Equal(t, 1, w.pass())
+	is.Equal(t, node.Bug, w.rec(n).Class)
+	is.Equal(t, []string{"issuedog:plan", "enhancement"}, w.f.Issue(n).Labels)
+}
+
+func TestAClassIsRecordedFromAnyDecision(t *testing.T) {
+	w := newWorld(t)
+	n := w.f.Open("olga", "How does sign-in work?", "I can't tell from the docs.")
+	w.script(n, interpret.Decision{Decision: interpret.Ask, Questions: []string{"Which part?"}, Class: node.Question})
+	is.Equal(t, 1, w.pass())
+	is.Equal(t, node.Question, w.rec(n).Class)
+	is.Equal(t, []string{"question", "issuedog:discuss"}, w.f.Issue(n).Labels)
+
+	// A decision without a class leaves the record's alone.
+	w.f.Say(n, "olga", "The token refresh.")
+	w.script(n, interpret.Decision{Decision: interpret.Revise, Agreement: &node.Agreement{Outcome: "The docs explain token refresh."}})
+	w.script(n, interpret.Decision{Decision: interpret.Wait})
+	w.settle()
+	is.Equal(t, node.Question, w.rec(n).Class)
+}
