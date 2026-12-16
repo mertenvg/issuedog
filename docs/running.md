@@ -248,6 +248,67 @@ Reactions don't move `updated_at`, so the daemon asks for them on every pass; Gi
 6. **Labels.**
    The `issuedog:*` labels need no setup: GitHub creates each one the first time the daemon adds it.
 
+### Creating the rulesets with gh
+
+The two branch rulesets above can be created with `gh` by someone who administers the repo.
+Put the repo in place of `OWNER/REPO` and the App's ID, the `ISSUEDOG_APP_ID` of the settings, in place of `APP_ID`.
+Actor `5` of type `RepositoryRole` is the repo admin role.
+
+The ruleset on `issuedog/*`, which the daemon needs before it starts:
+
+```bash
+gh api -X POST repos/OWNER/REPO/rulesets --input - <<'EOF'
+{
+  "name": "issuedog branches",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {"ref_name": {"include": ["refs/heads/issuedog/*"], "exclude": []}},
+  "rules": [{"type": "creation"}, {"type": "deletion"}, {"type": "non_fast_forward"}],
+  "bypass_actors": [
+    {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"},
+    {"actor_id": APP_ID, "actor_type": "Integration", "bypass_mode": "always"}
+  ]
+}
+EOF
+```
+
+The ruleset on the base branch, here the repo's default branch:
+
+```bash
+gh api -X POST repos/OWNER/REPO/rulesets --input - <<'EOF'
+{
+  "name": "main",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+  "rules": [
+    {"type": "deletion"},
+    {"type": "non_fast_forward"},
+    {"type": "pull_request", "parameters": {
+      "allowed_merge_methods": ["squash"],
+      "dismiss_stale_reviews_on_push": false,
+      "require_code_owner_review": true,
+      "require_last_push_approval": false,
+      "required_approving_review_count": 0,
+      "required_review_thread_resolution": true
+    }},
+    {"type": "required_status_checks", "parameters": {
+      "strict_required_status_checks_policy": false,
+      "required_status_checks": [{"context": "issuedog/verify", "integration_id": APP_ID}]
+    }}
+  ],
+  "bypass_actors": [
+    {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}
+  ]
+}
+EOF
+```
+
+Its bypass entry lets a repo admin merge their own pull request, which nobody else can approve for them; leave `bypass_actors` empty to hold admins to the approval too.
+For a base branch other than the default branch, name it in `include` as `refs/heads/NAME`.
+If GitHub refuses the `issuedog/verify` check because the App has never posted it in that repo, create this ruleset after the daemon's first pull request.
+Rulesets on a private repo need a GitHub plan that includes them.
+
 ## Cutover from v1
 
 v1 kept an issue's state in a `stage:*` label and in markers that v2 doesn't read.
