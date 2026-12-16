@@ -75,8 +75,25 @@ The state record in the summary comment decides, as [record.md](record.md) descr
 
 The daemon sets exactly one step label on an open node and removes the others.
 The daemon sets `issuedog:subtask` on every open node that has a parent issue, so `-label:issuedog:subtask` in GitHub's issue search lists root issues only.
-A label a human changes by hand is put back on the next pass.
+A step, urgent or subtask label a human changes by hand is put back on the next pass.
 The daemon's labels started with `node:` before; it removes the old `node:*` step and urgent labels from a node, open or closed, on its next pass.
+
+Beside these, a node carries GitHub's default labels that say what kind of work it is, and why it was dropped when it was.
+
+| Label | Meaning |
+|---|---|
+| `bug` | Kind: something doesn't work as it should |
+| `enhancement` | Kind: something new, or a change to what is there |
+| `documentation` | Kind: the docs change |
+| `question` | Kind: someone asks something |
+| `duplicate` | Drop: another issue covers the node |
+| `invalid` | Drop: the node doesn't hold, or isn't the repo's to do |
+| `wontfix` | Drop: the node won't be done |
+
+Claude chooses the kind once, at the latest when it plans the node, and the drop label when a human has the node dropped ([turns.md](turns.md), Decisions).
+The daemon adds each once, on the pass that first records it ([record.md](record.md)).
+These labels are information, not state: once added, the daemon never changes, removes or restores one.
+A human who edits one by hand has the last word, and a closed node keeps them while it loses its step, urgent and subtask labels.
 
 ## Issues from v1
 

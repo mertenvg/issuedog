@@ -60,6 +60,8 @@ That way no text in the agreement can be mistaken for a section or a marker.
 | `adopted` | Who adopted a waiting node |
 | `owed` | `1` when Claude owes the node a turn though no event is new |
 | `asked` | The people the daemon assigned to the node |
+| `class` | The node's kind, `bug`, `enhancement`, `documentation` or `question`; absent until a decision first sets it, and kept so the daemon adds the kind label exactly once |
+| `closed_as` | Why a dropped node was dropped, `duplicate`, `invalid` or `wontfix`; kept so the daemon adds the drop label exactly once |
 | `stalled` | Why the daemon can't go on with the node: `unlisted` for a leaf that builds on its parent's approval but isn't in its parent's plan ([work.md](work.md)); `filed` for a parent at Build with an issue filed in another repo that was closed without the work ([failures.md](failures.md)); absent when nothing stalls it |
 
 ## Rules
