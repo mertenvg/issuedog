@@ -449,3 +449,12 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      A port that can't be bound is a warning, not a stop, so a merged config never takes the daemon down; a malformed entry is a config error as any other is.
      The relay copies bytes with the egress proxy's own tunnel, `egress.Tunnel`.
      To undo: drop `network.services`, `internal/relay` and its two calls in `cmd/issuedog`.
+
+## Extra tools in the image
+
+145. **Extra tools a repo needs are installed when the image is built, from two lines of the daemon's settings file** (#1543).
+     `IMAGE_APT_PACKAGES` lists Debian packages and `IMAGE_GO_TOOLS` lists Go tools as `module@version`. The Makefile reads both from the settings file and passes them to every image build, and the Dockerfile installs them in the runtime stage before it drops root, Go tools into `/usr/local/bin`, on an agent run's fixed `PATH`. Both are empty by default, and an empty list installs nothing.
+     Why at build time: nothing in the container runs as root, and a run sits behind the firewall and the egress proxy, so neither the daemon nor a run can install anything. Why the settings file and not `.issuedog/config.yaml`: the tools belong to the daemon serving a repo, as its other settings do, and the Makefile reads that file already, before any image exists to read a config from; a config change would also need a rebuild to take effect, which nothing in the daemon could start.
+     Go tools must name a version, so a rebuild gets the same tool, and the build fails naming an entry without one. Tools that are neither Debian packages nor Go modules are out of scope.
+     As with decision 73, the image build needs Docker, which this session has none of, so it was not run. The owner should build the image with both lists set and run `make sandbox-test`.
+     To undo: drop the two `ARG`s and their `RUN`s from the Dockerfile and the two `--build-arg`s from the Makefile's image recipe.
