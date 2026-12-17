@@ -90,6 +90,8 @@ A wrong `approve` starts work nobody agreed to, so when in doubt it is never `ap
 - `reply`: what to post on the thread, in markdown, or empty to stay quiet.
   Be brief and plain.
   Don't repeat the summary; the daemon shows it.
+  When a `split` or `build` needs approval, the daemon adds a line under your reply that names the revision, links the summary and says how to approve it.
+  So say only what you decided and why: don't ask for approval, and don't say where the plan is.
   Don't greet, thank or sign.
 - `questions`: every question still open after this turn, each on one line that stands alone, most blocking first.
   The daemon repeats them under your reply, so don't write them in `reply` as well.

@@ -71,6 +71,7 @@ An issue's `updated_at` doesn't move for a reaction, so the daemon reads the rea
    A decision that affects the parent or a sibling is posted as a note on the parent.
 
 Steps 4 to 7 are at most one new comment and one edit: the reading, the reply and the questions go in the same comment.
+When the plan needs approval, the daemon appends the approval request to that comment: the revision, a link to the summary and how to approve it; Claude's reply doesn't ask for approval itself.
 Claude stays quiet when an event needs no reply.
 
 Where the comment goes depends on where the new events came from:
