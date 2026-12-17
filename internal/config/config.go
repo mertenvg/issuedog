@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -102,6 +103,69 @@ type Loop struct {
 
 type Network struct {
 	Allow []string `yaml:"allow"`
+	// Services is the services the daemon relays from its loopback, each
+	// as host:port; Relays parses them.
+	Services []string `yaml:"services"`
+}
+
+// Service is one entry of network.services: a host on the daemon's network,
+// and the port that the daemon relays from 127.0.0.1 to the same port there.
+type Service struct {
+	Host string
+	Port int
+}
+
+// String is the entry as the config writes it, host:port.
+func (s Service) String() string {
+	return s.Host + ":" + strconv.Itoa(s.Port)
+}
+
+// Relays is network.services parsed, in its order. A validated config's
+// entries all parse.
+func (n Network) Relays() []Service {
+	out := make([]Service, 0, len(n.Services))
+	for _, e := range n.Services {
+		if s, err := parseService(e); err == nil {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// parseService splits an entry of network.services on its last colon into
+// a host, not empty and with no space, slash or colon, and a port in
+// 1–65535 written in digits only.
+func parseService(entry string) (Service, error) {
+	i := strings.LastIndex(entry, ":")
+	if i < 0 {
+		return Service{}, fmt.Errorf("network.services has %q, which is not host:port", entry)
+	}
+	host, port := entry[:i], entry[i+1:]
+	if host == "" || strings.ContainsAny(host, "/:") || strings.ContainsFunc(host, unicode.IsSpace) {
+		return Service{}, fmt.Errorf("network.services has %q, whose host is no host name", entry)
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || strings.Trim(port, "0123456789") != "" || n < 1 || n > 65535 {
+		return Service{}, fmt.Errorf("network.services has %q, whose port is not in 1–65535", entry)
+	}
+	return Service{Host: host, Port: n}, nil
+}
+
+// validateServices refuses an entry parseService refuses, and two entries
+// with one port, since each port is one listener.
+func validateServices(entries []string) error {
+	seen := map[int]string{}
+	for _, e := range entries {
+		s, err := parseService(e)
+		if err != nil {
+			return err
+		}
+		if other, ok := seen[s.Port]; ok {
+			return fmt.Errorf("network.services has %q and %q, both on port %d", other, e, s.Port)
+		}
+		seen[s.Port] = e
+	}
+	return nil
 }
 
 type UsageLimit struct {
@@ -247,6 +311,9 @@ func (c *Config) validate(own string) error {
 		if h == "" || strings.ContainsAny(h, " /:") {
 			return fmt.Errorf("network.allow has %q, which is no host name", h)
 		}
+	}
+	if err := validateServices(c.Network.Services); err != nil {
+		return err
 	}
 	for i, r := range c.Attention {
 		if err := r.validate(); err != nil {

@@ -22,6 +22,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/mergequeue"
 	"github.com/mertenvg/issuedog/internal/nodelock"
+	"github.com/mertenvg/issuedog/internal/relay"
 	"github.com/mertenvg/issuedog/internal/release"
 	"github.com/mertenvg/issuedog/internal/repo"
 	"github.com/mertenvg/issuedog/internal/verify"
@@ -43,6 +44,11 @@ type daemon struct {
 	access       authority.GitHub
 	// allow is network.allow as of startup.
 	allow []string
+	// services is network.services as of startup, which main applies to
+	// relays once the firewall is up; each pass of the conversation loop
+	// applies the list it reads.
+	services []config.Service
+	relays   *relay.Set
 
 	// shadow is a shadow run: the conversation loop alone, on a forge that
 	// writes nothing (docs/running.md).
@@ -158,6 +164,7 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 		return nil, fmt.Errorf("the usage-limit gate: %w", err)
 	}
 	d.allow = cfg.Network.Allow
+	d.services, d.relays = cfg.Network.Relays(), relay.New()
 	// The verify commands run as agent, through the egress proxy, with no
 	// credential, under verify.command_timeout as the config gives it when
 	// each command starts.
@@ -287,6 +294,9 @@ func (d *daemon) talkPass(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// network.services is read on each pass, so a change to it opens and
+	// closes relays on the next pass after it merges.
+	d.relays.Apply(cfg.Network.Relays())
 	d.talk.MaxAttempts = int(cfg.Loop.MaxAttempts)
 	d.talk.Repos = cfg.Repos
 	// Without tags: semver the loop has no tagger, and tags nothing.
