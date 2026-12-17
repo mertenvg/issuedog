@@ -43,6 +43,7 @@ The `Makefile` has a recipe for each step. They need Docker.
 The daemon keeps its clone and its runs in the volume `issuedog-work`.
 A shadow run has its own, `issuedog-shadow-work`, so it can run beside the daemon.
 Both read the key from `issuedog-state`.
+Both run on the Docker network `issuedog`, which `make run` and `make shadow` create when there is none, so a service in another container can be reached; see [Reaching a service in another container](#reaching-a-service-in-another-container).
 
 `NAME` names the daemon, and is `issuedog` when unset.
 The container is `$NAME` and the shadow run's `$NAME-shadow`, and the volumes are `$NAME-state`, `$NAME-work` and `$NAME-shadow-work`.
@@ -78,6 +79,50 @@ Its merge queue, which runs no Claude, goes on meanwhile.
 The other daemon doesn't hear of it: it finds the limit when its own next run hits it, and then waits the same way.
 There is no rule between them: neither waits for the other, and neither holds back to leave the other room ([decisions](decisions.md), 131).
 To give each repo a pool of its own, give each daemon its own credential.
+
+## Reaching a service in another container
+
+A repo's verify commands may need a service that runs in a container of its own, such as a PostgreSQL.
+Say one already runs:
+
+```
+docker run -d --name db -e POSTGRES_PASSWORD=test postgres:17
+```
+
+1. `make run` starts the daemon on the Docker network `issuedog`, and creates the network when there is none.
+2. `docker network connect issuedog db` puts the database's container on that network too.
+3. `.issuedog/config.yaml` names the service in [`network.services`](config.md):
+
+   ```yaml
+   network:
+     services: [db:5432]
+   ```
+
+4. A verify command connects to it on loopback:
+
+   ```yaml
+   verify:
+     commands:
+       - DATABASE_URL=postgres://postgres:test@127.0.0.1:5432/postgres go test ./...
+   ```
+
+A container that doesn't run yet can be started on the network instead of connected to it: `docker run -d --name db --network issuedog -e POSTGRES_PASSWORD=test postgres:17`.
+
+It works because the daemon relays the service: it listens on `127.0.0.1:5432` as its own user and forwards each connection to `db:5432`, resolving `db` through the DNS Docker gives the network ([Startup](#startup)).
+A run reaches only loopback, and the firewall lets `agent` reach loopback, so a run connects to `127.0.0.1:5432` as to a local database.
+
+- The network is created by the first `make run` or `make shadow` and outlives the daemon's container, so a service joins it once, and `docker network connect` restarts nothing.
+- One network serves every daemon on the machine, whatever `NAME` is.
+- Nothing couples the two containers.
+  The service's container can run before the daemon ever starts, and can be started, stopped or recreated at any time; the daemon resolves its name when a connection comes.
+  A restart of the daemon by `make run`, `make update` or Docker itself needs nothing by hand.
+- A change to `network.services` takes effect on the next pass after it merges, so a service added later needs only its entry, and nothing restarts.
+- An entry is added as any config change is: through an issue the daemon works into a pull request on `.issuedog/config.yaml`, which the default `attention` rule flags for a closer look, so nobody edits a file by hand.
+- The host is the container's name, or a name given with `--network-alias`.
+- Runs can overlap, and overlapping runs share the database, so tests must use a database or schema of their own.
+- The password is a throwaway one, for a test database only, since the config is in the repo.
+- A run's own loopback servers must not use the service's port, which the relay holds.
+- A [shadow run](#a-shadow-run) needs no service, since it runs no verify commands.
 
 ## Installing with go install
 
@@ -175,6 +220,9 @@ The daemon stops with an error when a step fails:
 6. It removes what a crashed run left behind.
    The same sweep of the runs dir runs before each run as well, and keeps only the checkout and HOME of the runs under way ([config.md](config.md#claudes-configuration)).
 7. It starts the firewall and the egress proxy, which allows the hosts in `network.allow`.
+8. It opens a relay for each entry of `network.services`: it listens on `127.0.0.1:<port>`, which a run reaches as a local service, and forwards each connection to the entry's `host:port`.
+   A port it can't bind is a warning that names the entry, not a stop, and is tried again on the next pass.
+   Each relay closes with the proxy when the daemon stops, and the log names each relay as it opens and closes.
 
 Then it runs two loops until it gets SIGINT or SIGTERM:
 
@@ -197,7 +245,8 @@ work loop: idle; open nodes: 7, waiting on a person: 4, leaves blocked by an ope
 A node counts under one of the last three at most; the rest of the open nodes wait on the conversation loop or the merge queue.
 The line is written on the first idle pass after a pass that built, rechecked or stalled something, at once when the counts change, and otherwise at most once every five minutes, however short `loop.idle_sleep` is.
 A pass that does something writes no idle line.
-A change to `network.allow` or `usage_limit.pattern` takes effect on a restart; every other key is read again on each pass.
+A change to `network.allow` or `usage_limit.pattern` takes effect on a restart; every other key is read again on each pass, `network.services` among them.
+On each pass of the conversation loop the daemon opens a relay for each new entry, closes the one for each entry that is gone and keeps the rest, so a change takes effect on the next pass after it merges, with no restart.
 
 ## A shadow run
 

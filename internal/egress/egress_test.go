@@ -290,11 +290,11 @@ func TestLogCopy(t *testing.T) {
 		level logr.Type
 		want  string
 	}{
-		{io.EOF, logr.D, "egress tunnel closed"},
-		{net.ErrClosed, logr.D, "egress tunnel closed"},
-		{reset, logr.D, "egress tunnel closed"},
-		{fmt.Errorf("write: %w", syscall.EPIPE), logr.D, "egress tunnel closed"},
-		{errors.New("disk on fire"), logr.W, "egress tunnel copy failed"},
+		{io.EOF, logr.D, "tunnel closed"},
+		{net.ErrClosed, logr.D, "tunnel closed"},
+		{reset, logr.D, "tunnel closed"},
+		{fmt.Errorf("write: %w", syscall.EPIPE), logr.D, "tunnel closed"},
+		{errors.New("disk on fire"), logr.W, "tunnel copy failed"},
 	} {
 		// The writer only takes the expected level, so a wrong level fails.
 		var logs bytes.Buffer

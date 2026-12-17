@@ -39,6 +39,8 @@ network: { allow: [api.anthropic.com, proxy.golang.org] }
 	is.Equal(t, Int(3), c.Loop.MaxAttempts)
 	is.Equal(t, time.Minute, c.Loop.IdleSleep)
 	is.Len(t, 2, c.Network.Allow)
+	is.Len(t, 0, c.Network.Services, "no services key relays nothing")
+	is.Len(t, 0, c.Network.Relays())
 	is.True(t, c.App == nil, "no app section leaves the app settings empty")
 	is.Len(t, 0, c.Repos, "no repos key lists no repos")
 	is.True(t, !c.TagsSemver(), "no tags key tags nothing")
@@ -50,6 +52,50 @@ network: { allow: [api.anthropic.com, proxy.golang.org] }
 	c, err = Parse([]byte("tags: semver"), own)
 	is.NoErr(t, err)
 	is.True(t, c.TagsSemver(), "tags: semver turns tagging on")
+}
+
+func TestParseServices(t *testing.T) {
+	c, err := Parse([]byte("network: {services: [db:5432]}"), own)
+	is.NoErr(t, err)
+	is.Equal(t, []string{"db:5432"}, c.Network.Services)
+	is.Equal(t, []Service{{Host: "db", Port: 5432}}, c.Network.Relays())
+	is.Equal(t, []string{"api.anthropic.com"}, c.Network.Allow, "services leaves allow at its default")
+
+	c, err = Parse([]byte("network: {services: [db:5432, cache.internal:6379, 10.0.0.7:1, mail:65535]}"), own)
+	is.NoErr(t, err)
+	is.Equal(t, []Service{{"db", 5432}, {"cache.internal", 6379}, {"10.0.0.7", 1}, {"mail", 65535}}, c.Network.Relays(), "each entry in order")
+	is.Equal(t, "cache.internal:6379", c.Network.Relays()[1].String())
+
+	c, err = Parse([]byte("network: {services: []}"), own)
+	is.NoErr(t, err)
+	is.Len(t, 0, c.Network.Relays(), "an empty list relays nothing")
+}
+
+func TestParseRefusesServices(t *testing.T) {
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"no port":           {"network: {services: [db]}", `network.services has "db", which is not host:port`},
+		"no host":           {"network: {services: [':5432']}", `network.services has ":5432", whose host is no host name`},
+		"a host with space": {"network: {services: ['my db:5432']}", `network.services has "my db:5432", whose host`},
+		"a host with tab":   {"network: {services: [\"my\\tdb:5432\"]}", `network.services has "my\tdb:5432", whose host`},
+		"a URL":             {"network: {services: ['tcp://db:5432']}", `network.services has "tcp://db:5432", whose host`},
+		"a host with slash": {"network: {services: ['db/x:5432']}", `network.services has "db/x:5432", whose host`},
+		"a host with colon": {"network: {services: ['db:x:5432']}", `network.services has "db:x:5432", whose host`},
+		"an IPv6 address":   {"network: {services: ['[::1]:5432']}", `network.services has "[::1]:5432", whose host`},
+		"an empty port":     {"network: {services: ['db:']}", `network.services has "db:", whose port is not in 1–65535`},
+		"a port of 0":       {"network: {services: ['db:0']}", `network.services has "db:0", whose port`},
+		"a port too big":    {"network: {services: ['db:65536']}", `network.services has "db:65536", whose port`},
+		"a negative port":   {"network: {services: ['db:-1']}", `network.services has "db:-1", whose port`},
+		"a signed port":     {"network: {services: ['db:+5432']}", `network.services has "db:+5432", whose port`},
+		"a named port":      {"network: {services: ['db:postgres']}", `network.services has "db:postgres", whose port`},
+		"an empty entry":    {"network: {services: ['']}", `network.services has "", which is not host:port`},
+		"one port twice":    {"network: {services: [db:5432, cache:6379, other:5432]}", `network.services has "db:5432" and "other:5432", both on port 5432`},
+		"one entry twice":   {"network: {services: [db:5432, db:5432]}", `network.services has "db:5432" and "db:5432", both on port 5432`},
+		"services a string": {"network: {services: db:5432}", "cannot unmarshal"},
+	} {
+		_, err := Parse([]byte(tc.yaml), own)
+		t.Log(name)
+		is.Err(t, err, tc.want)
+	}
 }
 
 func TestParseApp(t *testing.T) {

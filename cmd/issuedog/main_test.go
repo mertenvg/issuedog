@@ -391,6 +391,75 @@ func TestRunDaemon(t *testing.T) {
 	}
 }
 
+// The daemon opens a relay for each entry of network.services at startup,
+// warns about a port it can't bind and runs on, and closes a relay on the
+// next pass after a config without its entry merges.
+func TestRunRelays(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output.
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = busy.Close() })
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	freePort, busyPort := free.Addr().(*net.TCPAddr).Port, busy.Addr().(*net.TCPAddr).Port
+	if err := free.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files := thisRepo(t)
+	const allow = "  allow: ["
+	services := fmt.Sprintf("  services: [db:%d, busy:%d]\n", freePort, busyPort)
+	files[".issuedog/config.yaml"] = strings.Replace(files[".issuedog/config.yaml"], allow, services+allow, 1)
+	f := fakeGitHub(t, files)
+	fakeEgress(t, nil, nil)
+	cancel, _ := cancelOnCall(t)
+	var logs syncBuffer
+	stop := logtest.CaptureTo(t, &logs, logr.All)
+	defer stop()
+	done := make(chan int, 1)
+	go func() { done <- run(nil, daemonEnv, nil, io.Discard) }()
+	waitFor := func(want string) {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); !strings.Contains(logs.String(), want); {
+			if time.Now().After(deadline) {
+				cancel()
+				<-done
+				t.Fatalf("logs lack %q:\n%s", want, logs.String())
+			}
+			f.Advance(time.Second)
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	opened := fmt.Sprintf("relaying 127.0.0.1:%d to db:%d", freePort, freePort)
+	waitFor(opened)
+	waitFor(fmt.Sprintf("relay busy:%d: can't listen on port %d, so it is tried again on the next pass", busyPort, busyPort))
+	if c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", freePort)); err != nil {
+		t.Errorf("the relay isn't listening: %v", err)
+	} else {
+		_ = c.Close()
+	}
+
+	remote, co := gitRemote("mertenvg", "issuedog"), filepath.Join(t.TempDir(), "co")
+	gitIn(t, t.TempDir(), "clone", "--quiet", remote, co)
+	if err := os.WriteFile(filepath.Join(co, ".issuedog", "config.yaml"), []byte(strings.Replace(files[".issuedog/config.yaml"], services, "", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, co, "commit", "--quiet", "-am", "no services")
+	gitIn(t, co, "push", "--quiet", "origin", "main")
+	waitFor(fmt.Sprintf("stopped relaying 127.0.0.1:%d to db:%d", freePort, freePort))
+	cancel()
+	if code := <-done; code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	logr.Wait()
+	if n := strings.Count(logs.String(), opened) - strings.Count(logs.String(), "stopped "+opened); n != 1 {
+		t.Errorf("the relay opened %d times, want once: a pass keeps the relays it has:\n%s", n, logs.String())
+	}
+}
+
 // A shadow run takes the same turn, and writes nothing to GitHub: it needs
 // no ruleset, and looks only at the issues named.
 func TestRunShadow(t *testing.T) {

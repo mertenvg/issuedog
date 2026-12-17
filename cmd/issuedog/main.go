@@ -181,6 +181,14 @@ func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 			logr.Errorf("stopping the egress proxy: %v", err)
 		}
 	}()
+	// The relays listen on loopback as this user, which the firewall
+	// doesn't filter; a port that can't be bound is a warning, not a stop.
+	d.relays.Apply(d.services)
+	defer func() {
+		if err := d.relays.Close(); err != nil {
+			logr.Errorf("stopping the service relays: %v", err)
+		}
+	}()
 	d.run(ctx)
 	logr.Info("stopping on a signal")
 	return 0
