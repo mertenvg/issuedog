@@ -1,4 +1,4 @@
-.PHONY: vet lint test test-log image-test sandbox-test image shadow run update logs stop
+.PHONY: vet lint test test-log image-test sandbox-test image network shadow run update logs stop
 
 vet:
 	go vet ./...
@@ -75,7 +75,8 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 # The App's key lives in the state volume, and the clone and the runs in the
 # work volume. A shadow run has a work volume of its own, so it can run beside
 # the daemon. NET_ADMIN is for the firewall the daemon puts around its runs.
-DOCKER_RUN = docker run --cap-add NET_ADMIN --env-file $(ENV_FILE) -v $(NAME)-state:/state
+# Both run on the Docker network issuedog, which the network target creates.
+DOCKER_RUN = docker run --cap-add NET_ADMIN --network issuedog --env-file $(ENV_FILE) -v $(NAME)-state:/state
 # The file make logs writes the daemon's log to: logs/live.out for the daemon
 # named issuedog, and logs/live-$(NAME).out for any other.
 LIVE_LOG = $(if $(filter issuedog,$(NAME)),logs/live.out,logs/live-$(NAME).out)
@@ -96,12 +97,22 @@ need-env:
 image:
 	docker build --build-arg VERSION=$(VERSION) -t $(RUN_IMAGE) .
 
+# Creates the Docker network issuedog when there is none. A run reaches only
+# loopback, so the daemon relays each entry of network.services there, and
+# resolves the entry's host through the DNS Docker gives a user-defined
+# network; a service's container joins it to be reached:
+# docker network connect issuedog <name>. The name is the same whatever NAME
+# is, so one network serves every daemon on the machine. The network outlives
+# the containers, and make stop leaves it, so a service joins it once.
+network:
+	@docker network inspect issuedog >/dev/null 2>&1 || docker network create issuedog
+
 # Builds the image and makes a shadow run in the foreground: it logs what the
 # daemon would do and writes nothing to GitHub. Ctrl-C ends it. Each turn is a
 # real run of Claude, so limit it: make shadow ISSUES=12,15
 # CONFIG_BRANCH=name reads .issuedog/config.yaml from that branch in place of
 # the default branch, for a config that isn't merged yet.
-shadow: need-env image
+shadow: need-env network image
 	$(DOCKER_RUN) --rm --name $(NAME)-shadow -v $(NAME)-shadow-work:/work $(RUN_IMAGE) \
 		-shadow $(if $(ISSUES),-issues $(ISSUES)) $(if $(CONFIG_BRANCH),-config-branch $(CONFIG_BRANCH))
 
@@ -110,7 +121,7 @@ shadow: need-env image
 # when Docker itself starts. A daemon of that name that is running already is
 # stopped first and replaced; a daemon of another name is left alone.
 # Follow it with make logs, and stop it with make stop.
-run: need-env image
+run: need-env network image
 	@if docker container inspect $(NAME) >/dev/null 2>&1; then \
 		echo "replacing the running $(NAME) container"; \
 		docker stop $(NAME) >/dev/null && docker rm $(NAME) >/dev/null; \
