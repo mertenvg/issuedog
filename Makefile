@@ -68,9 +68,27 @@ sandbox-test:
 # daemon named issuedog and $(NAME).env for any other; ENV_FILE=path names
 # another file for any name. .env is kept out of git and out of the image's
 # build context; $(NAME).env isn't.
+#
+# The settings file may also name extra tools for the image, which the image
+# recipe installs when it builds the image, for the repo's verify commands
+# and runs: IMAGE_APT_PACKAGES, a space-separated list of Debian packages,
+# and IMAGE_GO_TOOLS, a space-separated list of Go tools as module@version,
+# such as
+#   IMAGE_APT_PACKAGES=postgresql-client protobuf-compiler
+#   IMAGE_GO_TOOLS=google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.6
+# Nothing in the container runs as root, and a run sits behind the firewall
+# and the egress proxy, so nothing can be installed during a run; a changed
+# list takes effect when the image is built again. A missing file or line
+# is an empty list, which installs nothing. A host install puts such tools
+# in /usr/local/bin, /usr/bin or /bin itself (docs/running.md).
 NAME ?= issuedog
 RUN_IMAGE ?= issuedog
 ENV_FILE ?= $(if $(filter issuedog,$(NAME)),.env,$(NAME).env)
+# $(call setting,KEY) is the value of the last KEY= line in $(ENV_FILE),
+# or empty when the file or the line is missing.
+setting = $(if $(wildcard $(ENV_FILE)),$(shell sed -n 's/^$(1)=//p' $(ENV_FILE) | tail -n 1))
+IMAGE_APT_PACKAGES = $(call setting,IMAGE_APT_PACKAGES)
+IMAGE_GO_TOOLS = $(call setting,IMAGE_GO_TOOLS)
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 # The App's key lives in the state volume, and the clone and the runs in the
 # work volume. A shadow run has a work volume of its own, so it can run beside
@@ -93,9 +111,13 @@ need-env:
 		echo "See docs/running.md, Running the image."; \
 		exit 1; }
 
-# Builds the image as $(RUN_IMAGE), with this checkout's version in it.
+# Builds the image as $(RUN_IMAGE), with this checkout's version and the extra
+# tools the settings file names in it. run and shadow build it this way too.
 image:
-	docker build --build-arg VERSION=$(VERSION) -t $(RUN_IMAGE) .
+	docker build --build-arg VERSION=$(VERSION) \
+		--build-arg 'IMAGE_APT_PACKAGES=$(IMAGE_APT_PACKAGES)' \
+		--build-arg 'IMAGE_GO_TOOLS=$(IMAGE_GO_TOOLS)' \
+		-t $(RUN_IMAGE) .
 
 # Creates the Docker network issuedog when there is none. A run reaches only
 # loopback, so the daemon relays each entry of network.services there, and

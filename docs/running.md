@@ -29,7 +29,7 @@ The `Makefile` has a recipe for each step. They need Docker.
    `ENV_FILE=path` names another file.
 2. Store the App's key in the state volume, once, then delete the downloaded file:
    `docker run --rm -i --cap-add NET_ADMIN -v issuedog-state:/state issuedog key import < app-key.pem`
-3. `make image` builds the image as `issuedog`.
+3. `make image` builds the image as `issuedog`, with any [extra tools](#extra-tools-in-the-image) the settings file names.
 4. `make shadow ISSUES=12,15` builds it and makes a [shadow run](#a-shadow-run) in the foreground.
    Without `ISSUES` it takes every open issue.
    `CONFIG_BRANCH=name` takes the config from that branch.
@@ -124,6 +124,32 @@ A run reaches only loopback, and the firewall lets `agent` reach loopback, so a 
 - A run's own loopback servers must not use the service's port, which the relay holds.
 - A [shadow run](#a-shadow-run) needs no service, since it runs no verify commands.
 
+## Extra tools in the image
+
+A repo's verify commands or runs may need tools the image doesn't carry, such as `psql` or `protoc`.
+Two lines in the daemon's settings file name them:
+
+```
+IMAGE_APT_PACKAGES=postgresql-client protobuf-compiler
+IMAGE_GO_TOOLS=google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.6
+```
+
+- `IMAGE_APT_PACKAGES` is a space-separated list of Debian packages, installed with `apt-get`.
+- `IMAGE_GO_TOOLS` is a space-separated list of Go tools, each as `module@version`, installed with `go install` and the image's own Go into `/usr/local/bin`.
+  An entry without `@version` fails the build, and the message names it.
+
+The tools are installed when the image is built: `make image`, `make run` and `make shadow` read both lines from the settings file (`.env`, `$NAME.env` or `ENV_FILE`) and pass them to the `Dockerfile` as build arguments.
+Each daemon bakes in its own list once, and its tools are there for every issue until the list changes and the image is built again with `make run`.
+A missing file or line is an empty list, which installs nothing and leaves the image as it is.
+
+It is done at build time because nothing can be installed during a run: nothing in the container runs as root, and a run sits behind the firewall and the egress proxy.
+The tools land on an agent run's fixed `PATH`, `/usr/local/bin`, `/usr/bin` and `/bin`.
+The build leaves no apt lists and no Go module or build cache in the image.
+`make update` changes only the daemon's binary, not these tools.
+
+Tools that are neither Debian packages nor Go modules can't be named this way.
+The settings file also reaches the container through `--env-file`, where the daemon ignores both lines.
+
 ## Installing with go install
 
 ```
@@ -191,6 +217,8 @@ It needs:
 - **git, Go, `claude`, Node and the Playwright MCP server as `mcp-server-playwright`**, each in `/usr/local/bin`, `/usr/bin` or `/bin`.
   An agent run gets only those three directories on its `PATH`, and no other environment.
   Go is the toolchain this repo's verify commands use; another repo needs its own.
+- **Any extra tools the repo's verify commands or runs need**, which the image takes from `IMAGE_APT_PACKAGES` and `IMAGE_GO_TOOLS` ([Extra tools in the image](#extra-tools-in-the-image)).
+  A host install puts them in `/usr/local/bin`, `/usr/bin` or `/bin` itself, as root, for the same reason: a run can't install them.
 - **The directories**, and the variables that place them when they differ from the image's paths:
 
   | Variable | The image's path | Owner and mode |

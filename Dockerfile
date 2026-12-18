@@ -109,6 +109,39 @@ COPY --from=build /usr/local/go /usr/local/go
 COPY --from=build /out/golangci-lint /usr/local/bin/golangci-lint
 RUN ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
 
+# Extra tools for the repo the daemon serves, which its verify commands or
+# its runs need: IMAGE_APT_PACKAGES, a space-separated list of Debian
+# packages, and IMAGE_GO_TOOLS, a space-separated list of Go tools as
+# module@version. The Makefile reads both from the daemon's settings file.
+# They are installed here, while this stage is still root: nothing in the
+# container runs as root, and a run sits behind the firewall and the egress
+# proxy, so nothing can be installed during one. Go tools go into
+# /usr/local/bin, on an agent run's fixed PATH (agent.CommandEnv), built with
+# the image's own Go, and leave no module or build cache behind. An empty
+# list installs nothing.
+ARG IMAGE_APT_PACKAGES=""
+ARG IMAGE_GO_TOOLS=""
+RUN set -f; set -- ${IMAGE_APT_PACKAGES}; set +f; \
+    if [ $# -gt 0 ]; then \
+      apt-get update \
+   && apt-get install -y --no-install-recommends "$@" \
+   && rm -rf /var/lib/apt/lists/*; \
+    fi
+RUN set -f; set -- ${IMAGE_GO_TOOLS}; set +f; \
+    for tool; do \
+      case "$tool" in \
+        *?@?*) ;; \
+        *) echo "IMAGE_GO_TOOLS: $tool has no @version; write it as module@version" >&2; exit 1 ;; \
+      esac; \
+    done; \
+    if [ $# -gt 0 ]; then \
+      for tool; do \
+        HOME=/tmp/go-install GOPATH=/tmp/go-install/go GOCACHE=/tmp/go-install/cache GOFLAGS=-modcacherw GOTOOLCHAIN=local GOBIN=/usr/local/bin \
+          go install "$tool" || exit 1; \
+      done \
+   && rm -rf /tmp/go-install; \
+    fi
+
 # The daemon gets the only capabilities in the image: switching to agent for
 # stage runs, and applying the agent firewall (#25). Only root and the
 # issuedog group can run it, so agent can't borrow them. setcap comes last
