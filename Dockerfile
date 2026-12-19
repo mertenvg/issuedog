@@ -22,6 +22,17 @@ RUN CGO_ENABLED=0 GOBIN=/out go install "github.com/golangci/golangci-lint/v2/cm
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
+# The extra tools the runtime stage installs for the repo the daemon serves
+# (docs/running.md, Extra tools in the image), in three layers: the image
+# section of .issuedog/config.yaml in this checkout, then that of
+# .issuedog/config.local.yaml beside it, kept out of git, then the settings
+# file's IMAGE_APT_PACKAGES and IMAGE_GO_TOOLS lines, which the Makefile
+# passes as build arguments and a plain docker build leaves empty.
+# cmd/imagetools merges each list and writes it to /out/image, one entry per
+# line; a malformed layer fails the build here, naming the file, key or entry.
+ARG IMAGE_APT_PACKAGES=""
+ARG IMAGE_GO_TOOLS=""
+RUN go run ./cmd/imagetools -dir . -out /out/image -apt "${IMAGE_APT_PACKAGES}" -go "${IMAGE_GO_TOOLS}"
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=${VERSION}" -o /out/issuedog ./cmd/issuedog
 
@@ -110,30 +121,23 @@ COPY --from=build /out/golangci-lint /usr/local/bin/golangci-lint
 RUN ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
 
 # Extra tools for the repo the daemon serves, which its verify commands or
-# its runs need: IMAGE_APT_PACKAGES, a space-separated list of Debian
-# packages, and IMAGE_GO_TOOLS, a space-separated list of Go tools as
-# module@version. The Makefile reads both from the daemon's settings file.
+# its runs need: the Debian packages and the Go tools, as module@version,
+# that the build stage merged from the config files and the settings file,
+# one entry per line, which the image keeps as a record of what it holds.
 # They are installed here, while this stage is still root: nothing in the
 # container runs as root, and a run sits behind the firewall and the egress
 # proxy, so nothing can be installed during one. Go tools go into
 # /usr/local/bin, on an agent run's fixed PATH (agent.CommandEnv), built with
 # the image's own Go, and leave no module or build cache behind. An empty
 # list installs nothing.
-ARG IMAGE_APT_PACKAGES=""
-ARG IMAGE_GO_TOOLS=""
-RUN set -f; set -- ${IMAGE_APT_PACKAGES}; set +f; \
+COPY --from=build /out/image/apt-packages /out/image/go-tools /usr/local/share/issuedog/image/
+RUN set -f; set -- $(cat /usr/local/share/issuedog/image/apt-packages); set +f; \
     if [ $# -gt 0 ]; then \
       apt-get update \
    && apt-get install -y --no-install-recommends "$@" \
    && rm -rf /var/lib/apt/lists/*; \
     fi
-RUN set -f; set -- ${IMAGE_GO_TOOLS}; set +f; \
-    for tool; do \
-      case "$tool" in \
-        *?@?*) ;; \
-        *) echo "IMAGE_GO_TOOLS: $tool has no @version; write it as module@version" >&2; exit 1 ;; \
-      esac; \
-    done; \
+RUN set -f; set -- $(cat /usr/local/share/issuedog/image/go-tools); set +f; \
     if [ $# -gt 0 ]; then \
       for tool; do \
         HOME=/tmp/go-install GOPATH=/tmp/go-install/go GOCACHE=/tmp/go-install/cache GOFLAGS=-modcacherw GOTOOLCHAIN=local GOBIN=/usr/local/bin \

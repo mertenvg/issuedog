@@ -98,6 +98,57 @@ func TestParseRefusesServices(t *testing.T) {
 	}
 }
 
+func TestParseImage(t *testing.T) {
+	c, err := Parse(nil, own)
+	is.NoErr(t, err)
+	is.Equal(t, Image{}, c.Image, "no image section names no tools")
+
+	c, err = Parse([]byte(`
+image:
+  apt_packages: [postgresql-client, protobuf-compiler=3.21.12-11]
+  go_tools: [google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.6, golang.org/x/tools/cmd/stringer@latest]
+`), own)
+	is.NoErr(t, err)
+	is.Equal(t, []string{"postgresql-client", "protobuf-compiler=3.21.12-11"}, c.Image.AptPackages)
+	is.Equal(t, []string{"google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.6", "golang.org/x/tools/cmd/stringer@latest"}, c.Image.GoTools)
+
+	c, err = Parse([]byte("image: { apt_packages: [jq] }"), own)
+	is.NoErr(t, err)
+	is.Equal(t, Image{AptPackages: []string{"jq"}}, c.Image, "one list without the other")
+
+	c, err = Parse([]byte("image: { go_tools: [] }"), own)
+	is.NoErr(t, err)
+	is.Len(t, 0, c.Image.GoTools, "an empty list names nothing")
+}
+
+func TestParseRefusesImage(t *testing.T) {
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"an empty package":       {"image: { apt_packages: [jq, ''] }", `image.apt_packages has "", which is empty or holds whitespace`},
+		"a package with a space": {"image: { apt_packages: ['jq curl'] }", `image.apt_packages has "jq curl", which is empty or holds whitespace`},
+		"a package with a tab":   {"image: { apt_packages: [\"jq\\t\"] }", `image.apt_packages has "jq\t", which is empty`},
+		"an empty tool":          {"image: { go_tools: [''] }", `image.go_tools has "", which is empty or holds whitespace`},
+		"a tool with a space":    {"image: { go_tools: ['x.io/a @v1'] }", `image.go_tools has "x.io/a @v1", which is empty or holds whitespace`},
+		"a tool with no version": {"image: { go_tools: [x.io/a@v1, x.io/b] }", `image.go_tools has "x.io/b", which is not module@version`},
+		"a tool with an empty @": {"image: { go_tools: ['x.io/a@'] }", `image.go_tools has "x.io/a@", which is not module@version`},
+		"a tool with no module":  {"image: { go_tools: ['@v1'] }", `image.go_tools has "@v1", which is not module@version`},
+		"a tool with two @":      {"image: { go_tools: ['x.io/a@v1@v2'] }", `image.go_tools has "x.io/a@v1@v2", which is not module@version`},
+		"an unknown key":         {"image: { npm_packages: [x] }", "field npm_packages not found"},
+		"packages as a string":   {"image: { apt_packages: jq }", "cannot unmarshal"},
+		"image as a list":        {"image: [jq]", "cannot unmarshal"},
+	} {
+		_, err := Parse([]byte(tc.yaml), own)
+		t.Log(name)
+		is.Err(t, err, tc.want)
+	}
+}
+
+func TestValidateImageLists(t *testing.T) {
+	is.NoErr(t, ValidateAptPackages("IMAGE_APT_PACKAGES", nil))
+	is.NoErr(t, ValidateGoTools("IMAGE_GO_TOOLS", []string{"x.io/a@v1"}))
+	is.Err(t, ValidateAptPackages("IMAGE_APT_PACKAGES", []string{"jq", ""}), `IMAGE_APT_PACKAGES has "", which is empty or holds whitespace`)
+	is.Err(t, ValidateGoTools("IMAGE_GO_TOOLS", []string{"x.io/a"}), `IMAGE_GO_TOOLS has "x.io/a", which is not module@version`)
+}
+
 func TestParseApp(t *testing.T) {
 	c, err := Parse([]byte(`
 app:
