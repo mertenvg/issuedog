@@ -25,6 +25,7 @@ The key and the token are never written to a checkout and never reach a run's en
 The `Makefile` has a recipe for each step. They need Docker.
 `make image`, `make run`, `make shadow` and `make sandbox-test` build and run this repo's `Dockerfile` only, from a checkout of issuedog, which is how issuedog itself is developed.
 A repo that needs its own image runs the published one with `docker` in its own checkout instead; see [A repo's own image](#a-repos-own-image).
+[Writing a repo's own image](#writing-a-repos-own-image) says what such an image must keep for a run to work, with a throwaway PostgreSQL for each run as the worked case.
 
 1. Write the settings above to `.env` in the checkout, one `NAME=value` per line with no quotes.
    Git and the image's build context both leave that file out.
@@ -80,6 +81,7 @@ USER issuedog
 ```
 
 Tools go in `/usr/local/bin`, `/usr/bin` or `/bin`, an agent run's fixed `PATH`, and `USER issuedog` comes last, since nothing in the container runs as root.
+[Writing a repo's own image](#writing-a-repos-own-image) says all it must keep.
 
 The image is built in the repo's own checkout, with no clone of issuedog; `<name>` is the repo's name, `shop` for `acme/shop` below:
 
@@ -170,6 +172,128 @@ Its merge queue, which runs no Claude, goes on meanwhile.
 The other daemon doesn't hear of it: it finds the limit when its own next run hits it, and then waits the same way.
 There is no rule between them: neither waits for the other, and neither holds back to leave the other room ([decisions](decisions.md), 131).
 To give each repo a pool of its own, give each daemon its own credential.
+
+## Writing a repo's own image
+
+A repo's own image, at `.issuedog/Dockerfile` ([A repo's own image](#a-repos-own-image)), adds tools on top of issuedog's.
+Everything else a run relies on comes from issuedog's image, so the derived one must keep it:
+
+- **`FROM ghcr.io/mertenvg/issuedog:<tag>` first.**
+  The users, the directories, the daemon's binary and the tools a run needs are all in issuedog's image; an image built from anything else lacks them.
+- **Tools in `/usr/local/bin`, `/usr/bin` or `/bin`.**
+  A verify command, `app.start` and a run of Claude get `/usr/local/bin:/usr/bin:/bin` as their `PATH` and nothing else from the container's environment, so an `ENV` in the `Dockerfile` reaches no run.
+  A tool that needs a variable gets a wrapper script in `/usr/local/bin` that sets it, as the image's `mcp-server-playwright` does.
+- **Tools owned by root, readable and executable by all, and writable by neither `issuedog` nor `agent`**, as `COPY` and `apt-get` leave them; no `--chown`.
+  A tool `agent` could write could be changed by one run for the next, or for the daemon.
+- **No file with capabilities or a setuid or setgid bit added.**
+  The daemon's binary is the only file with capabilities, so a run, which gets none, can't reach past the firewall or become another user.
+- **`USER root` only while installing, and `USER issuedog` last.**
+  Nothing in the container runs as root, and the daemon must start as `issuedog`.
+- **Left alone:** the entrypoint, which starts the daemon under `tini`; `HOME`, `ISSUEDOG_UPDATE_BIN` and `ISSUEDOG_IMAGE_VERSION`, which [`make update`](#updating-a-running-container) and `issuedog --version` rely on; `/usr/local/bin/issuedog`, whose owner, mode and capabilities a `chown` or a copy would lose; and `/work`, `/state`, `/run/issuedog` and `/home/agent`, whose owners and modes keep the daemon's files from `agent` and each run's from the next.
+- **No service started by the image itself.**
+  The entrypoint starts only the daemon, and a run that needs a server starts its own on loopback, as below; one shared server would be shared by overlapping runs.
+- **No credential in `.issuedog/`.**
+  It is the build context and is in the repo, and whatever the image holds, a run can read.
+
+`make sandbox-test` checks issuedog's own image: its user and entrypoint, that it starts only with `NET_ADMIN`, and, in `sandbox/test.sh`, the users, the directories, the daemon's binary as the only file with capabilities, and what a run gets.
+It builds this checkout's `Dockerfile` only ([decisions](decisions.md), 146), so a derived image is checked with the same steps run on it by hand, in the repo's checkout, with `sandbox/test.sh` from issuedog at the tag the `FROM` line names, or `main` for `latest`:
+
+```
+gh api -H 'Accept: application/vnd.github.raw' 'repos/mertenvg/issuedog/contents/sandbox/test.sh?ref=main' >/tmp/sandbox-test.sh
+docker image inspect --format '{{.Config.User}} {{json .Config.Entrypoint}}' issuedog-shop
+docker run --rm --cap-add NET_ADMIN issuedog-shop --version
+docker run --rm issuedog-shop --version
+key=$(mktemp) && openssl genrsa 2048 >"$key" && chmod 0644 "$key"
+docker run --rm --user root --cap-add NET_ADMIN --entrypoint /bin/sh \
+  -v /tmp/sandbox-test.sh:/test.sh:ro -v "$key:/test-key.pem:ro" issuedog-shop /test.sh
+rm -f "$key"
+```
+
+The inspect prints `issuedog ["/usr/bin/tini","-s","--","/usr/local/bin/issuedog"]`, the first run prints the versions, the second fails for want of `NET_ADMIN`, and the script ends with `All checks passed.`
+The script runs as root only so it can act as each user, as in `make sandbox-test`.
+
+### A throwaway PostgreSQL for each run
+
+A repo whose tests need a PostgreSQL of their own, rather than one shared from another container ([Reaching a service in another container](#reaching-a-service-in-another-container)), installs the server in its image and starts one for each command.
+The image installs it as root, with no cluster of its own, and links the three binaries the script below uses onto a run's `PATH`:
+
+```dockerfile
+FROM ghcr.io/mertenvg/issuedog:latest
+USER root
+RUN mkdir -p /etc/postgresql-common/createcluster.d \
+ && echo 'create_main_cluster = false' >/etc/postgresql-common/createcluster.d/no-main-cluster.conf \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends postgresql \
+ && rm -rf /var/lib/apt/lists/* \
+ && ln -s /usr/lib/postgresql/*/bin/initdb /usr/lib/postgresql/*/bin/postgres /usr/lib/postgresql/*/bin/pg_isready /usr/local/bin/
+USER issuedog
+```
+
+A script in the repo, `.issuedog/with-postgres`, committed as executable (`git add --chmod=+x`), runs a command with a server made for it:
+
+```sh
+#!/bin/sh
+# with-postgres command [arg...] runs the command with a PostgreSQL of its
+# own, made for it and removed when it ends, at the URL in DATABASE_URL.
+set -eu
+[ $# -gt 0 ] || { echo "usage: with-postgres command [arg...]" >&2; exit 2; }
+
+# The data and the socket, in a directory of this command's own under the
+# run's TMPDIR.
+dir=$(mktemp -d "${TMPDIR:-/tmp}/postgres.XXXXXX")
+pid=
+stop() {
+	status=$?
+	if [ -n "$pid" ]; then
+		kill -INT "$pid" 2>/dev/null || true
+		wait "$pid" 2>/dev/null || true
+	fi
+	rm -rf "$dir"
+	exit "$status"
+}
+trap stop EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+initdb --no-sync --auth=trust --username=postgres --encoding=UTF8 --no-locale \
+	-D "$dir/data" >"$dir/initdb.log" 2>&1 || { cat "$dir/initdb.log" >&2; exit 1; }
+# postgres itself, in the background, so it stays in this command's process
+# group; listening on a socket in $dir only, with TCP off.
+postgres -D "$dir/data" -k "$dir" -c listen_addresses= -c fsync=off >"$dir/postgres.log" 2>&1 &
+pid=$!
+until pg_isready -q -h "$dir"; do
+	kill -0 "$pid" 2>/dev/null || { cat "$dir/postgres.log" >&2; exit 1; }
+	sleep 0.1
+done
+
+DATABASE_URL="postgresql:///postgres?host=$dir&user=postgres" "$@"
+```
+
+A verify command and the app both go through it:
+
+```yaml
+verify:
+  commands:
+    - .issuedog/with-postgres npm test
+app:
+  start: .issuedog/with-postgres npm run dev
+  url: http://127.0.0.1:3000
+```
+
+It ends with the command's exit status, and the trap stops the server and removes its data whether the command passes, fails, or the script gets `SIGHUP`, `SIGINT` or `SIGTERM`.
+It is shaped so because of how a run executes a command:
+
+- **`TMPDIR` is under the run's own HOME**, which the daemon makes empty for the run and removes after the verify commands, or after the verifier's run for the app.
+  So the data never outlives the run, even when the trap can't run.
+  A run of Claude gets no `TMPDIR`, so when one runs the script itself, as the implementer runs the verify commands, the directory is made under `/tmp`, and only the trap removes it.
+- **Two runs may overlap**, such as a conversation turn beside a build ([work.md](work.md#runs-that-overlap)), and either may run the tests, so nothing may be shared or fixed: the data and the socket are in a directory `mktemp` made for this command, and with TCP off the server holds no port, so it can't clash with another run's server or with a relay of [`network.services`](#reaching-a-service-in-another-container).
+- **A command that runs past `verify.command_timeout` has its process group killed** with `SIGKILL`, as the app's group is when the verifier's run ends, and the daemon kills what the command left in it.
+  A trap can't catch `SIGKILL`, so the server must be in that group to die with it: the script starts `postgres` itself in the background, which keeps it there.
+  `pg_ctl start` would put it in a session of its own, beyond the kill.
+- The server's output goes to a file in its directory, so a server that outlives the command can't hold the command's output open.
+
+A Unix socket's path has a limit of 107 bytes, which a run's `TMPDIR` under `/work/runs` stays well within; a host install with a long `ISSUEDOG_WORK_DIR` may need a shorter `mktemp` template.
 
 ## Reaching a service in another container
 
