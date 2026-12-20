@@ -2,6 +2,3 @@
 /logs/
 # The daemon's settings for make shadow and make run, with Claude's credential.
 /.env
-# The .issuedog/ directory of the repo the daemon works on, fetched by make
-# image to build the repo's own image from its .issuedog/Dockerfile.
-/.repo-image/

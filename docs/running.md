@@ -29,7 +29,7 @@ The `Makefile` has a recipe for each step. They need Docker.
    `ENV_FILE=path` names another file.
 2. Store the App's key in the state volume, once, then delete the downloaded file:
    `docker run --rm -i --cap-add NET_ADMIN -v issuedog-state:/state issuedog key import < app-key.pem`
-3. `make image` builds the image as `issuedog`, and then the repo's own image when it has one; see below.
+3. `make image` builds the image as `issuedog`.
 4. `make shadow ISSUES=12,15` builds it and makes a [shadow run](#a-shadow-run) in the foreground.
    Without `ISSUES` it takes every open issue.
    `CONFIG_BRANCH=name` takes the config from that branch.
@@ -39,18 +39,6 @@ The `Makefile` has a recipe for each step. They need Docker.
    `make logs` follows it, and writes what it logs to `logs/live.out` too; `make stop` stops it.
 6. `make update` updates the running daemon to the latest `main` without a rebuild; see [Updating a running container](#updating-a-running-container).
    To run the daemon without the image, see [Installing with go install](#installing-with-go-install) and [Running on a host](#running-on-a-host).
-
-A repo that needs more in its image than issuedog's defines its own, in a `Dockerfile` at `.issuedog/Dockerfile` that starts `FROM issuedog`, with what it copies in beside it in `.issuedog/`.
-`make image`, `make run`, `make shadow` and `make sandbox-test` read the repo from `ISSUEDOG_REPO` in the settings file and fetch its `.issuedog/` directory from its default branch with `gh`, into `.repo-image/` in the checkout.
-They empty that directory before each fetch, and git and the image's build context leave it out.
-The fetch keeps subdirectories and executable bits, so a script beside the `Dockerfile` copies into the image runnable.
-When the directory holds a `Dockerfile`, they build `issuedog` from this checkout's `Dockerfile` and then `issuedog-<repo name>` from `.repo-image/`, where the repo name is the part of `ISSUEDOG_REPO` after the slash, in lower case, and run that one; `make sandbox-test` runs its checks and `sandbox/test.sh` in it.
-The plain image is rebuilt first each time, so the repo's own never runs on a stale base.
-`make shadow CONFIG_BRANCH=name` takes the `Dockerfile` from that branch too, so it can be tried before it merges.
-`gh` must be installed and logged in on the machine, with `gh auth login`, as an account with read access to the repo.
-A fetch that fails, with `gh` missing or logged out or without access included, stops the recipe with a message before anything is built, so the plain image never runs in place of the repo's own.
-Without a settings file, or when the repo has no `.issuedog/Dockerfile`, nothing changes: `issuedog` is built and run.
-`make update` works unchanged on the repo's own image, since Go stays in it.
 
 The daemon keeps its clone and its runs in the volume `issuedog-work`.
 A shadow run has its own, `issuedog-shadow-work`, so it can run beside the daemon.
