@@ -23,6 +23,8 @@ The key and the token are never written to a checkout and never reach a run's en
 ## Running the image
 
 The `Makefile` has a recipe for each step. They need Docker.
+`make image`, `make run`, `make shadow` and `make sandbox-test` build and run this repo's `Dockerfile` only, from a checkout of issuedog, which is how issuedog itself is developed.
+A repo that needs its own image runs the published one with `docker` in its own checkout instead; see [A repo's own image](#a-repos-own-image).
 
 1. Write the settings above to `.env` in the checkout, one `NAME=value` per line with no quotes.
    Git and the image's build context both leave that file out.
@@ -49,6 +51,95 @@ Both run on the Docker network `issuedog`, which `make run` and `make shadow` cr
 The container is `$NAME` and the shadow run's `$NAME-shadow`, and the volumes are `$NAME-state`, `$NAME-work` and `$NAME-shadow-work`.
 For any other name the settings file is `$NAME.env` and `make logs` writes to `logs/live-$NAME.out`; `ENV_FILE=path` still names another settings file.
 `make run`, `make shadow`, `make logs` and `make stop` each take it: `make run NAME=other`.
+
+## A repo's own image
+
+A repo's own image is the way to add a tool that is neither a Debian package nor a Go module, which the [extra tools](#extra-tools-in-the-image) lists can't name.
+It is built on issuedog's published image, `ghcr.io/mertenvg/issuedog`, which is tagged with each release and as `latest`.
+When the package isn't public, `docker login ghcr.io` first, with a token that can read packages.
+
+The repo holds the image's `Dockerfile` at `.issuedog/Dockerfile`, starting `FROM ghcr.io/mertenvg/issuedog:<tag>`.
+Anything it copies in sits beside it in `.issuedog/`, which is the build context; that directory is in the repo, so no credential goes there.
+
+The published image carries no extra tools.
+It is built from this repo's checkout, whose `image.conf.yaml` lists none, and `local.conf.yaml` and the settings file's `IMAGE_APT_PACKAGES` and `IMAGE_GO_TOOLS` reach only an image built from a checkout of issuedog.
+So a derived `Dockerfile` installs the Debian packages and Go tools it needs itself, with `apt-get` and the image's own Go, while it is still root, beside its other tools:
+
+```dockerfile
+FROM ghcr.io/mertenvg/issuedog:latest
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-client \
+ && rm -rf /var/lib/apt/lists/*
+RUN HOME=/tmp/go-install GOPATH=/tmp/go-install/go GOCACHE=/tmp/go-install/cache GOTOOLCHAIN=local GOBIN=/usr/local/bin \
+    go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.6 \
+ && rm -rf /tmp/go-install
+# A tool that is neither, kept in .issuedog/ beside this file.
+COPY --chmod=0755 mytool /usr/local/bin/mytool
+USER issuedog
+```
+
+Tools go in `/usr/local/bin`, `/usr/bin` or `/bin`, an agent run's fixed `PATH`, and `USER issuedog` comes last, since nothing in the container runs as root.
+
+The image is built in the repo's own checkout, with no clone of issuedog; `<name>` is the repo's name, `shop` for `acme/shop` below:
+
+```
+docker build -t issuedog-shop .issuedog
+```
+
+Each step below is a `docker` command that does what the `Makefile` recipe of that name does in [Running the image](#running-the-image), with the daemon's default names.
+
+1. Write the settings in [What the daemon needs](#what-the-daemon-needs) to a file outside the checkout, such as `~/issuedog.env`, one `NAME=value` per line with no quotes, so it stays out of git and out of the image's build context.
+2. Store the App's key in the state volume, once, then delete the downloaded file:
+
+   ```
+   docker run --rm -i --cap-add NET_ADMIN -v issuedog-state:/state issuedog-shop key import < app-key.pem
+   ```
+
+3. Create the network `issuedog` when there is none, as `make run` and `make shadow` do ([Reaching a service in another container](#reaching-a-service-in-another-container)):
+
+   ```
+   docker network inspect issuedog >/dev/null 2>&1 || docker network create issuedog
+   ```
+
+4. A shadow run, as `make shadow`, in the foreground; `-issues` limits it, and `-config-branch name` takes the config from that branch:
+
+   ```
+   docker run --rm --name issuedog-shadow --cap-add NET_ADMIN --network issuedog --env-file ~/issuedog.env \
+     -v issuedog-state:/state -v issuedog-shadow-work:/work issuedog-shop -shadow -issues 12,15
+   ```
+
+5. A run, as `make run`: stop and remove a container named `issuedog` when one runs already, then start the daemon in the background:
+
+   ```
+   docker stop issuedog && docker rm issuedog
+   docker run -d --name issuedog --restart unless-stopped --cap-add NET_ADMIN --network issuedog --env-file ~/issuedog.env \
+     -v issuedog-state:/state -v issuedog-work:/work issuedog-shop
+   ```
+
+6. `docker logs -f issuedog` follows it, as `make logs`, and `docker stop issuedog` stops it, as `make stop`.
+7. An update, as `make update` ([Updating a running container](#updating-a-running-container)):
+
+   ```
+   docker exec issuedog go install github.com/mertenvg/issuedog/cmd/issuedog@main
+   docker restart issuedog
+   docker exec issuedog issuedog --version
+   ```
+
+   It works on a derived image as on the plain one, since Go stays in it.
+
+A new base image is taken by pulling it, building the derived image again and replacing the container:
+
+```
+docker pull ghcr.io/mertenvg/issuedog:latest
+docker build -t issuedog-shop .issuedog
+docker stop issuedog && docker rm issuedog
+docker run -d --name issuedog --restart unless-stopped --cap-add NET_ADMIN --network issuedog --env-file ~/issuedog.env \
+  -v issuedog-state:/state -v issuedog-work:/work issuedog-shop
+```
+
+For a release tag in place of `latest`, change the `FROM` line to it and pull that tag.
+The volumes keep the key, the clone and any binary an update installed, which the rebuilt image still hands over to until it is removed.
 
 ## More than one daemon on one machine
 
@@ -167,7 +258,7 @@ The tools land on an agent run's fixed `PATH`, `/usr/local/bin`, `/usr/bin` and 
 The build leaves no apt lists and no Go module or build cache in the image.
 `make update` changes only the daemon's binary, not these tools.
 
-Tools that are neither Debian packages nor Go modules can't be named this way.
+Tools that are neither Debian packages nor Go modules can't be named this way; they come through [a repo's own image](#a-repos-own-image).
 The settings file also reaches the container through `--env-file`, where the daemon ignores both lines.
 
 ## Installing with go install
@@ -326,6 +417,7 @@ Reactions don't move `updated_at`, so the daemon asks for them on every pass; Gi
 ## GitHub setup
 
 1. **The App** needs these repository permissions: Contents, Issues, Pull requests and Checks read and write, and Metadata read.
+   When the daemon changes files under `.github/workflows/`, it also needs Workflows read and write, or GitHub refuses its push.
    With CODEOWNERS teams it also needs the organization permission Members read.
    It needs no admin permission.
 2. **CODEOWNERS** names who may approve which files.
