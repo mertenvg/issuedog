@@ -70,17 +70,20 @@ sandbox-test:
 # build context; $(NAME).env isn't.
 #
 # The settings file may also name extra tools for the image, which the image
-# recipe installs when it builds the image, for the repo's verify commands
-# and runs: IMAGE_APT_PACKAGES, a space-separated list of Debian packages,
-# and IMAGE_GO_TOOLS, a space-separated list of Go tools as module@version,
-# such as
+# recipe passes as build arguments, for the repo's verify commands and runs:
+# IMAGE_APT_PACKAGES, a space-separated list of Debian packages, and
+# IMAGE_GO_TOOLS, a space-separated list of Go tools as module@version, such
+# as
 #   IMAGE_APT_PACKAGES=postgresql-client protobuf-compiler
 #   IMAGE_GO_TOOLS=google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.6
-# Nothing in the container runs as root, and a run sits behind the firewall
-# and the egress proxy, so nothing can be installed during a run; a changed
-# list takes effect when the image is built again. A missing file or line
-# is an empty list, which installs nothing. A host install puts such tools
-# in /usr/local/bin, /usr/bin or /bin itself (docs/running.md).
+# The Dockerfile merges them on top of image.conf.yaml and local.conf.yaml at
+# the root of this checkout, which it reads from the build context itself,
+# so they need no build argument. Nothing in the container runs as root,
+# and a run sits behind the firewall and the egress proxy, so nothing can be
+# installed during a run; a changed list takes effect when the image is
+# built again. A missing file or line is an empty list, which adds nothing.
+# A host install puts such tools in /usr/local/bin, /usr/bin or /bin itself
+# (docs/running.md).
 NAME ?= issuedog
 RUN_IMAGE ?= issuedog
 ENV_FILE ?= $(if $(filter issuedog,$(NAME)),.env,$(NAME).env)
@@ -112,7 +115,8 @@ need-env:
 		exit 1; }
 
 # Builds the image as $(RUN_IMAGE), with this checkout's version and the extra
-# tools the settings file names in it. run and shadow build it this way too.
+# tools image.conf.yaml, local.conf.yaml and the settings file name in it.
+# run and shadow build it this way too.
 image:
 	docker build --build-arg VERSION=$(VERSION) \
 		--build-arg 'IMAGE_APT_PACKAGES=$(IMAGE_APT_PACKAGES)' \

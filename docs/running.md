@@ -29,7 +29,7 @@ The `Makefile` has a recipe for each step. They need Docker.
    `ENV_FILE=path` names another file.
 2. Store the App's key in the state volume, once, then delete the downloaded file:
    `docker run --rm -i --cap-add NET_ADMIN -v issuedog-state:/state issuedog key import < app-key.pem`
-3. `make image` builds the image as `issuedog`, with any [extra tools](#extra-tools-in-the-image) the settings file names.
+3. `make image` builds the image as `issuedog`, with any [extra tools](#extra-tools-in-the-image) `image.conf.yaml`, `local.conf.yaml` and the settings file name.
 4. `make shadow ISSUES=12,15` builds it and makes a [shadow run](#a-shadow-run) in the foreground.
    Without `ISSUES` it takes every open issue.
    `CONFIG_BRANCH=name` takes the config from that branch.
@@ -127,22 +127,42 @@ A run reaches only loopback, and the firewall lets `agent` reach loopback, so a 
 ## Extra tools in the image
 
 A repo's verify commands or runs may need tools the image doesn't carry, such as `psql` or `protoc`.
-Two lines in the daemon's settings file name them:
+Three layers name them, each with the same two lists: Debian packages, installed with `apt-get`, each a name with an optional `=version`; and Go tools, each as `module@version`, installed with `go install` and the image's own Go into `/usr/local/bin`.
 
-```
-IMAGE_APT_PACKAGES=postgresql-client protobuf-compiler
-IMAGE_GO_TOOLS=google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.6
-```
+1. `image.conf.yaml` at the root of the checkout the image is built from, tracked in git:
 
-- `IMAGE_APT_PACKAGES` is a space-separated list of Debian packages, installed with `apt-get`.
-- `IMAGE_GO_TOOLS` is a space-separated list of Go tools, each as `module@version`, installed with `go install` and the image's own Go into `/usr/local/bin`.
-  An entry without `@version` fails the build, and the message names it.
+   ```yaml
+   apt_packages: [postgresql-client]
+   go_tools: [google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.6]
+   ```
 
-The tools are installed when the image is built: `make image`, `make run` and `make shadow` read both lines from the settings file (`.env`, `$NAME.env` or `ENV_FILE`) and pass them to the `Dockerfile` as build arguments.
-Each daemon bakes in its own list once, and its tools are there for every issue until the list changes and the image is built again with `make run`.
-A missing file or line is an empty list, which installs nothing and leaves the image as it is.
+   This repo's own holds both lists empty, as an example of the format.
+2. `local.conf.yaml` beside it, the host's override, which `.gitignore` keeps out of git and the image's build context keeps in.
+   It has the same two keys.
+3. Two lines in the daemon's settings file (`.env`, `$NAME.env` or `ENV_FILE`), each a space-separated list:
 
-It is done at build time because nothing can be installed during a run: nothing in the container runs as root, and a run sits behind the firewall and the egress proxy.
+   ```
+   IMAGE_APT_PACKAGES=postgresql-client protobuf-compiler
+   IMAGE_GO_TOOLS=google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.6
+   ```
+
+Each file may hold `apt_packages` and `go_tools` and nothing else, and either key may be missing.
+The files sit at the repo root, not in `.issuedog/`, because they are the image's configuration, not the daemon's: the daemon never reads them, nor the settings-file lines, and reads `.issuedog/config.yaml` from the served repo on each pass as [config.md](config.md) says.
+
+Each list is merged in that order, starting with `image.conf.yaml`'s entries: each entry of the next layer that names something new is appended, and one that names something already in the list replaces it in place, with the later layer's text.
+A Go tool is named by its module path, before `@`, so the later layer's version wins whichever is higher; nothing compares versions.
+A Debian package is named by its name, before any `=`.
+So `a, b, c` in `image.conf.yaml` and `c, d, e` in `local.conf.yaml` install `a, b, c, d, e`; and `a, b` in `image.conf.yaml`, `b, c` in `local.conf.yaml` and `c@v2, d` in the settings file install `a, b, c@v2, d`.
+A missing file, a missing key, or an empty or missing settings-file line adds nothing, and with nothing named anywhere the image is built as before.
+
+The image build reads the two files from the root of the build context, so `make image`, `make run`, `make shadow` and a plain `docker build .` all pick them up with no build argument.
+The settings-file lines reach the build as the build arguments `IMAGE_APT_PACKAGES` and `IMAGE_GO_TOOLS`, which `make image`, `make run` and `make shadow` pass and a plain `docker build .` leaves empty.
+The build stage merges the lists with `cmd/imageconf`, and the runtime stage installs them; neither file is copied into the image.
+A Go tool without `@version`, an entry that is empty or holds whitespace, an unknown key, or a file that isn't valid YAML fails the build, and the message names the file or the settings line and the key or entry.
+
+The tools are installed when the image is built because nothing can be installed during a run: nothing in the container runs as root, and a run sits behind the firewall and the egress proxy.
+A change to either file or to the settings-file lines takes effect when the image is built again, as `make run` does.
+Each daemon bakes in its own lists, and its tools are there for every issue.
 The tools land on an agent run's fixed `PATH`, `/usr/local/bin`, `/usr/bin` and `/bin`.
 The build leaves no apt lists and no Go module or build cache in the image.
 `make update` changes only the daemon's binary, not these tools.
@@ -217,7 +237,7 @@ It needs:
 - **git, Go, `claude`, Node and the Playwright MCP server as `mcp-server-playwright`**, each in `/usr/local/bin`, `/usr/bin` or `/bin`.
   An agent run gets only those three directories on its `PATH`, and no other environment.
   Go is the toolchain this repo's verify commands use; another repo needs its own.
-- **Any extra tools the repo's verify commands or runs need**, which the image takes from `IMAGE_APT_PACKAGES` and `IMAGE_GO_TOOLS` ([Extra tools in the image](#extra-tools-in-the-image)).
+- **Any extra tools the repo's verify commands or runs need**, which the image takes from `image.conf.yaml`, `local.conf.yaml` and the settings file's `IMAGE_APT_PACKAGES` and `IMAGE_GO_TOOLS` ([Extra tools in the image](#extra-tools-in-the-image)).
   A host install puts them in `/usr/local/bin`, `/usr/bin` or `/bin` itself, as root, for the same reason: a run can't install them.
 - **The directories**, and the variables that place them when they differ from the image's paths:
 
