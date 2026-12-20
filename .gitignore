@@ -2,7 +2,6 @@
 /logs/
 # The daemon's settings for make shadow and make run, with Claude's credential.
 /.env
-# The image's extra tools for this daemon only, merged over the image section
-# of .issuedog/config.yaml when the image is built (docs/running.md). The
-# image's build context keeps it.
-/.issuedog/config.local.yaml
+# The host's own extra tools for the image, merged over image.conf.yaml when
+# the image is built (docs/running.md). The image's build context keeps it.
+/local.conf.yaml

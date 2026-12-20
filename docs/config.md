@@ -1,8 +1,9 @@
 # Configuration
 
-The daemon reads `.issuedog/config.yaml` from the default branch of the target repo, never from a working branch, and never reads `.issuedog/config.local.yaml`, which only the image build reads ([running.md](running.md#extra-tools-in-the-image)).
+The daemon reads `.issuedog/config.yaml` from the default branch of the target repo, never from a working branch.
 A change to it takes effect on the next pass after it merges, except `network.allow` and `usage_limit.pattern`, which are read at startup; every other key, `network.services` included, is read again on each pass.
 A repo without the file isn't served: the daemon stops at startup and says so.
+The tools the image carries are set in `image.conf.yaml` at the repo root, not in `.issuedog/config.yaml` ([running.md](running.md#extra-tools-in-the-image)).
 
 ```yaml
 base_branch: main
@@ -35,9 +36,6 @@ attention:
     paths: [/internal/mergequeue/, "*.sql"]
 repos: [mertenvg/site]
 tags: semver
-image:
-  apt_packages: [postgresql-client]
-  go_tools: [google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.6]
 ```
 
 | Key | Meaning | Default |
@@ -58,8 +56,6 @@ image:
 | `attention` | Rules that name the paths whose changes deserve a closer look, each with a one-line `why` and one or more CODEOWNERS-style `paths` | One rule for `.issuedog/config.yaml` |
 | `repos` | Other repos, as `owner/name`, a plan may file sub-issues into | None |
 | `tags` | How the daemon tags the base branch when a root completes; `semver` is the one value | None |
-| `image.apt_packages` | Debian packages the image build installs, each a name with an optional `=version` | None |
-| `image.go_tools` | Go tools the image build installs into `/usr/local/bin`, each as `module@version` | None |
 
 The `app` section is optional.
 A repo without it has no app and is verified as before.
@@ -89,10 +85,6 @@ Nothing reads the list yet.
 A repo without the key is tagged never.
 Any other value is an error that names `tags`.
 Nothing reads the key yet.
-
-The `image` section names the extra tools the repo's verify commands and runs need, which the image build installs ([running.md](running.md#extra-tools-in-the-image)).
-The daemon parses and validates it as every other key, but acts on nothing in it: the tools are installed when the image is built, from the `.issuedog/config.yaml` of the checkout the image is built from, so a change takes effect when the image is built again.
-An entry that is empty or holds whitespace, or a Go tool that isn't `module@version`, is an error that names the key and the entry.
 
 There are three kinds of run:
 

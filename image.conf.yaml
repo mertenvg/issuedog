@@ -1,0 +1,8 @@
+# The extra tools the image carries for the served repo's verify commands and
+# runs, installed when the image is built: Debian packages, each a name with
+# an optional =version, and Go tools, each as module@version. The daemon never
+# reads this file; local.conf.yaml beside it, kept out of git, and the
+# settings file's IMAGE_APT_PACKAGES and IMAGE_GO_TOOLS lines add to it.
+# See docs/running.md, Extra tools in the image.
+apt_packages: []
+go_tools: []

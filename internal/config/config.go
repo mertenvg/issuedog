@@ -58,9 +58,6 @@ type Config struct {
 	// Tags is how the daemon tags the base branch when a root completes:
 	// TagsSemver, or "" for never.
 	Tags string `yaml:"tags"`
-	// Image is the extra tools the image build installs; the daemon acts
-	// on none of it.
-	Image Image `yaml:"image"`
 }
 
 // TagsSemver reports whether the daemon tags the base branch with a semantic
@@ -167,59 +164,6 @@ func validateServices(entries []string) error {
 			return fmt.Errorf("network.services has %q and %q, both on port %d", other, e, s.Port)
 		}
 		seen[s.Port] = e
-	}
-	return nil
-}
-
-// Image is the extra tools the repo's verify commands and runs need, which
-// the image build installs (docs/running.md, Extra tools in the image).
-type Image struct {
-	// AptPackages is Debian packages, each a name with an optional
-	// =version.
-	AptPackages []string `yaml:"apt_packages"`
-	// GoTools is Go tools, each as module@version.
-	GoTools []string `yaml:"go_tools"`
-}
-
-// Validate refuses an entry ValidateAptPackages or ValidateGoTools refuses,
-// naming its list as image.apt_packages or image.go_tools.
-func (i Image) Validate() error {
-	if err := ValidateAptPackages("image.apt_packages", i.AptPackages); err != nil {
-		return err
-	}
-	return ValidateGoTools("image.go_tools", i.GoTools)
-}
-
-// ValidateAptPackages refuses an entry that is empty or holds whitespace.
-// list names the list in the error.
-func ValidateAptPackages(list string, entries []string) error {
-	for _, e := range entries {
-		if err := validateEntry(list, e); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// ValidateGoTools refuses an entry that is empty or holds whitespace, and one
-// that isn't module@version with both sides non-empty. list names the list
-// in the error.
-func ValidateGoTools(list string, entries []string) error {
-	for _, e := range entries {
-		if err := validateEntry(list, e); err != nil {
-			return err
-		}
-		module, version, ok := strings.Cut(e, "@")
-		if !ok || module == "" || version == "" || strings.Contains(version, "@") {
-			return fmt.Errorf("%s has %q, which is not module@version", list, e)
-		}
-	}
-	return nil
-}
-
-func validateEntry(list, e string) error {
-	if e == "" || strings.ContainsFunc(e, unicode.IsSpace) {
-		return fmt.Errorf("%s has %q, which is empty or holds whitespace", list, e)
 	}
 	return nil
 }
@@ -381,9 +325,6 @@ func (c *Config) validate(own string) error {
 	}
 	if c.Tags != "" && c.Tags != TagsSemver {
 		return fmt.Errorf("tags is %q, not %s", c.Tags, TagsSemver)
-	}
-	if err := c.Image.Validate(); err != nil {
-		return err
 	}
 	if c.App != nil {
 		return c.App.validate()
