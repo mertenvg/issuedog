@@ -3,6 +3,7 @@
 The daemon reads `.issuedog/config.yaml` from the default branch of the target repo, never from a working branch.
 A change to it takes effect on the next pass after it merges, except `network.allow` and `usage_limit.pattern`, which are read at startup; every other key, `network.services` included, is read again on each pass.
 A repo without the file isn't served: the daemon stops at startup and says so.
+The tools the image carries are set in `image.conf.yaml` at the repo root, not in `.issuedog/config.yaml` ([running.md](running.md#extra-tools-in-the-image)).
 
 ```yaml
 base_branch: main
