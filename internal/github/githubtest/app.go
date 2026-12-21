@@ -11,12 +11,14 @@ import (
 )
 
 // Request is one request the fake answered: its method, its path below the
-// repo (or from the root, as /app and /graphql), its query, its status, and
-// whether it was conditional (If-None-Match).
+// repo (or from the root, as /app and /graphql), its query, its status,
+// whether it was conditional (If-None-Match), and its Authorization header,
+// such as "token <installation token>" or "Bearer <the App's JWT>".
 type Request struct {
 	Method, Path, Query string
 	Status              int
 	Conditional         bool
+	Authorization       string
 }
 
 // Requests returns every request so far, in order.
@@ -217,7 +219,7 @@ func (f *Fake) logged(next http.Handler) http.Handler {
 		default:
 			next.ServeHTTP(rec, r)
 		}
-		req.Status, req.Conditional = rec.status, r.Header.Get("If-None-Match") != ""
+		req.Status, req.Conditional, req.Authorization = rec.status, r.Header.Get("If-None-Match") != "", r.Header.Get("Authorization")
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.requests = append(f.requests, req)
