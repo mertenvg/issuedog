@@ -123,13 +123,19 @@ Those events' authors are the people behind the decision.
 | `stop` | Work on the node halts until a human says to go on | An owner or a codeowner |
 | `resume` | A stopped node goes on | An owner or a codeowner |
 | `drop` | The node is closed without being done | An owner, or a codeowner matching the plan's paths |
-| `met` | A parent's outcome check found every done-when item met | Nobody |
+| `met` | A parent's outcome check, or a turn on a node at Discuss or Plan, found every done-when item met on the base branch | Nobody |
 | `wait` | Nothing to do until something else happens | Nobody |
 | `none` | The event needs no action | Nobody |
 
 A `revise` carries a new outcome and done-when list without a plan, and moves the node to Discuss.
 A `split` or `build` carries the whole agreement with its plan, and moves the node to Plan.
 A parent's outcome check that finds something missing is a `split` that adds a sub-issue for each missing part.
+
+A `met` outside an outcome check closes the node as completed in the same turn, since everything it asks for already holds on the base branch.
+The turn's comment says which done-when items were checked on the base branch and names the pull request or issue that did the work.
+On a node with no agreed done-when list yet, such as a root on its first turn, the `met` carries the outcome and done-when list that were checked, and the summary records them before the close; on a node whose list is agreed, it carries none.
+Claude asks instead when any part of the work is left or the request is unclear.
+A node at Build, Verify or Review, or a stopped or waiting node, can't end in `met` this way.
 
 Any decision may carry a reply to post.
 `none` with a reply is how Claude answers a question that changes nothing.
@@ -184,14 +190,14 @@ The turn isn't counted as a failed run.
 | Changes scope | Approving a plan, dropping or adding work, closing a node that isn't done | An owner's or codeowner's approval |
 | Reaches the base branch | Every pull request into it | A human's approving review on the pull request; the daemon then merges |
 
-Closing a parent whose outcome was checked and met changes no scope, so the daemon does it without asking.
+Closing a node whose done-when items were checked and hold changes no scope, whether it is a parent after its outcome check, a leaf or a node not yet planned, so the daemon does it without asking.
 
 ## What each step expects from a turn
 
 | Step | A turn usually ends in |
 |---|---|
-| Discuss | `ask` while the outcome is unclear; `revise` once it can be written down; then `split` or `build` |
-| Plan | `approve`, or `revise`, `split` or `build` again after feedback |
+| Discuss | `ask` while the outcome is unclear; `revise` once it can be written down; then `split` or `build`; `met` when it already holds on the base branch |
+| Plan | `approve`, or `revise`, `split` or `build` again after feedback; `met` when it already holds on the base branch |
 | Build | `none` or `wait`; `revise` or `stop` when a human steps in |
 | Verify | `none` or `wait`; for a parent, the result of the outcome check |
 | Review | `revise` when a review asks for changes; `none` otherwise |

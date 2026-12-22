@@ -454,6 +454,13 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      A stale link would hold the leaf in the work loop forever, for an issue the plan no longer waits on. `propose` compares the old agreement with the new one, the leaf's list and each existing sub-issue's by number, and `write` removes each dropped link before the summary is edited, whether or not the revision needs approval, as it no longer holds. Any other link stays: one to an issue the plan never named, as a person may add, one for a sibling in `after`, and one the node's entry in its parent's plan or the sub-issue's own plan still names.
      To undo: drop `dropped` from `propose` and `unlinks` from `write`, and a dropped dependency's link stays until a person removes it.
 
+## A node that is already done
+
+150. **A node at Discuss or Plan whose done-when items all hold on the base branch is closed as completed, not as a duplicate, and roots are included** (#1574).
+     Why completed: the done-when items hold on the base branch whether or not another issue asked for them, so the node is done, not dropped; the turn's comment names the pull request or issue that did the work instead. Like a parent's outcome check, the `met` needs nobody behind it, since closing a node whose items were checked and hold changes no scope.
+     Why roots too: checking the done-when items on the base branch is the same for a root as for a sub-issue. A root on its first turn has no agreed done-when list yet, so the `met` carries the outcome and done-when list Claude checked, and the summary records them before the close, so a person can see what was checked. Such a root makes no tag, since it shipped nothing of its own.
+     To undo: limit the `met` row in [turns.md](turns.md#decisions) to a parent's outcome check again, drop the paragraph there on a `met` outside an outcome check, and take the case out of No tag in [tagging.md](tagging.md#no-tag).
+
 ## Services on the daemon's network
 
 144. **A service a run needs, such as a database in its own container, is relayed from the daemon's loopback, not opened through the firewall** (#1535).
