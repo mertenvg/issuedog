@@ -113,10 +113,10 @@ func (a Agreement) SameTerms(b Agreement) bool {
 // nil so that they compare equal however they were read.
 func (a Agreement) terms() Agreement {
 	t := Agreement{
-		Outcome:  a.Outcome,
-		DoneWhen: orNil(a.DoneWhen),
-		Approach: a.Approach,
-		Paths:    orNil(a.Paths),
+		Outcome:   a.Outcome,
+		DoneWhen:  orNil(a.DoneWhen),
+		Approach:  a.Approach,
+		Paths:     orNil(a.Paths),
 		PRTitle:   a.PRTitle,
 		BlockedBy: orNil(a.BlockedBy),
 	}
