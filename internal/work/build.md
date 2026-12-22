@@ -25,3 +25,6 @@ The daemon takes your commits, runs the repo's verify commands on them, has a ve
 - `notes`: anything the reviewer should know that the diff doesn't show; leave it out when there is nothing.
 - `blocked`: only when you could not do the work: why, in a sentence or two, and what you would need.
   Commit nothing half-done in that case.
+- `needs`: only when the base branch lacks the work of another issue of this repo that the leaf needs merged first, and you can name that issue: list each as `#N`, such as `["#12", "#15"]`.
+  Use it rather than `blocked` then, and commit nothing: the daemon holds the leaf until those issues close and builds it then.
+  `blocked` stays for everything else.

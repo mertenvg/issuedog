@@ -107,7 +107,8 @@ func (b *bench) Run(ctx context.Context, run Run) ([]byte, string, error) {
 	}
 	rep := v.(Report)
 	head := run.Start
-	if rep.Blocked == "" && rep.What != "nothing" {
+	// A run that names what it needs commits nothing, unless told to.
+	if rep.Blocked == "" && rep.What != "nothing" && (len(rep.Needs) == 0 || rep.What == "committed anyway") {
 		head = run.Start + "+" + fmt.Sprint(len(b.runs))
 	}
 	return result(b.t, rep), head, nil
@@ -478,6 +479,109 @@ func TestBlockedNothingCommittedAndRebuild(t *testing.T) {
 	is.Contains(t, got.Body, "**What:** Two.")
 	is.Contains(t, w.b.runs[len(w.b.runs)-2].Prompt, "The base branch moved")
 	is.Equal(t, []string{"Build pass 2 pushed new commits: Two."}, w.f.AppComments(pr), "a pass given no review says only what changed")
+}
+
+// TestABuildThatNeedsIssuesHoldsTheLeafUntilTheyClose: a report that names
+// open issues in needs makes the leaf blocked by each and posts one
+// comment, counts no attempt and pushes nothing, though the run committed.
+// Later passes skip the leaf as blocked until the issues close, and the
+// first pass after that builds it.
+func TestABuildThatNeedsIssuesHoldsTheLeafUntilTheyClose(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	parent := w.leaf("Accounts", 0, func(r *node.Record) { r.Kind = node.Parent })
+	n := w.leaf("Sign in", parent, func(r *node.Record) { r.Attempt, r.Covers = 1, "abc" })
+	a := w.f.Open("olga", "Sessions", "body")
+	b := w.f.Open("olga", "Cookies", "body")
+	w.b.tips["issuedog/2-sign-in"] = "m1+0"
+	w.b.builds = []any{Report{What: "committed anyway", Needs: []string{fmt.Sprintf("#%d", a), fmt.Sprintf("#%d", b), fmt.Sprintf("#%d", a)}}}
+
+	is.True(t, w.pass())
+	is.Equal(t, []int{a, b}, w.f.Issue(n).BlockedBy)
+	r := w.rec(n)
+	is.Equal(t, node.Build, r.Step)
+	is.Equal(t, 1, r.Attempt, "the pass counts as no attempt")
+	is.Equal(t, "abc", r.Covers)
+	is.Len(t, 0, w.b.pushes, "nothing the run committed is pushed")
+	is.Equal(t, "m1+0", w.b.tips["issuedog/2-sign-in"])
+	is.Len(t, 2, w.f.AppComments(n), "the summary and one comment")
+	is.Equal(t, fmt.Sprintf("This leaf needs #%d and #%d merged first. I've marked it blocked by them and will build it once they close.", a, b), w.last(n))
+	is.NotContains(t, w.last(n), "issuedog:findings")
+
+	var tl tally
+	done, _, err := w.loop.pass(ctx, &tl)
+	is.NoErr(t, err)
+	is.False(t, done)
+	is.Equal(t, 1, tl.Blocked, "the leaf is counted among the blocked")
+	is.Len(t, 1, w.b.runs, "and isn't built")
+
+	w.f.SetClosed(a, true)
+	is.False(t, w.pass(), "one blocker is open still")
+
+	w.f.SetClosed(b, true)
+	w.buildsOnce()
+	is.True(t, w.pass())
+	is.Len(t, 3, w.b.runs, "a build and a verify run")
+	r = w.rec(n)
+	is.Equal(t, node.Review, r.Step)
+	is.Equal(t, 2, r.Attempt)
+	is.Equal(t, []string{"issuedog/2-sign-in=m1+0+2"}, w.b.pushes)
+}
+
+// TestABuildThatNeedsOneIssueSaysIt: the comment for one issue says it.
+func TestABuildThatNeedsOneIssueSaysIt(t *testing.T) {
+	w := newWorld(t)
+	n := w.leaf("Sign in", 0, nil)
+	dep := w.f.Open("olga", "Sessions", "body")
+	w.b.builds = []any{Report{What: "x", Needs: []string{fmt.Sprintf("#%d", dep)}, Blocked: "Sessions aren't there."}}
+
+	is.True(t, w.pass())
+	is.Equal(t, []int{dep}, w.f.Issue(n).BlockedBy)
+	is.Equal(t, 0, w.rec(n).Attempt)
+	is.Equal(t, fmt.Sprintf("This leaf needs #%d merged first. I've marked it blocked by it and will build it once it closes.", dep), w.last(n))
+}
+
+// TestABuildThatNeedsTheWrongIssueFails: an entry in needs that is the
+// leaf, its parent, a closed issue or one that doesn't exist fails the
+// pass, with findings that name it, and links nothing.
+func TestABuildThatNeedsTheWrongIssueFails(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		need func(w *world, parent, n int) int
+		says string
+	}{
+		{"itself", func(_ *world, _, n int) int { return n }, "is this leaf itself."},
+		{"parent", func(_ *world, parent, _ int) int { return parent }, "is this leaf's parent."},
+		{"closed", func(w *world, _, _ int) int {
+			d := w.f.Open("olga", "Done", "body")
+			w.f.SetClosed(d, true)
+			return d
+		}, "is closed"},
+		{"missing", func(*world, int, int) int { return 99 }, "can't be read: there may be no such issue."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t)
+			parent := w.leaf("Accounts", 0, func(r *node.Record) { r.Kind = node.Parent })
+			n := w.leaf("Sign in", parent, nil)
+			open := w.f.Open("olga", "Sessions", "body")
+			wrong := c.need(w, parent, n)
+			w.b.builds = []any{Report{What: "x", Needs: []string{fmt.Sprintf("#%d", open), fmt.Sprintf("#%d", wrong)}}}
+
+			is.True(t, w.pass())
+			r := w.rec(n)
+			is.Equal(t, node.Build, r.Step)
+			is.Equal(t, 1, r.Attempt, "a failed pass")
+			is.Len(t, 0, w.f.Issue(n).BlockedBy, "nothing is linked")
+			is.Contains(t, w.last(n), "Build pass 1 of 2 didn't pass.")
+			is.Contains(t, w.last(n), fmt.Sprintf("- #%d %s", wrong, c.says))
+			is.NotContains(t, w.last(n), fmt.Sprintf("#%d ", open))
+
+			// The next pass is given the findings.
+			w.buildsOnce()
+			is.True(t, w.pass())
+			is.Contains(t, w.b.runs[len(w.b.runs)-2].Prompt, fmt.Sprintf("#%d %s", wrong, c.says))
+		})
+	}
 }
 
 func TestBranchAndClip(t *testing.T) {
