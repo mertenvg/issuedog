@@ -114,8 +114,15 @@ A wrong `approve` starts work nobody agreed to, so when in doubt it is never `ap
   For a parent, how its outcome will be checked once all sub-issues are merged.
 - `paths`: the paths the work expects to touch, as CODEOWNERS-style patterns such as `internal/auth/**`.
 - `pr_title`: for a leaf, the pull request's title: `feat:`, `fix:` or `chore:`, then a short sentence.
+- `blocked_by`: for a leaf, the issues whose work must be merged or settled before it can be built, beyond its siblings: `#N` for an issue of this repo, `owner/name#N` for one of another repo.
+  The daemon makes the leaf blocked by each on GitHub once the plan is taken, and doesn't build it while one is open.
+  Name only issues the work truly needs first, never the node itself, and write an issue of this repo as `#N`.
+  Another repo must be one the daemon's config lists, and not the one this node was filed from.
+  Leave it out when nothing outside the plan is needed.
+  A `revise` and a parent's own agreement carry none.
 - `children`: for a parent, the sub-issues in the order they should merge.
   Each has a `title`, an `outcome`, a `done_when` list, `paths`, and `after`: the titles of the siblings that must merge first.
+  A sub-issue in this repo may carry `blocked_by` as a leaf does, for issues beyond its siblings; a sibling goes in `after`.
   A sub-issue whose work belongs in another repo carries `repo`, that repo as `owner/name`, with a `title`, an `outcome` and a `done_when` list only: no `paths` and no `after`.
   It is filed in that repo as an issue its own owners take on, with exactly that text, so write it for people who can't see this repo.
   A sibling in this repo may name it in `after`.
