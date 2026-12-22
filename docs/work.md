@@ -58,6 +58,13 @@ The work loop changes `stalled` only when it says `unlisted`.
 4. The daemon pushes the commits to the leaf's branch, passing or not, so the next pass goes on from them.
 5. The daemon moves the node to Verify.
 
+The implementer may find that the base branch lacks the work of another issue of this repo that the leaf needs merged first.
+When it can name that issue, it lists it, as `#N`, in its result's `needs`, rather than saying it is `blocked`, and commits nothing.
+The daemon then makes the leaf blocked by each issue on GitHub, and posts one comment on the leaf that names them: `This leaf needs #12 and #15 merged first. I've marked it blocked by them and will build it once they close.`
+The pass counts as no attempt: the node stays at Build, its record's attempt count is as it was before the pass, and nothing the run committed is pushed.
+The loop then skips the leaf as it does any leaf blocked by an open issue, counting it among the blocked leaves on the idle line, and builds it on the first pass after the last of them closes.
+An entry that is the leaf itself, its parent, a closed issue or one the daemon can't read fails the pass, as a failed check does, and its findings name each such entry and why; nothing is linked then.
+
 ## Verifying a leaf
 
 1. The verify commands from the config run on the branch's head, in the sandbox.
