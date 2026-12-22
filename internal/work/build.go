@@ -190,8 +190,11 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 // attempt: the record's attempt and covers go back to attempt and covers,
 // their values before the pass, and nothing it committed is pushed. The
 // work loop then skips the leaf until they close (docs/work.md, A build
-// pass). An entry that is the leaf, its parent, a closed issue or one that
-// can't be read fails the pass, with findings that name it.
+// pass). An entry that is the leaf, its parent, a closed issue, a pull
+// request or one that doesn't exist fails the pass, with findings that name
+// it. Any other fault reading an entry is returned before anything is
+// written, as a failed read of the settings is, so the record on GitHub
+// keeps its attempt count.
 func (l *Loop) hold(ctx context.Context, n *node.Node, set Settings, needs []string, attempt int, covers string) error {
 	var by []int
 	var wrong []string
@@ -215,9 +218,17 @@ func (l *Loop) hold(ctx context.Context, n *node.Node, set Settings, needs []str
 			return err
 		}
 		switch {
+		case errors.Is(err, forge.ErrNoIssue):
+			wrong = append(wrong, fmt.Sprintf("#%d doesn't exist.", num))
+		case errors.Is(err, github.ErrPullRequest):
+			wrong = append(wrong, fmt.Sprintf("#%d is a pull request, not an issue.", num))
+		case errors.Is(err, github.ErrTransferred):
+			wrong = append(wrong, fmt.Sprintf("#%d was moved to another repo.", num))
 		case err != nil:
-			logr.Warnf("work pass: #%d: the needed #%d can't be read: %v", n.Number, num, err)
-			wrong = append(wrong, fmt.Sprintf("#%d can't be read: there may be no such issue.", num))
+			// A fault that may pass: the pass ends before anything is
+			// written, so it counts no attempt, and a later pass tries
+			// the leaf again.
+			return fmt.Errorf("read the needed #%d: %w", num, err)
 		case snap.Closed:
 			wrong = append(wrong, fmt.Sprintf("#%d is closed, so its work is on the base branch or won't be.", num))
 		default:

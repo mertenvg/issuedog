@@ -3,8 +3,10 @@ package forgetest_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
+	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/forge/forgetest"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/is"
@@ -56,4 +58,27 @@ func TestBlockAndUnblock(t *testing.T) {
 	is.NoErr(t, f.Unblock(ctx, a, b), "a link that is gone is no error")
 	is.Len(t, 0, f.Issue(a).BlockedBy)
 	is.Equal(t, []string{"block #1 by #2", "unblock #1 by #2"}, f.Log)
+}
+
+// The fake's Snapshot of an issue it hasn't got matches forge.ErrNoIssue,
+// and a read FailRead fails returns its error.
+func TestSnapshotFails(t *testing.T) {
+	ctx := context.Background()
+	f := forgetest.New("issuedog")
+	n := f.Open("olga", "A", "body")
+
+	_, err := f.Snapshot(ctx, 99)
+	is.ErrIs(t, err, forge.ErrNoIssue)
+
+	failed := errors.New("failed")
+	f.FailRead = func(read string) error {
+		if read == fmt.Sprintf("snapshot #%d", n) {
+			return failed
+		}
+		return nil
+	}
+	_, err = f.Snapshot(ctx, n)
+	is.ErrIs(t, err, failed)
+	is.False(t, errors.Is(err, forge.ErrNoIssue), "a failed read isn't a missing issue")
+	is.Len(t, 0, f.Log, "a read isn't logged as a write")
 }

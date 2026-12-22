@@ -85,7 +85,8 @@ type Forge interface {
 	// OpenIssues are the numbers of the repo's open issues, pull requests
 	// left out, oldest first.
 	OpenIssues(ctx context.Context) ([]int, error)
-	// Snapshot reads one issue with its whole thread.
+	// Snapshot reads one issue with its whole thread. The error for an
+	// issue GitHub says doesn't exist matches ErrNoIssue.
 	Snapshot(ctx context.Context, number int) (*github.Snapshot, error)
 	// BodyReactions and CommentReactions list the reactions to an issue's
 	// body and to one comment.
@@ -270,6 +271,10 @@ type Filed struct {
 // refuses the link, as it may between two repos, so a caller can log it
 // and go on.
 var ErrBlockRefused = errors.New("GitHub refused the blocked-by link")
+
+// ErrNoIssue is wrapped by the error of Forge.Snapshot for an issue GitHub
+// says doesn't exist, so a caller can tell it from a fault that may pass.
+var ErrNoIssue = errors.New("no such issue")
 
 // Repos reaches repos beside the daemon's own, each named as owner/name,
 // through the App's installation there. Every write is the daemon's own

@@ -214,7 +214,7 @@ func (r *Repos) MovedTo(_ context.Context, repo string, number int) (string, err
 		return "", err
 	}
 	if number < 1 || number > len(o.issues) {
-		return "", fmt.Errorf("read %s#%d: %w", repo, number, errNoIssue)
+		return "", fmt.Errorf("read %s#%d: %w", repo, number, forge.ErrNoIssue)
 	}
 	return o.issues[number-1].MovedTo, nil
 }
@@ -230,7 +230,7 @@ func (r *Repos) BlockBy(_ context.Context, number int, repo string, by int) erro
 	case !o.installed || o.refuse:
 		return fmt.Errorf("make #%d blocked by %s#%d: %w", number, repo, by, forge.ErrBlockRefused)
 	case by < 1 || by > len(o.issues):
-		return fmt.Errorf("read %s#%d: %w", repo, by, errNoIssue)
+		return fmt.Errorf("read %s#%d: %w", repo, by, forge.ErrNoIssue)
 	}
 	if err := r.write("block #%d by %s#%d", number, repo, by); err != nil {
 		return err
