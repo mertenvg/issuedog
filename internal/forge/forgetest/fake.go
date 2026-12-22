@@ -3,7 +3,6 @@ package forgetest
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -61,6 +60,9 @@ type Fake struct {
 	// Fail, when set, fails the write whose log line it returns an error
 	// for.
 	Fail func(write string) error
+	// FailRead, when set, fails the read it returns an error for, such
+	// as "snapshot #3".
+	FailRead func(read string) error
 }
 
 // New returns an empty repo whose App is appSlug.
@@ -243,13 +245,18 @@ func (f *Fake) write(format string, args ...any) error {
 	return nil
 }
 
-// errNoIssue is wrapped by the error of a call about an issue the fake hasn't got.
-var errNoIssue = errors.New("no such issue")
+// read fails a read as FailRead says.
+func (f *Fake) read(format string, args ...any) error {
+	if f.FailRead == nil {
+		return nil
+	}
+	return f.FailRead(fmt.Sprintf(format, args...))
+}
 
 func (f *Fake) get(number int) (*Issue, error) {
 	is, ok := f.issues[number]
 	if !ok {
-		return nil, fmt.Errorf("issue #%d: %w", number, errNoIssue)
+		return nil, fmt.Errorf("issue #%d: %w", number, forge.ErrNoIssue)
 	}
 	return is, nil
 }
@@ -277,6 +284,9 @@ func (f *Fake) OpenIssues(context.Context) ([]int, error) {
 func (f *Fake) Snapshot(_ context.Context, number int) (*github.Snapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.read("snapshot #%d", number); err != nil {
+		return nil, err
+	}
 	is, err := f.get(number)
 	if err != nil {
 		return nil, err

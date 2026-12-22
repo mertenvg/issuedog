@@ -2,7 +2,9 @@ package ghforge
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -169,6 +171,28 @@ func remote(t *testing.T, branch string) string {
 	git(work, "commit", "-q", "--allow-empty", "-m", "two")
 	git(".", "clone", "-q", "--bare", work, bare)
 	return bare
+}
+
+// Snapshot's error for an issue GitHub answers with a 404 matches
+// forge.ErrNoIssue, and one for any other failure doesn't.
+func TestSnapshotOfNoSuchIssue(t *testing.T) {
+	ctx := context.Background()
+	gh := githubtest.New(t, "acme/app", "issuedog")
+	f := &Forge{Client: gh.Client(t), Owner: "acme", Repo: "app"}
+	n := gh.AddIssue("olga", "Sessions", "x")
+
+	_, err := f.Snapshot(ctx, 99)
+	is.ErrIs(t, err, forge.ErrNoIssue)
+
+	gh.AnswerOnce(func(req githubtest.Request) bool {
+		return req.Method == http.MethodGet && strings.HasSuffix(req.Path, fmt.Sprintf("/issues/%d", n))
+	}, http.StatusForbidden)
+	_, err = f.Snapshot(ctx, n)
+	is.True(t, err != nil, "a 403 fails")
+	is.False(t, errors.Is(err, forge.ErrNoIssue), "a 403 isn't a missing issue: %v", err)
+
+	_, err = f.Snapshot(ctx, n)
+	is.NoErr(t, err)
 }
 
 // A thread is read again only once its issue's updated_at moves or the

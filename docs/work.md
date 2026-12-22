@@ -63,7 +63,8 @@ When it can name that issue, it lists it, as `#N`, in its result's `needs`, rath
 The daemon then makes the leaf blocked by each issue on GitHub, and posts one comment on the leaf that names them: `This leaf needs #12 and #15 merged first. I've marked it blocked by them and will build it once they close.`
 The pass counts as no attempt: the node stays at Build, its record's attempt count is as it was before the pass, and nothing the run committed is pushed.
 The loop then skips the leaf as it does any leaf blocked by an open issue, counting it among the blocked leaves on the idle line, and builds it on the first pass after the last of them closes.
-An entry that is the leaf itself, its parent, a closed issue or one the daemon can't read fails the pass, as a failed check does, and its findings name each such entry and why; nothing is linked then.
+An entry that is the leaf itself, its parent, a closed issue, a pull request, an issue moved to another repo or one GitHub says doesn't exist fails the pass, as a failed check does, and its findings name each such entry and why; nothing is linked then.
+Any other fault reading an entry, such as GitHub failing to answer, ends the pass before anything is written: the leaf keeps its attempt count, nothing is posted, the daemon's log has the cause, and a later pass builds the leaf again.
 
 ## Verifying a leaf
 

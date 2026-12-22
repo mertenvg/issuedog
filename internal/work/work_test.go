@@ -14,6 +14,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/authority"
 	"github.com/mertenvg/issuedog/internal/forge"
 	"github.com/mertenvg/issuedog/internal/forge/forgetest"
+	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/is"
 	"github.com/mertenvg/issuedog/internal/node"
 	"github.com/mertenvg/issuedog/internal/nodelock"
@@ -542,8 +543,8 @@ func TestABuildThatNeedsOneIssueSaysIt(t *testing.T) {
 }
 
 // TestABuildThatNeedsTheWrongIssueFails: an entry in needs that is the
-// leaf, its parent, a closed issue or one that doesn't exist fails the
-// pass, with findings that name it, and links nothing.
+// leaf, its parent, a closed issue, a pull request or one that doesn't
+// exist fails the pass, with findings that name it, and links nothing.
 func TestABuildThatNeedsTheWrongIssueFails(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -557,7 +558,9 @@ func TestABuildThatNeedsTheWrongIssueFails(t *testing.T) {
 			w.f.SetClosed(d, true)
 			return d
 		}, "is closed"},
-		{"missing", func(*world, int, int) int { return 99 }, "can't be read: there may be no such issue."},
+		{"missing", func(*world, int, int) int { return 99 }, "doesn't exist."},
+		{"pull request", func(w *world, _, _ int) int { return w.readFails(99, github.ErrPullRequest) }, "is a pull request, not an issue."},
+		{"moved", func(w *world, _, _ int) int { return w.readFails(99, github.ErrTransferred) }, "was moved to another repo."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newWorld(t)
@@ -582,6 +585,46 @@ func TestABuildThatNeedsTheWrongIssueFails(t *testing.T) {
 			is.Contains(t, w.b.runs[len(w.b.runs)-2].Prompt, fmt.Sprintf("#%d %s", wrong, c.says))
 		})
 	}
+}
+
+// readFails makes the fake's read of issue number fail with an error that
+// wraps cause, and returns number.
+func (w *world) readFails(number int, cause error) int {
+	w.f.FailRead = func(read string) error {
+		if read == fmt.Sprintf("snapshot #%d", number) {
+			return fmt.Errorf("snapshot of acme/app#%d: %w", number, cause)
+		}
+		return nil
+	}
+	return number
+}
+
+// TestAFaultReadingANeededIssueSpendsNoAttempt: a read of an issue named in
+// needs that fails with anything but there being no such issue ends the
+// pass with the error, before anything is written: no comment, no link,
+// and the record's attempt as it was. The next pass, once the read works,
+// builds the leaf and holds it.
+func TestAFaultReadingANeededIssueSpendsNoAttempt(t *testing.T) {
+	w := newWorld(t)
+	n := w.leaf("Sign in", 0, func(r *node.Record) { r.Attempt, r.Covers = 1, "abc" })
+	dep := w.f.Open("olga", "Sessions", "body")
+	w.readFails(dep, errors.New("502 Bad Gateway"))
+	w.b.builds = []any{Report{What: "x", Needs: []string{fmt.Sprintf("#%d", dep)}}, Report{What: "x", Needs: []string{fmt.Sprintf("#%d", dep)}}}
+
+	_, err := w.loop.Pass(context.Background())
+	is.Err(t, err, "502 Bad Gateway")
+	is.Len(t, 1, w.f.AppComments(n), "only the summary: nothing is posted")
+	is.Len(t, 0, w.f.Issue(n).BlockedBy)
+	is.Len(t, 0, w.b.pushes)
+	r := w.rec(n)
+	is.Equal(t, node.Build, r.Step)
+	is.Equal(t, 1, r.Attempt, "the attempt isn't counted")
+	is.Equal(t, "abc", r.Covers)
+
+	w.f.FailRead = nil
+	is.True(t, w.pass())
+	is.Equal(t, []int{dep}, w.f.Issue(n).BlockedBy)
+	is.Equal(t, 1, w.rec(n).Attempt)
 }
 
 func TestBranchAndClip(t *testing.T) {

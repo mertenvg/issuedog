@@ -94,6 +94,10 @@ func (f *Forge) Snapshot(ctx context.Context, number int) (*github.Snapshot, err
 	}
 	read := f.Client.Now()
 	snap, err := f.Client.Snapshot(ctx, f.Owner, f.Repo, number)
+	if er := (*gogithub.ErrorResponse)(nil); errors.As(err, &er) && er.Response != nil &&
+		(er.Response.StatusCode == http.StatusNotFound || er.Response.StatusCode == http.StatusGone) {
+		return nil, fmt.Errorf("%w: %w", forge.ErrNoIssue, err)
+	}
 	if err != nil {
 		return nil, err
 	}
