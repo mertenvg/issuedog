@@ -9,7 +9,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/is"
 )
 
-// The fake's Repos files, lists by marker, reads states and links as the
+// The fake's Repos files, lists by marker, reads states, links and unlinks as the
 // port says, logs each write, and refuses what its helpers set up.
 func TestRepos(t *testing.T) {
 	ctx := context.Background()
@@ -50,5 +50,8 @@ func TestRepos(t *testing.T) {
 	is.Equal(t, []int{n}, r.BlockedBy("acme/lib", 3))
 	r.RefuseLinks("acme/lib")
 	is.ErrIs(t, r.BlockBy(ctx, 4, "acme/lib", n), forge.ErrBlockRefused)
-	is.Equal(t, []string{"file in acme/lib: Sign in", "block #3 by acme/lib#2"}, r.Log)
+	is.NoErr(t, r.UnblockBy(ctx, 3, "Acme/Lib", n))
+	is.NoErr(t, r.UnblockBy(ctx, 3, "acme/lib", n), "a link that is gone is no error")
+	is.Len(t, 0, r.BlockedBy("acme/lib", 3))
+	is.Equal(t, []string{"file in acme/lib: Sign in", "block #3 by acme/lib#2", "unblock #3 by Acme/Lib#2"}, r.Log)
 }

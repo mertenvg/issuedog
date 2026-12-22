@@ -11,11 +11,16 @@ A leaf is ready when all of these hold:
 - its current revision is approved, or covered by the approval of a parent whose plan lists it;
 - every issue it is blocked by is closed;
 - every sub-issue in another repo that its parent's plan puts it after has a filed issue closed as completed;
+- every issue in another repo that its plan, or its entry in its parent's plan, names in `blocked_by` is closed, as completed or not planned;
 - no human is assigned to it;
 - it isn't stopped.
 
-The loop reads the state of each such filed issue through the other repo's API, once per pass.
+The loop reads the state of each such filed issue and each such dependency through the other repo's API, once per pass.
 One not filed yet holds the leaf, and so does one whose state can't be read, which is logged and doesn't fail the pass.
+A dependency that is gone or was moved holds the leaf too, and is logged as a warning, since nothing says its work is done.
+So a leaf waits on a dependency in another repo even when GitHub refused its link.
+A dependency in this repo holds the leaf through its blocked-by link, as any blocker does.
+A leaf held so counts among the blocked leaves on the idle line.
 
 Among the ready leaves, the loop takes an urgent one first, then the one that became ready first.
 
@@ -52,6 +57,13 @@ The work loop changes `stalled` only when it says `unlisted`.
 3. The implementer commits its work and returns what it did.
 4. The daemon pushes the commits to the leaf's branch, passing or not, so the next pass goes on from them.
 5. The daemon moves the node to Verify.
+
+The implementer may find that the base branch lacks the work of another issue of this repo that the leaf needs merged first.
+When it can name that issue, it lists it, as `#N`, in its result's `needs`, rather than saying it is `blocked`, and commits nothing.
+The daemon then makes the leaf blocked by each issue on GitHub, and posts one comment on the leaf that names them: `This leaf needs #12 and #15 merged first. I've marked it blocked by them and will build it once they close.`
+The pass counts as no attempt: the node stays at Build, its record's attempt count is as it was before the pass, and nothing the run committed is pushed.
+The loop then skips the leaf as it does any leaf blocked by an open issue, counting it among the blocked leaves on the idle line, and builds it on the first pass after the last of them closes.
+An entry that is the leaf itself, its parent, a closed issue or one the daemon can't read fails the pass, as a failed check does, and its findings name each such entry and why; nothing is linked then.
 
 ## Verifying a leaf
 

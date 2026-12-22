@@ -160,7 +160,9 @@ A plan that names a sub-issue in another repo is filed there in its own words, s
 The node's record then gets `scope=own`, even under an approved parent.
 In a parent's outcome check, the parent's approval isn't carried over to a plan that names another repo either.
 
-Before a `split` or `build` is taken, the daemon checks each sub-issue in another repo against the rules in [planning.md](planning.md), A sub-issue in another repo.
+A dependency in another repo, in `blocked_by`, doesn't need that approval: nothing is filed there, only a link on this repo's issue.
+
+Before a `split` or `build` is taken, the daemon checks each sub-issue in another repo against the rules in [planning.md](planning.md), A sub-issue in another repo, and each dependency in `blocked_by` against the same rules, as [planning.md](planning.md), Dependencies beyond the siblings, says; a dependency `#N` that names the issue it is on is refused too.
 When one fails, the turn takes no plan: the summary keeps its agreement and revision.
 The turn's one comment says which rule failed and names the repo, and the daemon assigns the people it would assign for a question.
 The turn isn't counted as a failed run.

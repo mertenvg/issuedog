@@ -36,6 +36,7 @@ func TestNothingIsWrittenAndEverythingIsSeen(t *testing.T) {
 	kid, err := s.OpenChild(ctx, a, "Sign in", "child body")
 	is.NoErr(t, err)
 	is.NoErr(t, s.Block(ctx, kid, b))
+	is.NoErr(t, s.Unblock(ctx, kid, b))
 	_, err = s.Comment(ctx, kid, "its summary")
 	is.NoErr(t, err)
 
@@ -132,11 +133,13 @@ func TestReposWriteNothing(t *testing.T) {
 	is.NoErr(t, err)
 	is.Equal(t, "", to)
 	is.NoErr(t, s.BlockBy(ctx, 7, "acme/lib", n))
+	is.NoErr(t, s.UnblockBy(ctx, 7, "acme/lib", n))
 
 	logs := stop()
 	is.Contains(t, logs, "shadow: would file in acme/lib: Sign in")
 	is.Contains(t, logs, "Users sign in.")
 	is.Contains(t, logs, fmt.Sprintf("shadow: would make #7 blocked by acme/lib#%d", n))
+	is.Contains(t, logs, fmt.Sprintf("shadow: would remove the link that makes #7 blocked by acme/lib#%d", n))
 	is.Len(t, 0, real.Log)
 	is.True(t, real.Issue("acme/lib", 2) == nil, "nothing filed")
 	is.Len(t, 0, real.BlockedBy("acme/lib", 7))

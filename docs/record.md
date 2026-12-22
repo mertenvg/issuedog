@@ -17,6 +17,7 @@ The summary comment has these sections, in this order:
   A sub-issue in another repo shows its repo and, until it is filed, the title, outcome and done-when list that will be filed, word for word.
   Once filed, it shows the issue as `owner/name#N`, a link to it.
   For a leaf, the approach in a few sentences and the paths it expects to touch.
+  A leaf, and a sub-issue in this repo, also shows the issues it depends on beyond its siblings ([planning.md](planning.md)), each `#N` or a link to `owner/name#N`.
   Empty until the node is planned.
 - **Open questions.**
   The questions still waiting for a human, or none.

@@ -427,7 +427,7 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      To undo: add the lines to `node.Child.FiledBody`, and to the Plan section's entry in `node.Summary`, which shows the same text.
 136. **A refused blocked-by link to a filed issue is logged, not failed** (#1474).
      GitHub may refuse a link between two repos, and the link only shows an order the plan states too; failing the split on it would leave the parent at Plan on every pass with nothing a person could do but give up the external sub-issue.
-     To undo: return the error from `blockByFiled` in `internal/converse/write.go`.
+     To undo: return the error from `blockBy` in `internal/converse/write.go`.
 137. **A split that stopped halfway finds the issue it filed by the filed marker and the title** (#1474).
      The issue is in another repo, so it is no sub-issue of the parent to be found under it. The App's issues there whose body holds the marker naming this repo are the ones this daemon filed, and the plan's titles are unique among siblings; a person's issue with the same title, or one filed from another repo, isn't taken.
      To undo: drop the lookup in `file` in `internal/converse/write.go`, and a halfway split files again.
@@ -440,6 +440,19 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      The issue is filed in the plan's words in a repo people outside this one may read, and can't be taken back once filed; a parent's approval covered a sub-issue's purpose, not those words.
      So `propose` sets `scope=own` on such a plan, even under an approved parent, and an outcome check doesn't carry the parent's approval over to it.
      To undo: drop `external` from the two conditions in `propose` in `internal/converse/apply.go`.
+
+## Dependencies beyond the siblings
+
+147. **A dependency that names this repo as `owner/name#N` fails `interpret.Decision.Check`, not `refuse`** (#1567).
+     Decision 138 puts a rule in `Check` when Claude can fix it by trying again. Writing this repo's issue as `#N` is such a fix: nothing about the config or the App changes the answer, so `Check` is given the node's own repo and rejects it, and the turn runs again. `refuse` keeps the same rule too, as the case can't reach it once `Check` has passed.
+     The other three repo rules, a repo the node was filed from, one the config doesn't list and one the App isn't installed on, stay in `refuse` for decision 138's reasons.
+     To undo: drop the own-repo case from `checkDependencies` in `internal/interpret/decision.go`, and `refuse` says it instead.
+148. **A dependency in another repo doesn't make a plan need a person's approval** (#1567).
+     Decision 139 asks for approval because a sub-issue in another repo is filed there in the plan's own words, which can't be taken back. A dependency files nothing: the only write is a blocked-by link on this repo's own issue, which is easy to undo and only records an order, so a sub-issue under an approved parent may name one and go on.
+     To undo: count a `blocked_by` entry with a repo in `external` in `propose` in `internal/converse/apply.go`.
+149. **A revision that drops a dependency removes the link the daemon made for it** (#1567).
+     A stale link would hold the leaf in the work loop forever, for an issue the plan no longer waits on. `propose` compares the old agreement with the new one, the leaf's list and each existing sub-issue's by number, and `write` removes each dropped link before the summary is edited, whether or not the revision needs approval, as it no longer holds. Any other link stays: one to an issue the plan never named, as a person may add, one for a sibling in `after`, and one the node's entry in its parent's plan or the sub-issue's own plan still names.
+     To undo: drop `dropped` from `propose` and `unlinks` from `write`, and a dropped dependency's link stays until a person removes it.
 
 ## Services on the daemon's network
 
@@ -469,3 +482,11 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      Why tools the lists can't name come through it: the lists name Debian packages and Go modules, which each have one way to install a pinned version; any other tool has its own, which only a `Dockerfile` can say. The published image carries no extra tools, since this checkout's `image.conf.yaml` lists none and `local.conf.yaml` and the settings file reach only an image built from a checkout, so a derived `Dockerfile` installs the packages and Go tools it needs itself, beside its other tools.
      The workflow only runs on GitHub, so it was checked by reading it; the App needs the Workflows permission to push it.
      To undo: drop `.github/workflows/image.yml` and the section A repo's own image in [running.md](running.md).
+
+## Dependencies a build names
+
+147. **A missing dependency the implementer can name holds the leaf by a blocked-by link rather than counting a failed pass** (#1568).
+     The implementer's result may list in `needs` the issues of this repo, as `#N`, whose work the base branch lacks and the leaf needs merged first. When each is an open issue other than the leaf and its parent, the daemon makes the leaf blocked by each, posts one comment on the leaf naming them, keeps it at Build, restores its attempt count and pushes nothing; the work loop's check of open blockers then holds it until they close.
+     Why: a leaf that waits on another issue's work can't pass however often it is built, so counting the pass would spend `loop.max_attempts` and then ask a human what the daemon could find out itself, when the issue closes. A blocked-by link is GitHub's own record of the wait, which a person can see and remove, and the loop honours it already; it needs no state of the daemon's own.
+     An entry that is the leaf, its parent, a closed issue or one that can't be read is a failed pass, not a hold: the leaf can't wait on itself or on the issue that waits on it, a closed issue will never close again, and a number that reads as nothing is a mistake the next pass can fix when it is given the findings.
+     To undo: drop `needs` from `internal/work/build.json`, `Report` and `build.md`, and `hold` and its call in `internal/work/build.go`.

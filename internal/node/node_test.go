@@ -187,6 +187,60 @@ func TestThePlanShowsAnExternalSubIssueAsItWillBeFiledThenItsLink(t *testing.T) 
 	is.Equal(t, s.Agreement, got.Agreement)
 }
 
+func TestSameTermsCountsTheDependencies(t *testing.T) {
+	a := Agreement{Outcome: "o", Approach: "a", PRTitle: "feat: x"}
+	b := a
+	b.BlockedBy = []string{}
+	is.True(t, a.SameTerms(b), "an empty list is none")
+	b.BlockedBy = []string{"#4"}
+	is.False(t, a.SameTerms(b), "a leaf's dependency is a term")
+
+	p := externalPlan()
+	q := externalPlan()
+	q.Children[1].BlockedBy = []string{"acme/lib#3"}
+	is.False(t, p.SameTerms(q), "a sub-issue's dependency is a term")
+
+	s := Summary{Agreement: p, Record: fullRecord()}
+	next := s.Revise(q, At(t0.Add(time.Hour)))
+	is.Equal(t, 4, next.Record.Rev)
+	is.False(t, next.Record.IsApproved())
+}
+
+func TestThePlanShowsTheDependencies(t *testing.T) {
+	leaf := Summary{Agreement: Agreement{Approach: "Build it.", PRTitle: "feat: x", Paths: []string{"x/**"},
+		BlockedBy: []string{"#4", "acme/lib#7"}}, Record: NewRecord(ScopeOwn, t0)}
+	is.Equal(t, "Build it.\n\nPull request: `feat: x`\n\n"+
+		"Blocked by: #4, [acme/lib#7](https://github.com/acme/lib/issues/7)\n\nTouches: `x/**`", leaf.plan())
+
+	p := externalPlan()
+	p.Children[1].Number = 9
+	p.Children[1].BlockedBy = []string{"#4"}
+	s := Summary{Agreement: p, Record: NewRecord(ScopeOwn, t0)}
+	is.Contains(t, s.plan(), "2. #9 **Call the hook**: The site calls it. _(after Expose the sign-in hook)_ _(blocked by #4)_")
+
+	rendered, err := leaf.Render()
+	is.NoErr(t, err)
+	got, err := ParseSummary(app, rendered, slug)
+	is.NoErr(t, err)
+	is.Equal(t, leaf.Agreement, got.Agreement)
+}
+
+func TestParseDependency(t *testing.T) {
+	repo, n, ok := ParseDependency("#12")
+	is.True(t, ok)
+	is.Equal(t, "", repo)
+	is.Equal(t, 12, n)
+	repo, n, ok = ParseDependency("acme/lib#7")
+	is.True(t, ok)
+	is.Equal(t, "acme/lib", repo)
+	is.Equal(t, 7, n)
+	for _, bad := range []string{"", "12", "#", "#0", "#-1", "#+3", "#012", "#x", " #3", "#3 ", "acme#7", "a/b/c#7",
+		"acme/lib#0", "acme/lib", "acme/my lib#7", "/lib#7", "acme/#7", "https://github.com/acme/lib/issues/7"} {
+		_, _, ok := ParseDependency(bad)
+		is.False(t, ok, bad)
+	}
+}
+
 func TestParseFiled(t *testing.T) {
 	repo, n, ok := ParseFiled(FiledRef("acme/lib", 7))
 	is.True(t, ok)

@@ -36,3 +36,24 @@ func TestTag(t *testing.T) {
 	is.Len(t, 2, f.Tags, "the failed tag isn't recorded")
 	is.Len(t, 2, f.Log)
 }
+
+// The fake's Block links an issue that exists, once, and refuses one that
+// doesn't and the issue itself; Unblock removes a link, and one that is
+// gone is no error. Each write is logged.
+func TestBlockAndUnblock(t *testing.T) {
+	ctx := context.Background()
+	f := forgetest.New("issuedog")
+	a := f.Open("olga", "A", "body")
+	b := f.Open("olga", "B", "body")
+
+	is.NoErr(t, f.Block(ctx, a, b))
+	is.NoErr(t, f.Block(ctx, a, b), "a link that exists is no error")
+	is.Err(t, f.Block(ctx, a, 99), "no such issue")
+	is.Err(t, f.Block(ctx, a, a), "blocked by itself")
+	is.Equal(t, []int{b}, f.Issue(a).BlockedBy)
+
+	is.NoErr(t, f.Unblock(ctx, a, b))
+	is.NoErr(t, f.Unblock(ctx, a, b), "a link that is gone is no error")
+	is.Len(t, 0, f.Issue(a).BlockedBy)
+	is.Equal(t, []string{"block #1 by #2", "unblock #1 by #2"}, f.Log)
+}

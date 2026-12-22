@@ -65,6 +65,9 @@ type Report struct {
 	What    string `json:"what"`
 	Notes   string `json:"notes,omitempty"`
 	Blocked string `json:"blocked,omitempty"`
+	// Needs are the issues of this repo, as #N, whose work the base
+	// branch lacks and the leaf needs merged first.
+	Needs []string `json:"needs,omitempty"`
 }
 
 // Verdict is what the verifier returns.

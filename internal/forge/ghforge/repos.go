@@ -217,9 +217,7 @@ func (r *Repos) BlockBy(ctx context.Context, number int, repo string, by int) er
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(have, func(b *gogithub.Issue) bool {
-		return b.GetNumber() == by && strings.HasSuffix(strings.ToLower(b.GetRepositoryURL()), strings.ToLower("/repos/"+repo))
-	}) {
+	if slices.ContainsFunc(have, func(b *gogithub.Issue) bool { return b.GetNumber() == by && inRepo(b, repo) }) {
 		return nil
 	}
 	c, err := r.client(ctx, repo)
@@ -239,4 +237,14 @@ func (r *Repos) BlockBy(ctx context.Context, number int, repo string, by int) er
 		return fmt.Errorf("%w: %w", forge.ErrBlockRefused, err)
 	}
 	return err
+}
+
+// UnblockBy finds the other issue's ID among the daemon's issue's
+// blockers, matching its repo by the repository URL, and removes the link
+// through the daemon's client, so the other repo isn't reached.
+func (r *Repos) UnblockBy(ctx context.Context, number int, repo string, by int) error {
+	if _, _, err := split(repo); err != nil {
+		return err
+	}
+	return unblock(ctx, r.Client, r.Owner, r.Repo, number, repo, by)
 }

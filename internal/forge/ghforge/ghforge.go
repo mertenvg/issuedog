@@ -218,6 +218,35 @@ func (f *Forge) Block(ctx context.Context, number, by int) error {
 	return f.Client.AddBlockedBy(ctx, f.Owner, f.Repo, number, is.GetID())
 }
 
+// Unblock finds the blocker's ID among number's blockers, matching this
+// repo by the blocker's repository URL, and removes the link by it.
+func (f *Forge) Unblock(ctx context.Context, number, by int) error {
+	defer f.forget(number, by)
+	return unblock(ctx, f.Client, f.Owner, f.Repo, number, f.Owner+"/"+f.Repo, by)
+}
+
+// unblock removes the link that makes owner/repo#number blocked by issue by
+// of byRepo, as owner/name, if it has one, by the blocker's ID as
+// BlockedBy lists it.
+func unblock(ctx context.Context, c *github.Client, owner, repo string, number int, byRepo string, by int) error {
+	have, err := c.BlockedBy(ctx, owner, repo, number)
+	if err != nil {
+		return err
+	}
+	for _, b := range have {
+		if b.GetNumber() == by && inRepo(b, byRepo) {
+			return c.RemoveBlockedBy(ctx, owner, repo, number, b.GetID())
+		}
+	}
+	return nil
+}
+
+// inRepo reports whether the issue is of repo, as owner/name, by its
+// repository URL.
+func inRepo(is *gogithub.Issue, repo string) bool {
+	return strings.HasSuffix(strings.ToLower(is.GetRepositoryURL()), strings.ToLower("/repos/"+repo))
+}
+
 func (f *Forge) Assign(ctx context.Context, number int, add, remove []string) error {
 	defer f.forget(number)
 	if len(add) > 0 {

@@ -242,6 +242,11 @@ func (f *Forge) Block(_ context.Context, number, by int) error {
 	return nil
 }
 
+func (f *Forge) Unblock(_ context.Context, number, by int) error {
+	would("remove the link that makes #%d blocked by #%d", number, by)
+	return nil
+}
+
 func (f *Forge) change(number int, what string, add, remove []string, pick func(*issue) map[string]bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

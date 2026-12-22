@@ -135,7 +135,7 @@ func one(ctx context.Context, c Case, asker Asker, now time.Time) Result {
 	if err != nil {
 		return invalid(err)
 	}
-	if err := d.Check(turn.EventIDs()); err != nil {
+	if err := d.Check(turn.EventIDs(), ""); err != nil {
 		return Result{Case: c, Decision: d, Verdict: Invalid, Err: err}
 	}
 	return Result{Case: c, Decision: d, Verdict: c.Judge(d)}

@@ -87,3 +87,8 @@ func (r *Repos) BlockBy(_ context.Context, number int, repo string, by int) erro
 	would("make #%d blocked by %s#%d", number, repo, by)
 	return nil
 }
+
+func (r *Repos) UnblockBy(_ context.Context, number int, repo string, by int) error {
+	would("remove the link that makes #%d blocked by %s#%d", number, repo, by)
+	return nil
+}
