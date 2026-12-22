@@ -70,7 +70,13 @@ func TestAgainstTheFakeGitHub(t *testing.T) {
 
 	is.NoErr(t, f.Block(ctx, kid, other))
 	is.NoErr(t, f.Block(ctx, kid, other), "a link that exists is no error")
+	is.NoErr(t, f.Unblock(ctx, kid, other))
+	is.NoErr(t, f.Unblock(ctx, kid, other), "a link that is gone is no error")
 	blocked, err := f.BlockersOpen(ctx, kid)
+	is.NoErr(t, err)
+	is.False(t, blocked, "unlinked")
+	is.NoErr(t, f.Block(ctx, kid, other))
+	blocked, err = f.BlockersOpen(ctx, kid)
 	is.NoErr(t, err)
 	is.True(t, blocked)
 

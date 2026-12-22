@@ -114,8 +114,10 @@ type Forge interface {
 	// number. It isn't idempotent: the caller looks for the child first.
 	OpenChild(ctx context.Context, parent int, title, body string) (int, error)
 	// Block makes number blocked by the issue by. A link that exists
+	// already is no error. Unblock removes that link; one that is gone
 	// already is no error.
 	Block(ctx context.Context, number, by int) error
+	Unblock(ctx context.Context, number, by int) error
 	// Assign adds and removes assignees. Label adds and removes labels;
 	// removing a label the issue doesn't carry is no error.
 	Assign(ctx context.Context, number int, add, remove []string) error
@@ -292,4 +294,7 @@ type Repos interface {
 	// repo. A link that exists already is no error, and one GitHub
 	// refuses is an error matching ErrBlockRefused.
 	BlockBy(ctx context.Context, number int, repo string, by int) error
+	// UnblockBy removes the link that makes the daemon's own issue number
+	// blocked by issue by of repo. One that is gone already is no error.
+	UnblockBy(ctx context.Context, number int, repo string, by int) error
 }
