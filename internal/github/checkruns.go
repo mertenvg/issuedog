@@ -48,7 +48,8 @@ func checkRunOf(r *gogithub.CheckRun) CheckRun {
 }
 
 // AppID is the ID of the App the client acts as, ISSUEDOG_APP_ID's
-// (Config.AppID). Its check runs carry it, and only they count (SPEC §10.4).
+// (Config.AppID), or, on a token source, the one NewFromSource read from
+// it. Its check runs carry it, and only they count (SPEC §10.4).
 func (c *Client) AppID() int64 { return c.appID }
 
 // CheckRuns lists the check runs named name that the App posted on commit

@@ -28,8 +28,10 @@ type Config struct {
 }
 
 // Client is a go-github client authenticated as an App installation. It
-// mints an installation token on first use and mints a new one shortly
-// before the cached token expires. Its GETs are conditional (see etagCache).
+// takes its installation tokens from a TokenSource: New's mints one with
+// the App's key on first use and a new one shortly before the cached token
+// expires, and NewFromSource's asks another source as often. Its GETs are
+// conditional (see etagCache).
 type Client struct {
 	*gogithub.Client
 	// Meter counts GitHub's answers to the installation's requests, 304s
@@ -37,12 +39,13 @@ type Client struct {
 	// daemon logs what it counted after each pass (SPEC §8.1, Polling
 	// cost). The App's own requests, such as GET /app, aren't counted,
 	// nor is the minting of a token.
-	Meter        *Meter
-	installation *ghinstallation.Transport
-	app          *gogithub.Client // as the App itself, for GET /app
-	clock        *githubClock
-	appID        int64  // Config.AppID, ISSUEDOG_APP_ID's (AppID)
-	cfg          Config // New's, for ForInstallation
+	Meter *Meter
+	src   TokenSource
+	app   *gogithub.Client // as the App itself, with its key; nil without it (NewFromSource)
+	clock *githubClock
+	appID int64  // Config.AppID, ISSUEDOG_APP_ID's, or the source's (AppID)
+	slug  string // the source's, read once by NewFromSource; "" asks src (AppSlug)
+	cfg   Config // New's, for ForInstallation
 }
 
 // githubClock is a RoundTripper that keeps GitHub's clock: the Date of the
@@ -122,14 +125,55 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("github app client: %w", err)
 	}
-	return &Client{Client: client, Meter: meter, installation: itr, app: app, clock: clock, appID: cfg.AppID, cfg: cfg}, nil
+	return &Client{Client: client, Meter: meter, src: keySource{installation: itr, app: app}, app: app, clock: clock, appID: cfg.AppID, cfg: cfg}, nil
+}
+
+// NewFromSource returns a client that acts with src's installation tokens,
+// as New's acts with the ones the App's key mints, on the API root and the
+// transport in cfg; it ignores cfg's other fields. It asks src for the App
+// once, so AppSlug and AppID answer without a request, and makes no other
+// request. Without the key, the calls only the App itself may make,
+// RepositoryInstallation, ForInstallation and Installations, return an
+// error wrapping ErrAppKeyNeeded and send nothing.
+func NewFromSource(ctx context.Context, src TokenSource, cfg Config) (*Client, error) {
+	info, err := src.App(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("github app from the token source: %w", err)
+	}
+	if info.Slug == "" || info.ID == 0 {
+		return nil, fmt.Errorf("github app from the token source: ID %d and slug %q, want both", info.ID, info.Slug)
+	}
+	base := cfg.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	// As in New: the retries below everything, the source's token where
+	// the installation transport sits, and the meter, the ETag cache and
+	// the clock above it.
+	stp := &sourceTransport{src: src, next: retryUnavailable{next: base}}
+	meter := &Meter{}
+	clock := &githubClock{next: newETagCache(meterTransport{next: stp, m: meter})}
+	opts := []gogithub.ClientOptionsFunc{gogithub.WithHTTPClient(&http.Client{CheckRedirect: sameHost}), gogithub.WithTransport(clock)}
+	if cfg.BaseURL != "" {
+		root := strings.TrimRight(cfg.BaseURL, "/") + "/"
+		opts = append(opts, gogithub.WithURLs(&root, &root))
+	}
+	client, err := gogithub.NewClient(opts...)
+	if err != nil {
+		return nil, fmt.Errorf("github client: %w", err)
+	}
+	return &Client{Client: client, Meter: meter, src: stp, clock: clock, appID: info.ID, slug: info.Slug}, nil
 }
 
 // ForInstallation returns a client for another installation of the same
 // App, as for a repo the daemon reaches beside its own: it shares the key,
 // the API root and the transport New was given, and mints its own token on
-// first use. It makes no requests.
+// first use. It makes no requests. A client without the key can't, and
+// returns an error wrapping ErrAppKeyNeeded.
 func (c *Client) ForInstallation(id int64) (*Client, error) {
+	if c.app == nil {
+		return nil, fmt.Errorf("a client for installation %d: %w", id, ErrAppKeyNeeded)
+	}
 	cfg := c.cfg
 	cfg.InstallationID = id
 	return New(cfg)
@@ -151,24 +195,30 @@ func sameHost(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// AppSlug returns the App's slug from GET /app, which only the App itself,
-// not an installation, may call. Its comments are by "<slug>[bot]".
+// AppSlug returns the App's slug: with the key, from GET /app, which only
+// the App itself, not an installation, may call; on a token source, the
+// one NewFromSource read from it, with no request. Its comments are by
+// "<slug>[bot]".
 func (c *Client) AppSlug(ctx context.Context) (string, error) {
-	app, _, err := c.app.Apps.Get(ctx, "")
+	if c.slug != "" {
+		return c.slug, nil
+	}
+	info, err := c.src.App(ctx)
 	if err != nil {
-		return "", fmt.Errorf("github app: %w", err)
+		return "", err // keySource's says "github app: " already
 	}
-	if app.GetSlug() == "" {
-		return "", errors.New("github app: GET /app gave no slug")
-	}
-	return app.GetSlug(), nil
+	return info.Slug, nil
 }
 
 // RepositoryInstallation returns the ID of the App's installation on
 // owner/repo, from GET /repos/{owner}/{repo}/installation, which only the
 // App itself may call, or 0 with no error when GitHub answers 404: the App
-// isn't installed there, or the repo doesn't exist.
+// isn't installed there, or the repo doesn't exist. A client without the
+// key can't ask, and returns an error wrapping ErrAppKeyNeeded.
 func (c *Client) RepositoryInstallation(ctx context.Context, owner, repo string) (int64, error) {
+	if c.app == nil {
+		return 0, fmt.Errorf("the installation on %s/%s: %w", owner, repo, ErrAppKeyNeeded)
+	}
 	inst, resp, err := c.app.Apps.GetRepositoryInstallation(ctx, owner, repo)
 	if resp != nil && resp.StatusCode == http.StatusNotFound {
 		return 0, nil
@@ -182,15 +232,14 @@ func (c *Client) RepositoryInstallation(ctx context.Context, owner, repo string)
 	return inst.GetID(), nil
 }
 
-// Token returns a current installation token, minting one if needed. git
-// uses it to fetch the repo.
+// Token returns a current installation token from the source, which mints
+// one with the key if needed. git uses it to fetch the repo.
 func (c *Client) Token(ctx context.Context) (string, error) {
-	tok, err := c.installation.Token(ctx)
+	tok, err := c.src.Token(ctx)
 	if err != nil {
-		closeMintResponse(err)
 		return "", fmt.Errorf("github installation token: %w", err)
 	}
-	return tok, nil
+	return tok.Value, nil
 }
 
 // closeMintErrors closes the response a failed token mint leaves open.

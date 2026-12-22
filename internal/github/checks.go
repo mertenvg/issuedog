@@ -180,8 +180,12 @@ func branchRuleTypes(rules *gogithub.BranchRules) []string {
 // with its account's login and when it was suspended. It reads GET
 // /app/installations, which only the App itself may call, with its JWT
 // (c.app), as AppSlug does: an installation token is refused there. It
-// needs no permission of the App's.
+// needs no permission of the App's. A client without the key can't ask,
+// and returns an error wrapping ErrAppKeyNeeded.
 func (c *Client) Installations(ctx context.Context) ([]InstallationInfo, error) {
+	if c.app == nil {
+		return nil, fmt.Errorf("github app installations: %w", ErrAppKeyNeeded)
+	}
 	all, err := collect(c.app.Apps.ListInstallationsIter(ctx, &gogithub.ListOptions{PerPage: 100}))
 	if err != nil {
 		return nil, fmt.Errorf("github app installations: %w", err)

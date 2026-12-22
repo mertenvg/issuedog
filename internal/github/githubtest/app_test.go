@@ -115,9 +115,9 @@ func TestRequestLog(t *testing.T) {
 		}
 	}
 	want := []Request{
-		{Method: "GET", Path: "/issues/1", Status: 200},
-		{Method: "GET", Path: "/issues/1", Status: 304, Conditional: true},
-		{Method: "POST", Path: "/issues/1/labels", Status: 500},
+		{Method: "GET", Path: "/issues/1", Status: 200, Authorization: "token fake-token"},
+		{Method: "GET", Path: "/issues/1", Status: 304, Conditional: true, Authorization: "token fake-token"},
+		{Method: "POST", Path: "/issues/1/labels", Status: 500, Authorization: "token fake-token"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("requests = %+v, want %+v", got, want)
