@@ -469,3 +469,11 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      Why tools the lists can't name come through it: the lists name Debian packages and Go modules, which each have one way to install a pinned version; any other tool has its own, which only a `Dockerfile` can say. The published image carries no extra tools, since this checkout's `image.conf.yaml` lists none and `local.conf.yaml` and the settings file reach only an image built from a checkout, so a derived `Dockerfile` installs the packages and Go tools it needs itself, beside its other tools.
      The workflow only runs on GitHub, so it was checked by reading it; the App needs the Workflows permission to push it.
      To undo: drop `.github/workflows/image.yml` and the section A repo's own image in [running.md](running.md).
+
+## Dependencies a build names
+
+147. **A missing dependency the implementer can name holds the leaf by a blocked-by link rather than counting a failed pass** (#1568).
+     The implementer's result may list in `needs` the issues of this repo, as `#N`, whose work the base branch lacks and the leaf needs merged first. When each is an open issue other than the leaf and its parent, the daemon makes the leaf blocked by each, posts one comment on the leaf naming them, keeps it at Build, restores its attempt count and pushes nothing; the work loop's check of open blockers then holds it until they close.
+     Why: a leaf that waits on another issue's work can't pass however often it is built, so counting the pass would spend `loop.max_attempts` and then ask a human what the daemon could find out itself, when the issue closes. A blocked-by link is GitHub's own record of the wait, which a person can see and remove, and the loop honours it already; it needs no state of the daemon's own.
+     An entry that is the leaf, its parent, a closed issue or one that can't be read is a failed pass, not a hold: the leaf can't wait on itself or on the issue that waits on it, a closed issue will never close again, and a number that reads as nothing is a mistake the next pass can fix when it is given the findings.
+     To undo: drop `needs` from `internal/work/build.json`, `Report` and `build.md`, and `hold` and its call in `internal/work/build.go`.

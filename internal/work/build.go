@@ -64,6 +64,7 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 	}
 
 	rec := &n.Summary.Record
+	attempt, covers := rec.Attempt, rec.Covers
 	rec.Step = node.Build
 	rec.Attempt++
 	// The merge queue records the approval again for the head this pass
@@ -94,6 +95,9 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 	var report Report
 	if err := parse(raw, BuildSchema, &report); err != nil {
 		return l.fail(ctx, n, set, "The build run returned something I couldn't read.")
+	}
+	if len(report.Needs) > 0 {
+		return l.hold(ctx, n, set, report.Needs, attempt, covers)
 	}
 	if strings.TrimSpace(report.Blocked) != "" {
 		return l.fail(ctx, n, set, "The implementer couldn't do the work: "+strings.TrimSpace(report.Blocked))
@@ -179,6 +183,70 @@ func (l *Loop) buildPass(ctx context.Context, number int, nodes map[int]*node.No
 		logr.Errorf("work pass: #%d: %v", n.Number, err)
 	}
 	return nil
+}
+
+// hold makes the leaf blocked by the issues the implementer says its work
+// needs merged first, and says so on the leaf once. The pass counts as no
+// attempt: the record's attempt and covers go back to attempt and covers,
+// their values before the pass, and nothing it committed is pushed. The
+// work loop then skips the leaf until they close (docs/work.md, A build
+// pass). An entry that is the leaf, its parent, a closed issue or one that
+// can't be read fails the pass, with findings that name it.
+func (l *Loop) hold(ctx context.Context, n *node.Node, set Settings, needs []string, attempt int, covers string) error {
+	var by []int
+	var wrong []string
+	seen := map[int]bool{}
+	for _, e := range needs {
+		num, err := strconv.Atoi(strings.TrimPrefix(e, "#"))
+		if err != nil || seen[num] {
+			continue // the schema allows only #N, so err is a repeat at most
+		}
+		seen[num] = true
+		if num == n.Number {
+			wrong = append(wrong, fmt.Sprintf("#%d is this leaf itself.", num))
+			continue
+		}
+		if num == n.Parent {
+			wrong = append(wrong, fmt.Sprintf("#%d is this leaf's parent.", num))
+			continue
+		}
+		snap, err := l.Forge.Snapshot(ctx, num)
+		if stop, err := halted(ctx, err); stop {
+			return err
+		}
+		switch {
+		case err != nil:
+			logr.Warnf("work pass: #%d: the needed #%d can't be read: %v", n.Number, num, err)
+			wrong = append(wrong, fmt.Sprintf("#%d can't be read: there may be no such issue.", num))
+		case snap.Closed:
+			wrong = append(wrong, fmt.Sprintf("#%d is closed, so its work is on the base branch or won't be.", num))
+		default:
+			by = append(by, num)
+		}
+	}
+	if len(wrong) > 0 {
+		return l.fail(ctx, n, set, "The implementer named issues it needs merged first that can't hold this leaf:\n\n- "+strings.Join(wrong, "\n- "))
+	}
+	for _, b := range by {
+		if err := l.Forge.Block(ctx, n.Number, b); err != nil {
+			return l.broke(ctx, n, set, "mark the leaf blocked by the issues it needs", fmt.Errorf("block #%d by #%d: %w", n.Number, b, err))
+		}
+	}
+	rec := &n.Summary.Record
+	rec.Attempt, rec.Covers = attempt, covers
+	refs := make([]string, len(by))
+	for i, b := range by {
+		refs[i] = "#" + strconv.Itoa(b)
+	}
+	them, when := "them", "they close"
+	if len(by) == 1 {
+		them, when = "it", "it closes"
+	}
+	body := fmt.Sprintf("This leaf needs %s merged first. I've marked it blocked by %s and will build it once %s.", and(refs), them, when)
+	if _, err := l.Forge.Comment(ctx, n.Number, body); err != nil {
+		return fmt.Errorf("comment: %w", err)
+	}
+	return l.save(ctx, n)
 }
 
 // broke records a pass that the daemon itself couldn't finish, after the
