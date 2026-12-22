@@ -39,6 +39,11 @@ func TestParse(t *testing.T) {
 	is.NoErr(t, err)
 	is.Equal(t, node.Duplicate, d.ClosedAs)
 
+	d, err = Parse(result(t, `{"decision":"met","reply":"#4 did it.","agreement":{"outcome":"o","done_when":["d"]}}`))
+	is.NoErr(t, err)
+	is.Equal(t, Met, d.Decision)
+	is.Equal(t, []string{"d"}, d.Agreement.DoneWhen)
+
 	d, err = Parse(result(t, `{"decision":"split","agreement":{"outcome":"o","children":[{"title":"t","outcome":"o","repo":"acme/lib"}]}}`))
 	is.NoErr(t, err)
 	is.Equal(t, "acme/lib", d.Agreement.Children[0].Repo)
@@ -117,7 +122,7 @@ func TestCheck(t *testing.T) {
 		"urgent is set":                   {Decision: None, Urgent: &yes},
 		`class "feature" isn't`:           {Decision: Build, Agreement: leaf(), Class: "feature"},
 		"an agreement goes with":          {Decision: Ask, Questions: []string{"q"}, Agreement: leaf()},
-		"with nothing else":               {Decision: Build},
+		"goes with nothing else":          {Decision: Build},
 		"no questions":                    {Decision: Ask},
 		"a plan goes with":                {Decision: Revise, Agreement: leaf()},
 		"a leaf has no sub-issues":        {Decision: Build, Agreement: withKids},
@@ -190,6 +195,60 @@ func TestCheckDependencies(t *testing.T) {
 	}
 	for want, d := range bad {
 		is.Err(t, d.Check(events, "acme/app"), want)
+	}
+}
+
+// A met may carry the outcome and done-when list it checked, with no plan,
+// and every other decision that proposes nothing carries no agreement.
+func TestCheckMet(t *testing.T) {
+	events := []string{"c1"}
+	checked := &node.Agreement{Outcome: "o", DoneWhen: []string{"d"}}
+	for _, d := range []Decision{
+		{Decision: Met},
+		{Decision: Met, Reply: "#4 did it."},
+		{Decision: Met, Agreement: checked, Reply: "#4 did it."},
+	} {
+		is.NoErr(t, d.Check(events, "acme/app"))
+	}
+
+	withDeps := &node.Agreement{Outcome: "o", DoneWhen: []string{"d"}, BlockedBy: []string{"#4"}}
+	for _, a := range []*node.Agreement{leaf(), parent(node.Child{Title: "a"}), withDeps} {
+		is.Err(t, Decision{Decision: Met, Agreement: a}.Check(events, "acme/app"), "decision met: a plan goes with split or build")
+	}
+	is.Err(t, Decision{Decision: Met, Agreement: &node.Agreement{Outcome: "o"}}.Check(events, "acme/app"), "decision met: no done-when items")
+
+	// Each kind that proposes nothing, and isn't met, is otherwise sound
+	// here, and fails for its agreement alone.
+	others := []Decision{
+		{Decision: Approve, BasedOn: []string{"c1"}, Understood: "u"},
+		{Decision: Ask, Questions: []string{"q"}},
+		{Decision: Adopt, BasedOn: []string{"c1"}, Understood: "u"},
+		{Decision: Stop, BasedOn: []string{"c1"}, Understood: "u"},
+		{Decision: Resume, BasedOn: []string{"c1"}, Understood: "u"},
+		{Decision: Drop, BasedOn: []string{"c1"}, Understood: "u", ClosedAs: node.Wontfix},
+		{Decision: Wait},
+		{Decision: None},
+	}
+	for _, d := range others {
+		is.NoErr(t, d.Check(events, "acme/app"), string(d.Decision))
+		d.Agreement = checked
+		is.Err(t, d.Check(events, "acme/app"), "decision "+string(d.Decision)+": an agreement goes with revise, split and build, may go with met")
+	}
+}
+
+// The system prompt says when a node at Discuss or Plan ends in met, what
+// the reply names, and that Claude asks otherwise.
+func TestSystemSaysWhenANodeIsAlreadyDone(t *testing.T) {
+	s := string(System)
+	for _, want := range []string{
+		"| `met` | When asked to check a parent's outcome, or on a node at discuss or plan: every done-when item holds on the base branch |",
+		"On a node at discuss or plan, outside an outcome check, return `met` only when every done-when item already holds on the base branch, nothing the node asks for is left to do, and nothing in the request is ambiguous.",
+		"names the pull request or issue that did the work",
+		"`agreement` carries the outcome and the done-when list you checked, with no plan",
+		"When any part of the work is left, or you can't tell whether the request is met, decide `ask` instead.",
+		"A node at build, verify or review, or a stopped or waiting node, never ends in `met` this way.",
+	} {
+		is.Contains(t, s, want)
 	}
 }
 

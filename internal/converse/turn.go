@@ -38,6 +38,10 @@ type change struct {
 	dropped []int
 	// close closes the node: done says as completed.
 	close, done bool
+	// tag is set when a parent's outcome check is met: closing a root then
+	// tags the base branch. A node closed as already done shipped nothing
+	// of its own, so it isn't (docs/tagging.md).
+	tag bool
 	// parentNote is posted on the parent.
 	parentNote string
 	// allPR is set when every event the turn decides on is the node's pull

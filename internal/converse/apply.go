@@ -111,13 +111,44 @@ func (p *pass) apply(ctx context.Context, j *job, c *change, t interpret.Turn, d
 		}
 
 	case interpret.Met:
-		if j.task != interpret.CheckOutcome {
-			return fmt.Errorf("decision met: nobody asked for an outcome check")
+		if j.task == interpret.CheckOutcome {
+			rec.Step = node.Review
+			c.close, c.done, c.tag = true, true, true
+			c.say = append([]string{"All sub-issues are closed, and I checked on the base branch that every done-when item holds. Closing this as done."}, c.say...)
+			return nil
 		}
-		rec.Step = node.Review
-		c.close, c.done = true, true
-		c.say = append([]string{"All sub-issues are closed, and I checked on the base branch that every done-when item holds. Closing this as done."}, c.say...)
+		return p.alreadyDone(c, d)
 	}
+	return nil
+}
+
+// alreadyDone closes a node at Discuss or Plan whose done-when items all
+// hold on the base branch as completed, its step left where it is. A node
+// with no agreed done-when list gets the one the met carries recorded
+// first. It makes no tag, as the node shipped nothing of its own
+// (docs/turns.md, Decisions).
+func (p *pass) alreadyDone(c *change, d interpret.Decision) error {
+	rec := &c.sum.Record
+	agreed := len(c.sum.Agreement.DoneWhen) > 0
+	switch {
+	case rec.Step != node.Discuss && rec.Step != node.Plan:
+		return fmt.Errorf("decision met: the node is at %s, and only an outcome check or a node at discuss or plan ends in met", rec.Step)
+	case rec.Stopped:
+		return fmt.Errorf("decision met: the node is stopped")
+	case rec.Waiting:
+		return fmt.Errorf("decision met: the node waits for adoption")
+	case agreed && d.Agreement != nil:
+		return fmt.Errorf("decision met: the node's done-when list is agreed already, so the met carries no agreement")
+	case !agreed && d.Agreement == nil:
+		return fmt.Errorf("decision met: the node has no done-when list yet, so the met carries the one that was checked")
+	}
+	if d.Agreement != nil {
+		a := *d.Agreement
+		a.Questions = d.Questions
+		c.sum = c.sum.Revise(a, node.At(p.Forge.Now()))
+	}
+	c.close, c.done = true, true
+	c.say = append([]string{"I checked on the base branch that every done-when item holds, so there is nothing left to build. Closing this as done."}, c.say...)
 	return nil
 }
 

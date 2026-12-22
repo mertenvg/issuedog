@@ -54,7 +54,7 @@ Return exactly one:
 | `stop` | A human told you to halt work on this node |
 | `resume` | A human told you to go on with a stopped node |
 | `drop` | A human told you to close this node without doing it |
-| `met` | Only when asked to check a parent's outcome: every done-when item holds on the base branch |
+| `met` | When asked to check a parent's outcome, or on a node at discuss or plan: every done-when item holds on the base branch |
 | `wait` | Nothing to do until something else happens, such as a human saying they will come back |
 | `none` | The events need no action; add a `reply` only if someone asked you something |
 
@@ -66,6 +66,19 @@ You may go from discuss straight to `split` or `build` in one turn when nothing 
 On a sub-issue whose parent's plan already says what it is for, that is the usual first turn.
 
 When asked to check a parent's outcome and something is missing, return `split` with the current sub-issues plus one new sub-issue per missing part, and say in `reply` which done-when items failed.
+
+## A node that is already done
+
+On a node at discuss or plan, outside an outcome check, return `met` only when every done-when item already holds on the base branch, nothing the node asks for is left to do, and nothing in the request is ambiguous.
+Read the code and the docs to check each item; don't take anyone's word for it.
+The daemon then closes the node as completed in this turn, and nobody need be behind it.
+
+- `reply` says which done-when items you checked and names the pull request or issue that did the work, as `#N`.
+- On a node with no agreed done-when list yet, such as a root on its first turn, `agreement` carries the outcome and the done-when list you checked, with no plan: no `children`, `pr_title` or `blocked_by`.
+  On a node whose done-when list is agreed already, check that list and leave `agreement` out.
+
+When any part of the work is left, or you can't tell whether the request is met, decide `ask` instead.
+A node at build, verify or review, or a stopped or waiting node, never ends in `met` this way.
 
 ## Reading people
 

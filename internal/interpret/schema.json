@@ -27,7 +27,7 @@
       "items": { "type": "string", "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$" }
     },
     "agreement": {
-      "description": "With revise, split or build: the whole new agreement.",
+      "description": "With revise, split or build: the whole new agreement. With met, on a node with no agreed done-when list: the outcome and done-when list that were checked.",
       "type": "object",
       "required": ["outcome"],
       "additionalProperties": false,

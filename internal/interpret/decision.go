@@ -139,18 +139,26 @@ func (d Decision) Check(events []string, own string) error {
 	case d.ClosedAs != "" && !slices.Contains(node.DropReasons, d.ClosedAs):
 		return bad("closed_as %q isn't duplicate, invalid or wontfix", d.ClosedAs)
 	}
-	if d.Decision.Proposes() != (d.Agreement != nil) {
-		return bad("an agreement goes with revise, split and build, and with nothing else")
+	// A met may carry the outcome and done-when list it checked, for a node
+	// with none agreed yet (docs/turns.md, Decisions).
+	if d.Decision.Proposes() && d.Agreement == nil || !d.Decision.Proposes() && d.Decision != Met && d.Agreement != nil {
+		return bad("an agreement goes with revise, split and build, may go with met, and goes with nothing else")
 	}
 	switch d.Decision {
 	case Ask:
 		if len(d.Questions) == 0 {
 			return bad("no questions")
 		}
-	case Revise:
+	case Revise, Met:
 		a := d.Agreement
+		if a == nil {
+			break
+		}
 		if len(a.Children) > 0 || a.PRTitle != "" || len(a.BlockedBy) > 0 {
 			return bad("a plan goes with split or build")
+		}
+		if d.Decision == Met && len(a.DoneWhen) == 0 {
+			return bad("no done-when items")
 		}
 	case Build:
 		a := d.Agreement
