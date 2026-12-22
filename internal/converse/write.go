@@ -163,7 +163,7 @@ func (p *pass) write(ctx context.Context, n *node.Node, c *change) error {
 		if err := p.Forge.Close(ctx, n.Number, c.done); err != nil {
 			return fmt.Errorf("close: %w", err)
 		}
-		if c.done {
+		if c.tag {
 			p.tag(ctx, n)
 		}
 		return nil
