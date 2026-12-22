@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -28,6 +29,10 @@ type Agreement struct {
 	Paths []string `json:"paths,omitempty"`
 	// PRTitle is the title a leaf's pull request will carry.
 	PRTitle string `json:"pr_title,omitempty"`
+	// BlockedBy are the issues a leaf's work depends on beyond its
+	// siblings, each #N for this repo or owner/name#N for another
+	// (ParseDependency).
+	BlockedBy []string `json:"blocked_by,omitempty"`
 	// Children are a parent's sub-issues, in merge order.
 	Children []Child `json:"children,omitempty"`
 	// Questions are the questions still waiting for a human.
@@ -44,6 +49,9 @@ type Child struct {
 	Paths    []string `json:"paths,omitempty"`
 	// After are the titles of the siblings that must merge first.
 	After []string `json:"after,omitempty"`
+	// BlockedBy are the issues a local sub-issue's work depends on beyond
+	// its siblings, as Agreement.BlockedBy holds them.
+	BlockedBy []string `json:"blocked_by,omitempty"`
 	// Repo is the repo, as owner/name, that a sub-issue in another repo
 	// is filed in; empty for one in the node's own repo.
 	Repo string `json:"repo,omitempty"`
@@ -71,6 +79,23 @@ func ParseFiled(ref string) (repo string, number int, ok bool) {
 	return repo, n, true
 }
 
+var dependencyRE = regexp.MustCompile(`^(?:([^/#\s]+/[^/#\s]+))?#([1-9][0-9]*)$`)
+
+// ParseDependency reads one entry of a BlockedBy list: #N for issue N of
+// this repo, whose repo is then "", or owner/name#N for issue N of another.
+// It is false for anything else.
+func ParseDependency(ref string) (repo string, number int, ok bool) {
+	m := dependencyRE.FindStringSubmatch(ref)
+	if m == nil {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(m[2])
+	if err != nil {
+		return "", 0, false
+	}
+	return m[1], n, true
+}
+
 // IssueURL is the web address of issue number of repo, as owner/name.
 func IssueURL(repo string, number int) string {
 	return fmt.Sprintf("https://github.com/%s/issues/%d", repo, number)
@@ -78,8 +103,8 @@ func IssueURL(repo string, number int) string {
 
 // SameTerms reports whether a and b agree on everything an approval covers:
 // all but the open questions, the sub-issues' numbers and the issues filed
-// for them in other repos. A change to
-// anything else is a new revision (docs/record.md, Rules).
+// for them in other repos. A change to anything else, the dependencies
+// too, is a new revision (docs/record.md, Rules).
 func (a Agreement) SameTerms(b Agreement) bool {
 	return reflect.DeepEqual(a.terms(), b.terms())
 }
@@ -92,16 +117,18 @@ func (a Agreement) terms() Agreement {
 		DoneWhen: orNil(a.DoneWhen),
 		Approach: a.Approach,
 		Paths:    orNil(a.Paths),
-		PRTitle:  a.PRTitle,
+		PRTitle:   a.PRTitle,
+		BlockedBy: orNil(a.BlockedBy),
 	}
 	for _, c := range a.Children {
 		t.Children = append(t.Children, Child{
-			Title:    c.Title,
-			Outcome:  c.Outcome,
-			DoneWhen: orNil(c.DoneWhen),
-			Paths:    orNil(c.Paths),
-			After:    orNil(c.After),
-			Repo:     c.Repo,
+			Title:     c.Title,
+			Outcome:   c.Outcome,
+			DoneWhen:  orNil(c.DoneWhen),
+			Paths:     orNil(c.Paths),
+			After:     orNil(c.After),
+			BlockedBy: orNil(c.BlockedBy),
+			Repo:      c.Repo,
 		})
 	}
 	return t

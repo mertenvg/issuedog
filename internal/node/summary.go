@@ -102,12 +102,18 @@ func (s Summary) plan() string {
 			if len(c.After) > 0 {
 				line += " _(after " + oneLine(strings.Join(c.After, "; ")) + ")_"
 			}
+			if len(c.BlockedBy) > 0 {
+				line += " _(blocked by " + dependencies(c.BlockedBy) + ")_"
+			}
 			lines = append(lines, line)
 		}
 		parts = append(parts, strings.Join(lines, "\n"))
 	}
 	if a.PRTitle != "" {
 		parts = append(parts, "Pull request: `"+code(a.PRTitle)+"`")
+	}
+	if len(a.BlockedBy) > 0 {
+		parts = append(parts, "Blocked by: "+dependencies(a.BlockedBy))
 	}
 	if len(a.Paths) > 0 {
 		var ps []string
@@ -120,6 +126,23 @@ func (s Summary) plan() string {
 		return "_Not planned yet._"
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// dependencies are a BlockedBy list as the Plan section shows it: each #N
+// as it is, which GitHub links, and each owner/name#N linked to its issue.
+func dependencies(refs []string) string {
+	var out []string
+	for _, ref := range refs {
+		switch repo, n, ok := ParseDependency(ref); {
+		case !ok:
+			out = append(out, "`"+code(ref)+"`")
+		case repo == "":
+			out = append(out, fmt.Sprintf("#%d", n))
+		default:
+			out = append(out, "["+visible(ref)+"]("+IssueURL(repo, n)+")")
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // external is the Plan section's entry for a sub-issue in another repo,

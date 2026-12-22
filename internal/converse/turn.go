@@ -262,7 +262,7 @@ func (p *pass) ask(ctx context.Context, j *job, c *change, rest []interpret.Said
 	if err != nil {
 		return interpret.Decision{}, t, err
 	}
-	if err := d.Check(t.EventIDs()); err != nil {
+	if err := d.Check(t.EventIDs(), p.Own); err != nil {
 		return interpret.Decision{}, t, err
 	}
 	return d, t, nil
