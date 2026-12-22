@@ -2,10 +2,12 @@ package githubtest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,9 +117,9 @@ func TestRequestLog(t *testing.T) {
 		}
 	}
 	want := []Request{
-		{Method: "GET", Path: "/issues/1", Status: 200, Authorization: "token fake-token"},
-		{Method: "GET", Path: "/issues/1", Status: 304, Conditional: true, Authorization: "token fake-token"},
-		{Method: "POST", Path: "/issues/1/labels", Status: 500, Authorization: "token fake-token"},
+		{Method: "GET", Path: "/issues/1", Status: 200, Authorization: "token fake-token-1"},
+		{Method: "GET", Path: "/issues/1", Status: 304, Conditional: true, Authorization: "token fake-token-1"},
+		{Method: "POST", Path: "/issues/1/labels", Status: 500, Authorization: "token fake-token-1"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("requests = %+v, want %+v", got, want)
@@ -156,5 +158,85 @@ func TestListIssuesByCreator(t *testing.T) {
 	got, _, err := c.Issues.ListByRepo(context.Background(), "o", "r", opts)
 	if err != nil || len(got) != 1 || got[0].GetNumber() != filed.GetNumber() {
 		t.Errorf("the App's issues = %v, %v; want #%d alone", got, err, filed.GetNumber())
+	}
+}
+
+// fakeDo sends a request to the fake with this Authorization and body, and
+// returns the status, and for a 201 the token answered.
+func fakeDo(t *testing.T, f *Fake, method, path, auth, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, f.URL()+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", auth)
+	resp, err := (&http.Client{Transport: f.Transport()}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close the body: %v", err)
+		}
+	}()
+	var answer struct {
+		Token string `json:"token"`
+	}
+	if resp.StatusCode == http.StatusCreated {
+		if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return resp.StatusCode, answer.Token
+}
+
+// A mint is kept with its installation ID and the repositories its body
+// names, or none when it names none, and each answers a token of its own,
+// the one kept for it.
+func TestMintsRecordRepositories(t *testing.T) {
+	t.Parallel()
+	f := New(t, "o/r", "issuedog")
+	status, first := fakeDo(t, f, http.MethodPost, "/app/installations/7/access_tokens", "Bearer jwt", `{"repositories":["r"]}`)
+	if status != http.StatusCreated {
+		t.Fatalf("the mint with repositories answered %d, want 201", status)
+	}
+	status, second := fakeDo(t, f, http.MethodPost, "/app/installations/1/access_tokens", "Bearer jwt", "")
+	if status != http.StatusCreated {
+		t.Fatalf("the mint without a body answered %d, want 201", status)
+	}
+	if first == second {
+		t.Errorf("both mints answered %q, want two tokens", first)
+	}
+	want := []Mint{
+		{InstallationID: 7, Repositories: []string{"r"}, Token: first},
+		{InstallationID: 1, Token: second},
+	}
+	if got := f.Mints(); !reflect.DeepEqual(got, want) {
+		t.Errorf("mints = %+v, want %+v", got, want)
+	}
+	if status, _ := fakeDo(t, f, http.MethodPost, "/app/installations/7/access_tokens", "token "+first, ""); status != http.StatusUnauthorized {
+		t.Errorf("a mint with an installation token answered %d, want 401", status)
+	}
+	if got := len(f.Mints()); got != 2 {
+		t.Errorf("%d mints kept, want the refused one left out", got)
+	}
+}
+
+// DELETE /installation/token takes the installation token as its
+// Authorization: a 204 for one the fake minted, logged with it, and a 401
+// for one it never did.
+func TestRevokeInstallationToken(t *testing.T) {
+	t.Parallel()
+	f := New(t, "o/r", "issuedog")
+	_, token := fakeDo(t, f, http.MethodPost, "/app/installations/7/access_tokens", "Bearer jwt", "")
+	if status, _ := fakeDo(t, f, http.MethodDelete, "/installation/token", "token "+token, ""); status != http.StatusNoContent {
+		t.Errorf("revoking a minted token answered %d, want 204", status)
+	}
+	want := Request{Method: http.MethodDelete, Path: "/installation/token", Status: http.StatusNoContent, Authorization: "token " + token}
+	if got := f.Requests(); len(got) == 0 || got[len(got)-1] != want {
+		t.Errorf("requests = %+v, want the last %+v", got, want)
+	}
+	if status, _ := fakeDo(t, f, http.MethodDelete, "/installation/token", "token never-minted", ""); status != http.StatusUnauthorized {
+		t.Errorf("revoking a token never minted answered %d, want 401", status)
 	}
 }

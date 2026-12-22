@@ -28,6 +28,22 @@ func (f *Fake) Requests() []Request {
 	return slices.Clone(f.requests)
 }
 
+// Mint is one installation token the fake minted: the installation it was
+// for, the repositories its request named, nil if it named none, and the
+// token it answered.
+type Mint struct {
+	InstallationID int64
+	Repositories   []string
+	Token          string
+}
+
+// Mints returns every installation token minted so far, oldest first.
+func (f *Fake) Mints() []Mint {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.mints)
+}
+
 // URL is the API root, for github.Config.BaseURL.
 func (f *Fake) URL() string { return f.srv.URL }
 
