@@ -155,6 +155,88 @@ func TestInfoEndpoint(t *testing.T) {
 	is.Len(t, 0, h.fake.Mints(), "info mints nothing")
 }
 
+// appGets returns the GET /app requests the fake had.
+func appGets(f *githubtest.Fake) []githubtest.Request {
+	var out []githubtest.Request
+	for _, r := range f.Requests() {
+		if r.Method == http.MethodGet && r.Path == "/app" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func isAppGet(r githubtest.Request) bool { return r.Method == http.MethodGet && r.Path == "/app" }
+
+func TestASlowSlugReadHoldsNoMintUp(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := newFixture(t)
+	worker := h.issue(t, "acme/widgets", 42)
+
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	h.fake.BeforeRequest(isAppGet, func() {
+		close(started)
+		<-release
+	})
+
+	type result struct {
+		info Info
+		err  error
+	}
+	infos := make(chan result, 2)
+	go func() {
+		i, err := h.broker.Info(ctx, worker)
+		infos <- result{i, err}
+	}()
+	<-started
+	go func() {
+		i, err := h.broker.Info(ctx, worker)
+		infos <- result{i, err}
+	}()
+
+	minted := make(chan error, 1)
+	go func() {
+		_, err := h.broker.Mint(ctx, worker)
+		minted <- err
+	}()
+	select {
+	case err := <-minted:
+		is.NoErr(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the mint waited on GET /app")
+	}
+	is.Len(t, 1, h.fake.Mints())
+
+	unblock()
+	for range 2 {
+		r := <-infos
+		is.NoErr(t, r.err)
+		is.Equal(t, Info{AppSlug: "issuedog", InstallationID: 42, Repo: "acme/widgets"}, r.info)
+	}
+	is.Len(t, 1, appGets(h.fake), "two Info calls together read the slug once")
+}
+
+func TestAFailedSlugReadIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	h := newFixture(t)
+	worker := h.issue(t, "acme/widgets", 42)
+	h.fake.AnswerOnce(isAppGet, http.StatusInternalServerError)
+
+	status, _ := do(t, h.broker, http.MethodGet, "/worker/info", worker)
+	is.Equal(t, http.StatusInternalServerError, status)
+	is.Equal(t, infoReply{AppSlug: "issuedog", InstallationID: 42, Repo: "acme/widgets"}, infoVia(t, h.broker, worker))
+	infoVia(t, h.broker, worker)
+
+	gets := appGets(h.fake)
+	is.Len(t, 2, gets, "the failed read was not kept, and the good one was")
+	is.Equal(t, http.StatusInternalServerError, gets[0].Status)
+	is.Equal(t, http.StatusOK, gets[1].Status)
+}
+
 // jwt is the shape of a JSON Web Token: three base64url parts, the first a
 // JSON header.
 var jwt = regexp.MustCompile(`eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
