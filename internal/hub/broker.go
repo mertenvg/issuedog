@@ -46,7 +46,12 @@ type Broker struct {
 	gate sync.RWMutex
 	mu   sync.Mutex
 	last map[string]string // the worker token's hash to the last installation token
-	slug string            // the App's, from GET /app on first use
+
+	// slugMu guards slug alone, apart from mu, so a mint never waits on
+	// GET /app. Info callers wait on each other here, which keeps the
+	// read to one request.
+	slugMu sync.Mutex
+	slug   string // the App's, from GET /app on first use
 }
 
 // InstallationToken is a token Mint handed out and when GitHub expires it.
@@ -149,10 +154,11 @@ func (b *Broker) Info(ctx context.Context, workerToken string) (Info, error) {
 }
 
 // appSlug is the App's slug, from GET /app with the JWT the first time it
-// is read without error, and kept.
+// is read without error, and kept. A failed read keeps nothing, so the next
+// call reads again.
 func (b *Broker) appSlug(ctx context.Context) (string, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.slugMu.Lock()
+	defer b.slugMu.Unlock()
 	if b.slug != "" {
 		return b.slug, nil
 	}
