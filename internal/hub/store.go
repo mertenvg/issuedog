@@ -1,9 +1,14 @@
 // Package hub is the hub's core: a store of users, registered repos and the
-// worker tokens issued for them.
+// worker tokens issued for them, and a broker that mints installation
+// tokens for a worker token's repo.
 //
 // Store keeps them in a SQLite file through modernc.org/sqlite, a pure-Go
 // driver, so the build needs no CGO. A worker token's plaintext leaves the
 // store once, when it is issued; the file keeps only its SHA-256.
+//
+// Broker mints with the App's key, for the registration's installation,
+// with the registered repo as the only repository, and its Handler serves
+// the two worker endpoints.
 package hub
 
 import (
