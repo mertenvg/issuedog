@@ -202,7 +202,7 @@ func (l *Loop) pass(ctx context.Context, t *tally) (bool, bool, error) {
 	})
 	states := map[string]filedState{}
 	for _, n := range cands {
-		if l.afterFiled(ctx, n, nodes, states) {
+		if l.heldByOthers(ctx, n, nodes, states) {
 			t.Blocked++
 			continue
 		}
@@ -222,55 +222,81 @@ func (l *Loop) pass(ctx context.Context, t *tally) (bool, bool, error) {
 	return false, acted, nil
 }
 
-// filedState is what a pass read of an issue filed in another repo.
+// filedState is what a pass read of an issue in another repo: one filed
+// for a sub-issue, or one a leaf depends on.
 type filedState struct {
 	state forge.IssueState
 	err   error
 }
 
-// afterFiled reports whether a leaf's parent's plan puts it after a
-// sub-issue in another repo whose filed issue isn't closed as completed.
-// One not filed yet holds the leaf too, and so does one whose state can't
-// be read, which is logged (docs/work.md, Which leaf is next). Each filed
-// issue is read once per pass, through states.
-func (l *Loop) afterFiled(ctx context.Context, n *node.Node, nodes map[int]*node.Node, states map[string]filedState) bool {
-	p, ok := nodes[n.Parent]
-	if !ok || p.IsNew() {
-		return false
+// heldByOthers reports whether a leaf waits on an issue in another repo:
+// one its parent's plan puts it after whose filed issue isn't closed as
+// completed, or one it depends on, named in its own plan or in its entry
+// in its parent's, that is still open. A sub-issue in another repo not
+// filed yet holds the leaf too, and so does an issue whose state can't be
+// read, which is logged (docs/work.md, Which leaf is next). Each issue is
+// read once per pass, through states. A dependency in this repo holds the
+// leaf through its link, which BlockersOpen reads.
+func (l *Loop) heldByOthers(ctx context.Context, n *node.Node, nodes map[int]*node.Node, states map[string]filedState) bool {
+	deps := n.Summary.Agreement.BlockedBy
+	if p, ok := nodes[n.Parent]; ok && !p.IsNew() {
+		kids := p.Summary.Agreement.Children
+		if i := slices.IndexFunc(kids, func(c node.Child) bool { return c.Number == n.Number }); i >= 0 {
+			for _, dep := range kids[i].After {
+				j := slices.IndexFunc(kids, func(c node.Child) bool {
+					return c.Repo != "" && strings.TrimSpace(c.Title) == strings.TrimSpace(dep)
+				})
+				if j < 0 {
+					continue
+				}
+				ref := kids[j].Filed
+				if ref == "" {
+					return true
+				}
+				got, ok := l.readOther(ctx, n, ref, states)
+				if !ok || got != forge.StateCompleted {
+					return true
+				}
+			}
+			deps = append(slices.Clone(deps), kids[i].BlockedBy...)
+		}
 	}
-	kids := p.Summary.Agreement.Children
-	i := slices.IndexFunc(kids, func(c node.Child) bool { return c.Number == n.Number })
-	if i < 0 {
-		return false
-	}
-	for _, dep := range kids[i].After {
-		j := slices.IndexFunc(kids, func(c node.Child) bool {
-			return c.Repo != "" && strings.TrimSpace(c.Title) == strings.TrimSpace(dep)
-		})
-		if j < 0 {
+	for _, dep := range deps {
+		if repo, _, ok := node.ParseDependency(dep); !ok || repo == "" {
 			continue
 		}
-		ref := kids[j].Filed
-		if ref == "" {
+		got, ok := l.readOther(ctx, n, dep, states)
+		switch {
+		case !ok || got == forge.StateOpen:
+			return true
+		case got == forge.StateGone || got == forge.StateMoved:
+			// Nothing says the work is done or dropped.
+			logr.Warnf("work pass: #%d waits on %s, which is %s", n.Number, dep, got)
 			return true
 		}
-		got, ok := states[ref]
-		if !ok {
-			got = l.readFiled(ctx, ref)
-			states[ref] = got
-		}
-		if got.err != nil {
-			logr.Errorf("work pass: #%d waits on %s, whose state can't be read: %v", n.Number, ref, got.err)
-			return true
-		}
-		if got.state != forge.StateCompleted {
-			return true
-		}
+		// Closed either way frees the leaf: the dependency is settled.
 	}
 	return false
 }
 
-// readFiled reads the state of the issue filed in another repo as ref.
+// readOther reads the state of the issue in another repo that ref names,
+// as owner/name#N, once per pass through states, and reports false, having
+// logged why, when it can't be read.
+func (l *Loop) readOther(ctx context.Context, n *node.Node, ref string, states map[string]filedState) (forge.IssueState, bool) {
+	got, ok := states[ref]
+	if !ok {
+		got = l.readFiled(ctx, ref)
+		states[ref] = got
+	}
+	if got.err != nil {
+		logr.Errorf("work pass: #%d waits on %s, whose state can't be read: %v", n.Number, ref, got.err)
+		return "", false
+	}
+	return got.state, true
+}
+
+// readFiled reads the state of the issue in another repo that ref names,
+// as owner/name#N.
 func (l *Loop) readFiled(ctx context.Context, ref string) filedState {
 	repo, number, ok := node.ParseFiled(ref)
 	switch {

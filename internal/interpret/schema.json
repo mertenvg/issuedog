@@ -40,6 +40,11 @@
         "approach": { "type": "string" },
         "paths": { "type": "array", "items": { "type": "string", "pattern": "^\\S+$" } },
         "pr_title": { "type": "string" },
+        "blocked_by": {
+          "description": "With build: the issues the work depends on beyond its siblings, each #N for this repo or owner/name#N for another.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "children": {
           "type": "array",
           "items": {
@@ -56,6 +61,11 @@
               },
               "paths": { "type": "array", "items": { "type": "string", "pattern": "^\\S+$" } },
               "after": { "type": "array", "items": { "type": "string" } },
+              "blocked_by": {
+                "description": "Only for a sub-issue in this repo: the issues it depends on beyond its siblings, each #N or owner/name#N.",
+                "type": "array",
+                "items": { "type": "string" }
+              },
               "repo": { "description": "Only for a sub-issue in another repo: that repo, as owner/name.", "type": "string" }
             }
           }

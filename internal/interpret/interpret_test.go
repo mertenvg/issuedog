@@ -43,6 +43,13 @@ func TestParse(t *testing.T) {
 	is.NoErr(t, err)
 	is.Equal(t, "acme/lib", d.Agreement.Children[0].Repo)
 
+	d, err = Parse(result(t, `{"decision":"build","agreement":{"outcome":"o","blocked_by":["#4","acme/lib#7"]}}`))
+	is.NoErr(t, err)
+	is.Equal(t, []string{"#4", "acme/lib#7"}, d.Agreement.BlockedBy)
+	d, err = Parse(result(t, `{"decision":"split","agreement":{"outcome":"o","children":[{"title":"t","outcome":"o","blocked_by":["#4"]}]}}`))
+	is.NoErr(t, err)
+	is.Equal(t, []string{"#4"}, d.Agreement.Children[0].BlockedBy)
+
 	for _, bad := range map[string]string{
 		"unknown decision":          `{"decision":"merge"}`,
 		"unknown field":             `{"decision":"none","extra":1}`,
@@ -89,7 +96,7 @@ func TestCheck(t *testing.T) {
 		{Decision: Split, Agreement: parent(node.Child{Title: "a", Repo: "acme/lib"}, node.Child{Title: "b", After: []string{"a"}})},
 	}
 	for _, d := range ok {
-		is.NoErr(t, d.Check(events), string(d.Decision))
+		is.NoErr(t, d.Check(events, "acme/app"), string(d.Decision))
 	}
 
 	noTitle, twoLine, withKids := leaf(), leaf(), leaf()
@@ -124,7 +131,7 @@ func TestCheck(t *testing.T) {
 		"which is listed later":           {Decision: Split, Agreement: parent(node.Child{Title: "a", After: []string{"b"}}, node.Child{Title: "b"})},
 	}
 	for want, d := range bad {
-		is.Err(t, d.Check(events), want)
+		is.Err(t, d.Check(events, "acme/app"), want)
 	}
 
 	// A sub-issue in another repo has a title, an outcome and a done-when
@@ -141,7 +148,48 @@ func TestCheck(t *testing.T) {
 	}
 	for want, c := range external {
 		d := Decision{Decision: Split, Agreement: parent(node.Child{Title: "a"}, c)}
-		is.Err(t, d.Check(events), want)
+		is.Err(t, d.Check(events, "acme/app"), want)
+	}
+}
+
+// A leaf's plan and a local sub-issue may name the issues they depend on,
+// each #N or owner/name#N; one in this repo is #N, and a revise or a
+// parent's own agreement names none.
+func TestCheckDependencies(t *testing.T) {
+	events := []string{"c1"}
+	withDeps := func(refs ...string) *node.Agreement {
+		a := leaf()
+		a.BlockedBy = refs
+		return a
+	}
+	ok := []Decision{
+		{Decision: Build, Agreement: withDeps("#4", "acme/lib#7")},
+		{Decision: Split, Agreement: parent(node.Child{Title: "a", BlockedBy: []string{"#4", "acme/lib#7"}})},
+	}
+	for _, d := range ok {
+		is.NoErr(t, d.Check(events, "acme/app"), string(d.Decision))
+	}
+	// With no own repo, that rule is skipped.
+	is.NoErr(t, Decision{Decision: Build, Agreement: withDeps("acme/app#4")}.Check(events, ""))
+
+	parentDeps := parent(node.Child{Title: "a"})
+	parentDeps.BlockedBy = []string{"#4"}
+	bad := map[string]Decision{
+		`"4", which isn't #N or owner/name#N`:           {Decision: Build, Agreement: withDeps("4")},
+		`"#0", which isn't #N or owner/name#N`:          {Decision: Build, Agreement: withDeps("#0")},
+		`"acme/lib", which isn't #N or owner/name#N`:    {Decision: Build, Agreement: withDeps("acme/lib")},
+		`"acme/lib#x", which isn't #N or owner/name#N`:  {Decision: Build, Agreement: withDeps("acme/lib#x")},
+		`"Acme/App#4", which is in this repo: write it`: {Decision: Build, Agreement: withDeps("Acme/App#4")},
+		`sub-issue "a": blocked_by names "acme/app#4", which is in this repo: write it as #4`: {
+			Decision: Split, Agreement: parent(node.Child{Title: "a", BlockedBy: []string{"acme/app#4"}})},
+		`sub-issue "a": blocked_by names "a#4"`: {Decision: Split, Agreement: parent(node.Child{Title: "a", BlockedBy: []string{"a#4"}})},
+		`"x" is in another repo, so it has no blocked_by`: {
+			Decision: Split, Agreement: parent(node.Child{Title: "x", Repo: "acme/lib", BlockedBy: []string{"#4"}})},
+		"a parent's dependencies go on its sub-issues": {Decision: Split, Agreement: parentDeps},
+		"a plan goes with split or build":              {Decision: Revise, Agreement: &node.Agreement{Outcome: "o", BlockedBy: []string{"#4"}}},
+	}
+	for want, d := range bad {
+		is.Err(t, d.Check(events, "acme/app"), want)
 	}
 }
 

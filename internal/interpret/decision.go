@@ -103,10 +103,12 @@ func Parse(raw []byte) (Decision, error) {
 var prTitleRE = regexp.MustCompile(`^(feat|fix|chore): \S.*$`)
 
 // Check reports what is wrong with d beyond the schema, for a turn whose new
-// events have the IDs in events: a field its kind needs and lacks, an event
-// it names that the turn didn't have, a plan that doesn't hold together.
+// events have the IDs in events, on a node of the repo own, as owner/name:
+// a field its kind needs and lacks, an event it names that the turn didn't
+// have, a plan that doesn't hold together. An empty own skips the one rule
+// that needs it: that a dependency in this repo is written #N.
 // A decision that fails is never acted on; the turn is run again.
-func (d Decision) Check(events []string) error {
+func (d Decision) Check(events []string, own string) error {
 	bad := func(format string, args ...any) error {
 		return fmt.Errorf("decision %s: %s", d.Decision, fmt.Sprintf(format, args...))
 	}
@@ -147,7 +149,7 @@ func (d Decision) Check(events []string) error {
 		}
 	case Revise:
 		a := d.Agreement
-		if len(a.Children) > 0 || a.PRTitle != "" {
+		if len(a.Children) > 0 || a.PRTitle != "" || len(a.BlockedBy) > 0 {
 			return bad("a plan goes with split or build")
 		}
 	case Build:
@@ -162,15 +164,33 @@ func (d Decision) Check(events []string) error {
 		case !prTitleRE.MatchString(a.PRTitle) || strings.ContainsAny(a.PRTitle, "\r\n"):
 			return bad("pr_title %q isn't feat:, fix: or chore: and a short sentence", a.PRTitle)
 		}
+		if err := checkDependencies(a.BlockedBy, own); err != nil {
+			return bad("%v", err)
+		}
 	case Split:
-		if err := checkChildren(d.Agreement); err != nil {
+		if err := checkChildren(d.Agreement, own); err != nil {
 			return bad("%v", err)
 		}
 	}
 	return nil
 }
 
-func checkChildren(a *node.Agreement) error {
+// checkDependencies checks a blocked_by list: each entry is #N or
+// owner/name#N, and one in the repo own is written #N.
+func checkDependencies(refs []string, own string) error {
+	for _, ref := range refs {
+		repo, n, ok := node.ParseDependency(ref)
+		switch {
+		case !ok:
+			return fmt.Errorf("blocked_by names %q, which isn't #N or owner/name#N", ref)
+		case own != "" && strings.EqualFold(repo, own):
+			return fmt.Errorf("blocked_by names %q, which is in this repo: write it as #%d", ref, n)
+		}
+	}
+	return nil
+}
+
+func checkChildren(a *node.Agreement, own string) error {
 	switch {
 	case len(a.Children) == 0:
 		return fmt.Errorf("no sub-issues")
@@ -178,6 +198,8 @@ func checkChildren(a *node.Agreement) error {
 		return fmt.Errorf("%d sub-issues, over the limit of %d", len(a.Children), MaxChildren)
 	case a.PRTitle != "":
 		return fmt.Errorf("a parent has no pull request")
+	case len(a.BlockedBy) > 0:
+		return fmt.Errorf("a parent's dependencies go on its sub-issues' blocked_by")
 	case len(a.DoneWhen) == 0:
 		return fmt.Errorf("no done-when items")
 	}
@@ -194,7 +216,12 @@ func checkChildren(a *node.Agreement) error {
 				return fmt.Errorf("sub-issue %q is in another repo, so it has no paths", t)
 			case len(c.After) > 0:
 				return fmt.Errorf("sub-issue %q is in another repo, so it comes after none of its siblings", t)
+			case len(c.BlockedBy) > 0:
+				return fmt.Errorf("sub-issue %q is in another repo, so it has no blocked_by", t)
 			}
+		}
+		if err := checkDependencies(c.BlockedBy, own); err != nil {
+			return fmt.Errorf("sub-issue %q: %w", t, err)
 		}
 		if _, dup := index[t]; dup {
 			return fmt.Errorf("two sub-issues are titled %q", t)

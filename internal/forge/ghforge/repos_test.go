@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mertenvg/issuedog/internal/forge"
+	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/is"
 )
@@ -188,4 +189,31 @@ func TestReposBlockBy(t *testing.T) {
 	err = r.BlockBy(ctx, other, "acme/app", filed)
 	is.True(t, err != nil, "a 500 fails")
 	is.False(t, errors.Is(err, forge.ErrBlockRefused), "a 500 isn't a refusal: %v", err)
+}
+
+// UnblockBy removes the link to the other repo's issue by the ID its
+// listing gives, through the daemon's client, and leaves the issue's other
+// blockers alone. One that is gone is no error and writes nothing, and so
+// is the same number in another repo.
+func TestReposUnblockBy(t *testing.T) {
+	ctx := context.Background()
+	gh, r := newRepos(t)
+	local := gh.AddIssue("olga", "Local", "")
+	keep := gh.AddIssue("olga", "Kept", "")
+	filed, err := r.File(ctx, "acme/app", "Filed", "x")
+	is.NoErr(t, err)
+	is.NoErr(t, r.BlockBy(ctx, local, "acme/app", filed))
+	gh.SetBlockedBy(local, keep)
+
+	writes := len(gh.Writes())
+	is.NoErr(t, r.UnblockBy(ctx, local, "acme/lib", filed), "not a blocker of that repo")
+	is.Equal(t, writes, len(gh.Writes()))
+	is.NoErr(t, r.UnblockBy(ctx, local, "Acme/App", filed))
+	blockers, err := r.Client.Blockers(ctx, "acme", "app", local)
+	is.NoErr(t, err)
+	is.Equal(t, []github.Blocker{{Number: keep}}, blockers)
+	writes = len(gh.Writes())
+	is.NoErr(t, r.UnblockBy(ctx, local, "acme/app", filed), "a link that is gone is no error")
+	is.Equal(t, writes, len(gh.Writes()), "and writes nothing")
+	is.Err(t, r.UnblockBy(ctx, local, "acme", filed), "not owner/name")
 }

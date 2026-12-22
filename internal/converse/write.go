@@ -14,15 +14,24 @@ import (
 	"github.com/mertenvg/issuedog/internal/node"
 )
 
-// write carries a change out: the sub-issues first, then the one comment,
+// write carries a change out: the links of dropped dependencies removed,
+// the sub-issues or a leaf's dependencies linked, then the one comment,
 // the assignees, the kind and drop labels, the summary, the other labels,
 // and last a close. The summary is
 // edited after everything it records, so a crash before it leaves the
 // events new and the turn is taken again (docs/turns.md, A turn).
 func (p *pass) write(ctx context.Context, n *node.Node, c *change) error {
 	rec := &c.sum.Record
+	if err := p.unlinks(ctx, c); err != nil {
+		return err
+	}
 	if c.split {
 		if err := p.split(ctx, n, c); err != nil {
+			return err
+		}
+	}
+	if c.link {
+		if err := p.links(ctx, n, c); err != nil {
 			return err
 		}
 	}
@@ -261,13 +270,18 @@ func (p *pass) split(ctx context.Context, n *node.Node, c *change) error {
 		number[title] = ch.Number
 		for _, dep := range ch.After {
 			if ref, ok := filed[strings.TrimSpace(dep)]; ok {
-				if err := p.blockByFiled(ctx, n, ch.Number, ref); err != nil {
+				if err := p.blockBy(ctx, n, ch.Number, ref); err != nil {
 					return fmt.Errorf("link sub-issue %q: %w", title, err)
 				}
 				continue
 			}
 			if err := p.Forge.Block(ctx, ch.Number, number[strings.TrimSpace(dep)]); err != nil {
 				return fmt.Errorf("link sub-issue %q: %w", title, err)
+			}
+		}
+		for _, ref := range ch.BlockedBy {
+			if err := p.blockBy(ctx, n, ch.Number, ref); err != nil {
+				return fmt.Errorf("link sub-issue %q to its dependency %s: %w", title, ref, err)
 			}
 		}
 	}
@@ -329,14 +343,20 @@ func (p *pass) file(ctx context.Context, ch *node.Child) error {
 	return nil
 }
 
-// blockByFiled makes the sub-issue number blocked by the issue filed in
-// another repo as ref. GitHub may refuse a link between two repos, and a
-// refusal is logged, not failed: the link only shows the order, which the
-// plan says too.
-func (p *pass) blockByFiled(ctx context.Context, n *node.Node, number int, ref string) error {
-	repo, by, ok := node.ParseFiled(ref)
-	if !ok {
-		return fmt.Errorf("%q isn't owner/name#N", ref)
+// blockBy makes the issue number blocked by the issue ref names: #N of this
+// repo, or owner/name#N of another, as a filed issue or a dependency. GitHub
+// may refuse a link between two repos, and a refusal is logged, not failed:
+// the link only shows the order, which the plan says too, and the work
+// loop reads the other issue itself (docs/work.md, Which leaf is next).
+func (p *pass) blockBy(ctx context.Context, n *node.Node, number int, ref string) error {
+	repo, by, ok := node.ParseDependency(ref)
+	switch {
+	case !ok:
+		return fmt.Errorf("%q isn't #N or owner/name#N", ref)
+	case repo == "":
+		return p.Forge.Block(ctx, number, by)
+	case p.Others == nil:
+		return fmt.Errorf("link %s: the loop can't reach another repo", ref)
 	}
 	err := p.Others.BlockBy(ctx, number, repo, by)
 	if errors.Is(err, forge.ErrBlockRefused) {
@@ -344,6 +364,41 @@ func (p *pass) blockByFiled(ctx context.Context, n *node.Node, number int, ref s
 		return nil
 	}
 	return err
+}
+
+// links makes the leaf blocked by each issue its plan depends on, once
+// its plan is taken. A link that exists already is no error, so a write
+// that stopped halfway is finished, not repeated.
+func (p *pass) links(ctx context.Context, n *node.Node, c *change) error {
+	for _, ref := range c.sum.Agreement.BlockedBy {
+		if err := p.blockBy(ctx, n, n.Number, ref); err != nil {
+			return fmt.Errorf("link the dependency %s: %w", ref, err)
+		}
+	}
+	return nil
+}
+
+// unlinks removes the links for the dependencies the new revision no
+// longer names. A link that is gone already is no error.
+func (p *pass) unlinks(ctx context.Context, c *change) error {
+	for _, d := range c.unlink {
+		repo, by, ok := node.ParseDependency(d.ref)
+		var err error
+		switch {
+		case !ok:
+			continue // never linked
+		case repo == "":
+			err = p.Forge.Unblock(ctx, d.number, by)
+		case p.Others == nil:
+			err = errors.New("the loop can't reach another repo")
+		default:
+			err = p.Others.UnblockBy(ctx, d.number, repo, by)
+		}
+		if err != nil {
+			return fmt.Errorf("unlink #%d from the dropped dependency %s: %w", d.number, d.ref, err)
+		}
+	}
+	return nil
 }
 
 // childBody is the body of a sub-issue the daemon opens: what the parent's
