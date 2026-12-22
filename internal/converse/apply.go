@@ -2,8 +2,10 @@ package converse
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/mertenvg/issuedog/internal/authority"
@@ -154,7 +156,11 @@ func (p *pass) propose(ctx context.Context, j *job, c *change, t interpret.Turn,
 	if rec.Waiting && d.Decision != interpret.Revise {
 		return fmt.Errorf("decision %s: the node waits for adoption, so it can't be planned", d.Decision)
 	}
-	refusal, err := p.refuse(ctx, j.n, d.Agreement.Children)
+	old := c.sum.Agreement
+	a := *d.Agreement
+	a.Questions = d.Questions
+	a.Children = carry(old.Children, a.Children)
+	refusal, err := p.refuse(ctx, j.n, a)
 	if err != nil {
 		return err
 	}
@@ -166,12 +172,10 @@ func (p *pass) propose(ctx context.Context, j *job, c *change, t interpret.Turn,
 	}
 	// A sub-issue in another repo is filed there in the words of the plan,
 	// so a person always reads them first (docs/turns.md, What a revision
-	// needs).
+	// needs). A dependency in another repo files nothing there, so it
+	// needs no one.
 	external := slices.ContainsFunc(d.Agreement.Children, func(ch node.Child) bool { return ch.Repo != "" })
-	old := c.sum.Agreement
-	a := *d.Agreement
-	a.Questions = d.Questions
-	a.Children = carry(old.Children, a.Children)
+	c.unlink = p.dropped(j.n, old, a)
 	approved, by := rec.IsApproved(), rec.By
 	before := *rec
 	c.sum = c.sum.Revise(a, node.At(p.Forge.Now()))
@@ -230,44 +234,181 @@ func (p *pass) propose(ctx context.Context, j *job, c *change, t interpret.Turn,
 }
 
 // refuse checks the sub-issues of a plan that are to be filed in other
-// repos, and returns what to say on the thread for the first one that may
+// repos, and the dependencies in other repos of the plan and of its local
+// sub-issues, and returns what to say on the thread for the first that may
 // not be, or empty when each may: its repo must be another than this one,
 // than the one the node was filed from, listed in the config's repos, and
 // one the App is installed on (docs/planning.md, A sub-issue in another
-// repo).
-func (p *pass) refuse(ctx context.Context, n *node.Node, children []node.Child) (string, error) {
-	from, _ := n.FiledFrom()
-	for _, ch := range children {
+// repo, and Dependencies beyond the siblings). A dependency that names the
+// issue it is on is refused too: GitHub won't link an issue to itself.
+func (p *pass) refuse(ctx context.Context, n *node.Node, a node.Agreement) (string, error) {
+	const tail = " The agreement stays as it was. Change the plan, or the config, and tell me to try again."
+	for _, ch := range a.Children {
 		if ch.Repo == "" {
 			continue
 		}
-		var why string
-		switch {
-		case strings.EqualFold(ch.Repo, p.Own):
-			why = "which is this repo: a sub-issue here goes without a repo"
-		case strings.EqualFold(ch.Repo, from):
-			why = "which this issue was filed from: I don't file an issue back in the repo it came from"
-		case !slices.ContainsFunc(p.Repos, func(r string) bool { return strings.EqualFold(r, ch.Repo) }):
-			why = "which the config's `repos` doesn't list: I only file in the repos it lists"
-		default:
-			if p.Others == nil || p.Own == "" {
-				return "", fmt.Errorf("decision split: sub-issue %q is in %s, and the loop can't reach another repo", ch.Title, ch.Repo)
+		why, err := p.barred(ctx, n, ch.Repo, false)
+		if err != nil {
+			return "", fmt.Errorf("decision split: sub-issue %q is in %s: %w", ch.Title, ch.Repo, err)
+		}
+		if why != "" {
+			return github.Escape(fmt.Sprintf("I haven't taken this plan. Its sub-issue “%s” is to be filed in `%s`, %s.",
+				strings.TrimSpace(ch.Title), ch.Repo, why) + tail), nil
+		}
+	}
+
+	// of says which issue a dependency list is on, after the dependency's
+	// name in the refusal: "" for the node itself.
+	type deps struct {
+		number int
+		of     string
+		refs   []string
+	}
+	all := []deps{{n.Number, "", a.BlockedBy}}
+	for _, ch := range a.Children {
+		if ch.Repo == "" {
+			all = append(all, deps{ch.Number, " of its sub-issue “" + strings.TrimSpace(ch.Title) + "”", ch.BlockedBy})
+		}
+	}
+	for _, d := range all {
+		for _, ref := range d.refs {
+			repo, number, ok := node.ParseDependency(ref)
+			if !ok {
+				continue // Check let none through
 			}
-			ok, err := p.Others.Installed(ctx, ch.Repo)
-			if err != nil {
-				return "", fmt.Errorf("is the App installed on %s: %w", ch.Repo, err)
+			name := "Its dependency `" + ref + "`"
+			if d.of != "" {
+				name = "The dependency `" + ref + "`" + d.of
 			}
-			if ok {
+			if repo == "" {
+				if d.number != 0 && number == d.number {
+					return github.Escape("I haven't taken this plan. " + name + " is the issue it is on, which can't block itself." + tail), nil
+				}
 				continue
 			}
-			why = "where the App isn't installed: I can't file an issue there"
+			why, err := p.barred(ctx, n, repo, true)
+			if err != nil {
+				return "", fmt.Errorf("decision: dependency %s: %w", ref, err)
+			}
+			if why != "" {
+				return github.Escape(fmt.Sprintf("I haven't taken this plan. %s is in `%s`, %s.", name, repo, why) + tail), nil
+			}
 		}
-		return github.Escape(fmt.Sprintf(
-			"I haven't taken this plan. Its sub-issue “%s” is to be filed in `%s`, %s. "+
-				"The agreement stays as it was. Change the plan, or the config, and tell me to try again.",
-			strings.TrimSpace(ch.Title), ch.Repo, why)), nil
 	}
 	return "", nil
+}
+
+// barred says why the plan may not reach repo, for a sub-issue filed there
+// or, with dep, for a dependency there, or is empty when it may. An error
+// means the loop can't tell.
+func (p *pass) barred(ctx context.Context, n *node.Node, repo string, dep bool) (string, error) {
+	from, _ := n.FiledFrom()
+	pick := func(file, link string) string {
+		if dep {
+			return link
+		}
+		return file
+	}
+	switch {
+	case strings.EqualFold(repo, p.Own):
+		return pick("which is this repo: a sub-issue here goes without a repo",
+			"which is this repo: a dependency here is written #N"), nil
+	case strings.EqualFold(repo, from):
+		return pick("which this issue was filed from: I don't file an issue back in the repo it came from",
+			"which this issue was filed from: I don't link an issue back to the repo it came from"), nil
+	case !slices.ContainsFunc(p.Repos, func(r string) bool { return strings.EqualFold(r, repo) }):
+		return pick("which the config's `repos` doesn't list: I only file in the repos it lists",
+			"which the config's `repos` doesn't list: I only reach the repos it lists"), nil
+	}
+	if p.Others == nil || p.Own == "" {
+		return "", errors.New("the loop can't reach another repo")
+	}
+	ok, err := p.Others.Installed(ctx, repo)
+	if err != nil {
+		return "", fmt.Errorf("is the App installed on %s: %w", repo, err)
+	}
+	if ok {
+		return "", nil
+	}
+	return pick("where the App isn't installed: I can't file an issue there",
+		"where the App isn't installed: I can't read the issue there"), nil
+}
+
+// dependency is an issue another blocks, by its number, and the issue it
+// is blocked by, as a BlockedBy list names it.
+type dependency struct {
+	number int
+	ref    string
+}
+
+// dropped are the dependencies old names that a, the agreement that
+// replaces it, no longer names: the node's own, and each existing local
+// sub-issue's, matched by number. One that is still linked for another
+// reason stays: named by the node's entry in its parent's plan, by the
+// sub-issue's own plan, or as a sibling the sub-issue comes after
+// (docs/planning.md, Dependencies beyond the siblings).
+func (p *pass) dropped(n *node.Node, old, a node.Agreement) []dependency {
+	var out []dependency
+	gone := func(number int, was []string, keep ...[]string) {
+		kept := map[string]bool{}
+		for _, refs := range keep {
+			for _, ref := range refs {
+				kept[depKey(ref)] = true
+			}
+		}
+		for _, ref := range was {
+			if !kept[depKey(ref)] {
+				kept[depKey(ref)] = true
+				out = append(out, dependency{number, ref})
+			}
+		}
+	}
+	var inParent []string
+	if parent, ok := p.nodes[n.Parent]; ok && !parent.IsNew() {
+		for _, ch := range parent.Summary.Agreement.Children {
+			if ch.Number == n.Number && ch.Repo == "" {
+				inParent = ch.BlockedBy
+			}
+		}
+	}
+	gone(n.Number, old.BlockedBy, a.BlockedBy, inParent)
+
+	for _, was := range old.Children {
+		if was.Number == 0 || was.Repo != "" || len(was.BlockedBy) == 0 {
+			continue
+		}
+		i := slices.IndexFunc(a.Children, func(ch node.Child) bool { return ch.Number == was.Number && ch.Repo == "" })
+		if i < 0 {
+			continue // dropped from the plan, so closed
+		}
+		now := a.Children[i]
+		var siblings, own []string
+		for _, dep := range now.After {
+			for _, s := range a.Children {
+				switch {
+				case strings.TrimSpace(s.Title) != strings.TrimSpace(dep):
+				case s.Repo != "" && s.Filed != "":
+					siblings = append(siblings, s.Filed)
+				case s.Repo == "" && s.Number != 0:
+					siblings = append(siblings, "#"+strconv.Itoa(s.Number))
+				}
+			}
+		}
+		if child, ok := p.nodes[was.Number]; ok && !child.IsNew() {
+			own = child.Summary.Agreement.BlockedBy
+		}
+		gone(was.Number, was.BlockedBy, now.BlockedBy, siblings, own)
+	}
+	return out
+}
+
+// depKey is a dependency as two names of the same issue compare.
+func depKey(ref string) string {
+	repo, number, ok := node.ParseDependency(ref)
+	if !ok {
+		return ref
+	}
+	return strings.ToLower(repo) + "#" + strconv.Itoa(number)
 }
 
 // unlistedRevision is the note on a new revision of a leaf that stalled as

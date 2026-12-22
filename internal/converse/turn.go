@@ -28,6 +28,12 @@ type change struct {
 	askees []string
 	// split is set when the node's sub-issues are to be created.
 	split bool
+	// link is set when a leaf's plan is taken: the issues it depends on
+	// are made its blockers.
+	link bool
+	// unlink are the dependencies a new revision no longer names, whose
+	// links are removed.
+	unlink []dependency
 	// dropped are the open sub-issues an approved plan no longer lists.
 	dropped []int
 	// close closes the node: done says as completed.
@@ -227,12 +233,15 @@ func (p *pass) approve(c *change, by string) {
 	}
 }
 
-// advance moves a planned node whose plan may go ahead to Build.
+// advance moves a planned node whose plan may go ahead to Build: a parent
+// to its split, a leaf to the links to the issues it depends on.
 func (p *pass) advance(c *change) {
 	r := &c.sum.Record
 	r.Step, r.Attempt = node.Build, 0
 	if r.Kind == node.Parent {
 		c.split = true
+	} else {
+		c.link = true
 	}
 }
 
@@ -262,7 +271,7 @@ func (p *pass) ask(ctx context.Context, j *job, c *change, rest []interpret.Said
 	if err != nil {
 		return interpret.Decision{}, t, err
 	}
-	if err := d.Check(t.EventIDs()); err != nil {
+	if err := d.Check(t.EventIDs(), p.Own); err != nil {
 		return interpret.Decision{}, t, err
 	}
 	return d, t, nil

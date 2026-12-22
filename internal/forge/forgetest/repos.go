@@ -238,3 +238,18 @@ func (r *Repos) BlockBy(_ context.Context, number int, repo string, by int) erro
 	o.links[number] = append(o.links[number], by)
 	return nil
 }
+
+func (r *Repos) UnblockBy(_ context.Context, number int, repo string, by int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o := r.of(repo)
+	i := slices.Index(o.links[number], by)
+	if i < 0 {
+		return nil
+	}
+	if err := r.write("unblock #%d by %s#%d", number, repo, by); err != nil {
+		return err
+	}
+	o.links[number] = slices.Delete(o.links[number], i, i+1)
+	return nil
+}

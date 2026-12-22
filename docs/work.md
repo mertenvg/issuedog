@@ -11,11 +11,16 @@ A leaf is ready when all of these hold:
 - its current revision is approved, or covered by the approval of a parent whose plan lists it;
 - every issue it is blocked by is closed;
 - every sub-issue in another repo that its parent's plan puts it after has a filed issue closed as completed;
+- every issue in another repo that its plan, or its entry in its parent's plan, names in `blocked_by` is closed, as completed or not planned;
 - no human is assigned to it;
 - it isn't stopped.
 
-The loop reads the state of each such filed issue through the other repo's API, once per pass.
+The loop reads the state of each such filed issue and each such dependency through the other repo's API, once per pass.
 One not filed yet holds the leaf, and so does one whose state can't be read, which is logged and doesn't fail the pass.
+A dependency that is gone or was moved holds the leaf too, and is logged as a warning, since nothing says its work is done.
+So a leaf waits on a dependency in another repo even when GitHub refused its link.
+A dependency in this repo holds the leaf through its blocked-by link, as any blocker does.
+A leaf held so counts among the blocked leaves on the idle line.
 
 Among the ready leaves, the loop takes an urgent one first, then the one that became ready first.
 

@@ -392,10 +392,35 @@ func (f *Fake) Block(_ context.Context, number, by int) error {
 	if slices.Contains(is.BlockedBy, by) {
 		return nil
 	}
+	// GitHub can't link an issue that doesn't exist, nor one to itself.
+	if _, err := f.get(by); err != nil {
+		return fmt.Errorf("make #%d blocked by #%d: %w", number, by, err)
+	}
+	if by == number {
+		return fmt.Errorf("make #%d blocked by itself", number)
+	}
 	if err := f.write("block #%d by #%d", number, by); err != nil {
 		return err
 	}
 	is.BlockedBy = append(is.BlockedBy, by)
+	return nil
+}
+
+func (f *Fake) Unblock(_ context.Context, number, by int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	is, err := f.get(number)
+	if err != nil {
+		return err
+	}
+	i := slices.Index(is.BlockedBy, by)
+	if i < 0 {
+		return nil
+	}
+	if err := f.write("unblock #%d by #%d", number, by); err != nil {
+		return err
+	}
+	is.BlockedBy = slices.Delete(is.BlockedBy, i, i+1)
 	return nil
 }
 
