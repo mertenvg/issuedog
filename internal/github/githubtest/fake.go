@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -44,7 +45,9 @@ var Start = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 // included, are made by the App, "<slug>[bot]" of type Bot. A GET whose
 // answer hasn't changed gets a 304, which, unlike any other answer, costs
 // no rate limit (RateRemaining). Every write (any method but GET, and a
-// GraphQL mutation) is logged, and FailWrite can fail one.
+// GraphQL mutation) is logged, and FailWrite can fail one. Each installation
+// token it mints is its own, kept with the repositories its request named
+// (Mints), and DELETE /installation/token revokes one (revokeToken).
 //
 // To add an endpoint, write a handler and register it in New with handle, or
 // with serve for a POST that only reads, as GraphQL does.
@@ -96,6 +99,7 @@ type Fake struct {
 	perms      map[string]string
 	labels     []*gogithub.Label
 	requests   []Request
+	mints      []Mint               // the installation tokens minted, oldest first (mintToken)
 	beforeReq  func(Request) func() // see BeforeRequest
 	answerOnce func(Request) int    // see AnswerOnce
 
@@ -182,7 +186,8 @@ type handler func(c *call) (int, any)
 func New(t testing.TB, repo, slug string) *Fake {
 	t.Helper()
 	f := &Fake{repo: repo, slug: slug, t: t, mux: http.NewServeMux(), now: Start, lastID: 1000, historyCap: 100, rateUsed: map[string]int{}}
-	f.mux.HandleFunc("POST /app/installations/{id}/access_tokens", mintToken)
+	f.mux.HandleFunc("POST /app/installations/{id}/access_tokens", f.mintToken)
+	f.mux.HandleFunc("DELETE /installation/token", f.revokeToken)
 	f.handle("GET /issues/{n}", f.getIssue)
 	f.handle("GET /issues/{n}/parent", f.getParent)
 	f.handle("GET /issues/{n}/sub_issues", f.subIssues)
@@ -611,13 +616,48 @@ func (c *call) decode(v any) (int, any) {
 	return 0, nil
 }
 
-func mintToken(w http.ResponseWriter, r *http.Request) {
+// mintToken serves POST /app/installations/{id}/access_tokens, which needs
+// the App's JWT. Each mint answers a token of its own, fake-token-1,
+// fake-token-2 and so on, and is kept with its installation ID and the
+// repositories its body names, if any (Mints).
+func (f *Fake) mintToken(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		send(w, http.StatusUnauthorized, message("missing app JWT"))
 		return
 	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		send(w, http.StatusNotFound, message("Not Found"))
+		return
+	}
+	var body struct {
+		Repositories []string `json:"repositories"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		send(w, http.StatusUnprocessableEntity, message(err.Error()))
+		return
+	}
+	f.mu.Lock()
+	token := fmt.Sprintf("fake-token-%d", len(f.mints)+1)
+	f.mints = append(f.mints, Mint{InstallationID: id, Repositories: body.Repositories, Token: token})
+	f.mu.Unlock()
 	// ghinstallation checks the expiry against the real clock.
-	send(w, http.StatusCreated, map[string]string{"token": "fake-token", "expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
+	send(w, http.StatusCreated, map[string]string{"token": token, "expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
+}
+
+// revokeToken serves DELETE /installation/token, which takes the
+// installation token itself as Authorization: a 204 for a token the fake
+// minted, a 401 for any other.
+func (f *Fake) revokeToken(w http.ResponseWriter, r *http.Request) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "token ")
+	f.mu.Lock()
+	minted := ok && slices.ContainsFunc(f.mints, func(m Mint) bool { return m.Token == token })
+	f.mu.Unlock()
+	if !minted {
+		send(w, http.StatusUnauthorized, message("Bad credentials"))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // tick moves the clock on and returns the new time.

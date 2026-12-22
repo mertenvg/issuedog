@@ -52,7 +52,7 @@ func TestFakeRateLimitHeaders(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", "token fake-token")
+		req.Header.Set("Authorization", "token fake-token-1")
 		if s.conditional {
 			req.Header.Set("If-None-Match", etag)
 		}
