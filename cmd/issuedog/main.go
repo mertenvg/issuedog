@@ -29,6 +29,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/egress"
 	"github.com/mertenvg/issuedog/internal/firewall"
 	"github.com/mertenvg/issuedog/internal/github"
+	"github.com/mertenvg/issuedog/internal/hub"
 	"github.com/mertenvg/issuedog/internal/repo"
 	"github.com/mertenvg/issuedog/internal/workspace"
 )
@@ -151,17 +152,29 @@ func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 		logr.Errorf("reading the settings: %v", err)
 		return 1
 	}
-	// A missing or loose key stops startup before the firewall.
-	keyPath := appkey.DefaultPath(stateDir)
-	key, err := appkey.Load(keyPath)
-	if err != nil {
-		logr.Errorf("loading the App key: %v", err)
-		return 1
+	// A missing or loose key or worker token stops startup before the
+	// firewall. A hub-connected daemon never reads the key.
+	var key []byte
+	var src *hub.Source
+	if url := hubURL(environ); url != "" {
+		token, from, err := workerToken(environ)
+		if err != nil {
+			logr.Errorf("loading the hub's worker token: %v", err)
+			return 1
+		}
+		src = hub.NewSource(url, token, hubTransport)
+		logr.Infof("running against the hub at %s, with the worker token from %s", url, from)
+	} else {
+		keyPath := appkey.DefaultPath(stateDir)
+		if key, err = appkey.Load(keyPath); err != nil {
+			logr.Errorf("loading the App key: %v", err)
+			return 1
+		}
+		logr.Infof("loaded the App key from %s", keyPath)
 	}
-	logr.Infof("loaded the App key from %s", keyPath)
 	ctx, stop := notifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	d, err := startDaemon(ctx, set, key, cred, mode{shadow: *shadowRun, issues: issues, configBranch: *configBranch})
+	d, err := startDaemon(ctx, set, key, src, cred, mode{shadow: *shadowRun, issues: issues, configBranch: *configBranch})
 	if err != nil && ctx.Err() != nil {
 		logr.Infof("stopping on a signal during startup: %v", err)
 		return 0
@@ -189,19 +202,26 @@ func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 			logr.Errorf("stopping the service relays: %v", err)
 		}
 	}()
-	d.run(ctx)
+	// A worker token the hub refuses, as one revoked, stops both loops.
+	if err := d.run(ctx); err != nil {
+		logr.Errorf("stopping: %v", err)
+		return 1
+	}
 	logr.Info("stopping on a signal")
 	return 0
 }
 
-// settings are the daemon's own, from the environment.
+// settings are the daemon's own, from the environment. A hub-connected
+// daemon's appID and installationID are zero: it takes the installation
+// from the hub.
 type settings struct {
 	owner, name           string
 	appID, installationID int64
 }
 
-// readSettings reads ISSUEDOG_REPO (owner/name), ISSUEDOG_APP_ID and
-// ISSUEDOG_INSTALLATION_ID from environ.
+// readSettings reads ISSUEDOG_REPO (owner/name) from environ and, unless
+// ISSUEDOG_HUB_URL is set, ISSUEDOG_APP_ID and ISSUEDOG_INSTALLATION_ID.
+// With ISSUEDOG_HUB_URL set, either of those is an error.
 func readSettings(environ []string) (settings, error) {
 	env := envMap(environ)
 	var set settings
@@ -210,10 +230,19 @@ func readSettings(environ []string) (settings, error) {
 	if !ok || set.owner == "" || set.name == "" || strings.Contains(set.name, "/") {
 		return settings{}, fmt.Errorf("ISSUEDOG_REPO is %q, not owner/name", env["ISSUEDOG_REPO"])
 	}
-	for _, id := range []struct {
+	ids := []struct {
 		name string
 		to   *int64
-	}{{"ISSUEDOG_APP_ID", &set.appID}, {"ISSUEDOG_INSTALLATION_ID", &set.installationID}} {
+	}{{"ISSUEDOG_APP_ID", &set.appID}, {"ISSUEDOG_INSTALLATION_ID", &set.installationID}}
+	if hubURL(environ) != "" {
+		for _, id := range ids {
+			if env[id.name] != "" {
+				return settings{}, fmt.Errorf("ISSUEDOG_HUB_URL is set with %s; a hub-connected daemon takes no key settings", id.name)
+			}
+		}
+		return set, nil
+	}
+	for _, id := range ids {
 		n, err := strconv.ParseInt(env[id.name], 10, 64)
 		if err != nil || n <= 0 {
 			return settings{}, fmt.Errorf("%s is %q, not a positive number", id.name, env[id.name])
@@ -221,6 +250,31 @@ func readSettings(environ []string) (settings, error) {
 		*id.to = n
 	}
 	return set, nil
+}
+
+// hubURL is ISSUEDOG_HUB_URL from environ: the hub a hub-connected daemon
+// takes its installation tokens from, or "" for a daemon on the App's key.
+func hubURL(environ []string) string {
+	return envMap(environ)["ISSUEDOG_HUB_URL"]
+}
+
+// workerToken is the hub's worker token: ISSUEDOG_HUB_TOKEN when it is set,
+// else the one in hub-token in the state directory, which LoadHubToken
+// checks as Load checks the key. It returns where it took the token from,
+// for the log.
+func workerToken(environ []string) (token, from string, err error) {
+	if token := strings.TrimSpace(envMap(environ)["ISSUEDOG_HUB_TOKEN"]); token != "" {
+		return token, "ISSUEDOG_HUB_TOKEN", nil
+	}
+	path := appkey.HubTokenPath(stateDir)
+	token, err = appkey.LoadHubToken(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", "", fmt.Errorf("ISSUEDOG_HUB_TOKEN is unset and there is no %s at %s", appkey.HubTokenName, path)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return token, path, nil
 }
 
 // readPaths replaces the work, state and run directories, the agent user
@@ -321,9 +375,12 @@ const usage = `usage:
   issuedog -shadow [-issues 12,15] [-config-branch name]
                                       log what the daemon would do; write nothing
   issuedog key import [-path file] < app-key.pem
-  issuedog key check [-path file]     the file defaults to ` + appkey.DefaultName + ` in the state directory`
+  issuedog key check [-path file]     the file defaults to ` + appkey.DefaultName + ` in the state directory
+  issuedog hub import [-path file] < worker-token
+                                      the file defaults to ` + appkey.HubTokenName + ` in the state directory`
 
-// command runs "key import" (store the App key from stdin) or "key check".
+// command runs "key import" (store the App key from stdin), "key check" or
+// "hub import" (store the hub's worker token from stdin).
 // The unlisted "egress" serves the firewall and proxy, the unlisted
 // "as-agent" runs one command as agent, and the unlisted "handoff" hands a
 // checkout's commits to a bare repo, all for sandbox/test.sh.
@@ -338,13 +395,20 @@ func command(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 	if len(args) > 0 && args[0] == "handoff" {
 		return runHandoff(args[1:], environ)
 	}
-	if len(args) < 2 || args[0] != "key" || (args[1] != "import" && args[1] != "check") {
+	keyCommand := len(args) >= 2 && args[0] == "key" && (args[1] == "import" || args[1] == "check")
+	hubCommand := len(args) >= 2 && args[0] == "hub" && args[1] == "import"
+	if !keyCommand && !hubCommand {
 		logr.Error(usage)
 		return 2
 	}
-	fs := flag.NewFlagSet("issuedog key "+args[1], flag.ContinueOnError)
+	fs := flag.NewFlagSet("issuedog "+args[0]+" "+args[1], flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // usage goes through logr
-	path := fs.String("path", appkey.DefaultPath(stateDir), "the key file")
+	var path *string
+	if hubCommand {
+		path = fs.String("path", appkey.HubTokenPath(stateDir), "the worker token's file")
+	} else {
+		path = fs.String("path", appkey.DefaultPath(stateDir), "the key file")
+	}
 	err := fs.Parse(args[2:])
 	if errors.Is(err, flag.ErrHelp) {
 		return printOut(stdout, usage+"\n")
@@ -353,10 +417,18 @@ func command(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 		err = fmt.Errorf("unexpected arguments %q", fs.Args())
 	}
 	if err != nil {
-		logr.Errorf("issuedog key %s: %v\n%s", args[1], err, usage)
+		logr.Errorf("issuedog %s %s: %v\n%s", args[0], args[1], err, usage)
 		return 2
 	}
 	logStart(environ)
+	if hubCommand {
+		if err := appkey.ImportHubToken(*path, stdin); err != nil {
+			logr.Errorf("importing the hub's worker token: %v", err)
+			return 1
+		}
+		logr.Infof("imported the hub's worker token to %s", *path)
+		return 0
+	}
 	if args[1] == "import" {
 		if err := appkey.Import(*path, stdin); err != nil {
 			logr.Errorf("importing the App key: %v", err)
@@ -383,14 +455,14 @@ const proxyPort = 3128
 // Tests replace them.
 var (
 	workDir   = "/work"
-	stateDir  = "/state"        // the App key, the lease and run results
+	stateDir  = "/state"        // the App key or the hub's worker token, the lease and run results
 	runDir    = "/run/issuedog" // each run's context files
 	agentUser = "agent"
 	agentHome = "/home/agent"
 )
 
-// The startup steps that need privileges or a fixed port, where GitHub and
-// the clone are, and how signals stop the daemon. Tests replace them.
+// The startup steps that need privileges or a fixed port, where GitHub, the
+// clone and the hub are, and how signals stop the daemon. Tests replace them.
 var (
 	applyFirewall = firewall.Apply
 	listenProxy   = egress.Listen
@@ -398,6 +470,7 @@ var (
 	gitRemote     = func(owner, name string) string { return "https://github.com/" + owner + "/" + name + ".git" }
 	claudePath    = "claude"
 	notifyContext = signal.NotifyContext
+	hubTransport  http.RoundTripper // nil: http.DefaultTransport
 )
 
 // startEgress applies the agent firewall, then serves the egress proxy,
