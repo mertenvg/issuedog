@@ -281,12 +281,18 @@ func (l *Loop) heldByOthers(ctx context.Context, n *node.Node, nodes map[int]*no
 
 // readOther reads the state of the issue in another repo that ref names,
 // as owner/name#N, once per pass through states, and reports false, having
-// logged why, when it can't be read.
+// logged why, when it can't be read. States is keyed on the lower-cased repo
+// and the number, as GitHub matches repo names, so two spellings of one issue
+// share a read; a ref that doesn't parse keeps its spelling.
 func (l *Loop) readOther(ctx context.Context, n *node.Node, ref string, states map[string]filedState) (forge.IssueState, bool) {
-	got, ok := states[ref]
+	key := ref
+	if repo, number, ok := node.ParseFiled(ref); ok {
+		key = node.FiledRef(strings.ToLower(repo), number)
+	}
+	got, ok := states[key]
 	if !ok {
 		got = l.readFiled(ctx, ref)
-		states[ref] = got
+		states[key] = got
 	}
 	if got.err != nil {
 		logr.Errorf("work pass: #%d waits on %s, whose state can't be read: %v", n.Number, ref, got.err)

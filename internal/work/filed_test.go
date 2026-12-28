@@ -136,6 +136,24 @@ func TestALeafWaitsWhileAnIssueInAnotherRepoItDependsOnIsOpen(t *testing.T) {
 	is.Equal(t, node.Review, w.rec(second).Step)
 }
 
+func TestTwoSpellingsOfADependencyAreReadOnceInAPass(t *testing.T) {
+	w := newWorld(t)
+	repos := &countedRepos{Repos: forgetest.NewRepos(slug)}
+	repos.Install("acme/lib")
+	w.loop.Others = repos
+	dep := repos.Add("acme/lib", "lena", "The hook", "")
+	first := w.leaf("Call the hook", 0, nil)
+	w.dependsOn(first, node.FiledRef("Acme/Lib", dep))
+	second := w.leaf("Document the call", 0, nil)
+	w.dependsOn(second, node.FiledRef("acme/lib", dep))
+
+	is.False(t, w.pass(), "an open dependency holds both")
+	is.Equal(t, 1, repos.reads, "the issue is read once in a pass, however it is spelled")
+	is.False(t, w.pass())
+	is.Equal(t, 2, repos.reads, "and once in the next")
+	is.Len(t, 0, w.b.runs)
+}
+
 func TestADependencyThatCantBeReadHoldsTheLeaf(t *testing.T) {
 	// Not parallel: it reads the process-wide logr output.
 	w := newWorld(t)
