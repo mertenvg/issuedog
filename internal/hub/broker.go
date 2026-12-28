@@ -62,6 +62,7 @@ type InstallationToken struct {
 
 // Info is what a worker is told of the App and its registration.
 type Info struct {
+	AppID          int64 // Config.AppID
 	AppSlug        string
 	InstallationID int64
 	Repo           string // owner/name
@@ -139,8 +140,8 @@ func (b *Broker) Mint(ctx context.Context, workerToken string) (InstallationToke
 	return InstallationToken{Token: t.GetToken(), ExpiresAt: t.GetExpiresAt().Time}, nil
 }
 
-// Info answers the App's slug and a live worker token's installation and
-// repo.
+// Info answers the App's ID and slug and a live worker token's installation
+// and repo.
 func (b *Broker) Info(ctx context.Context, workerToken string) (Info, error) {
 	w, err := b.live(ctx, workerToken)
 	if err != nil {
@@ -150,7 +151,7 @@ func (b *Broker) Info(ctx context.Context, workerToken string) (Info, error) {
 	if err != nil {
 		return Info{}, fmt.Errorf("info: %w", err)
 	}
-	return Info{AppSlug: slug, InstallationID: w.Registration.InstallationID, Repo: w.Registration.Repo}, nil
+	return Info{AppID: b.cfg.AppID, AppSlug: slug, InstallationID: w.Registration.InstallationID, Repo: w.Registration.Repo}, nil
 }
 
 // appSlug is the App's slug, from GET /app with the JWT the first time it

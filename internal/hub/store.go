@@ -9,6 +9,9 @@
 // Broker mints with the App's key, for the registration's installation,
 // with the registered repo as the only repository, and its Handler serves
 // the two worker endpoints.
+//
+// Source is the worker's side: a github.TokenSource that asks those
+// endpoints, by the paths and answer types both sides share (worker.go).
 package hub
 
 import (
