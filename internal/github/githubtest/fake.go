@@ -646,10 +646,15 @@ func (f *Fake) mintToken(w http.ResponseWriter, r *http.Request) {
 }
 
 // revokeToken serves DELETE /installation/token, which takes the
-// installation token itself as Authorization: a 204 for a token the fake
-// minted, a 401 for any other.
+// installation token itself as Authorization, in the "token" form or the
+// "Bearer" form go-github's WithAuthToken sends, as GitHub takes both: a 204
+// for a token the fake minted, a 401 for any other.
 func (f *Fake) revokeToken(w http.ResponseWriter, r *http.Request) {
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "token ")
+	auth := r.Header.Get("Authorization")
+	token, ok := strings.CutPrefix(auth, "token ")
+	if !ok {
+		token, ok = strings.CutPrefix(auth, "Bearer ")
+	}
 	f.mu.Lock()
 	minted := ok && slices.ContainsFunc(f.mints, func(m Mint) bool { return m.Token == token })
 	f.mu.Unlock()
