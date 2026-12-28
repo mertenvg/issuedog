@@ -75,17 +75,6 @@ func do(t *testing.T, b *Broker, method, target, workerToken string) (int, strin
 	return w.Code, w.Body.String()
 }
 
-type tokenReply struct {
-	Token     string `json:"token"`
-	ExpiresAt string `json:"expires_at"`
-}
-
-type infoReply struct {
-	AppSlug        string `json:"app_slug"`
-	InstallationID int64  `json:"installation_id"`
-	Repo           string `json:"repo"`
-}
-
 func decode[T any](t *testing.T, body string) T {
 	t.Helper()
 	var v T
@@ -93,18 +82,18 @@ func decode[T any](t *testing.T, body string) T {
 	return v
 }
 
-func mintVia(t *testing.T, b *Broker, workerToken string) tokenReply {
+func mintVia(t *testing.T, b *Broker, workerToken string) TokenReply {
 	t.Helper()
-	status, body := do(t, b, http.MethodPost, "/worker/token", workerToken)
+	status, body := do(t, b, http.MethodPost, TokenPath, workerToken)
 	is.Equal(t, http.StatusOK, status, body)
-	return decode[tokenReply](t, body)
+	return decode[TokenReply](t, body)
 }
 
-func infoVia(t *testing.T, b *Broker, workerToken string) infoReply {
+func infoVia(t *testing.T, b *Broker, workerToken string) InfoReply {
 	t.Helper()
-	status, body := do(t, b, http.MethodGet, "/worker/info", workerToken)
+	status, body := do(t, b, http.MethodGet, InfoPath, workerToken)
 	is.Equal(t, http.StatusOK, status, body)
-	return decode[infoReply](t, body)
+	return decode[InfoReply](t, body)
 }
 
 // deletes returns the DELETE /installation/token requests the fake had.
@@ -123,11 +112,14 @@ func TestTokenEndpointMintsForTheRepoAlone(t *testing.T) {
 	h := newFixture(t)
 	worker := h.issue(t, "acme/widgets", 42)
 
-	got := mintVia(t, h.broker, worker)
+	status, body := do(t, h.broker, http.MethodPost, TokenPath, worker)
+	is.Equal(t, http.StatusOK, status, body)
+	got := decode[TokenReply](t, body)
 	is.Equal(t, "fake-token-1", got.Token)
-	expires, err := time.Parse(time.RFC3339, got.ExpiresAt)
+	is.True(t, got.ExpiresAt.After(time.Now()), "expires_at is ahead")
+	expires, err := time.Parse(time.RFC3339, decode[map[string]string](t, body)["expires_at"])
 	is.NoErr(t, err, "expires_at in RFC 3339")
-	is.True(t, expires.After(time.Now()), "expires_at is ahead")
+	is.True(t, expires.Equal(got.ExpiresAt), "expires_at to the second")
 	is.Equal(t, []githubtest.Mint{{InstallationID: 42, Repositories: []string{"widgets"}, Token: "fake-token-1"}}, h.fake.Mints())
 
 	for _, r := range h.fake.Requests() {
@@ -142,8 +134,11 @@ func TestInfoEndpoint(t *testing.T) {
 	h := newFixture(t)
 	worker := h.issue(t, "acme/widgets", 42)
 
-	is.Equal(t, infoReply{AppSlug: "issuedog", InstallationID: 42, Repo: "acme/widgets"}, infoVia(t, h.broker, worker))
-	infoVia(t, h.broker, worker)
+	is.Equal(t, InfoReply{AppID: githubtest.AppID, AppSlug: "issuedog", InstallationID: 42, Repo: "acme/widgets"}, infoVia(t, h.broker, worker))
+	status, body := do(t, h.broker, http.MethodGet, InfoPath, worker)
+	is.Equal(t, http.StatusOK, status, body)
+	is.Equal(t, map[string]any{"app_id": float64(githubtest.AppID), "app_slug": "issuedog", "installation_id": float64(42), "repo": "acme/widgets"},
+		decode[map[string]any](t, body), "the App's ID from the broker's config beside the slug")
 	var apps int
 	for _, r := range h.fake.Requests() {
 		if r.Method == http.MethodGet && r.Path == "/app" {
@@ -215,7 +210,7 @@ func TestASlowSlugReadHoldsNoMintUp(t *testing.T) {
 	for range 2 {
 		r := <-infos
 		is.NoErr(t, r.err)
-		is.Equal(t, Info{AppSlug: "issuedog", InstallationID: 42, Repo: "acme/widgets"}, r.info)
+		is.Equal(t, Info{AppID: githubtest.AppID, AppSlug: "issuedog", InstallationID: 42, Repo: "acme/widgets"}, r.info)
 	}
 	is.Len(t, 1, appGets(h.fake), "two Info calls together read the slug once")
 }
@@ -226,9 +221,9 @@ func TestAFailedSlugReadIsTriedAgain(t *testing.T) {
 	worker := h.issue(t, "acme/widgets", 42)
 	h.fake.AnswerOnce(isAppGet, http.StatusInternalServerError)
 
-	status, _ := do(t, h.broker, http.MethodGet, "/worker/info", worker)
+	status, _ := do(t, h.broker, http.MethodGet, InfoPath, worker)
 	is.Equal(t, http.StatusInternalServerError, status)
-	is.Equal(t, infoReply{AppSlug: "issuedog", InstallationID: 42, Repo: "acme/widgets"}, infoVia(t, h.broker, worker))
+	is.Equal(t, InfoReply{AppID: githubtest.AppID, AppSlug: "issuedog", InstallationID: 42, Repo: "acme/widgets"}, infoVia(t, h.broker, worker))
 	infoVia(t, h.broker, worker)
 
 	gets := appGets(h.fake)
@@ -250,12 +245,12 @@ func TestNoResponseCarriesTheKeyOrAJWT(t *testing.T) {
 
 	var bodies []string
 	for _, c := range []struct{ method, target, token string }{
-		{http.MethodPost, "/worker/token", worker},
-		{http.MethodGet, "/worker/info", worker},
-		{http.MethodPost, "/worker/token", revoked},
-		{http.MethodGet, "/worker/info", revoked},
-		{http.MethodPost, "/worker/token", ""},
-		{http.MethodGet, "/worker/info", "never-issued"},
+		{http.MethodPost, TokenPath, worker},
+		{http.MethodGet, InfoPath, worker},
+		{http.MethodPost, TokenPath, revoked},
+		{http.MethodGet, InfoPath, revoked},
+		{http.MethodPost, TokenPath, ""},
+		{http.MethodGet, InfoPath, "never-issued"},
 	} {
 		_, body := do(t, h.broker, c.method, c.target, c.token)
 		bodies = append(bodies, body)
@@ -292,7 +287,7 @@ func TestRevokeRevokesTheLastTokenHandedOut(t *testing.T) {
 	is.Equal(t, []githubtest.Request{{
 		Method: http.MethodDelete, Path: "/installation/token", Status: http.StatusNoContent, Authorization: "token " + last.Token,
 	}}, deletes(h.fake))
-	for _, c := range []struct{ method, target string }{{http.MethodPost, "/worker/token"}, {http.MethodGet, "/worker/info"}} {
+	for _, c := range []struct{ method, target string }{{http.MethodPost, TokenPath}, {http.MethodGet, InfoPath}} {
 		status, body := do(t, h.broker, c.method, c.target, worker)
 		is.Equal(t, http.StatusUnauthorized, status, c.target)
 		is.NotContains(t, body, "revoked", "a 401 says nothing of why")
@@ -320,9 +315,9 @@ func TestRevokeAfterRestartSendsNoDelete(t *testing.T) {
 	is.True(t, w.Revoked(), "the store has it revoked")
 	is.Len(t, 0, deletes(h.fake), "no DELETE without a last token")
 	for _, b := range []*Broker{restarted, h.broker} {
-		status, _ := do(t, b, http.MethodPost, "/worker/token", worker)
+		status, _ := do(t, b, http.MethodPost, TokenPath, worker)
 		is.Equal(t, http.StatusUnauthorized, status)
-		status, _ = do(t, b, http.MethodGet, "/worker/info", worker)
+		status, _ = do(t, b, http.MethodGet, InfoPath, worker)
 		is.Equal(t, http.StatusUnauthorized, status)
 	}
 }
@@ -334,7 +329,7 @@ func TestAWorkerTokenGetsItsOwnRepoAlone(t *testing.T) {
 	gadgets := h.issue(t, "other/gadgets", 77)
 
 	// A repo named in the query or the body is no part of the request.
-	r := httptest.NewRequest(http.MethodPost, "/worker/token?repo=other/gadgets", strings.NewReader(`{"repo":"other/gadgets"}`))
+	r := httptest.NewRequest(http.MethodPost, TokenPath+"?repo=other/gadgets", strings.NewReader(`{"repo":"other/gadgets"}`))
 	r.Header.Set("Authorization", "Bearer "+widgets)
 	w := httptest.NewRecorder()
 	h.broker.Handler().ServeHTTP(w, r)
@@ -345,9 +340,9 @@ func TestAWorkerTokenGetsItsOwnRepoAlone(t *testing.T) {
 		{InstallationID: 42, Repositories: []string{"widgets"}, Token: "fake-token-1"},
 		{InstallationID: 77, Repositories: []string{"gadgets"}, Token: "fake-token-2"},
 	}, h.fake.Mints())
-	is.Equal(t, infoReply{AppSlug: "issuedog", InstallationID: 42, Repo: "acme/widgets"}, infoVia(t, h.broker, widgets))
-	is.Equal(t, infoReply{AppSlug: "issuedog", InstallationID: 77, Repo: "other/gadgets"}, infoVia(t, h.broker, gadgets))
-	status, _ := do(t, h.broker, http.MethodGet, "/worker/info?repo=other/gadgets", widgets)
+	is.Equal(t, InfoReply{AppID: githubtest.AppID, AppSlug: "issuedog", InstallationID: 42, Repo: "acme/widgets"}, infoVia(t, h.broker, widgets))
+	is.Equal(t, InfoReply{AppID: githubtest.AppID, AppSlug: "issuedog", InstallationID: 77, Repo: "other/gadgets"}, infoVia(t, h.broker, gadgets))
+	status, _ := do(t, h.broker, http.MethodGet, InfoPath+"?repo=other/gadgets", widgets)
 	is.Equal(t, http.StatusOK, status)
 }
 
@@ -357,7 +352,7 @@ func TestRefusesAMissingOrUnknownWorkerToken(t *testing.T) {
 	h.issue(t, "acme/widgets", 42)
 
 	for _, auth := range []string{"", "Bearer ", "Bearer never-issued", "Basic b2N0b2NhdDp4", "token never-issued"} {
-		for _, c := range []struct{ method, target string }{{http.MethodPost, "/worker/token"}, {http.MethodGet, "/worker/info"}} {
+		for _, c := range []struct{ method, target string }{{http.MethodPost, TokenPath}, {http.MethodGet, InfoPath}} {
 			r := httptest.NewRequest(c.method, c.target, nil)
 			if auth != "" {
 				r.Header.Set("Authorization", auth)

@@ -11,15 +11,16 @@ import (
 // Handler serves the worker endpoints, each taking the worker token as
 // Authorization: Bearer <worker token>:
 //
-//   - POST /worker/token answers {token, expires_at}, an installation token
-//     for the worker token's repo alone and its expiry in RFC 3339;
-//   - GET /worker/info answers {app_slug, installation_id, repo}.
+//   - POST TokenPath answers a TokenReply, an installation token for the
+//     worker token's repo alone and its expiry;
+//   - GET InfoPath answers an InfoReply, the App's ID and slug and the
+//     worker token's installation and repo.
 //
 // Neither takes a repo: the worker token names it. A missing, unknown or
 // revoked worker token gets 401, with nothing said of which.
 func (b *Broker) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /worker/token", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST "+TokenPath, func(w http.ResponseWriter, r *http.Request) {
 		workerToken, ok := bearer(r)
 		if !ok {
 			unauthorized(w)
@@ -30,12 +31,10 @@ func (b *Broker) Handler() http.Handler {
 			fail(w, err)
 			return
 		}
-		reply(w, struct {
-			Token     string `json:"token"`
-			ExpiresAt string `json:"expires_at"`
-		}{t.Token, t.ExpiresAt.UTC().Format(time.RFC3339)})
+		// To the second, in UTC, so it encodes in RFC 3339 as GitHub gave it.
+		reply(w, TokenReply{Token: t.Token, ExpiresAt: t.ExpiresAt.UTC().Truncate(time.Second)})
 	})
-	mux.HandleFunc("GET /worker/info", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET "+InfoPath, func(w http.ResponseWriter, r *http.Request) {
 		workerToken, ok := bearer(r)
 		if !ok {
 			unauthorized(w)
@@ -46,11 +45,7 @@ func (b *Broker) Handler() http.Handler {
 			fail(w, err)
 			return
 		}
-		reply(w, struct {
-			AppSlug        string `json:"app_slug"`
-			InstallationID int64  `json:"installation_id"`
-			Repo           string `json:"repo"`
-		}{info.AppSlug, info.InstallationID, info.Repo})
+		reply(w, InfoReply(info))
 	})
 	return mux
 }
