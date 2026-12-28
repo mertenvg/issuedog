@@ -67,10 +67,6 @@ var reviewStates = []string{github.ReviewCommented, github.ReviewChangesRequeste
 func (f *Fake) handleReviews() {
 	f.handle("GET /pulls/{n}/reviews/{review}/comments", f.reviewComments)
 	f.handle("GET /pulls/{n}/reviews", f.listReviews)
-	// The repo itself, for its default branch, which is main here.
-	f.handle("GET ", func(*call) (int, any) {
-		return http.StatusOK, &gogithub.Repository{Name: new(f.repo[strings.Index(f.repo, "/")+1:]), DefaultBranch: new("main")}
-	})
 	f.handle("GET /pulls/{n}/comments", f.listReviewComments)
 	f.handle("POST /pulls/{n}/comments", f.addReviewComment)
 	f.handle("DELETE /pulls/comments/{line}", f.deleteReviewComment)

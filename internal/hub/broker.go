@@ -180,12 +180,27 @@ func (b *Broker) appSlug(ctx context.Context) (string, error) {
 // DELETE fails, the token is kept, so revoking again tries again. For a
 // token the store never issued, the error wraps ErrNotFound.
 func (b *Broker) Revoke(ctx context.Context, workerToken string) error {
-	b.gate.Lock()
-	defer b.gate.Unlock()
-	if err := b.store.RevokeWorkerToken(ctx, workerToken); err != nil {
+	return b.revoke(ctx, hash(workerToken))
+}
+
+// RevokeIssued revokes the worker token with the store's ID id, as Revoke
+// does, if the user issuerID issued it. For any other, the error wraps
+// ErrNotFound.
+func (b *Broker) RevokeIssued(ctx context.Context, id, issuerID int64) error {
+	h, err := b.store.issuedHash(ctx, id, issuerID)
+	if err != nil {
 		return err
 	}
-	h := hash(workerToken)
+	return b.revoke(ctx, h)
+}
+
+// revoke revokes a worker token by its hash, as Revoke does.
+func (b *Broker) revoke(ctx context.Context, h string) error {
+	b.gate.Lock()
+	defer b.gate.Unlock()
+	if err := b.store.revokeHash(ctx, h); err != nil {
+		return err
+	}
 	b.mu.Lock()
 	token, ok := b.last[h]
 	b.mu.Unlock()

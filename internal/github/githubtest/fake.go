@@ -47,7 +47,9 @@ var Start = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 // no rate limit (RateRemaining). Every write (any method but GET, and a
 // GraphQL mutation) is logged, and FailWrite can fail one. Each installation
 // token it mints is its own, kept with the repositories its request named
-// (Mints), and DELETE /installation/token revokes one (revokeToken).
+// (Mints), and DELETE /installation/token revokes one (revokeToken). Its
+// OAuth token endpoint exchanges a code OAuthCode issued for a user token,
+// which GET /user and GET /repos/{owner}/{repo} take (oauth.go).
 //
 // To add an endpoint, write a handler and register it in New with handle, or
 // with serve for a POST that only reads, as GraphQL does.
@@ -102,6 +104,8 @@ type Fake struct {
 	mints      []Mint               // the installation tokens minted, oldest first (mintToken)
 	beforeReq  func(Request) func() // see BeforeRequest
 	answerOnce func(Request) int    // see AnswerOnce
+
+	oauth oauthState // the OAuth codes and user tokens issued (oauth.go)
 
 	hooksRunning int // BeforeRequest and BeforeGraphQL hooks running now (fakehook.go)
 
@@ -211,6 +215,7 @@ func New(t testing.TB, repo, slug string) *Fake {
 	f.handle("GET /issues/{n}/timeline", f.timeline)
 	f.mux.HandleFunc("POST /graphql", f.serveGraphQL)
 	f.handleApp()
+	f.handleOAuth()
 	f.handleChecks()
 	f.handleAssign()
 	f.handleTransfer()
