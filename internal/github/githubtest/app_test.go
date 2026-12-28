@@ -236,6 +236,14 @@ func TestRevokeInstallationToken(t *testing.T) {
 	if got := f.Requests(); len(got) == 0 || got[len(got)-1] != want {
 		t.Errorf("requests = %+v, want the last %+v", got, want)
 	}
+	_, token = fakeDo(t, f, http.MethodPost, "/app/installations/7/access_tokens", "Bearer jwt", "")
+	if status, _ := fakeDo(t, f, http.MethodDelete, "/installation/token", "Bearer "+token, ""); status != http.StatusNoContent {
+		t.Errorf("revoking a minted token as Bearer answered %d, want 204", status)
+	}
+	want = Request{Method: http.MethodDelete, Path: "/installation/token", Status: http.StatusNoContent, Authorization: "Bearer " + token}
+	if got := f.Requests(); len(got) == 0 || got[len(got)-1] != want {
+		t.Errorf("requests = %+v, want the last %+v", got, want)
+	}
 	if status, _ := fakeDo(t, f, http.MethodDelete, "/installation/token", "token never-minted", ""); status != http.StatusUnauthorized {
 		t.Errorf("revoking a token never minted answered %d, want 401", status)
 	}
