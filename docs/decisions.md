@@ -509,3 +509,11 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      The hub's image is its own, `Dockerfile.hub`, with the binary and CA certificates alone and no `tini`, since the hub starts no processes to reap; the image workflow publishes it beside the daemon's, with the same `VERSION`.
      As with decision 73, this session had neither Docker nor `make`, so neither `docker build -f Dockerfile.hub .` nor the `hub-*` recipes were run; the owner should build the image, check that its user is `issuedog`, and run `make hub-run` once.
      To undo the state directory: add a setting for the key's path, and make `ISSUEDOG_HUB_STORE` required.
+
+## Serving HTTPS from the hub
+
+151. **The hub serves HTTPS itself with `ISSUEDOG_HUB_TLS=letsencrypt`, with a certificate `golang.org/x/crypto/acme/autocert` gets and renews from Let's Encrypt for the host of `ISSUEDOG_HUB_URL`, and a second listener on port 80 for the HTTP-01 challenge** (#1591).
+     The certificate and the account's key are cached in `autocert` in the state directory, with mode 0700, so a restart reuses them; a handshake for any other name fails. The port-80 listener answers the challenge and redirects every other request to `ISSUEDOG_HUB_URL` with its path, with 301. With TLS on, the URL must be `https`, on a DNS name and port 443, since those are what the certificate and Let's Encrypt's check are for. Turning it on accepts Let's Encrypt's terms of service.
+     Why over a reverse proxy: a VPS install then needs no second service to install, configure and keep up, and autocert renews the certificate by itself, in the hub's own process. A proxy stays possible: with `ISSUEDOG_HUB_TLS` unset or `off` the hub serves plain HTTP on `:8080` as before, so the Docker image and setups behind a proxy are unchanged.
+     The test serves a self-signed certificate from autocert's cache in place of Let's Encrypt's, which a host without a public DNS name can't reach; the owner checks the real flow on a VPS.
+     To undo: remove the `ISSUEDOG_HUB_TLS` branch of `serve` and `readSettings` in `cmd/issuedog-hub`, and the `golang.org/x/crypto` dependency, and put back the paragraph in [hub.md](hub.md) that says the hub serves plain HTTP behind a proxy.

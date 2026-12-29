@@ -5,10 +5,11 @@ It holds the key itself, and mints installation tokens for the daemons it serves
 A repo admin signs in to the hub with GitHub, registers the repo and gets a worker token for it, which the daemon then runs on in place of the App's IDs and key; [running.md](running.md#running-against-the-hub) says how a daemon runs against the hub.
 
 The hub is `issuedog-hub`, a second binary in this repo, and runs from its own image, built from `Dockerfile.hub`.
-It keeps two things in its state directory, `/state` in the image, a volume:
+It keeps these in its state directory, `/state` in the image, a volume:
 
 - `app-key.pem`, the App's private key;
-- `hub.sqlite`, the store: the users who signed in, the registered repos with their installations, and the worker tokens, of which it keeps only a SHA-256 hash, the repo, who issued it and when, and when it was revoked.
+- `hub.sqlite`, the store: the users who signed in, the registered repos with their installations, and the worker tokens, of which it keeps only a SHA-256 hash, the repo, who issued it and when, and when it was revoked;
+- `autocert`, with `ISSUEDOG_HUB_TLS=letsencrypt` alone, the certificate from Let's Encrypt and its account's key; see [Serving HTTPS](#serving-https).
 
 It holds no user's GitHub token: a user's is used during the sign-in alone, to read who they are.
 
@@ -23,7 +24,9 @@ The hub reads its settings from the environment.
 | `ISSUEDOG_HUB_CLIENT_ID` | The App's client ID, from the same page, which is not its App ID | Required |
 | `ISSUEDOG_HUB_CLIENT_SECRET` | A client secret generated for the App; see [The GitHub App's settings](#the-github-apps-settings) | Required |
 | `ISSUEDOG_HUB_URL` | The hub's public base URL, as users' browsers reach it: an `http` or `https` URL with no query or fragment, such as `https://hub.example.com`; a trailing slash is dropped | Required |
-| `ISSUEDOG_HUB_LISTEN` | The address the hub listens on, as `host:port` with a port number, such as `127.0.0.1:8080` | `:8080` |
+| `ISSUEDOG_HUB_LISTEN` | The address the hub listens on, as `host:port` with a port number, such as `127.0.0.1:8080` | `:8080`, or `:443` with TLS on |
+| `ISSUEDOG_HUB_TLS` | `letsencrypt` to serve HTTPS with a certificate from Let's Encrypt, or `off`; see [Serving HTTPS](#serving-https). With it on, `ISSUEDOG_HUB_URL` must be an `https` URL whose host is a DNS name, not an IP address or `localhost`, with no port or port 443 | `off` |
+| `ISSUEDOG_HUB_TLS_EMAIL` | The contact address the hub gives Let's Encrypt for its account, with TLS on, which Let's Encrypt may write to about the certificate | None |
 | `ISSUEDOG_HUB_STORE` | The store's SQLite file, as an absolute path | `hub.sqlite` in the state directory |
 | `ISSUEDOG_HUB_STATE_DIR` | The state directory, as an absolute path | `/state` |
 | `app-key.pem` in the state directory | The App's private key, stored once with `issuedog-hub key import < app-key.pem` | Required |
@@ -32,8 +35,16 @@ The client ID and the client secret are each one word, with no spaces or quotes;
 A missing or malformed setting stops the hub at startup with an error that names the setting and says what it must be.
 The hub reads the key with the daemon's checks: a regular file owned by the hub's own user, with no access for group or others, or it stops with an error naming the file.
 
-The hub serves plain HTTP.
-Put it behind a proxy that serves HTTPS on `ISSUEDOG_HUB_URL`: the sign-in's cookies are marked `Secure` when that URL is `https`, and the worker tokens and the installation tokens cross the connection.
+### Serving HTTPS
+
+With `ISSUEDOG_HUB_TLS=letsencrypt`, the hub serves HTTPS itself, with a certificate it gets and renews from Let's Encrypt for the host of `ISSUEDOG_HUB_URL`, and refuses a connection for any other name.
+That needs the URL's name to resolve to the host, and ports 80 and 443 of the host to be reachable from the internet.
+The hub listens on port 80 too, on the host of `ISSUEDOG_HUB_LISTEN`: it answers Let's Encrypt's check of the name there, and redirects every other request to `ISSUEDOG_HUB_URL` with the request's path.
+The hub keeps the certificate and its Let's Encrypt account's key in `autocert` in the state directory, with mode 0700.
+Turning it on accepts [Let's Encrypt's terms of service](https://letsencrypt.org/repository/) for the hub's account.
+
+Otherwise the hub serves plain HTTP, and goes behind a proxy that serves HTTPS on `ISSUEDOG_HUB_URL`.
+Either way the URL should be `https`: the sign-in's cookies are marked `Secure` when it is, and the worker tokens and the installation tokens cross the connection.
 
 ## The GitHub App's settings
 
