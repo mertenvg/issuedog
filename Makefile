@@ -64,10 +64,13 @@ sandbox-test:
 #
 # ENV_FILE holds the daemon's settings, one NAME=value per line with no
 # quotes: ISSUEDOG_REPO, ISSUEDOG_APP_ID, ISSUEDOG_INSTALLATION_ID, and one of
-# CLAUDE_CODE_OAUTH_TOKEN and ANTHROPIC_API_KEY. The default is .env for the
-# daemon named issuedog and $(NAME).env for any other; ENV_FILE=path names
-# another file for any name. .env is kept out of git and out of the image's
-# build context; $(NAME).env isn't.
+# CLAUDE_CODE_OAUTH_TOKEN and ANTHROPIC_API_KEY. A daemon against the hub
+# names ISSUEDOG_HUB_URL and ISSUEDOG_HUB_TOKEN in place of ISSUEDOG_APP_ID
+# and ISSUEDOG_INSTALLATION_ID, or ISSUEDOG_HUB_URL alone with hub-token in
+# the state volume (docs/running.md, Running against the hub). The default
+# is .env for the daemon named issuedog and $(NAME).env for any other;
+# ENV_FILE=path names another file for any name. .env is kept out of git and
+# out of the image's build context; $(NAME).env isn't.
 #
 # The settings file may also name extra tools for the image, which the image
 # recipe passes as build arguments, for the repo's verify commands and runs:
@@ -93,9 +96,10 @@ setting = $(if $(wildcard $(ENV_FILE)),$(shell sed -n 's/^$(1)=//p' $(ENV_FILE) 
 IMAGE_APT_PACKAGES = $(call setting,IMAGE_APT_PACKAGES)
 IMAGE_GO_TOOLS = $(call setting,IMAGE_GO_TOOLS)
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-# The App's key lives in the state volume, and the clone and the runs in the
-# work volume. A shadow run has a work volume of its own, so it can run beside
-# the daemon. NET_ADMIN is for the firewall the daemon puts around its runs.
+# The App's key or the hub's worker token lives in the state volume, and the
+# clone and the runs in the work volume. A shadow run has a work volume of its
+# own, so it can run beside the daemon. NET_ADMIN is for the firewall the
+# daemon puts around its runs.
 # Both run on the Docker network issuedog, which the network target creates.
 DOCKER_RUN = docker run --cap-add NET_ADMIN --network issuedog --env-file $(ENV_FILE) -v $(NAME)-state:/state
 # The file make logs writes the daemon's log to: logs/live.out for the daemon
@@ -110,8 +114,11 @@ need-env:
 		echo "  ISSUEDOG_REPO=owner/name"; \
 		echo "  ISSUEDOG_APP_ID=..."; \
 		echo "  ISSUEDOG_INSTALLATION_ID=..."; \
+		echo "    or, against the hub, in place of those two and the App's key:"; \
+		echo "    ISSUEDOG_HUB_URL=..."; \
+		echo "    ISSUEDOG_HUB_TOKEN=...   (or hub-token in the state volume)"; \
 		echo "  CLAUDE_CODE_OAUTH_TOKEN=...   (or ANTHROPIC_API_KEY=...)"; \
-		echo "See docs/running.md, Running the image."; \
+		echo "See docs/running.md, Running the image, and Running against the hub."; \
 		exit 1; }
 
 # Builds the image as $(RUN_IMAGE), with this checkout's version and the extra

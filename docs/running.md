@@ -9,16 +9,19 @@ It runs in the image the `Dockerfile` builds, as the `issuedog` user, and runs C
 |---|---|
 | `ISSUEDOG_REPO` | The repo, as `owner/name` |
 | `ISSUEDOG_APP_ID`, `ISSUEDOG_INSTALLATION_ID` | The GitHub App and its installation on the repo's owner |
+| `ISSUEDOG_HUB_URL` | The hub a hub-connected daemon takes its installation tokens from, in place of the App's ID, its installation ID and its key; see [Running against the hub](#running-against-the-hub) |
+| `ISSUEDOG_HUB_TOKEN` | With `ISSUEDOG_HUB_URL`, the worker token the hub issued for the repo; when unset, the daemon reads `hub-token` in the state directory |
 | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` | Claude's credential; exactly one |
 | `ISSUEDOG_WORK_DIR` | Where the clone and the runs go; `/work` when unset |
-| `ISSUEDOG_STATE_DIR` | Where the App's key, the lease and the run results go; `/state` when unset |
+| `ISSUEDOG_STATE_DIR` | Where the App's key or the worker token, the lease and the run results go; `/state` when unset |
 | `ISSUEDOG_RUN_DIR` | Where each run's context files go; `/run/issuedog` when unset |
 | `ISSUEDOG_AGENT_USER` | The user Claude and the verify commands run as; `agent` when unset |
 | `ISSUEDOG_AGENT_HOME` | That user's home; `/home/agent` when unset |
 | `app-key.pem` in the state directory | The App's private key, stored once with `issuedog key import < app-key.pem` |
+| `hub-token` in the state directory | With `ISSUEDOG_HUB_URL` and no `ISSUEDOG_HUB_TOKEN`, the worker token, stored once with `issuedog hub import < worker-token` |
 
 The image sets none of the five directory and user variables, so it uses the defaults; a host install sets them to place things elsewhere.
-The key and the token are never written to a checkout and never reach a run's environment, except Claude's credential, which a run of Claude needs.
+The key, the worker token and the other tokens are never written to a checkout and never reach a run's environment, except Claude's credential, which a run of Claude needs.
 
 ## Running the image
 
@@ -172,6 +175,38 @@ Its merge queue, which runs no Claude, goes on meanwhile.
 The other daemon doesn't hear of it: it finds the limit when its own next run hits it, and then waits the same way.
 There is no rule between them: neither waits for the other, and neither holds back to leave the other room ([decisions](decisions.md), 131).
 To give each repo a pool of its own, give each daemon its own credential.
+
+## Running against the hub
+
+A hub holds the App's key for the daemons it serves, and issues each a worker token for its repo alone.
+A daemon connected to it needs neither the App's key nor its IDs.
+It asks the hub, with the worker token as a bearer token, for the App's slug, its installation and the token's repo, once at startup, and for each installation token, which it uses for the API, git fetches and pushes as it would one the key minted, asking for a new one shortly before the last one expires.
+The startup log names the hub, where the worker token came from, and the slug and the installation the hub gave.
+
+Its settings are those in [What the daemon needs](#what-the-daemon-needs), with `ISSUEDOG_HUB_URL` in place of `ISSUEDOG_APP_ID` and `ISSUEDOG_INSTALLATION_ID`, and the worker token in place of the key: `ISSUEDOG_HUB_TOKEN` in the settings file, or `hub-token` in the state volume, stored once:
+
+```
+docker run --rm -i --cap-add NET_ADMIN -v issuedog-state:/state issuedog hub import < worker-token
+```
+
+`hub import` trims the whitespace around the token and refuses an empty one, which leaves a stored token in place; `-path` names another file.
+The daemon reads `hub-token` with the checks it makes of the key: a regular file owned by its own user, with no access for group or others.
+When `ISSUEDOG_HUB_TOKEN` is set, the daemon takes it and reads no file; a key left in the state volume isn't read either.
+Then `make shadow` and `make run` work as with the key, as does the plain `docker` command:
+
+```
+docker run -d --name issuedog --restart unless-stopped --cap-add NET_ADMIN --network issuedog --env-file .env \
+  -v issuedog-state:/state -v issuedog-work:/work issuedog
+```
+
+Startup stops with an error that names both sides when `ISSUEDOG_HUB_URL` is set with `ISSUEDOG_APP_ID` or `ISSUEDOG_INSTALLATION_ID`, when there is neither `ISSUEDOG_HUB_TOKEN` nor `hub-token`, and when the hub names another repo for the worker token than `ISSUEDOG_REPO`, ignoring case, as GitHub does.
+
+The hub's installation tokens reach the daemon's own repo alone, so a hub-connected daemon can't reach the repos beside its own.
+A config whose `repos` lists any is an error, at startup and on each pass, as a config that doesn't parse is; the same config is fine for a daemon on the App's key.
+
+When the hub refuses the worker token, as once it is revoked, the daemon stops at its next request to the hub with an error that names the hub's answer, and exits 1.
+It asks the hub when its installation token nears its expiry, so a revoked worker stops within the hour.
+Docker starts it again, and it stops at startup until it has a worker token the hub takes.
 
 ## Writing a repo's own image
 
@@ -469,14 +504,14 @@ It needs:
 
 Leave `ISSUEDOG_UPDATE_BIN` unset, so the daemon hands over to no other binary; to update it, install the new binary in its place and set the capabilities again.
 `ISSUEDOG_IMAGE_VERSION` stays unset too, so the startup log and `issuedog -version` say `image none`.
-The daemon's other settings are those in [What the daemon needs](#what-the-daemon-needs), and the App's key goes into the state directory with `issuedog key import < app-key.pem`, run as `issuedog`.
+The daemon's other settings are those in [What the daemon needs](#what-the-daemon-needs), and the App's key goes into the state directory with `issuedog key import < app-key.pem`, run as `issuedog`, or, [against the hub](#running-against-the-hub), the worker token with `issuedog hub import < worker-token`.
 
 ## Startup
 
 The daemon stops with an error when a step fails:
 
-1. It reads the settings and the App's key.
-2. It reads the App's name and the repo's default branch from GitHub.
+1. It reads the settings and the App's key, or, [against the hub](#running-against-the-hub), the worker token.
+2. It reads the App's name from GitHub, or the App's name, the installation and the repo from the hub, and the repo's default branch from GitHub.
 3. It clones the repo, or fetches into the clone it has.
 4. It reads `.issuedog/config.yaml` from the default branch, and CODEOWNERS from the base branch.
 5. It checks the rules on `issuedog/*` branches.
@@ -648,6 +683,7 @@ The v1 daemon must stay stopped: v1 and v2 can't serve the same repo.
 | `issuedog -version` | Prints the binary's own version and the image's |
 | `issuedog key import [-path file]` | Stores the App's key from stdin, in `app-key.pem` in the state directory unless `-path` names another file |
 | `issuedog key check [-path file]` | Checks that the stored key is usable |
+| `issuedog hub import [-path file]` | Stores the hub's worker token from stdin, in `hub-token` in the state directory unless `-path` names another file |
 
 The binary's version is the one built in with `-X main.version`, as `make image` does, or else the version `go install` recorded, or `dev` for a plain `go build`.
 The image's is `ISSUEDOG_IMAGE_VERSION`, which the Dockerfile sets to the same value, or `none` outside a container:

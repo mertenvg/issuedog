@@ -27,7 +27,7 @@ const maxKeySize = 64 << 10
 // remove deletes the temp file after a failed import. Tests replace it.
 var remove = os.Remove
 
-// dirSync flushes the key's directory after the rename. Tests replace it.
+// dirSync flushes the file's directory after the rename. Tests replace it.
 var dirSync = dirsync.Sync
 
 // Import writes the RSA private key (PEM) read from r to path with mode 0600,
@@ -44,10 +44,16 @@ func Import(path string, r io.Reader) error {
 	if err := checkRSA(data); err != nil {
 		return fmt.Errorf("app key %s: %w", path, err)
 	}
+	return writePrivate("app key", path, ".app-key-*.tmp", data)
+}
 
-	f, err := os.CreateTemp(filepath.Dir(path), ".app-key-*.tmp")
+// writePrivate writes data to path with mode 0600, through a temp file named
+// by pattern in path's directory and renamed over path, then syncs the
+// directory, so the rename survives a crash. Its errors call the file label.
+func writePrivate(label, path, pattern string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), pattern)
 	if err != nil {
-		return fmt.Errorf("app key %s: %w", path, err)
+		return fmt.Errorf("%s %s: %w", label, path, err)
 	}
 	tmp := f.Name()
 	if err = f.Chmod(0o600); err == nil { // CreateTemp's 0600 is subject to the umask
@@ -64,11 +70,11 @@ func Import(path string, r io.Reader) error {
 		if rerr := remove(tmp); rerr != nil {
 			err = errors.Join(err, fmt.Errorf("removing the temp file: %w", rerr))
 		}
-		return fmt.Errorf("app key %s: %w", path, err)
+		return fmt.Errorf("%s %s: %w", label, path, err)
 	}
 	// The temp file is renamed already, so there's nothing to remove.
 	if err := dirSync(filepath.Dir(path)); err != nil {
-		return fmt.Errorf("app key %s: %w", path, err)
+		return fmt.Errorf("%s %s: %w", label, path, err)
 	}
 	return nil
 }

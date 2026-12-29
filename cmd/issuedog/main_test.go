@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -31,6 +32,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/egress"
 	"github.com/mertenvg/issuedog/internal/github"
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
+	"github.com/mertenvg/issuedog/internal/hub/hubtest"
 	"github.com/mertenvg/issuedog/internal/logtest"
 	"github.com/mertenvg/issuedog/internal/repo"
 )
@@ -1292,5 +1294,434 @@ func TestAsAgentHome(t *testing.T) {
 	}
 	if stdout.String() != "/srv/agent\n" || !slices.Equal(users, []string{"claude"}) {
 		t.Errorf("HOME %q, looked up %q; want /srv/agent and claude", stdout.String(), users)
+	}
+}
+
+// hubWorkerToken is the worker token the fake hub takes.
+const hubWorkerToken = "idw_test-worker-token"
+
+// hubEnv is the environment a hub-connected daemon starts with, but for
+// ISSUEDOG_HUB_URL and the worker token: no key settings.
+var hubEnv = []string{"ANTHROPIC_API_KEY=key", "ISSUEDOG_REPO=mertenvg/issuedog"}
+
+// fakeHub is fakeGitHub for a hub-connected daemon: it removes the App key
+// fakeGitHub writes, and starts a fake hub serving cfg, which it fills in
+// with the worker token, the slug, the installation and the repo where cfg
+// leaves them empty, and points the daemon at it. It returns the GitHub
+// fake, the hub fake and hubEnv with ISSUEDOG_HUB_URL added.
+func fakeHub(t *testing.T, files map[string]string, cfg hubtest.Config) (*githubtest.Fake, *hubtest.Fake, []string) {
+	t.Helper()
+	f := fakeGitHub(t, files)
+	if err := os.Remove(filepath.Join(stateDir, "app-key.pem")); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.WorkerToken == "" {
+		cfg.WorkerToken = hubWorkerToken
+	}
+	if cfg.Slug == "" {
+		cfg.Slug = "issuedog-dev"
+	}
+	if cfg.AppID == 0 {
+		cfg.AppID = githubtest.AppID
+	}
+	if cfg.InstallationID == 0 {
+		cfg.InstallationID = 170308396
+	}
+	if cfg.Repo == "" {
+		cfg.Repo = "mertenvg/issuedog"
+	}
+	h := hubtest.New(t, cfg)
+	old := hubTransport
+	t.Cleanup(func() { hubTransport = old })
+	hubTransport = h.Transport()
+	return f, h, append(slices.Clone(hubEnv), "ISSUEDOG_HUB_URL="+h.URL())
+}
+
+// writeHubToken writes token to hub-token in the state dir with mode perm,
+// set after creation so the umask can't change it, and returns its path.
+func writeHubToken(t *testing.T, token string, perm os.FileMode) string {
+	t.Helper()
+	path := filepath.Join(stateDir, "hub-token")
+	if err := os.WriteFile(path, []byte(token), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, perm); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// daemonRun is a daemon running in the background, as startDaemonRun
+// starts it.
+type daemonRun struct {
+	f      *githubtest.Fake
+	logs   *syncBuffer
+	done   chan int
+	cancel func()
+	code   int
+	exited bool
+}
+
+// startDaemonRun runs the daemon in the background with environ, with
+// decide as claude and egress faked. When the test ends it is stopped on a
+// signal, if it hasn't exited.
+func startDaemonRun(t *testing.T, f *githubtest.Fake, environ []string) *daemonRun {
+	t.Helper()
+	bin := t.TempDir()
+	oldClaude := claudePath
+	t.Cleanup(func() { claudePath = oldClaude })
+	claudePath = filepath.Join(bin, "claude")
+	if err := os.WriteFile(claudePath, []byte(decide), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeEgress(t, nil, nil)
+	cancel, _ := cancelOnCall(t)
+	r := &daemonRun{f: f, logs: &syncBuffer{}, done: make(chan int, 1), cancel: cancel}
+	stop := logtest.CaptureTo(t, r.logs, logr.All)
+	go func() { r.done <- run(nil, environ, nil, io.Discard) }()
+	t.Cleanup(func() {
+		r.cancel()
+		r.exit(t)
+		stop()
+	})
+	return r
+}
+
+// waitFor waits up to 20s for cond, advancing GitHub's clock, and fails t
+// with the logs if it doesn't come to hold.
+func (r *daemonRun) waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); !cond(); {
+		if time.Now().After(deadline) {
+			t.Fatalf("waited in vain for %s; logs:\n%s", what, r.logs.String())
+		}
+		r.f.Advance(time.Second) // a pass reads up to two seconds behind GitHub's clock
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// waitForLog waits for a log line containing want.
+func (r *daemonRun) waitForLog(t *testing.T, want string) {
+	t.Helper()
+	r.waitFor(t, fmt.Sprintf("%q in the logs", want), func() bool { return strings.Contains(r.logs.String(), want) })
+}
+
+// exit waits up to 20s for the daemon to exit, and returns its exit code.
+func (r *daemonRun) exit(t *testing.T) int {
+	t.Helper()
+	if !r.exited {
+		select {
+		case r.code = <-r.done:
+			r.exited = true
+		case <-time.After(20 * time.Second):
+			t.Fatalf("the daemon didn't exit; logs:\n%s", r.logs.String())
+		}
+	}
+	logr.Wait()
+	return r.code
+}
+
+// The whole daemon against the in-memory GitHub, connected to the hub with
+// no key settings and no usable key: it takes its worker token from
+// ISSUEDOG_HUB_TOKEN, or from hub-token in the state dir, its slug and
+// installation from the hub, and runs both loops on the hub's installation
+// tokens, taking a turn on an owner's issue. A loose key left in the state
+// dir isn't read, or the daemon would refuse it.
+func TestRunHubDaemon(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output.
+	for name, tt := range map[string]struct {
+		env     []string
+		file    bool
+		hubRepo string
+		from    func() string
+	}{
+		"ISSUEDOG_HUB_TOKEN": {env: []string{"ISSUEDOG_HUB_TOKEN=" + hubWorkerToken}, from: func() string { return "ISSUEDOG_HUB_TOKEN" }},
+		// GitHub names a repo ignoring case, and so does the check.
+		"hub-token": {file: true, hubRepo: "MertenVG/IssueDog", from: func() string { return filepath.Join(stateDir, "hub-token") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, h, environ := fakeHub(t, thisRepo(t), hubtest.Config{Repo: tt.hubRepo})
+			environ = append(environ, tt.env...)
+			if tt.file {
+				writeHubToken(t, " "+hubWorkerToken+"\n", 0o600)
+			}
+			if err := os.WriteFile(filepath.Join(stateDir, "app-key.pem"), []byte("not a key"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			n := f.AddIssue("mertenvg", "Accounts", "Users need accounts.")
+			d := startDaemonRun(t, f, environ)
+			d.waitFor(t, fmt.Sprintf("a turn on #%d", n), func() bool {
+				is := f.State().Issues[n-1]
+				return slices.Equal(is.Labels, []string{"issuedog:discuss"}) && len(is.Comments) > 0
+			})
+			d.waitForLog(t, "work loop: idle;")
+			d.cancel()
+			if code := d.exit(t); code != 0 {
+				t.Errorf("exit code = %d, want 0", code)
+			}
+			logs := d.logs.String()
+			for _, c := range f.State().Issues[n-1].Comments {
+				if c.Author != "issuedog-dev[bot]" {
+					t.Errorf("a comment is %s's, want the App's", c.Author)
+				}
+			}
+			for _, want := range []string{
+				"running against the hub at " + h.URL() + ", with the worker token from " + tt.from(),
+				"the hub gave the App issuedog-dev and its installation 170308396 on " + cmp.Or(tt.hubRepo, "mertenvg/issuedog"),
+				"running as issuedog-dev[bot] on mertenvg/issuedog, with pull requests into main",
+				"stopping on a signal",
+			} {
+				if !strings.Contains(logs, want) {
+					t.Errorf("logs lack %q:\n%s", want, logs)
+				}
+			}
+			if strings.Contains(logs, "App key") {
+				t.Errorf("a hub-connected daemon touched the App key:\n%s", logs)
+			}
+			// Every request to GitHub carries an installation token from
+			// the hub, and none the App's JWT; GitHub minted nothing.
+			reqs := f.Requests()
+			if len(reqs) == 0 {
+				t.Fatal("no requests to GitHub")
+			}
+			for _, r := range reqs {
+				if !strings.HasPrefix(r.Authorization, "token hub-token-") {
+					t.Errorf("%s %s carried %q, want a hub token", r.Method, r.Path, r.Authorization)
+				}
+			}
+			if m := f.Mints(); len(m) != 0 {
+				t.Errorf("GitHub minted %+v, want nothing", m)
+			}
+			for _, r := range h.Requests() {
+				if r.Bearer != hubWorkerToken {
+					t.Errorf("the hub got %s %s with %q, want the worker token", r.Method, r.Path, r.Bearer)
+				}
+			}
+		})
+	}
+}
+
+// A hub-connected daemon's startup stops, before egress and the loops, on
+// key settings beside the hub's, on a missing or loose worker token, on a
+// hub that refuses the token or names another repo, and on a config that
+// lists repos.
+func TestRunHubStartupFailures(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output.
+	withToken := []string{"ISSUEDOG_HUB_TOKEN=" + hubWorkerToken}
+	for name, tt := range map[string]struct {
+		env   []string
+		hub   hubtest.Config
+		files func(files map[string]string)
+		setup func(t *testing.T) string // returns more of want
+		want  string
+	}{
+		"an app ID": {env: append([]string{"ISSUEDOG_APP_ID=5275196"}, withToken...),
+			want: "reading the settings: ISSUEDOG_HUB_URL is set with ISSUEDOG_APP_ID; a hub-connected daemon takes no key settings"},
+		"an installation ID": {env: append([]string{"ISSUEDOG_INSTALLATION_ID=170308396"}, withToken...),
+			want: "reading the settings: ISSUEDOG_HUB_URL is set with ISSUEDOG_INSTALLATION_ID; a hub-connected daemon takes no key settings"},
+		"no worker token": {setup: func(*testing.T) string { return filepath.Join(stateDir, "hub-token") },
+			want: "loading the hub's worker token: ISSUEDOG_HUB_TOKEN is unset and there is no hub-token at "},
+		"an empty ISSUEDOG_HUB_TOKEN": {env: []string{"ISSUEDOG_HUB_TOKEN="}, setup: func(*testing.T) string { return filepath.Join(stateDir, "hub-token") },
+			want: "loading the hub's worker token: ISSUEDOG_HUB_TOKEN is unset and there is no hub-token at "},
+		"a loose hub-token": {setup: func(t *testing.T) string {
+			return writeHubToken(t, hubWorkerToken, 0o640) + ": mode 0640 gives access to group or others, want 0600"
+		}, want: "loading the hub's worker token: hub token "},
+		"a refused worker token": {env: []string{"ISSUEDOG_HUB_TOKEN=idw_another"},
+			want: `starting the daemon: creating the GitHub client on the hub: github app from the token source: hub GET /worker/info: the hub refused the worker token: 401 Unauthorized: "Unauthorized"`},
+		"another repo": {env: withToken, hub: hubtest.Config{Repo: "mertenvg/other"},
+			want: "starting the daemon: the hub gave the worker token for mertenvg/other, and ISSUEDOG_REPO is mertenvg/issuedog"},
+		"repos in the config": {env: withToken, files: func(files map[string]string) { files[".issuedog/config.yaml"] += "repos: [mertenvg/other]\n" },
+			want: "starting the daemon: loading the config from main: load config: repos lists 1 repo, which a hub-connected daemon can't reach"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := thisRepo(t)
+			if tt.files != nil {
+				tt.files(files)
+			}
+			f, _, environ := fakeHub(t, files, tt.hub)
+			want := tt.want
+			if tt.setup != nil {
+				want += tt.setup(t)
+			}
+			calls := fakeEgress(t, nil, nil)
+			code, logs := runBounded(t, append(environ, tt.env...))
+			if code != 1 || !strings.Contains(logs, want) {
+				t.Errorf("exit code %d, logs %q; want 1 and %q", code, logs, want)
+			}
+			if len(*calls) != 0 {
+				t.Errorf("startup steps = %q; want it to stop before egress", *calls)
+			}
+			if slices.ContainsFunc(f.Requests(), func(r githubtest.Request) bool { return r.Path == "/issues" }) {
+				t.Error("it read the issues; want startup to stop before the loops")
+			}
+		})
+	}
+}
+
+func TestReadSettingsHub(t *testing.T) {
+	set, err := readSettings(append(slices.Clone(hubEnv), "ISSUEDOG_HUB_URL=https://hub.example.com", "ISSUEDOG_APP_ID="))
+	if want := (settings{owner: "mertenvg", name: "issuedog"}); err != nil || set != want {
+		t.Errorf("readSettings = %+v, %v; want %+v", set, err, want)
+	}
+	if _, err := readSettings([]string{"ISSUEDOG_HUB_URL=https://hub.example.com"}); err == nil || err.Error() != `ISSUEDOG_REPO is "", not owner/name` {
+		t.Errorf("without ISSUEDOG_REPO: err = %v, want the repo's", err)
+	}
+}
+
+// Against the fake hub, the daemon asks for a new installation token before
+// the one it has expires, and uses it on GitHub. Once the hub revokes the
+// worker token, the daemon's next request to the hub gets its 401, and the
+// daemon stops, exiting 1 with an error naming the hub's answer.
+func TestRunHubRenewsAndStopsOnRevoke(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output.
+	// Each token expires within the minute before which the client renews
+	// it, so the next request to GitHub takes a new one.
+	f, h, environ := fakeHub(t, thisRepo(t), hubtest.Config{TokenExpiry: 30 * time.Second})
+	start := time.Now()
+	d := startDaemonRun(t, f, append(environ, "ISSUEDOG_HUB_TOKEN="+hubWorkerToken))
+	// The tokens GitHub's requests carried, in order, without repeats.
+	carried := func() []string {
+		var tokens []string
+		for _, r := range f.Requests() {
+			if len(tokens) == 0 || tokens[len(tokens)-1] != r.Authorization {
+				tokens = append(tokens, r.Authorization)
+			}
+		}
+		return tokens
+	}
+	d.waitFor(t, "a request with a second hub token", func() bool { return len(carried()) >= 2 })
+	if tokens := carried(); tokens[0] != "token hub-token-1" || !strings.HasPrefix(tokens[1], "token hub-token-") {
+		t.Errorf("requests carried %q, want hub-token-1 and then a later hub token", tokens[:2])
+	}
+	if elapsed := time.Since(start); elapsed >= 30*time.Second {
+		t.Errorf("the second token came %v after the start, not before the first expired", elapsed)
+	}
+	h.Revoke()
+	if code := d.exit(t); code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	logs := d.logs.String()
+	for _, want := range []string{"stopping: ", `the hub refused the worker token: 401 Unauthorized: "Unauthorized"`} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("logs lack %q:\n%s", want, logs)
+		}
+	}
+	if strings.Contains(logs, "stopping on a signal") {
+		t.Errorf("the daemon stopped as on a signal:\n%s", logs)
+	}
+}
+
+// pushConfig commits content as .issuedog/config.yaml on main of the
+// daemon's remote.
+func pushConfig(t *testing.T, content string) {
+	t.Helper()
+	remote, co := gitRemote("mertenvg", "issuedog"), filepath.Join(t.TempDir(), "co")
+	gitIn(t, t.TempDir(), "clone", "--quiet", remote, co)
+	if err := os.WriteFile(filepath.Join(co, ".issuedog", "config.yaml"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, co, "commit", "--quiet", "-am", "a config")
+	gitIn(t, co, "push", "--quiet", "origin", "main")
+}
+
+// A config that comes to list repos is an error on the next pass of a
+// hub-connected daemon, reported as a config that doesn't parse is. A
+// daemon on the App's key starts and runs with such a config.
+func TestRunHubConfigRepos(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output.
+	const repos = "repos: [mertenvg/other]\n"
+	refused := "load config: repos lists 1 repo, which a hub-connected daemon can't reach"
+	t.Run("hub", func(t *testing.T) {
+		files := thisRepo(t)
+		f, _, environ := fakeHub(t, files, hubtest.Config{})
+		d := startDaemonRun(t, f, append(environ, "ISSUEDOG_HUB_TOKEN="+hubWorkerToken))
+		d.waitForLog(t, "work loop: idle;")
+		pushConfig(t, files[".issuedog/config.yaml"]+repos)
+		d.waitForLog(t, "conversation loop: "+refused)
+	})
+	t.Run("key", func(t *testing.T) {
+		files := thisRepo(t)
+		files[".issuedog/config.yaml"] += repos
+		f := fakeGitHub(t, files)
+		n := f.AddIssue("mertenvg", "Accounts", "Users need accounts.")
+		d := startDaemonRun(t, f, daemonEnv)
+		d.waitFor(t, fmt.Sprintf("a turn on #%d", n), func() bool { return len(f.State().Issues[n-1].Comments) > 0 })
+		d.waitForLog(t, "work loop: idle;")
+		if logs := d.logs.String(); strings.Contains(logs, "repos lists") {
+			t.Errorf("a daemon on the App's key refused repos:\n%s", logs)
+		}
+	})
+}
+
+// Every method of a hub-connected daemon's Repos is an error that names the
+// repo and says it is beside the daemon's own and out of reach.
+func TestHubRepos(t *testing.T) {
+	t.Parallel()
+	ctx, r := context.Background(), hubRepos{}
+	const other = "mertenvg/other"
+	errs := map[string]error{}
+	_, errs["Installed"] = r.Installed(ctx, other)
+	_, errs["File"] = r.File(ctx, other, "title", "body")
+	_, errs["Filed"] = r.Filed(ctx, other, "marker")
+	_, errs["State"] = r.State(ctx, other, 1)
+	_, errs["MovedTo"] = r.MovedTo(ctx, other, 1)
+	errs["BlockBy"] = r.BlockBy(ctx, 1, other, 2)
+	errs["UnblockBy"] = r.UnblockBy(ctx, 1, other, 2)
+	for method, err := range errs {
+		if want := "mertenvg/other is beside the daemon's own repo: a hub-connected daemon can't reach a repo beside its own"; err == nil || err.Error() != want || !errors.Is(err, errBeside) {
+			t.Errorf("%s: err = %v, want %q", method, err, want)
+		}
+	}
+}
+
+func TestRunHubImport(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output.
+	keepPaths(t)
+	var logs bytes.Buffer
+	stop := logtest.CaptureTo(t, &logs, logr.All)
+	defer stop()
+	defer syscall.Umask(syscall.Umask(0o022))
+
+	dir := t.TempDir()
+	path := filepath.Join(t.TempDir(), "token")
+	statePath := filepath.Join(dir, "hub-token")
+	environ := []string{"ISSUEDOG_STATE_DIR=" + dir}
+	for _, tt := range []struct {
+		args  []string
+		stdin string
+		want  int
+	}{
+		{[]string{"hub", "import", "-path", path}, "  idw_first\n", 0},
+		{[]string{"hub", "import", "-path", path}, "", 1},
+		{[]string{"hub", "import", "-path", path}, " \n\t\n", 1},
+		{[]string{"hub", "import"}, "idw_state\n", 0},
+		{[]string{"hub", "import"}, "\n", 1},
+		{[]string{"hub"}, "", 2},
+		{[]string{"hub", "check"}, "", 2},
+		{[]string{"hub", "import", "extra"}, "", 2},
+		{[]string{"hub", "import", "-nope"}, "", 2},
+	} {
+		if code := run(tt.args, environ, strings.NewReader(tt.stdin), io.Discard); code != tt.want {
+			t.Errorf("%q with %q: exit code = %d, want %d", tt.args, tt.stdin, code, tt.want)
+		}
+	}
+	logr.Wait()
+	for p, want := range map[string]string{path: "idw_first", statePath: "idw_state"} {
+		if got, err := os.ReadFile(p); err != nil || string(got) != want {
+			t.Errorf("%s holds %q, %v; want %q, left by the refused imports", p, got, err, want)
+		}
+		if info, err := os.Stat(p); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v, %v; want mode 0600", p, info, err)
+		}
+	}
+	for _, want := range []string{"imported the hub's worker token to " + path, "imported the hub's worker token to " + statePath,
+		"importing the hub's worker token: hub token " + path + ": input is empty", "unexpected arguments", "usage:", "issuedog hub import [-path file]"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs = %q, want %q", logs.String(), want)
+		}
+	}
+	var stdout bytes.Buffer
+	if code := run([]string{"hub", "import", "-h"}, nil, nil, &stdout); code != 0 || stdout.String() != usage+"\n" {
+		t.Errorf("hub import -h: exit code %d, stdout %q; want 0 and the usage", code, stdout.String())
 	}
 }
