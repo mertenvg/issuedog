@@ -1,12 +1,13 @@
 # Publishes issuedog's image to ghcr.io/mertenvg/issuedog, the base a repo's
-# own image starts FROM (docs/running.md, A repo's own image).
+# own image starts FROM (docs/running.md, A repo's own image), and the hub's
+# image to ghcr.io/mertenvg/issuedog-hub (docs/hub.md).
 #
-# Each v* tag builds this repo's Dockerfile with the tag as the image's
-# VERSION, natively on one runner per platform, and pushes each platform's
-# image by digest; the merge job then joins the two into one multi-platform
-# manifest, tagged with the tag and as latest. The build passes no extra
-# tools: this checkout's image.conf.yaml lists none, and it has no
-# local.conf.yaml or settings file.
+# Each v* tag builds each image, this repo's Dockerfile and Dockerfile.hub,
+# with the tag as the image's VERSION, natively on one runner per platform,
+# and pushes each platform's image by digest; the merge job then joins each
+# image's two into one multi-platform manifest, tagged with the tag and as
+# latest. The build passes no extra tools: this checkout's image.conf.yaml
+# lists none, and it has no local.conf.yaml or settings file.
 #
 # A manual run must be started from a v* tag, which it publishes again.
 name: image
@@ -20,19 +21,25 @@ permissions:
   contents: read
   packages: write
 
-env:
-  IMAGE: ghcr.io/mertenvg/issuedog
-
 jobs:
   build:
     strategy:
       matrix:
-        include:
+        target:
           - platform: linux/amd64
             runner: ubuntu-latest
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+        # key names the image's digest artifacts; neither key starts the
+        # other, so each merge downloads its own image's digests alone.
+        image:
+          - key: daemon
+            file: Dockerfile
+            name: ghcr.io/mertenvg/issuedog
+          - key: hub
+            file: Dockerfile.hub
+            name: ghcr.io/mertenvg/issuedog-hub
+    runs-on: ${{ matrix.target.runner }}
     steps:
       - name: Check the ref is a v* tag
         if: github.ref_type != 'tag' || !startsWith(github.ref_name, 'v')
@@ -50,9 +57,10 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: ${{ matrix.platform }}
+          file: ${{ matrix.image.file }}
+          platforms: ${{ matrix.target.platform }}
           build-args: VERSION=${{ github.ref_name }}
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ matrix.image.name }},push-by-digest=true,name-canonical=true,push=true
       - name: Export the digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -61,19 +69,26 @@ jobs:
           touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
       - uses: actions/upload-artifact@v4
         with:
-          name: digest-${{ strategy.job-index }}
+          name: digest-${{ matrix.image.key }}-${{ strategy.job-index }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
 
   merge:
     needs: build
+    strategy:
+      matrix:
+        image:
+          - key: daemon
+            name: ghcr.io/mertenvg/issuedog
+          - key: hub
+            name: ghcr.io/mertenvg/issuedog-hub
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: ${{ runner.temp }}/digests
-          pattern: digest-*
+          pattern: digest-${{ matrix.image.key }}-*
           merge-multiple: true
       - uses: docker/login-action@v3
         with:
@@ -84,6 +99,7 @@ jobs:
       - name: Push the multi-platform manifest
         working-directory: ${{ runner.temp }}/digests
         env:
+          IMAGE: ${{ matrix.image.name }}
           TAG: ${{ github.ref_name }}
         run: |
           docker buildx imagetools create -t "${IMAGE}:${TAG}" -t "${IMAGE}:latest" \
