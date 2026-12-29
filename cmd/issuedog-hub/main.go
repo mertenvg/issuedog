@@ -24,6 +24,7 @@ import (
 	"unicode"
 
 	"github.com/mertenvg/logr/v2"
+	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/mertenvg/issuedog/internal/appkey"
 	"github.com/mertenvg/issuedog/internal/github"
@@ -79,11 +80,13 @@ const usage = `usage:
   issuedog-hub key import [-path file] < app-key.pem
                                       the file defaults to ` + appkey.DefaultName + ` in the state directory`
 
-// How signals stop the hub, and how long a stop waits for the requests in
-// flight. Tests replace them.
+// How signals stop the hub, how long a stop waits for the requests in
+// flight, and the port of the listener for Let's Encrypt's HTTP-01
+// challenge, with TLS on. Tests replace them.
 var (
 	notifyContext = signal.NotifyContext
 	shutdownGrace = 10 * time.Second
+	challengePort = "80"
 )
 
 // run is the whole program. It writes through logr, which main's
@@ -131,6 +134,8 @@ func run(args, environ []string, stdin io.Reader, stdout io.Writer) int {
 // serve loads the App's key, opens the store, and serves the sign-in pages
 // and the worker endpoints on set.listen until ctx ends, then lets the
 // requests in flight finish for up to shutdownGrace and closes the store.
+// With TLS on, it serves them over HTTPS, and answers Let's Encrypt's
+// challenge on challengePort too (serveTLS).
 func serve(ctx context.Context, set settings) (err error) {
 	key, err := appkey.Load(set.keyPath)
 	if err != nil {
@@ -166,6 +171,9 @@ func serve(ctx context.Context, set settings) (err error) {
 	mux.Handle(hub.TokenPath, workers)
 	mux.Handle(hub.InfoPath, workers)
 	mux.Handle("/", web.Handler())
+	if set.tls {
+		return serveTLS(ctx, set, mux)
+	}
 
 	l, err := net.Listen("tcp", set.listen)
 	if err != nil {
@@ -188,6 +196,64 @@ func serve(ctx context.Context, set settings) (err error) {
 	return nil
 }
 
+// serveTLS serves handler over HTTPS on set.listen, with a certificate
+// autocert gets from Let's Encrypt for the host of set.url, and renews,
+// keeping it in set.certCache; a handshake for any other name fails. A
+// second listener, on challengePort of the same host, answers the HTTP-01
+// challenge and redirects every other request to set.url. When ctx ends,
+// or either stops serving, both stop under one shutdownGrace.
+func serveTLS(ctx context.Context, set settings, handler http.Handler) (err error) {
+	u, err := url.Parse(set.url)
+	if err != nil {
+		return fmt.Errorf("parsing ISSUEDOG_HUB_URL: %w", err)
+	}
+	if err := os.MkdirAll(set.certCache, 0o700); err != nil {
+		return fmt.Errorf("making the certificate cache: %w", err)
+	}
+	if err := os.Chmod(set.certCache, 0o700); err != nil {
+		return fmt.Errorf("making the certificate cache private: %w", err)
+	}
+	m := &autocert.Manager{
+		Prompt:     autocert.AcceptTOS,
+		HostPolicy: autocert.HostWhitelist(u.Hostname()),
+		Cache:      autocert.DirCache(set.certCache),
+		Email:      set.tlsEmail,
+	}
+	redirect := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, set.url+r.URL.RequestURI(), http.StatusMovedPermanently)
+	})
+
+	l, err := net.Listen("tcp", set.listen)
+	if err != nil {
+		return fmt.Errorf("listening on %s: %w", set.listen, err)
+	}
+	host, _, _ := net.SplitHostPort(set.listen) // readSettings checked it
+	challengeAddr := net.JoinHostPort(host, challengePort)
+	challenge, err := net.Listen("tcp", challengeAddr)
+	if err != nil {
+		return errors.Join(fmt.Errorf("listening on %s: %w", challengeAddr, err), l.Close())
+	}
+	srv := &http.Server{Handler: handler, TLSConfig: m.TLSConfig(), ReadHeaderTimeout: 10 * time.Second}
+	plain := &http.Server{Handler: m.HTTPHandler(redirect), ReadHeaderTimeout: 10 * time.Second}
+	served := make(chan error, 2)
+	go func() { served <- fmt.Errorf("serving on %s: %w", l.Addr(), srv.ServeTLS(l, "", "")) }()
+	go func() { served <- fmt.Errorf("serving on %s: %w", challenge.Addr(), plain.Serve(challenge)) }()
+	logr.Infof("hub listening on https://%s, and on http://%s for Let's Encrypt's challenge and the redirect to %s, with the callback URL %s",
+		l.Addr(), challenge.Addr(), set.url, set.url+hub.CallbackPath)
+	select {
+	case err = <-served:
+	case <-ctx.Done():
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+	defer cancel()
+	for _, s := range []*http.Server{srv, plain} {
+		if serr := s.Shutdown(shutdownCtx); serr != nil {
+			err = errors.Join(err, fmt.Errorf("stopping the server: %w", serr))
+		}
+	}
+	return err
+}
+
 // settings are the hub's own, from the environment (docs/hub.md).
 type settings struct {
 	appID                  int64
@@ -196,11 +262,21 @@ type settings struct {
 	listen                 string // host:port
 	store                  string // the SQLite file
 	keyPath                string // the App's key, app-key.pem in the state directory
+	tls                    bool   // serving HTTPS with a certificate from Let's Encrypt
+	tlsEmail               string // the Let's Encrypt account's contact, with TLS on, or none
+	certCache              string // autocert's cache, certCacheName in the state directory, with TLS on
 }
 
-// defaultListen is the address the hub listens on when ISSUEDOG_HUB_LISTEN
-// is unset.
-const defaultListen = ":8080"
+// defaultListen and defaultTLSListen are the addresses the hub listens on
+// when ISSUEDOG_HUB_LISTEN is unset, with TLS off and on.
+const (
+	defaultListen    = ":8080"
+	defaultTLSListen = ":443"
+)
+
+// certCacheName is the directory in the state directory where autocert
+// keeps the certificate and the Let's Encrypt account's key, with TLS on.
+const certCacheName = "autocert"
 
 // storeName is the store's file name in the state directory, when
 // ISSUEDOG_HUB_STORE is unset.
@@ -215,6 +291,15 @@ func readSettings(environ []string) (settings, error) {
 		return settings{}, err
 	}
 	set := settings{keyPath: appkey.DefaultPath(state)}
+	switch v := env["ISSUEDOG_HUB_TLS"]; v {
+	case "", "off":
+	case "letsencrypt":
+		set.tls = true
+		set.tlsEmail = env["ISSUEDOG_HUB_TLS_EMAIL"]
+		set.certCache = filepath.Join(state, certCacheName)
+	default:
+		return settings{}, fmt.Errorf("ISSUEDOG_HUB_TLS is %q, not letsencrypt or off", v)
+	}
 	raw := env["ISSUEDOG_HUB_APP_ID"]
 	if set.appID, err = strconv.ParseInt(raw, 10, 64); err != nil || set.appID <= 0 {
 		return settings{}, fmt.Errorf("ISSUEDOG_HUB_APP_ID is %q, not a positive number", raw)
@@ -235,9 +320,17 @@ func readSettings(environ []string) (settings, error) {
 	if set.url, err = baseURL(env["ISSUEDOG_HUB_URL"]); err != nil {
 		return settings{}, err
 	}
+	if set.tls {
+		if err := tlsURL(set.url); err != nil {
+			return settings{}, err
+		}
+	}
 	set.listen = env["ISSUEDOG_HUB_LISTEN"]
 	if set.listen == "" {
 		set.listen = defaultListen
+		if set.tls {
+			set.listen = defaultTLSListen
+		}
 	}
 	if _, port, err := net.SplitHostPort(set.listen); err != nil || !validPort(port) {
 		return settings{}, fmt.Errorf("ISSUEDOG_HUB_LISTEN is %q, not host:port, such as %s or 127.0.0.1:8080", set.listen, defaultListen)
@@ -262,6 +355,23 @@ func baseURL(raw string) (string, error) {
 		return "", fmt.Errorf("ISSUEDOG_HUB_URL is %q, not the hub's public http or https URL with no query or fragment, such as https://hub.example.com", raw)
 	}
 	return strings.TrimRight(raw, "/"), nil
+}
+
+// tlsURL checks ISSUEDOG_HUB_URL, as baseURL returned it, with TLS on: an
+// https URL whose host is a DNS name Let's Encrypt can issue a certificate
+// for, not an IP address or localhost, with no port or port 443, since the
+// certificate is for that name and browsers reach it on that port.
+func tlsURL(base string) error {
+	u, err := url.Parse(base)
+	host := ""
+	if err == nil {
+		host = strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	}
+	if err != nil || u.Scheme != "https" || net.ParseIP(host) != nil || host == "localhost" ||
+		!strings.Contains(host, ".") || (u.Port() != "" && u.Port() != "443") {
+		return fmt.Errorf("ISSUEDOG_HUB_URL is %q, not an https URL whose host is a DNS name, not an IP address or localhost, with no port or port 443, such as https://hub.example.com, as ISSUEDOG_HUB_TLS=letsencrypt needs", base)
+	}
+	return nil
 }
 
 // validPort reports whether port is a port number, 0 to 65535.
