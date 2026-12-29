@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/mertenvg/issuedog/internal/forge/ghforge"
 	"github.com/mertenvg/issuedog/internal/forge/shadow"
 	"github.com/mertenvg/issuedog/internal/github"
+	"github.com/mertenvg/issuedog/internal/hub"
 	"github.com/mertenvg/issuedog/internal/mergequeue"
 	"github.com/mertenvg/issuedog/internal/nodelock"
 	"github.com/mertenvg/issuedog/internal/relay"
@@ -53,10 +55,13 @@ type daemon struct {
 	// shadow is a shadow run: the conversation loop alone, on a forge that
 	// writes nothing (docs/running.md).
 	shadow bool
+	// hub is a hub-connected daemon, which takes its installation tokens
+	// from the hub, for its own repo alone, in place of the App's key.
+	hub bool
 
 	// repos reaches the repos beside this one, through the App's
 	// installation on each, for the loops that file issues there and
-	// wait on them.
+	// wait on them. A hub-connected daemon reaches none (hubRepos).
 	repos forge.Repos
 
 	bench *bench.Bench
@@ -70,11 +75,20 @@ type daemon struct {
 
 // config reads the config from the repo's default branch, as of the last
 // sync; a shadow run can name another branch. base_branch defaults to the
-// default branch.
+// default branch. A hub-connected daemon refuses a repos list, which it
+// can't reach, as config.Load refuses a config it can't parse, so startup
+// and each pass report it alike.
 func (d *daemon) config(ctx context.Context) (*config.Config, error) {
 	cfg, err := config.Load(ctx, repo.On{Repo: d.clone, Branch: d.configBranch}, d.own)
 	if err != nil {
 		return nil, err
+	}
+	if d.hub && len(cfg.Repos) > 0 {
+		noun := "repos"
+		if len(cfg.Repos) == 1 {
+			noun = "repo"
+		}
+		return nil, fmt.Errorf("load config: repos lists %d %s, which a hub-connected daemon can't reach", len(cfg.Repos), noun)
 	}
 	if cfg.BaseBranch == "" {
 		cfg.BaseBranch = d.defaultBranch
@@ -104,17 +118,28 @@ type mode struct {
 	configBranch string
 }
 
-// startDaemon runs the startup steps after the key check: the client, the
-// App's slug, the bare clone, synced, the config, the branch rules, and what
-// a crash left in the run dirs. It returns the daemon, ready to run.
-func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred, m mode) (*daemon, error) {
-	client, err := github.New(github.Config{AppID: set.appID, InstallationID: set.installationID, Key: key, BaseURL: apiURL})
-	if err != nil {
-		return nil, fmt.Errorf("creating the GitHub client: %w", err)
-	}
-	slug, err := client.AppSlug(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("reading the App's slug: %w", err)
+// startDaemon runs the startup steps after the key or worker token check:
+// the client, the App's slug, the bare clone, synced, the config, the branch
+// rules, and what a crash left in the run dirs. It returns the daemon, ready
+// to run. It acts with the App's key, or, for a hub-connected daemon, with
+// src, the hub's source, and no key.
+func startDaemon(ctx context.Context, set settings, key []byte, src *hub.Source, cred agent.Cred, m mode) (*daemon, error) {
+	var client *github.Client
+	var slug string
+	var err error
+	if src != nil {
+		if client, slug, err = hubClient(ctx, set, src); err != nil {
+			return nil, err
+		}
+	} else {
+		client, err = github.New(github.Config{AppID: set.appID, InstallationID: set.installationID, Key: key, BaseURL: apiURL})
+		if err != nil {
+			return nil, fmt.Errorf("creating the GitHub client: %w", err)
+		}
+		slug, err = client.AppSlug(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("reading the App's slug: %w", err)
+		}
 	}
 	ghRepo, _, err := client.Repositories.Get(ctx, set.owner, set.name)
 	if err != nil {
@@ -123,6 +148,7 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 	d := &daemon{
 		own:           set.owner + "/" + set.name,
 		shadow:        m.shadow,
+		hub:           src != nil,
 		clone:         repo.New(gitRemote(set.owner, set.name), filepath.Join(workDir, set.name+".git")),
 		defaultBranch: ghRepo.GetDefaultBranch(),
 		access:        authority.GitHub{API: client.Client, Owner: set.owner, Repo: set.name},
@@ -187,6 +213,10 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 	var f forge.Forge = &ghforge.Forge{Client: client, Owner: set.owner, Repo: set.name}
 	// Built here, it asks GitHub nothing until a repo is reached.
 	d.repos = &ghforge.Repos{Client: client, Owner: set.owner, Repo: set.name, AppSlug: slug}
+	if d.hub {
+		// The hub's installation tokens reach the daemon's own repo alone.
+		d.repos = hubRepos{}
+	}
 	if m.shadow {
 		f = &shadow.Forge{Real: f, AppSlug: slug, Only: m.issues}
 		d.repos = &shadow.Repos{Real: d.repos}
@@ -243,23 +273,36 @@ func startDaemon(ctx context.Context, set settings, key []byte, cred agent.Cred,
 	return d, nil
 }
 
-// run runs both loops until ctx is done.
-func (d *daemon) run(ctx context.Context) {
+// run runs both loops until ctx is done, or until a pass finds that the hub
+// refused the worker token, as one revoked, which stops both loops and is
+// returned.
+func (d *daemon) run(ctx context.Context) error {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
 	var wg sync.WaitGroup
-	wg.Go(func() { d.loop(ctx, "conversation", d.talkPass) })
+	wg.Go(func() { d.loop(ctx, stop, "conversation", d.talkPass) })
 	if !d.shadow {
-		wg.Go(func() { d.loop(ctx, "work", d.workPass) })
+		wg.Go(func() { d.loop(ctx, stop, "work", d.workPass) })
 	}
 	wg.Wait()
+	if err := context.Cause(ctx); errors.Is(err, hub.ErrUnauthorized) {
+		return err
+	}
+	return nil
 }
 
 // loop makes passes until ctx is done. After a pass that did nothing, or
 // failed, it sleeps for loop.idle_sleep; after one that did something it
-// goes straight on, as there may be more to do.
-func (d *daemon) loop(ctx context.Context, name string, pass func(context.Context) (bool, error)) {
+// goes straight on, as there may be more to do. A pass whose error says the
+// hub refused the worker token ends it, and stops ctx with that error, so
+// the other loop ends too.
+func (d *daemon) loop(ctx context.Context, stop context.CancelCauseFunc, name string, pass func(context.Context) (bool, error)) {
 	for ctx.Err() == nil {
 		busy, err := pass(ctx)
 		switch {
+		case errors.Is(err, hub.ErrUnauthorized):
+			stop(fmt.Errorf("%s loop: %w", name, err))
+			return
 		case ctx.Err() != nil:
 			return
 		case errors.Is(err, converse.ErrUsageLimit), errors.Is(err, work.ErrUsageLimit):
@@ -314,4 +357,74 @@ func (d *daemon) talkPass(ctx context.Context) (bool, error) {
 
 func (d *daemon) workPass(ctx context.Context) (bool, error) {
 	return d.work.Pass(ctx)
+}
+
+// hubClient builds the GitHub client on src, the hub's source, and checks
+// that the worker token is for the repo ISSUEDOG_REPO names, as GitHub
+// names it, ignoring case. It returns the client and the App's slug, both
+// from the hub's info endpoint.
+func hubClient(ctx context.Context, set settings, src *hub.Source) (*github.Client, string, error) {
+	client, err := github.NewFromSource(ctx, src, github.Config{BaseURL: apiURL})
+	if err != nil {
+		return nil, "", fmt.Errorf("creating the GitHub client on the hub: %w", err)
+	}
+	slug, err := client.AppSlug(ctx) // read already, so no request
+	if err != nil {
+		return nil, "", fmt.Errorf("reading the App's slug: %w", err)
+	}
+	installation, err := src.InstallationID(ctx)
+	if err != nil {
+		return nil, "", fmt.Errorf("reading the installation from the hub: %w", err)
+	}
+	hubRepo, err := src.Repo(ctx)
+	if err != nil {
+		return nil, "", fmt.Errorf("reading the repo from the hub: %w", err)
+	}
+	if own := set.owner + "/" + set.name; !strings.EqualFold(hubRepo, own) {
+		return nil, "", fmt.Errorf("the hub gave the worker token for %s, and ISSUEDOG_REPO is %s", hubRepo, own)
+	}
+	logr.Infof("the hub gave the App %s and its installation %d on %s", slug, installation, hubRepo)
+	return client, slug, nil
+}
+
+// errBeside is wrapped by every error of hubRepos.
+var errBeside = errors.New("a hub-connected daemon can't reach a repo beside its own")
+
+// hubRepos is a hub-connected daemon's forge.Repos. The hub's installation
+// tokens reach the daemon's own repo alone, so every method is an error
+// wrapping errBeside that names the repo.
+type hubRepos struct{}
+
+var _ forge.Repos = hubRepos{}
+
+func beside(repo string) error {
+	return fmt.Errorf("%s is beside the daemon's own repo: %w", repo, errBeside)
+}
+
+func (hubRepos) Installed(_ context.Context, repo string) (bool, error) {
+	return false, beside(repo)
+}
+
+func (hubRepos) File(_ context.Context, repo, _, _ string) (int, error) {
+	return 0, beside(repo)
+}
+
+func (hubRepos) Filed(_ context.Context, repo, _ string) ([]forge.Filed, error) {
+	return nil, beside(repo)
+}
+
+func (hubRepos) State(_ context.Context, repo string, _ int) (forge.IssueState, error) {
+	return "", beside(repo)
+}
+
+func (hubRepos) MovedTo(_ context.Context, repo string, _ int) (string, error) {
+	return "", beside(repo)
+}
+
+func (hubRepos) BlockBy(_ context.Context, _ int, repo string, _ int) error {
+	return beside(repo)
+}
+
+func (hubRepos) UnblockBy(_ context.Context, _ int, repo string, _ int) error {
+	return beside(repo)
 }
