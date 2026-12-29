@@ -93,33 +93,3 @@ func TestOAuthCodeExchange(t *testing.T) {
 		}
 	}
 }
-
-// GET /repos/{owner}/{repo} answers the fake's own repo, with a user's
-// permissions from SetPermission for their token, and a 404 for any other.
-func TestRepoPermissionsForAUser(t *testing.T) {
-	f := New(t, "o/r", "issuedog")
-	f.SetPermission("admin", "admin")
-	f.SetPermission("writer", "write")
-	ctx := context.Background()
-	tokenOf := func(login string) string {
-		return exchange(t, f, OAuthClientID, OAuthClientSecret, f.OAuthCode(login))["access_token"]
-	}
-
-	for login, want := range map[string][2]bool{"admin": {true, true}, "writer": {false, true}, "stranger": {false, false}} {
-		repo, _, err := userClient(t, f, tokenOf(login)).Repositories.Get(ctx, "O", "R")
-		if err != nil {
-			t.Fatalf("GET /repos/O/R as %s: %v", login, err)
-		}
-		p := repo.GetPermissions()
-		if repo.GetFullName() != "o/r" || p.GetAdmin() != want[0] || p.GetPush() != want[1] {
-			t.Errorf("as %s: %s with admin %v and push %v, want o/r with %v and %v", login, repo.GetFullName(), p.GetAdmin(), p.GetPush(), want[0], want[1])
-		}
-	}
-	if _, resp, err := userClient(t, f, tokenOf("admin")).Repositories.Get(ctx, "o", "other"); err == nil || resp == nil || resp.StatusCode != http.StatusNotFound {
-		t.Errorf("another repo = %v, %v; want a 404", resp, err)
-	}
-	repo, _, err := f.Client(t).Repositories.Get(ctx, "o", "r")
-	if err != nil || repo.Permissions != nil {
-		t.Errorf("with an installation token = %v, %v; want the repo without permissions", repo, err)
-	}
-}

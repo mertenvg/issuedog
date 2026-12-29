@@ -12,12 +12,12 @@ import (
 )
 
 // session is a signed-in user, as the session cookie holds it: their login,
-// their ID in the store, their GitHub user token, the CSRF token every form
-// of theirs carries, and when it ends.
+// their ID in the store, the CSRF token every form of theirs carries, and
+// when it ends. It holds no GitHub token: the user's is used only in the
+// callback, to read who they are.
 type session struct {
 	Login   string    `json:"login"`
 	UserID  int64     `json:"user_id"`
-	Token   string    `json:"token"`
 	CSRF    string    `json:"csrf"`
 	Expires time.Time `json:"expires"`
 }

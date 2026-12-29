@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-
-	gogithub "github.com/google/go-github/v92/github"
 )
 
 // The App's OAuth client credentials, which the fake's token endpoint
@@ -25,9 +23,7 @@ type oauthState struct {
 	issued  int               // codes and tokens issued, for their names
 }
 
-// handleOAuth registers the OAuth token endpoint, GET /user and the repo
-// itself, which a signed-in user reads for their permissions and the daemon
-// for its default branch.
+// handleOAuth registers the OAuth token endpoint and GET /user.
 func (f *Fake) handleOAuth() {
 	f.mux.HandleFunc("POST /login/oauth/access_token", f.exchangeCode)
 	f.mux.HandleFunc("GET /user", func(w http.ResponseWriter, r *http.Request) {
@@ -41,7 +37,6 @@ func (f *Fake) handleOAuth() {
 			return http.StatusOK, u
 		})
 	})
-	f.mux.HandleFunc("GET /repos/{owner}/{name}", f.getRepo)
 }
 
 // OAuthCode issues an OAuth code for login, as GitHub gives one when login
@@ -114,39 +109,4 @@ func (f *Fake) userID(login string) int64 {
 		f.oauth.userIDs[key] = id
 	}
 	return id
-}
-
-// getRepo serves GET /repos/{owner}/{repo}: the fake's own repo, named in
-// any case, with main as its default branch, and a 404 for any other.
-// Asked with a user token the fake issued, it carries that user's
-// permissions, from the role SetPermission gave them: admin for the admin
-// role alone, and none for a user with no role. Asked with another token,
-// it carries none.
-func (f *Fake) getRepo(w http.ResponseWriter, r *http.Request) {
-	f.serve(w, r, false, func(c *call) (int, any) {
-		if !strings.EqualFold(r.PathValue("owner")+"/"+r.PathValue("name"), f.repo) {
-			return http.StatusNotFound, message("Not Found")
-		}
-		owner, name, _ := strings.Cut(f.repo, "/")
-		repo := gogithub.Repository{Name: &name, FullName: &f.repo, Owner: user(owner), DefaultBranch: new("main")}
-		if login, ok := f.userToken(c.r); ok {
-			role := f.perms[strings.ToLower(login)]
-			at := func(roles ...string) *bool {
-				for _, r := range roles {
-					if role == r {
-						return new(true)
-					}
-				}
-				return new(false)
-			}
-			repo.Permissions = &gogithub.RepositoryPermissions{
-				Admin:    at("admin"),
-				Maintain: at("admin", "maintain"),
-				Push:     at("admin", "maintain", "write"),
-				Triage:   at("admin", "maintain", "write", "triage"),
-				Pull:     at("admin", "maintain", "write", "triage", "read"),
-			}
-		}
-		return http.StatusOK, repo
-	})
 }

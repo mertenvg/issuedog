@@ -11,6 +11,7 @@ import (
 
 	"github.com/bradleyfalzon/ghinstallation/v2"
 	gogithub "github.com/google/go-github/v92/github"
+	"github.com/mertenvg/logr/v2"
 )
 
 // ErrRevoked is what Mint and Info return for a worker token that has been
@@ -174,6 +175,39 @@ func (b *Broker) appSlug(ctx context.Context) (string, error) {
 	return b.slug, nil
 }
 
+// AdminOn reports whether login has admin on repo, owner/name, which the
+// App's installation installationID covers, as the daemon's authority check
+// reads a login's role: it mints an installation token for the
+// installation with the repo as the only repository, as Mint does for a
+// worker, asks GET /repos/{owner}/{repo}/collaborators/{login}/permission
+// with it, and revokes the token after. A login GitHub doesn't know as a
+// collaborator of the repo has no admin.
+func (b *Broker) AdminOn(ctx context.Context, installationID int64, repo, login string) (bool, error) {
+	owner, name, _ := strings.Cut(repo, "/")
+	t, _, err := b.app.Apps.CreateInstallationToken(ctx, installationID,
+		&gogithub.InstallationTokenOptions{Repositories: []string{name}})
+	if err != nil {
+		return false, fmt.Errorf("admin of %s: mint on installation %d: %w", repo, installationID, err)
+	}
+	c, err := b.tokenClient(t.GetToken())
+	if err != nil {
+		return false, fmt.Errorf("admin of %s: %w", repo, err)
+	}
+	defer func() {
+		if _, err := c.Apps.RevokeInstallationToken(context.WithoutCancel(ctx)); err != nil {
+			logr.Warnf("hub: admin of %s: revoke the installation token of the check: %v", repo, err)
+		}
+	}()
+	p, resp, err := c.Repositories.GetPermissionLevel(ctx, owner, name, login)
+	if resp != nil && resp.StatusCode == http.StatusNotFound {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("admin of %s: permission of %s: %w", repo, login, err)
+	}
+	return p.GetPermission() == "admin", nil
+}
+
 // Revoke revokes a worker token in the store and, when the broker holds the
 // last installation token it handed out for it, revokes that on GitHub with
 // DELETE /installation/token. Holding none, it sends nothing. When the
@@ -219,6 +253,18 @@ func (b *Broker) revoke(ctx context.Context, h string) error {
 // revokeOnGitHub sends DELETE /installation/token with the installation
 // token itself as Authorization.
 func (b *Broker) revokeOnGitHub(ctx context.Context, token string) error {
+	c, err := b.tokenClient(token)
+	if err != nil {
+		return fmt.Errorf("github client for the revoke: %w", err)
+	}
+	if _, err := c.Apps.RevokeInstallationToken(ctx); err != nil {
+		return fmt.Errorf("revoke the installation token: %w", err)
+	}
+	return nil
+}
+
+// tokenClient is a client of the API acting with an installation token.
+func (b *Broker) tokenClient(token string) (*gogithub.Client, error) {
 	base := b.cfg.Transport
 	if base == nil {
 		base = http.DefaultTransport
@@ -229,12 +275,9 @@ func (b *Broker) revokeOnGitHub(ctx context.Context, token string) error {
 	}
 	c, err := gogithub.NewClient(opts...)
 	if err != nil {
-		return fmt.Errorf("github client for the revoke: %w", err)
+		return nil, fmt.Errorf("an installation token's github client: %w", err)
 	}
-	if _, err := c.Apps.RevokeInstallationToken(ctx); err != nil {
-		return fmt.Errorf("revoke the installation token: %w", err)
-	}
-	return nil
+	return c, nil
 }
 
 // tokenAuth sets an installation token as Authorization, in the form

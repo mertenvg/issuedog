@@ -49,7 +49,7 @@ var Start = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 // token it mints is its own, kept with the repositories its request named
 // (Mints), and DELETE /installation/token revokes one (revokeToken). Its
 // OAuth token endpoint exchanges a code OAuthCode issued for a user token,
-// which GET /user and GET /repos/{owner}/{repo} take (oauth.go).
+// which GET /user takes (oauth.go).
 //
 // To add an endpoint, write a handler and register it in New with handle, or
 // with serve for a POST that only reads, as GraphQL does.

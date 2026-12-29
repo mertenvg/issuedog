@@ -35,8 +35,7 @@ const (
 const (
 	sessionCookie = "hub_session"
 	stateCookie   = "hub_oauth_state"
-	// sessionTTL is how long a sign-in lasts: as long as a GitHub App's
-	// user token, which expires after eight hours.
+	// sessionTTL is how long a sign-in lasts.
 	sessionTTL = 8 * time.Hour
 	// stateTTL is how long a sign-in may take at GitHub.
 	stateTTL = 10 * time.Minute
@@ -74,9 +73,9 @@ type WebConfig struct {
 // revoke of a token.
 //
 // A session is one cookie, sealed (session.go) under a key drawn when Web
-// is made, so a restart signs everyone out. It holds the user's GitHub
-// token, which the hub uses for the checks of the request it came with and
-// keeps nowhere else. Each form carries the session's CSRF token, and a
+// is made, so a restart signs everyone out. It holds no GitHub token: the
+// user's is used in the callback alone, to read who they are, and is kept
+// nowhere. Each form carries the session's CSRF token, and a
 // POST without it is refused with 403.
 type Web struct {
 	cfg      WebConfig
@@ -210,7 +209,8 @@ func (wb *Web) login(w http.ResponseWriter, r *http.Request) {
 
 // oauthCallback compares the state GitHub sent the user back with to the
 // state cookie's, exchanges the code for a user token, reads the user and
-// starts their session.
+// starts their session, which holds no GitHub token: the user's is
+// dropped once it has read who they are.
 func (wb *Web) oauthCallback(w http.ResponseWriter, r *http.Request) {
 	c, err := r.Cookie(stateCookie)
 	state := r.URL.Query().Get("state")
@@ -252,7 +252,7 @@ func (wb *Web) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		wb.fail(w, err)
 		return
 	}
-	sealed, err := wb.sessions.seal(session{Login: u.GetLogin(), UserID: userID, Token: token, CSRF: csrf, Expires: wb.now().Add(sessionTTL)})
+	sealed, err := wb.sessions.seal(session{Login: u.GetLogin(), UserID: userID, CSRF: csrf, Expires: wb.now().Add(sessionTTL)})
 	if err != nil {
 		wb.fail(w, err)
 		return
@@ -313,10 +313,11 @@ func (wb *Web) userClient(token string) (*gogithub.Client, error) {
 var repoName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+$`)
 
 // register registers the repo the form names for the signed-in user, when
-// they have admin on it, which GET /repos/{owner}/{repo} with their token
-// tells, and the App is installed on it, and shows the worker token issued
-// for it once. The admin check comes first, so a user learns nothing of the
-// App's installations on repos they can't administer.
+// the App is installed on it, which the App's installation lookup tells,
+// and the user has admin on it, which the broker reads with an installation
+// token for the repo alone (Broker.AdminOn), and shows the worker token
+// issued for it once. GitHub's repo names are case-insensitive, so the repo
+// is kept in lower case, one registration whatever case it is named in.
 func (wb *Web) register(w http.ResponseWriter, r *http.Request, s session) {
 	ctx := r.Context()
 	repo := strings.TrimSpace(r.PostFormValue("repo"))
@@ -324,33 +325,8 @@ func (wb *Web) register(w http.ResponseWriter, r *http.Request, s session) {
 		wb.renderHome(w, r, s, http.StatusBadRequest, fmt.Sprintf("%q is not a repo in owner/name form.", repo), repo)
 		return
 	}
+	repo = strings.ToLower(repo)
 	owner, name, _ := strings.Cut(repo, "/")
-	user, err := wb.userClient(s.Token)
-	if err != nil {
-		wb.fail(w, err)
-		return
-	}
-	gh, resp, err := user.Repositories.Get(ctx, owner, name)
-	switch {
-	case resp != nil && resp.StatusCode == http.StatusUnauthorized:
-		http.SetCookie(w, wb.cookie(sessionCookie, "", "/", -1))
-		renderError(w, http.StatusUnauthorized, "GitHub no longer takes your sign-in. Sign in again.")
-		return
-	case resp != nil && resp.StatusCode == http.StatusNotFound:
-		wb.renderHome(w, r, s, http.StatusForbidden, fmt.Sprintf("You have no admin on %s: GitHub shows you no such repo.", repo), repo)
-		return
-	case err != nil:
-		logr.Warnf("hub: register %s: read the repo as %s: %v", repo, s.Login, err)
-		renderError(w, http.StatusBadGateway, fmt.Sprintf("GitHub didn't answer for %s. Try again.", repo))
-		return
-	case !gh.GetPermissions().GetAdmin():
-		wb.renderHome(w, r, s, http.StatusForbidden, fmt.Sprintf("You have no admin on %s.", repo), repo)
-		return
-	}
-	if full := gh.GetFullName(); full != "" {
-		repo = full // as GitHub writes it
-		owner, name, _ = strings.Cut(repo, "/")
-	}
 	installationID, err := wb.cfg.App.RepositoryInstallation(ctx, owner, name)
 	if err != nil {
 		logr.Warnf("hub: register %s: look the installation up: %v", repo, err)
@@ -358,7 +334,17 @@ func (wb *Web) register(w http.ResponseWriter, r *http.Request, s session) {
 		return
 	}
 	if installationID == 0 {
-		wb.renderHome(w, r, s, http.StatusUnprocessableEntity, fmt.Sprintf("The App isn't installed on %s. Install it there, then register the repo.", repo), repo)
+		wb.renderHome(w, r, s, http.StatusUnprocessableEntity, fmt.Sprintf("The App is not installed on %s. Install it there, then register the repo.", repo), repo)
+		return
+	}
+	admin, err := wb.broker.AdminOn(ctx, installationID, repo, s.Login)
+	if err != nil {
+		logr.Warnf("hub: register %s: %v", repo, err)
+		renderError(w, http.StatusBadGateway, fmt.Sprintf("GitHub didn't say whether you are an admin of %s. Try again.", repo))
+		return
+	}
+	if !admin {
+		wb.renderHome(w, r, s, http.StatusForbidden, fmt.Sprintf("You are not an admin of %s.", repo), repo)
 		return
 	}
 	regID, err := wb.store.PutRegistration(ctx, repo, installationID)

@@ -1,16 +1,21 @@
 package hub
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"html"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mertenvg/issuedog/internal/github/githubtest"
 	"github.com/mertenvg/issuedog/internal/is"
@@ -215,7 +220,8 @@ func TestCallbackRefusesAWrongOrMissingState(t *testing.T) {
 func TestCallbackStartsASession(t *testing.T) {
 	t.Parallel()
 	h := newFixture(t)
-	b := newBrowser(t, h.newWeb(t, "http://hub.test").Handler(), "http://hub.test")
+	web := h.newWeb(t, "http://hub.test")
+	b := newBrowser(t, web.Handler(), "http://hub.test")
 
 	state := b.login()
 	p := b.get(CallbackPath + "?" + url.Values{"code": {h.fake.OAuthCode("octocat")}, "state": {state}}.Encode())
@@ -235,7 +241,21 @@ func TestCallbackStartsASession(t *testing.T) {
 		}
 	}
 	is.True(t, userToken != "", "GET /user with the user's token")
-	is.NotContains(t, c.Value, userToken, "the cookie is sealed")
+	is.NotContains(t, c.Value, userToken)
+	plain := unseal(t, web.sessions, c.Value)
+	is.NotContains(t, plain, userToken, "the session holds no GitHub token")
+	s, err := web.sessions.open(c.Value, time.Now())
+	is.NoErr(t, err)
+	is.Equal(t, "octocat", s.Login)
+	is.True(t, s.UserID != 0 && s.CSRF != "", "the user's ID and a CSRF token")
+	is.True(t, s.Expires.After(time.Now()), "an expiry ahead")
+	files, err := os.ReadDir(h.dir)
+	is.NoErr(t, err)
+	for _, f := range files {
+		b, err := os.ReadFile(filepath.Join(h.dir, f.Name()))
+		is.NoErr(t, err)
+		is.False(t, bytes.Contains(b, []byte(userToken)), "the store holds no GitHub token: "+f.Name())
+	}
 
 	home := b.get("/")
 	is.Equal(t, http.StatusOK, home.status)
@@ -273,15 +293,15 @@ func TestARestartSignsEveryoneOut(t *testing.T) {
 	is.Contains(t, b.get("/").body, "Sign in with GitHub")
 }
 
-// installationLookups counts the fake's repo installation lookups.
-func installationLookups(f *githubtest.Fake) int {
-	n := 0
+// permissionChecks are the fake's collaborator permission requests.
+func permissionChecks(f *githubtest.Fake) []githubtest.Request {
+	var out []githubtest.Request
 	for _, r := range f.Requests() {
-		if strings.HasSuffix(r.Path, "/installation") {
-			n++
+		if strings.HasPrefix(r.Path, "/collaborators/") && strings.HasSuffix(r.Path, "/permission") {
+			out = append(out, r)
 		}
 	}
-	return n
+	return out
 }
 
 // tokensOf lists the worker tokens login issued.
@@ -294,23 +314,51 @@ func tokensOf(t *testing.T, s *Store, login string) []WorkerToken {
 	return tokens
 }
 
+// checkedAsAdmin asserts that each admin check so far asked for login's
+// permission with an installation token of its own, minted for
+// installation 1 with the fake's repo as the only repository, and revoked
+// after.
+func checkedAsAdmin(t *testing.T, f *githubtest.Fake, login string) {
+	t.Helper()
+	checks := permissionChecks(f)
+	is.True(t, len(checks) > 0, "the admin check asked GitHub")
+	revoked := map[string]bool{}
+	for _, d := range deletes(f) {
+		revoked[d.Authorization] = d.Status == http.StatusNoContent
+	}
+	mints := map[string]githubtest.Mint{}
+	for _, m := range f.Mints() {
+		mints["token "+m.Token] = m
+	}
+	for _, c := range checks {
+		is.Equal(t, "/collaborators/"+login+"/permission", c.Path)
+		m, ok := mints[c.Authorization]
+		is.True(t, ok, "with an installation token: "+c.Authorization)
+		is.Equal(t, int64(1), m.InstallationID)
+		is.Equal(t, []string{"widgets"}, m.Repositories)
+		is.True(t, revoked[c.Authorization], "the check's token is revoked after")
+	}
+}
+
 func TestRegisterRefusesAUserWithoutAdmin(t *testing.T) {
 	t.Parallel()
 	h := newFixture(t)
-	h.fake.SetPermission("octocat", "write")
+	h.fake.SetPermission("octocat", "maintain")
 	b := newBrowser(t, h.newWeb(t, "http://hub.test").Handler(), "http://hub.test")
 	csrf := b.signIn(h.fake, "octocat")
 
 	p := b.register(csrf, "acme/widgets")
 	is.Equal(t, http.StatusForbidden, p.status)
-	is.Contains(t, p.body, "You have no admin on acme/widgets.")
+	is.Contains(t, p.body, "You are not an admin of acme/widgets.")
 	is.False(t, shownToken.MatchString(p.body), "no token shown")
 
-	p = b.register(csrf, "acme/elsewhere")
-	is.Equal(t, http.StatusForbidden, p.status, "a repo GitHub shows the user none of")
-	is.Contains(t, p.body, "You have no admin on acme/elsewhere")
+	h.fake.RemovePermission("octocat")
+	p = b.register(csrf, "acme/widgets")
+	is.Equal(t, http.StatusForbidden, p.status, "a user who is no collaborator")
+	is.Contains(t, p.body, "You are not an admin of acme/widgets.")
 
-	is.Equal(t, 0, installationLookups(h.fake), "the installation isn't looked up for a user without admin")
+	is.Len(t, 2, permissionChecks(h.fake))
+	checkedAsAdmin(t, h.fake, "octocat")
 	is.Len(t, 0, tokensOf(t, h.store, "octocat"), "no token issued")
 }
 
@@ -320,18 +368,38 @@ func TestRegisterRefusesARepoTheAppIsNotInstalledOn(t *testing.T) {
 	h.fake.SetPermission("octocat", "admin")
 	b := newBrowser(t, h.newWeb(t, "http://hub.test").Handler(), "http://hub.test")
 	csrf := b.signIn(h.fake, "octocat")
-	h.fake.AnswerOnce(func(r githubtest.Request) bool { return r.Path == "/installation" }, http.StatusNotFound)
 
-	p := b.register(csrf, "acme/widgets")
+	p := b.register(csrf, "acme/elsewhere")
 	is.Equal(t, http.StatusUnprocessableEntity, p.status)
-	is.Contains(t, p.body, "The App isn't installed on acme/widgets.")
+	is.Contains(t, p.body, "The App is not installed on acme/elsewhere.")
 	is.False(t, shownToken.MatchString(p.body), "no token shown")
 	is.Len(t, 0, tokensOf(t, h.store, "octocat"), "no token issued")
+	is.Len(t, 0, h.fake.Mints(), "no installation token minted")
+	is.Len(t, 0, permissionChecks(h.fake), "no admin check without an installation")
+	lookups := 0
 	for _, r := range h.fake.Requests() {
-		if r.Path == "/installation" {
+		if strings.HasSuffix(r.Path, "/installation") {
+			lookups++
+			is.Equal(t, "/repos/acme/elsewhere/installation", r.Path)
 			is.True(t, strings.HasPrefix(r.Authorization, "Bearer ey"), "the lookup goes with the App's JWT")
 		}
 	}
+	is.Equal(t, 1, lookups)
+}
+
+func TestRegisterRevokesTheCheckTokenWhenGitHubFails(t *testing.T) {
+	t.Parallel()
+	h := newFixture(t)
+	h.fake.SetPermission("octocat", "admin")
+	b := newBrowser(t, h.newWeb(t, "http://hub.test").Handler(), "http://hub.test")
+	csrf := b.signIn(h.fake, "octocat")
+	h.fake.AnswerOnce(func(r githubtest.Request) bool { return strings.HasSuffix(r.Path, "/permission") }, http.StatusInternalServerError)
+
+	p := b.register(csrf, "acme/widgets")
+	is.Equal(t, http.StatusBadGateway, p.status)
+	is.Contains(t, p.body, "whether you are an admin of acme/widgets")
+	is.Len(t, 0, tokensOf(t, h.store, "octocat"), "no token issued")
+	checkedAsAdmin(t, h.fake, "octocat")
 }
 
 func TestRegisterRefusesAMalformedRepo(t *testing.T) {
@@ -361,7 +429,7 @@ func TestRegisterShowsTheTokenOnceAndListsIt(t *testing.T) {
 
 	p := b.register(csrf, " ACME/Widgets ")
 	is.Equal(t, http.StatusOK, p.status, p.body)
-	is.Contains(t, p.body, "acme/widgets is registered", "under the name GitHub gives it")
+	is.Contains(t, p.body, "acme/widgets is registered", "in lower case")
 	first := tokenOn(t, p)
 	w, err := h.store.LookupWorkerToken(ctx, first)
 	is.NoErr(t, err)
@@ -374,6 +442,9 @@ func TestRegisterShowsTheTokenOnceAndListsIt(t *testing.T) {
 
 	other := newBrowser(t, web.Handler(), "http://hub.test")
 	theirs := tokenOn(t, other.register(other.signIn(h.fake, "hubot"), "acme/widgets"))
+	checks := permissionChecks(h.fake)
+	is.Len(t, 3, checks, "an admin check for each registration")
+	is.Equal(t, "/collaborators/hubot/permission", checks[2].Path)
 
 	home := b.get("/")
 	is.Equal(t, http.StatusOK, home.status)
@@ -409,7 +480,8 @@ func TestRevokeThroughThePage(t *testing.T) {
 	action := revokeAction.FindStringSubmatch(b.get("/").body)[1]
 	p := other.post(action, url.Values{"csrf": {otherCSRF}})
 	is.Equal(t, http.StatusNotFound, p.status, "another user's token")
-	mintVia(t, h.broker, worker)
+	latest := mintVia(t, h.broker, worker)
+	before := deletes(h.fake)
 
 	p = b.post(action, url.Values{"csrf": {csrf}})
 	is.Equal(t, http.StatusSeeOther, p.status, p.body)
@@ -420,9 +492,9 @@ func TestRevokeThroughThePage(t *testing.T) {
 		is.Equal(t, http.StatusUnauthorized, status, c.target)
 	}
 	is.Equal(t, []githubtest.Request{{
-		Method: http.MethodDelete, Path: "/installation/token", Status: http.StatusNoContent, Authorization: "token fake-token-2",
-	}}, deletes(h.fake), "the last installation token handed out is revoked")
-	is.True(t, last.Token != "fake-token-2")
+		Method: http.MethodDelete, Path: "/installation/token", Status: http.StatusNoContent, Authorization: "token " + latest.Token,
+	}}, deletes(h.fake)[len(before):], "the last installation token handed out is revoked")
+	is.True(t, last.Token != latest.Token)
 	home := b.get("/")
 	is.Contains(t, home.body, "revoked")
 	is.Len(t, 0, revokeAction.FindAllString(home.body, -1), "no button for a revoked token")
@@ -500,4 +572,16 @@ func TestNewWebRefusesAnIncompleteConfig(t *testing.T) {
 	}
 	_, err := NewWeb(good, h.broker)
 	is.NoErr(t, err)
+}
+
+// unseal is the plaintext a sealed session value holds, as the sealer
+// sealed it.
+func unseal(t *testing.T, k *sealer, value string) string {
+	t.Helper()
+	b, err := base64.RawURLEncoding.DecodeString(value)
+	is.NoErr(t, err)
+	n := k.aead.NonceSize()
+	plain, err := k.aead.Open(nil, b[:n], b[n:], sessionAD)
+	is.NoErr(t, err)
+	return string(plain)
 }
