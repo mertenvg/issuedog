@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,6 +67,7 @@ func TestIssueLookUpRevoke(t *testing.T) {
 	w, err := s.LookupWorkerToken(ctx, token)
 	is.NoErr(t, err)
 	is.Equal(t, WorkerToken{
+		ID:           1,
 		Registration: Registration{ID: regID, Repo: "acme/widgets", InstallationID: 42},
 		Issuer:       "octocat",
 		IssuedAt:     issued.UTC(),
@@ -159,4 +161,45 @@ func TestRefusesBadInput(t *testing.T) {
 	is.Err(t, err, "FOREIGN KEY")
 	_, err = s.IssueWorkerToken(ctx, regID, userID+1)
 	is.Err(t, err, "FOREIGN KEY")
+}
+
+func TestWorkerTokensByRepoAndIssue(t *testing.T) {
+	ctx := context.Background()
+	s := open(t, filepath.Join(t.TempDir(), "hub.db"))
+	at := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { at = at.Add(time.Minute); return at }
+	octocat, widgets := register(t, s, "octocat", "acme/widgets", 42)
+	hubot, gadgets := register(t, s, "hubot", "acme/gadgets", 43)
+
+	first, err := s.IssueWorkerToken(ctx, widgets, octocat)
+	is.NoErr(t, err)
+	_, err = s.IssueWorkerToken(ctx, gadgets, octocat)
+	is.NoErr(t, err)
+	_, err = s.IssueWorkerToken(ctx, widgets, hubot)
+	is.NoErr(t, err)
+	_, err = s.IssueWorkerToken(ctx, widgets, octocat)
+	is.NoErr(t, err)
+	is.NoErr(t, s.RevokeWorkerToken(ctx, first))
+
+	tokens, err := s.WorkerTokens(ctx, octocat)
+	is.NoErr(t, err)
+	var got []string
+	for _, w := range tokens {
+		got = append(got, fmt.Sprintf("%d %s %s %v", w.ID, w.Registration.Repo, w.IssuedAt.Format("15:04"), w.Revoked()))
+		is.Equal(t, "octocat", w.Issuer)
+	}
+	is.Equal(t, []string{"2 acme/gadgets 09:02 false", "1 acme/widgets 09:01 true", "4 acme/widgets 09:04 false"}, got,
+		"the user's own, by repo and then by issue, revoked ones too")
+
+	none, err := s.WorkerTokens(ctx, octocat+hubot)
+	is.NoErr(t, err)
+	is.Len(t, 0, none)
+
+	h, err := s.issuedHash(ctx, 1, octocat)
+	is.NoErr(t, err)
+	is.Equal(t, hash(first), h)
+	_, err = s.issuedHash(ctx, 3, octocat)
+	is.ErrIs(t, err, ErrNotFound, "another user's token")
+	_, err = s.issuedHash(ctx, 99, octocat)
+	is.ErrIs(t, err, ErrNotFound)
 }

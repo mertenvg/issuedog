@@ -1,0 +1,49 @@
+{{define "home"}}{{template "top"}}
+{{if not .Login}}
+<p>Sign in with GitHub to register a repo and get a worker token for it.</p>
+<p><a href="/login">Sign in with GitHub</a></p>
+{{else}}
+<p>Signed in as {{.Login}}.</p>
+<form class="inline" method="post" action="/logout">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button type="submit">Sign out</button>
+</form>
+
+<h2>Register a repo</h2>
+<p>The App must be installed on the repo, and you need admin on it.</p>
+{{with .Error}}<p class="error">{{.}}</p>{{end}}
+<form method="post" action="/repos">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Repo <input type="text" name="repo" placeholder="owner/name" value="{{.Repo}}" required></label>
+<button type="submit">Register</button>
+</form>
+
+<h2>Your worker tokens</h2>
+{{if not .Repos}}
+<p>You have issued none.</p>
+{{else}}
+<table>
+<thead><tr><th>Repo</th><th>Issued</th><th>Status</th><th></th></tr></thead>
+<tbody>
+{{$csrf := .CSRF}}
+{{range .Repos}}{{$repo := .Repo}}{{range .Tokens}}
+<tr>
+<td>{{$repo}}</td>
+<td>{{when .IssuedAt}}</td>
+{{if .Revoked}}
+<td>revoked {{when .RevokedAt}}</td>
+<td></td>
+{{else}}
+<td>live</td>
+<td><form class="inline" method="post" action="/tokens/{{.ID}}/revoke">
+<input type="hidden" name="csrf" value="{{$csrf}}">
+<button type="submit">Revoke</button>
+</form></td>
+{{end}}
+</tr>
+{{end}}{{end}}
+</tbody>
+</table>
+{{end}}
+{{end}}
+{{template "bottom"}}{{end}}

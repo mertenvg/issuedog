@@ -30,6 +30,7 @@ var testKey = sync.OnceValues(func() ([]byte, error) {
 
 // fixture is a store on a temp file, a fake of GitHub and a broker on both.
 type fixture struct {
+	dir    string // the store's directory
 	store  *Store
 	fake   *githubtest.Fake
 	broker *Broker
@@ -37,7 +38,8 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	h := &fixture{store: open(t, filepath.Join(t.TempDir(), "hub.db")), fake: githubtest.New(t, "acme/widgets", "issuedog")}
+	dir := t.TempDir()
+	h := &fixture{dir: dir, store: open(t, filepath.Join(dir, "hub.db")), fake: githubtest.New(t, "acme/widgets", "issuedog")}
 	h.broker = h.newBroker(t)
 	return h
 }

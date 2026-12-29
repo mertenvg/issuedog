@@ -1,0 +1,7 @@
+{{define "token"}}{{template "top"}}
+<h2>{{.Repo}} is registered</h2>
+<p>This is its worker token. Copy it now: the hub keeps only its hash and won't show it again.</p>
+<code class="token">{{.Token}}</code>
+<p>Give it to the worker that serves the repo. Revoke it here when the worker no longer needs it.</p>
+<p><a href="/">Back to your worker tokens</a></p>
+{{template "bottom"}}{{end}}

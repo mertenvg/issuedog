@@ -1,6 +1,6 @@
 // Package hub is the hub's core: a store of users, registered repos and the
-// worker tokens issued for them, and a broker that mints installation
-// tokens for a worker token's repo.
+// worker tokens issued for them, a broker that mints installation tokens
+// for a worker token's repo, and the pages a repo admin signs in to.
 //
 // Store keeps them in a SQLite file through modernc.org/sqlite, a pure-Go
 // driver, so the build needs no CGO. A worker token's plaintext leaves the
@@ -9,6 +9,11 @@
 // Broker mints with the App's key, for the registration's installation,
 // with the registered repo as the only repository, and its Handler serves
 // the two worker endpoints.
+//
+// Web serves the hub's pages (web.go): sign-in with GitHub through the
+// App's OAuth, and, for a signed-in user, the registration of a repo they
+// have admin on and the App is installed on, and their worker tokens, each
+// shown once and revocable.
 //
 // Source is the worker's side: a github.TokenSource that asks those
 // endpoints, by the paths and answer types both sides share (worker.go).
@@ -47,6 +52,7 @@ CREATE TABLE IF NOT EXISTS registrations (
 	installation_id INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS worker_tokens (
+	id              INTEGER PRIMARY KEY,
 	hash            TEXT NOT NULL UNIQUE,
 	registration_id INTEGER NOT NULL REFERENCES registrations(id),
 	issuer_id       INTEGER NOT NULL REFERENCES users(id),
@@ -70,6 +76,7 @@ type Registration struct {
 
 // WorkerToken is what the store knows of an issued worker token.
 type WorkerToken struct {
+	ID           int64 // the store's, which names it on the hub's pages
 	Registration Registration
 	Issuer       string // the issuing user's login
 	IssuedAt     time.Time
@@ -152,44 +159,81 @@ func (s *Store) IssueWorkerToken(ctx context.Context, registrationID, issuerID i
 	return plaintext, nil
 }
 
-// LookupWorkerToken finds a worker token by its plaintext, revoked or not.
-// For a token the store never issued, the error wraps ErrNotFound.
-func (s *Store) LookupWorkerToken(ctx context.Context, plaintext string) (WorkerToken, error) {
+// selectWorkerTokens selects what scanWorkerToken scans: a worker token
+// with its registration and its issuer's login.
+const selectWorkerTokens = `SELECT t.id, r.id, r.repo, r.installation_id, u.login, t.issued_at, t.revoked_at
+	FROM worker_tokens t
+	JOIN registrations r ON r.id = t.registration_id
+	JOIN users u ON u.id = t.issuer_id`
+
+// scanWorkerToken scans a row that selectWorkerTokens selected.
+func scanWorkerToken(row interface{ Scan(...any) error }) (WorkerToken, error) {
 	var (
 		w         WorkerToken
 		issuedAt  string
 		revokedAt sql.NullString
 	)
-	err := s.db.QueryRowContext(ctx,
-		`SELECT r.id, r.repo, r.installation_id, u.login, t.issued_at, t.revoked_at
-		 FROM worker_tokens t
-		 JOIN registrations r ON r.id = t.registration_id
-		 JOIN users u ON u.id = t.issuer_id
-		 WHERE t.hash = ?`, hash(plaintext)).Scan(
-		&w.Registration.ID, &w.Registration.Repo, &w.Registration.InstallationID,
+	err := row.Scan(&w.ID, &w.Registration.ID, &w.Registration.Repo, &w.Registration.InstallationID,
 		&w.Issuer, &issuedAt, &revokedAt)
+	if err != nil {
+		return WorkerToken{}, err
+	}
+	if w.IssuedAt, err = time.Parse(time.RFC3339, issuedAt); err != nil {
+		return WorkerToken{}, fmt.Errorf("issued_at: %w", err)
+	}
+	if revokedAt.Valid {
+		if w.RevokedAt, err = time.Parse(time.RFC3339, revokedAt.String); err != nil {
+			return WorkerToken{}, fmt.Errorf("revoked_at: %w", err)
+		}
+	}
+	return w, nil
+}
+
+// LookupWorkerToken finds a worker token by its plaintext, revoked or not.
+// For a token the store never issued, the error wraps ErrNotFound.
+func (s *Store) LookupWorkerToken(ctx context.Context, plaintext string) (WorkerToken, error) {
+	w, err := scanWorkerToken(s.db.QueryRowContext(ctx, selectWorkerTokens+` WHERE t.hash = ?`, hash(plaintext)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return WorkerToken{}, fmt.Errorf("look up worker token: %w", ErrNotFound)
 	}
 	if err != nil {
 		return WorkerToken{}, fmt.Errorf("look up worker token: %w", err)
 	}
-	if w.IssuedAt, err = time.Parse(time.RFC3339, issuedAt); err != nil {
-		return WorkerToken{}, fmt.Errorf("look up worker token: issued_at: %w", err)
-	}
-	if revokedAt.Valid {
-		if w.RevokedAt, err = time.Parse(time.RFC3339, revokedAt.String); err != nil {
-			return WorkerToken{}, fmt.Errorf("look up worker token: revoked_at: %w", err)
-		}
-	}
 	return w, nil
+}
+
+// WorkerTokens lists the worker tokens a user issued, revoked ones too, by
+// repo and then by when each was issued, oldest first.
+func (s *Store) WorkerTokens(ctx context.Context, issuerID int64) ([]WorkerToken, error) {
+	rows, err := s.db.QueryContext(ctx, selectWorkerTokens+` WHERE t.issuer_id = ? ORDER BY r.repo, t.issued_at, t.id`, issuerID)
+	if err != nil {
+		return nil, fmt.Errorf("list worker tokens of user %d: %w", issuerID, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []WorkerToken
+	for rows.Next() {
+		w, err := scanWorkerToken(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list worker tokens of user %d: %w", issuerID, err)
+		}
+		out = append(out, w)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list worker tokens of user %d: %w", issuerID, err)
+	}
+	return out, nil
 }
 
 // RevokeWorkerToken revokes a worker token by its plaintext. Revoking it
 // again keeps the first revoked time. For a token the store never issued,
 // the error wraps ErrNotFound.
 func (s *Store) RevokeWorkerToken(ctx context.Context, plaintext string) error {
-	h := hash(plaintext)
+	return s.revokeHash(ctx, hash(plaintext))
+}
+
+// revokeHash revokes a worker token by its hash, as RevokeWorkerToken does
+// by its plaintext.
+func (s *Store) revokeHash(ctx context.Context, h string) error {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE worker_tokens SET revoked_at = ? WHERE hash = ? AND revoked_at IS NULL`,
 		s.stamp(), h)
@@ -210,6 +254,20 @@ func (s *Store) RevokeWorkerToken(ctx context.Context, plaintext string) error {
 		return fmt.Errorf("revoke worker token: %w", err)
 	}
 	return nil // revoked already
+}
+
+// issuedHash is the hash of the worker token with the store's ID id, if
+// the user issuerID issued it. For any other, the error wraps ErrNotFound.
+func (s *Store) issuedHash(ctx context.Context, id, issuerID int64) (string, error) {
+	var h string
+	err := s.db.QueryRowContext(ctx, `SELECT hash FROM worker_tokens WHERE id = ? AND issuer_id = ?`, id, issuerID).Scan(&h)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("worker token %d of user %d: %w", id, issuerID, ErrNotFound)
+	}
+	if err != nil {
+		return "", fmt.Errorf("worker token %d of user %d: %w", id, issuerID, err)
+	}
+	return h, nil
 }
 
 func (s *Store) stamp() string { return s.now().UTC().Format(time.RFC3339) }
