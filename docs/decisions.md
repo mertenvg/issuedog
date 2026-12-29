@@ -497,3 +497,15 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      Why: a leaf that waits on another issue's work can't pass however often it is built, so counting the pass would spend `loop.max_attempts` and then ask a human what the daemon could find out itself, when the issue closes. A blocked-by link is GitHub's own record of the wait, which a person can see and remove, and the loop honours it already; it needs no state of the daemon's own.
      An entry that is the leaf, its parent, a closed issue or one that can't be read is a failed pass, not a hold: the leaf can't wait on itself or on the issue that waits on it, a closed issue will never close again, and a number that reads as nothing is a mistake the next pass can fix when it is given the findings.
      To undo: drop `needs` from `internal/work/build.json`, `Report` and `build.md`, and `hold` and its call in `internal/work/build.go`.
+
+## The hub's binary
+
+148. **The hub draws the key that seals its sign-in cookie at each start, and keeps it in memory; there is no setting for it, so a restart signs everyone out** (#1552, #1553).
+     Why: a sign-in lasts eight hours and holds no GitHub token, so signing in again costs a user one trip to GitHub, while a stored key would be one more secret to make, keep out of git and rotate. The worker tokens and the registrations are in the store, so a restart costs a worker nothing.
+     To undo: give `hub.WebConfig` the key, have `newSealer` take it, and read it from a file in the state directory, as the App's key is.
+149. **The hub keeps the App's key and its store in one state directory, `/state` in the image, a volume, which `ISSUEDOG_HUB_STATE_DIR` replaces, as the daemon's does; the key is always `app-key.pem` there, with no setting for its path** (#1553).
+     Why: the key is stored with `issuedog-hub key import`, which writes it there with the daemon's temp file and rename, and read with the daemon's checks, so one volume holds all the hub keeps and is the one thing to back up. The hub's image gives its user the daemon's uid and gid, 10001, so a volume moved between the two keeps its owner.
+     The store's path and the state directory must be absolute, so where the tokens' hashes are kept doesn't depend on the directory the hub was started in; the client ID and secret are refused with spaces or quotes, which a settings file read by Docker's `--env-file` would otherwise pass on as part of the value.
+     The hub's image is its own, `Dockerfile.hub`, with the binary and CA certificates alone and no `tini`, since the hub starts no processes to reap; the image workflow publishes it beside the daemon's, with the same `VERSION`.
+     As with decision 73, this session had neither Docker nor `make`, so neither `docker build -f Dockerfile.hub .` nor the `hub-*` recipes were run; the owner should build the image, check that its user is `issuedog`, and run `make hub-run` once.
+     To undo the state directory: add a setting for the key's path, and make `ISSUEDOG_HUB_STORE` required.

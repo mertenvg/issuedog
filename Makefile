@@ -1,4 +1,4 @@
-.PHONY: vet lint test test-log image-test sandbox-test image network shadow run update logs stop
+.PHONY: vet lint test test-log image-test sandbox-test image network shadow run update logs stop hub-image hub-run hub-logs hub-stop
 
 vet:
 	go vet ./...
@@ -185,3 +185,69 @@ logs:
 # Stops the daemon. Docker doesn't start it again until make run does.
 stop:
 	docker stop $(NAME)
+
+# The hub (docs/hub.md) has an image of its own, from Dockerfile.hub, and
+# these recipes, which need Docker too. HUB_NAME names its container and its
+# volume, $(HUB_NAME)-state, which holds the App's key and the store; the
+# default is issuedog-hub. HUB_IMAGE names the image it runs.
+#
+# HUB_ENV_FILE holds the hub's settings, one NAME=value per line with no
+# quotes: ISSUEDOG_HUB_APP_ID, ISSUEDOG_HUB_CLIENT_ID,
+# ISSUEDOG_HUB_CLIENT_SECRET and ISSUEDOG_HUB_URL, and, when the defaults
+# won't do, ISSUEDOG_HUB_LISTEN and ISSUEDOG_HUB_STORE. The default is
+# hub.env, which is kept out of git and out of the images' build context.
+# The App's key is stored in the volume once, before make hub-run:
+#   docker run --rm -i -v issuedog-hub-state:/state issuedog-hub key import < app-key.pem
+HUB_ENV_FILE ?= hub.env
+HUB_NAME ?= issuedog-hub
+HUB_IMAGE ?= issuedog-hub
+# $(call hub_setting,KEY) is the value of the last KEY= line in
+# $(HUB_ENV_FILE), or empty when the file or the line is missing, as
+# setting is for $(ENV_FILE).
+hub_setting = $(if $(wildcard $(HUB_ENV_FILE)),$(shell sed -n 's/^$(1)=//p' $(HUB_ENV_FILE) | tail -n 1))
+# The port the hub listens on in its container: the port of
+# ISSUEDOG_HUB_LISTEN, or 8080, its default, when that is unset. HUB_PORT is
+# the host's port that make hub-run publishes it on, the same one unless
+# set: make hub-run HUB_PORT=80.
+HUB_LISTEN_PORT = $(or $(lastword $(subst :, ,$(call hub_setting,ISSUEDOG_HUB_LISTEN))),8080)
+HUB_PORT ?= $(HUB_LISTEN_PORT)
+
+# Fails before anything is built when the hub's settings file is missing.
+.PHONY: need-hub-env
+need-hub-env:
+	@test -f $(HUB_ENV_FILE) || { \
+		echo "$(HUB_ENV_FILE) is missing. Create it with the hub's settings, one NAME=value per line, no quotes:"; \
+		echo "  ISSUEDOG_HUB_APP_ID=..."; \
+		echo "  ISSUEDOG_HUB_CLIENT_ID=..."; \
+		echo "  ISSUEDOG_HUB_CLIENT_SECRET=..."; \
+		echo "  ISSUEDOG_HUB_URL=https://...   (the hub's public URL)"; \
+		echo "  ISSUEDOG_HUB_LISTEN=:8080   (optional; :8080 when unset)"; \
+		echo "  ISSUEDOG_HUB_STORE=...   (optional; /state/hub.sqlite when unset)"; \
+		echo "See docs/hub.md."; \
+		exit 1; }
+
+# Builds the hub's image as $(HUB_IMAGE), with this checkout's version.
+hub-image:
+	docker build -f Dockerfile.hub --build-arg VERSION=$(VERSION) -t $(HUB_IMAGE) .
+
+# Builds the hub's image and starts the hub in the background, as the
+# container $(HUB_NAME), publishing its port on the host's $(HUB_PORT).
+# Docker starts it again if it stops with an error and when Docker itself
+# starts. A hub of that name that is running already is stopped first and
+# replaced. Follow it with make hub-logs, and stop it with make hub-stop.
+hub-run: need-hub-env hub-image
+	@if docker container inspect $(HUB_NAME) >/dev/null 2>&1; then \
+		echo "replacing the running $(HUB_NAME) container"; \
+		docker stop $(HUB_NAME) >/dev/null && docker rm $(HUB_NAME) >/dev/null; \
+	fi
+	docker run -d --name $(HUB_NAME) --restart unless-stopped --env-file $(HUB_ENV_FILE) \
+		-v $(HUB_NAME)-state:/state -p $(HUB_PORT):$(HUB_LISTEN_PORT) $(HUB_IMAGE)
+
+# Follows the hub's log, and writes it to logs/hub.out too.
+hub-logs:
+	@mkdir -p logs
+	docker logs -f $(HUB_NAME) 2>/dev/null | tee logs/hub.out
+
+# Stops the hub. Docker doesn't start it again until make hub-run does.
+hub-stop:
+	docker stop $(HUB_NAME)

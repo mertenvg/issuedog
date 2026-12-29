@@ -1,0 +1,34 @@
+# syntax=docker/dockerfile:1
+
+# The hub (docs/hub.md): the issuedog-hub binary and CA certificates, and
+# nothing else. Build it with make hub-image, or
+#   docker build -f Dockerfile.hub --build-arg VERSION=... -t issuedog-hub .
+
+FROM golang:1.27.2-trixie AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=${VERSION}" -o /out/issuedog-hub ./cmd/issuedog-hub
+
+FROM debian:trixie-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+# The daemon's image's uid and gid, so a volume shared between the two keeps
+# its owner. /state holds the App's key and the store.
+RUN groupadd --system --gid 10001 issuedog \
+ && useradd --system --uid 10001 --gid issuedog --home-dir /state --no-create-home --shell /usr/sbin/nologin issuedog \
+ && install -d -o issuedog -g issuedog -m 0700 /state
+VOLUME /state
+# ISSUEDOG_HUB_LISTEN's default port.
+EXPOSE 8080
+
+COPY --from=build /out/issuedog-hub /usr/local/bin/issuedog-hub
+
+# Nothing in the container runs as root. The hub starts no processes, so it
+# needs no init to reap them, and is PID 1 itself.
+USER issuedog
+ENTRYPOINT ["/usr/local/bin/issuedog-hub"]
