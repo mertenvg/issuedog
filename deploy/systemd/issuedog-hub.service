@@ -1,0 +1,55 @@
+# The hub (docs/hub.md) as a systemd service: it runs /usr/local/bin/issuedog-hub
+# as the system user issuedog-hub, with its settings in
+# /etc/issuedog-hub/hub.env and the App's key, the store and the certificate
+# cache in /var/lib/issuedog-hub. docs/hub.md has the full steps; in brief, as
+# root:
+#
+#   1. Create the user:
+#        useradd --system --user-group --home-dir /var/lib/issuedog-hub --no-create-home --shell /usr/sbin/nologin issuedog-hub
+#   2. Install the binary from a release:
+#        install -m 0755 issuedog-hub /usr/local/bin/issuedog-hub
+#   3. Write the settings, with mode 0600:
+#        install -d -m 0755 /etc/issuedog-hub
+#        install -m 0600 hub.env /etc/issuedog-hub/hub.env
+#   4. Install this unit:
+#        cp issuedog-hub.service /etc/systemd/system/
+#   5. Import the App's key as issuedog-hub into /var/lib/issuedog-hub, then
+#      delete the downloaded file:
+#        install -d -o issuedog-hub -g issuedog-hub -m 0700 /var/lib/issuedog-hub
+#        sudo -u issuedog-hub ISSUEDOG_HUB_STATE_DIR=/var/lib/issuedog-hub /usr/local/bin/issuedog-hub key import < app-key.pem
+#   6. Start it, and at each boot:
+#        systemctl daemon-reload
+#        systemctl enable --now issuedog-hub
+
+[Unit]
+Description=issuedog hub
+Documentation=https://github.com/mertenvg/issuedog/blob/main/docs/hub.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=issuedog-hub
+Group=issuedog-hub
+ExecStart=/usr/local/bin/issuedog-hub
+EnvironmentFile=/etc/issuedog-hub/hub.env
+# systemd creates /var/lib/issuedog-hub, owned by the user, at each start.
+# hub.env overrides Environment=, so leave ISSUEDOG_HUB_STATE_DIR out of it.
+StateDirectory=issuedog-hub
+StateDirectoryMode=0700
+Environment=ISSUEDOG_HUB_STATE_DIR=/var/lib/issuedog-hub
+Restart=on-failure
+RestartSec=5
+# Longer than the hub's ten-second shutdown grace, so requests in flight
+# finish and the store closes before systemd kills it.
+TimeoutStopSec=20
+# Ports 80 and 443, for HTTPS and the ACME HTTP-01 challenge.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
