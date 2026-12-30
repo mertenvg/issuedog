@@ -25,7 +25,7 @@ Comments in the packages v2 kept from v1 still cite its sections as “SPEC §n�
 | [failures.md](failures.md) | Where failures and follow-ups go |
 | [config.md](config.md) | The keys of `.issuedog/config.yaml` |
 | [running.md](running.md) | What the daemon needs, how it starts, and the GitHub setup |
-| [hub.md](hub.md) | What the hub needs, the GitHub App settings it depends on, how it runs, and how a repo is registered |
+| [hub.md](hub.md) | What the hub needs, the GitHub App settings it depends on, how it runs, how it installs as a systemd service on Ubuntu, and how a repo is registered |
 | [build-order.md](build-order.md) | The order v2 is built in, and what carries over from v1 |
 | [decisions.md](decisions.md) | Judgement calls made while building, for the owner to review |
 
