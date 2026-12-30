@@ -544,3 +544,42 @@ func TestRunServesTLS(t *testing.T) {
 		is.True(t, err != nil, "the hub no longer listens on "+addr)
 	}
 }
+
+// TestRunServesTLSTrailingDot starts the hub with TLS on and a URL whose
+// host ends in a dot, and checks that the certificate is for the plain
+// name, while the redirect keeps the URL as written.
+func TestRunServesTLSTrailingDot(t *testing.T) {
+	// Not parallel: it reads the process-wide logr output, and sets
+	// challengePort.
+	old := challengePort
+	challengePort = "0"
+	t.Cleanup(func() { challengePort = old })
+	state, environ := hubEnv(t)
+	environ = append(environ, "ISSUEDOG_HUB_TLS=letsencrypt", "ISSUEDOG_HUB_LISTEN=127.0.0.1:0", "ISSUEDOG_HUB_URL=https://hub.example.com.")
+	pool := testCert(t, filepath.Join(state, "autocert"), "hub.example.com")
+	addrs, _, stopHub := startHub(t, environ, listeningTLS)
+	secure, plain := addrs[0], addrs[1]
+
+	tlsClient := func(serverName string) *http.Client {
+		return &http.Client{
+			Timeout:   10 * time.Second,
+			Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: serverName}},
+		}
+	}
+	resp, err := tlsClient("hub.example.com").Get("https://" + secure + "/")
+	is.NoErr(t, err)
+	is.NoErr(t, resp.Body.Close())
+	is.Equal(t, http.StatusOK, resp.StatusCode, "GET / over HTTPS")
+
+	_, err = tlsClient("other.example.com").Get("https://" + secure + "/")
+	is.True(t, err != nil, "a handshake for another name fails")
+
+	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err = client.Get("http://" + plain + hub.LoginPath)
+	is.NoErr(t, err)
+	is.NoErr(t, resp.Body.Close())
+	is.Equal(t, http.StatusMovedPermanently, resp.StatusCode, "GET on the challenge listener")
+	is.Equal(t, "https://hub.example.com."+hub.LoginPath, resp.Header.Get("Location"))
+
+	is.Equal(t, 0, stopHub())
+}

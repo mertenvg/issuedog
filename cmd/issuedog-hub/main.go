@@ -198,7 +198,9 @@ func serve(ctx context.Context, set settings) (err error) {
 
 // serveTLS serves handler over HTTPS on set.listen, with a certificate
 // autocert gets from Let's Encrypt for the host of set.url, and renews,
-// keeping it in set.certCache; a handshake for any other name fails. A
+// keeping it in set.certCache; a handshake for any other name fails. The
+// host's trailing dot, if any, is trimmed for autocert, which never sees
+// one in a handshake's server name; set.url itself keeps it. A
 // second listener, on challengePort of the same host, answers the HTTP-01
 // challenge and redirects every other request to set.url. When ctx ends,
 // or either stops serving, both stop under one shutdownGrace.
@@ -215,7 +217,7 @@ func serveTLS(ctx context.Context, set settings, handler http.Handler) (err erro
 	}
 	m := &autocert.Manager{
 		Prompt:     autocert.AcceptTOS,
-		HostPolicy: autocert.HostWhitelist(u.Hostname()),
+		HostPolicy: autocert.HostWhitelist(strings.TrimSuffix(u.Hostname(), ".")),
 		Cache:      autocert.DirCache(set.certCache),
 		Email:      set.tlsEmail,
 	}
