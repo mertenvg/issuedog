@@ -509,6 +509,11 @@ Fixes 83 and 86–91 held as they were; these close the gaps it found in the oth
      The hub's image is its own, `Dockerfile.hub`, with the binary and CA certificates alone and no `tini`, since the hub starts no processes to reap; the image workflow publishes it beside the daemon's, with the same `VERSION`.
      As with decision 73, this session had neither Docker nor `make`, so neither `docker build -f Dockerfile.hub .` nor the `hub-*` recipes were run; the owner should build the image, check that its user is `issuedog`, and run `make hub-run` once.
      To undo the state directory: add a setting for the key's path, and make `ISSUEDOG_HUB_STORE` required.
+152. **The hub installs on a host without Docker as a systemd service, from a release's binary, with the unit in `deploy/systemd/` running it as the static system user `issuedog-hub` rather than with `DynamicUser=`; each v* tag publishes the binary for linux/amd64 and linux/arm64 as release assets, with a checksums file** (#1590, #1592, #1593).
+     The unit runs `/usr/local/bin/issuedog-hub`, reads `/etc/issuedog-hub/hub.env`, and keeps the key, the store and the certificate cache in `/var/lib/issuedog-hub`, through `StateDirectory=` with mode 0700; [hub.md](hub.md#running-as-a-systemd-service) takes an admin from a fresh Ubuntu VPS to the service running over HTTPS, and says how to update it.
+     Why a static user: the hub refuses a key not owned by its own user, and the key is imported before the first start by running `issuedog-hub key import` as that user, so the state directory's owner must be a uid that exists before the service does and stays the same across restarts. `DynamicUser=` would give the service a uid allotted at each start, and no user to import the key as.
+     Why release assets rather than `go install` alone: an Ubuntu VPS need not carry Go, or a build of the hub, and the image alone would need Docker; a static binary with `CGO_ENABLED=0` runs on the host as it is, and the checksums file lets the admin check the download.
+     To undo: delete `deploy/systemd/` and `.github/workflows/release.yml`, and the section in hub.md, leaving the image and `go install`.
 
 ## Serving HTTPS from the hub
 
